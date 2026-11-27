@@ -121,7 +121,7 @@ HELP_TOPICS = {
     "beatstep": ("Connect BeatStep Pro",
                  "beatstep\nbeatstep input [port]\nbeatstep close",
                  "port: zero-based hardware input index or quoted name; omitted identifies one BeatStep Pro.",
-                 "Routes SEQ1/SEQ2/DRUM to tracks 3/4/5; CONTROL follows the shared focused track selected by step buttons or focus. Auto-discovered at startup. close disables reconnection; input enables it. No hardware template writes."),
+                 "Routes SEQ1/SEQ2/DRUM to tracks 1/2/3. CONTROL steps select focus on any track, rotaries follow focus, and pads work on any focused deck. Auto-discovered at startup. close disables reconnection; input enables it. No hardware template writes."),
     "beatstep input": ("Open BeatStep Pro", "beatstep input [port]",
                        "port: zero-based input index or quoted name; omitted discovers one device.",
                        "Dedicated input handles controls, notes, clock and transport. Do not also open the same port as generic MIDI input."),

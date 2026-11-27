@@ -1489,12 +1489,12 @@ Its explicit application defaults are:
 
 | Section | Expected MIDI channel / messages | Destination |
 |---|---|---|
-| SEQUENCER 1 | Channel 1 | Track 3 |
-| SEQUENCER 2 | Channel 2 | Track 4 |
-| DRUM | Channel 10 | Track 5 |
+| SEQUENCER 1 | Channel 1 | Track 1 |
+| SEQUENCER 2 | Channel 2 | Track 2 |
+| DRUM | Channel 10 | Track 3 |
 | CONTROL step buttons 1–16 | USER (channel 16), Gate CCs 36–51 in button order | Select focused track 1–16 only |
 | CONTROL rotaries 1–16 | USER (channel 16), CCs 20–35 in rotary order | Focused track; absolute 0–127 except rotary 9 |
-| CONTROL performance pads 1–7 | USER (channel 16), Gate notes 60–66 in pad order | Focused deck actions |
+| CONTROL performance pads 1–7 | USER (channel 16), Gate notes 60–66 in pad order | Focused deck on any track |
 
 SEQ1, SEQ2, and DRUM keep [Arturia's default channels](https://support.arturia.com/hc/en-us/article_attachments/4428077505938/QuickStart_Using-your-Beatstep-Pro-with-Ableton.pdf#page=3).
 The [Arturia manual (§2.2)](https://dl.arturia.net/products/beatstep-pro/manual/beatstep-pro_Manual_2_0_EN.pdf#page=23)
@@ -1516,6 +1516,8 @@ profile. Clock ticks are omitted. Compare the messages with the table above
 or `show controls beatstep`, then run `debug off`.
 
 All rotaries follow the application's shared focused track, initially track 1.
+Tracks 1–3 can still be focused to adjust gain and exposed source parameters
+without changing the BeatStep sequencer routing.
 The `focus [1-16]` command and CONTROL step buttons read or select the same
 application-owned state; focus is saved with sessions, not owned by a controller.
 Step buttons select focus only: they never change MIDI routing,
@@ -1577,11 +1579,12 @@ load leaves the current song playing, and the newest selection wins.
 | 6 | 65 | `nudge_up`: faster while held |
 | 7 | 66 | `phase_reset`: reset phase correction |
 
-Performance pads do nothing on non-decks. A held nudge belongs to the original
-track generation: changing focus does not redirect its release to another deck
-or a replacement source. Disconnect, close and lifecycle clearing release held
-notes/nudges. While disconnected, mappings remain configured expectations, not
-active hardware input.
+Performance pads do nothing on non-decks. A deck on tracks 1–3 responds to
+CONTROL pads but still ignores sequencer notes. A held nudge belongs to the
+original track generation: changing focus does not redirect its release to
+another deck or a replacement source. Disconnect, close and lifecycle clearing
+release held notes/nudges. While disconnected, mappings remain configured
+expectations, not active hardware input.
 
 `show controls` summarizes connections and expected profiles;
 `show controls beatstep` displays usable mappings for the current focus.

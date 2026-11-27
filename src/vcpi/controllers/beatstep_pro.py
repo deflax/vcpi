@@ -27,6 +27,7 @@ from vcpi.controllers.bindings import (
 
 logger = logging.getLogger(__name__)
 PROFILE_NOTE = "Expected vcpi profile; device template not verified."
+SEQUENCE_TRACKS = (0, 1, 2)
 PAD_ACTIONS = (
     "play_toggle", "cue", "cue_set", "sync", "nudge_down", "nudge_up",
     "phase_reset",
@@ -104,7 +105,7 @@ class BeatStepProController:
         self.profile = profile
         self._port = MidiInPort(receive_clock=True, receive_sysex=True)
         self._lock = RLock()
-        self._routes = dict(zip(profile.sequence_channels, (2, 3, 4)))
+        self._routes = dict(zip(profile.sequence_channels, SEQUENCE_TRACKS))
         self._buttons = {number: index for index, number in enumerate(profile.button_numbers)}
         self._rotaries = {number: index for index, number in enumerate(profile.rotary_ccs)}
         self._pads = {number: index for index, number in enumerate(profile.pad_numbers)}

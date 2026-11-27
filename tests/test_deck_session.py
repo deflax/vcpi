@@ -538,19 +538,20 @@ class DeckSessionTests(unittest.TestCase):
     @unittest.skipUnless(HAS_MIDO, "mido required for controller MIDI")
     def test_generic_reroute_preserves_dedicated_controller_nudge(self):
         host = self.host()
-        host.load_deck(0, str(self.root / "first.wav"), sync_filter=False)
+        host.load_deck(3, str(self.root / "first.wav"), sync_filter=False)
+        host.track_focus.select(3)
         profile = host.beatstep.profile
         status = (0x90 if profile.pad_type == "note" else 0xB0) | profile.control_channel
         host.beatstep.on_midi(([status, profile.pad_numbers[4], 127], 0))
         host.engine.sync_state()
-        self.await_status(host, 0, lambda state: state.get("nudge") == -1)
+        self.await_status(host, 3, lambda state: state.get("nudge") == -1)
         host.route(profile.control_channel, 1)
         host.unroute(profile.control_channel)
         host.engine.sync_state()
-        self.assertEqual(host.engine.tracks[0].deck["nudge"], -1)
+        self.assertEqual(host.engine.tracks[3].deck["nudge"], -1)
         host.beatstep.on_midi(([status, profile.pad_numbers[4], 0], 0))
         host.engine.sync_state()
-        self.await_status(host, 0, lambda state: state.get("nudge") == 0)
+        self.await_status(host, 3, lambda state: state.get("nudge") == 0)
 
 
     def test_commands_use_real_daemon_client_framing(self):

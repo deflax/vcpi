@@ -296,6 +296,11 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(next(row[1] for row in rows if row[0] == "Unused channels"), "14")
         self.assertNotIn("C4 (60)", bank[2])
         details = self.rows("midi", details=True)
+        self.assertEqual([row[:2] for row in details if row[0].startswith("BeatStep ")], [
+            ["BeatStep SEQ1 ch 1", "Track 1: Lead"],
+            ["BeatStep SEQ2 ch 2", "Track 2: empty"],
+            ["BeatStep DRUM ch 10", "Track 3: empty"],
+        ])
         self.assertEqual(sum(row[0].startswith("MIDI channel ") for row in details), 16)
         self.assertEqual(sum(row[0].startswith("Sequencer bank ") for row in details), 16)
         self.assertIn("C4 (60)", next(row[2] for row in details if row[0] == "Sequencer bank 1"))

@@ -24,11 +24,10 @@ def deck(generation=7):
 
 class RecordingEngine:
     def __init__(self):
-        self.tracks = [deck(), deck(8)] + [
-            InstrumentTrack("Synth", "", PluginSnapshot(n), source_type="vcv", generation=n)
-            for n in (9, 10, 11)] + [None] * 11
+        synth = InstrumentTrack("Synth", "", PluginSnapshot(9), source_type="vcv", generation=9)
+        self.tracks = [deck(), deck(8), synth, deck(), deck(8)] + [None] * 11
         # Deliberately misleading generic map: BeatStep must never consult it.
-        self.channel_map = {0: 0, 1: 7, 9: 1, 15: 4}
+        self.channel_map = {0: 5, 1: 7, 9: 1, 15: 4}
         self.commands = []
         self.midi = []
 
@@ -127,6 +126,10 @@ class BeatStepProTests(unittest.TestCase):
                 f"p{n}": ParameterSnapshot(range=(0, 127)) for n in range(count)}),
             source_type="vcv", generation=generation)
 
+    def load_sequence_sources(self):
+        for index, generation in enumerate((9, 10, 11)):
+            self.engine.tracks[index] = self.synth(1, generation=generation)
+
     def test_mmc_stop_and_resume_preserve_unknown_external_position(self):
         for _ in range(110):
             self.now += 1 / 48
@@ -167,11 +170,12 @@ class BeatStepProTests(unittest.TestCase):
             "MIDI transport raw=[250]",
         ])
 
-    def test_sequences_route_to_tracks_three_four_five_independently(self):
+    def test_sequences_route_to_tracks_one_two_three_independently(self):
+        self.load_sequence_sources()
         for channel in (0, 1, 9):
             self.send(0x90 | channel, 60, 100)
             self.send(0x90 | channel, 60, 0)
-        self.assertEqual([index for index, _, _ in self.engine.midi], [2, 2, 3, 3, 4, 4])
+        self.assertEqual([index for index, _, _ in self.engine.midi], [0, 0, 1, 1, 2, 2])
         self.assertEqual([message.type for _, message, _ in self.engine.midi],
                          ["note_on", "note_off"] * 3)
         self.assertEqual(self.engine.commands, [])
@@ -179,24 +183,26 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(len(self.engine.midi), 6)
 
     def test_seq1_and_control_pad_can_play_the_same_note_independently(self):
-        self.send(0xBF, 37, 127)
-        self.send(0xBF, 37, 0)
+        self.load_sequence_sources()
+        self.send(0xBF, 39, 127)
+        self.send(0xBF, 39, 0)
         self.send(0xBF, 20, 127)
         self.send(0x90, 60, 100)
         self.send(0x9F, 60, 127)
         self.send(0x80, 60, 0)
         self.send(0x8F, 60, 0)
         self.assertEqual(self.engine.commands, [
-            (1, "mixer", {"gain": 1.0}, None, 8),
-            (1, "play_toggle", 0, None, 8)])
+            (3, "mixer", {"gain": 1.0}, None, 7),
+            (3, "play_toggle", 0, None, 7)])
         self.assertEqual([(index, message.type, message.note)
                           for index, message, _ in self.engine.midi],
-                         [(2, "note_on", 60), (2, "note_off", 60)])
+                         [(0, "note_on", 60), (0, "note_off", 60)])
 
     def test_generation_safe_note_releases_and_close_sustain_cleanup(self):
+        self.load_sequence_sources()
         self.send(0x90, 60, 100)
         self.send(0xB0, 64, 127)
-        self.engine.tracks[2] = replace(self.engine.tracks[2], generation=99)
+        self.engine.tracks[0] = replace(self.engine.tracks[0], generation=99)
         self.send(0x80, 60, 0)
         self.assertEqual(self.engine.midi[-1][2], 9)
         self.controller.close()
@@ -205,13 +211,14 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(self.engine.midi[-1][2], 9)
 
     def test_lifecycle_hook_releases_only_selected_track_notes(self):
+        self.load_sequence_sources()
         self.send(0x90, 60, 100)
         self.send(0x91, 61, 100)
-        self.controller.clear_deck_holds(track_index=2)
-        self.assertEqual(self.engine.midi[-1][0], 2)
+        self.controller.clear_deck_holds(track_index=0)
+        self.assertEqual(self.engine.midi[-1][0], 0)
         self.assertEqual(self.engine.midi[-1][1].type, "note_off")
         self.send(0x81, 61, 0)
-        self.assertEqual(self.engine.midi[-1][0], 3)
+        self.assertEqual(self.engine.midi[-1][0], 1)
 
     def test_focus_starts_on_track_one_and_all_sixteen_steps_only_select(self):
         self.assertEqual(self.track_focus.snapshot(), (0, 0))
@@ -237,15 +244,15 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(self.engine.midi, [])
 
     def test_external_focus_routes_rotaries_and_pads_without_step_buttons(self):
-        self.track_focus.select(1)
+        self.track_focus.select(4)
         self.rotary(0, 127)
         self.tap_pad(0)
-        self.track_focus.select(0)
+        self.track_focus.select(3)
         self.rotary(1, 0)
         self.tap_pad(1)
         self.assertEqual(self.engine.commands, [
-            (1, "mixer", {"gain": 1.0}, None, 8), (1, "play_toggle", 0, None, 8),
-            (0, "pitch", -16, None, 7), (0, "cue", 0, None, 7)])
+            (4, "mixer", {"gain": 1.0}, None, 8), (4, "play_toggle", 0, None, 8),
+            (3, "pitch", -16, None, 7), (3, "cue", 0, None, 7)])
 
     def test_midi_focus_is_visible_to_cli_query_without_mutation(self):
         for index in (0, 1, 15):
@@ -271,9 +278,11 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(self.engine.commands, [
             (15, "mixer", {"gain": 1.0}, None, 80),
             (15, "play_toggle", 0, None, 80),
-            (0, "mixer", {"gain": 0.0}, None, 7), (0, "cue", 0, None, 7)])
+            (0, "mixer", {"gain": 0.0}, None, 7),
+            (0, "cue", 0, None, 7)])
 
     def test_cli_can_focus_empty_track_without_changing_transport_or_routing(self):
+        self.load_sequence_sources()
         self.send(0xFA)
         before = self.timeline.snapshot()
         channel_map = dict(self.engine.channel_map)
@@ -289,12 +298,12 @@ class BeatStepProTests(unittest.TestCase):
             self.send(0x90 | channel, 60, 100)
             self.send(0x80 | channel, 60, 0)
         self.assertEqual([index for index, _, _ in self.engine.midi],
-                         [2, 2, 3, 3, 4, 4])
+                         [0, 0, 1, 1, 2, 2])
 
     def test_invalid_cli_focus_preserves_shared_state_and_control_destinations(self):
-        self.execute("focus 2")
+        self.execute("focus 5")
         before = self.track_focus.snapshot()
-        self.assertEqual(before, (1, 1))
+        self.assertEqual(before, (4, 1))
         for argument in ("0", "17", "-1", "1.5", "nan", "true", "track",
                          "1 2", "1 extra", '"1'):
             with self.subTest(argument=argument):
@@ -305,54 +314,59 @@ class BeatStepProTests(unittest.TestCase):
         self.rotary(0, 127)
         self.tap_pad(0)
         self.assertEqual(self.engine.commands, [
-            (1, "mixer", {"gain": 1.0}, None, 8), (1, "play_toggle", 0, None, 8)])
+            (4, "mixer", {"gain": 1.0}, None, 8), (4, "play_toggle", 0, None, 8)])
 
     def test_pad_edges_actions_and_rapid_sync_toggle(self):
+        self.press(3)
         self.pad(0)
         self.pad(0)
         self.pad(0, 0, note_off=True)
         for ordinal in (1, 2, 3, 3, 6):
             self.tap_pad(ordinal)
         self.assertEqual(self.engine.commands, [
-            (0, "play_toggle", 0, None, 7), (0, "cue", 0, None, 7),
-            (0, "cue_set", 0, None, 7), (0, "sync", True, None, 7),
-            (0, "sync", False, None, 7), (0, "phase_reset", 0, None, 7)])
+            (3, "play_toggle", 0, None, 7), (3, "cue", 0, None, 7),
+            (3, "cue_set", 0, None, 7), (3, "sync", True, None, 7),
+            (3, "sync", False, None, 7), (3, "phase_reset", 0, None, 7)])
 
     def test_opposed_nudges_release_original_track_after_focus_change(self):
+        self.press(3)
         self.pad(4)
         self.pad(5)
-        self.press(1)
+        self.press(2)  # Releases must still reach the deck while a sequencer track is focused.
         self.pad(4, 0)
         self.pad(5, 0, note_off=True)
         self.assertEqual(self.engine.commands, [
-            (0, "nudge", -1, None, 7), (0, "nudge", 0, None, 7),
-            (0, "nudge", 1, None, 7), (0, "nudge", 0, None, 7)])
+            (3, "nudge", -1, None, 7), (3, "nudge", 0, None, 7),
+            (3, "nudge", 1, None, 7), (3, "nudge", 0, None, 7)])
+        self.press(4)
         self.pad(4)
         self.controller.clear_deck_holds(channel=15)
         self.assertEqual(self.engine.commands[-2:], [
-            (1, "nudge", -1, None, 8), (1, "nudge", 0, None, 8)])
+            (4, "nudge", -1, None, 8), (4, "nudge", 0, None, 8)])
 
     def test_nudge_release_preserves_replaced_source_generation(self):
+        self.press(3)
         self.pad(4)
-        self.engine.tracks[0] = deck(77)
+        self.engine.tracks[3] = deck(77)
         self.rotary(0, 127)  # Observe replacement before the old physical release.
         self.pad(4, 0)
-        self.assertEqual(self.engine.commands[-1], (0, "nudge", 0, None, 7))
+        self.assertEqual(self.engine.commands[-1], (3, "nudge", 0, None, 7))
         self.pad(4)
-        self.assertEqual(self.engine.commands[-1], (0, "nudge", -1, None, 77))
+        self.assertEqual(self.engine.commands[-1], (3, "nudge", -1, None, 77))
         self.controller.close()
-        self.assertEqual(self.engine.commands[-1], (0, "nudge", 0, None, 77))
+        self.assertEqual(self.engine.commands[-1], (3, "nudge", 0, None, 77))
 
     def test_nudge_release_after_cli_focus_uses_original_track_and_generation(self):
+        self.execute("focus 4")
         self.pad(4)
-        self.execute("focus 2")
-        self.engine.tracks[0] = deck(77)
-        self.assertEqual(self.engine.commands, [(0, "nudge", -1, None, 7)])
+        self.execute("focus 5")
+        self.engine.tracks[3] = deck(77)
+        self.assertEqual(self.engine.commands, [(3, "nudge", -1, None, 7)])
         self.pad(4, 0, note_off=True)
         self.tap_pad(4)
         self.assertEqual(self.engine.commands, [
-            (0, "nudge", -1, None, 7), (0, "nudge", 0, None, 7),
-            (1, "nudge", -1, None, 8), (1, "nudge", 0, None, 8)])
+            (3, "nudge", -1, None, 7), (3, "nudge", 0, None, 7),
+            (4, "nudge", -1, None, 8), (4, "nudge", 0, None, 8)])
 
     def test_rotaries_cover_gain_pitch_coarse_fine_and_phase(self):
         self.press(1)
@@ -549,36 +563,51 @@ class BeatStepProTests(unittest.TestCase):
             (2, "amount", -2, None, 9), (2, "switch", False, None, 9),
             (2, "mode", "A", None, 9), (2, "count", 2, None, 9)])
 
-    def test_non_deck_gain_works_but_pads_and_sequence_to_decks_do_not(self):
-        self.press(2)
-        self.rotary(0, 127)
-        self.assertEqual(self.engine.commands, [(2, "mixer", {"gain": 1.0}, None, 9)])
-        self.engine.commands.clear()
+    def test_sequence_tracks_with_synths_accept_parameters_but_not_performance_pads(self):
+        self.load_sequence_sources()
+        for index, generation in enumerate((9, 10, 11)):
+            self.press(index)
+            self.rotary(0, 127)
+            self.rotary(1, 127)
+            self.tap_pad(0)
+            self.assertEqual(self.engine.commands[-2:], [
+                (index, "mixer", {"gain": 1.0}, None, generation),
+                (index, "p0", 127, None, generation)])
+        self.assertEqual(len(self.engine.commands), 6)
+
+    def test_non_deck_pads_and_sequences_to_decks_do_not_trigger(self):
+        self.engine.tracks[3] = self.synth(1)
+        self.press(3)
         for ordinal in range(7):
             self.tap_pad(ordinal)
-        self.engine.tracks[2] = deck(90)
-        self.send(0x90, 60, 100)
-        self.assertEqual(self.engine.commands, [])
+        for index, channel in enumerate((0, 1, 9)):
+            self.engine.tracks[index] = deck(90 + index)
+            self.press(index)
+            self.tap_pad(0)
+            self.send(0x90 | channel, 60, 100)
+        self.assertEqual(self.engine.commands, [
+            (index, "play_toggle", 0, None, 90 + index) for index in range(3)])
         self.assertEqual(self.engine.midi, [])
 
     def test_configurable_note_steps_cc_pads_and_channel_separation(self):
+        self.load_sequence_sources()
         self.configure(button_type="note", button_numbers=tuple(range(80, 96)),
                        pad_type="cc", pad_numbers=tuple(range(60, 67)))
-        self.send(0x9F, 81, 127)
-        self.send(0x9F, 81, 0)
-        self.assertEqual(self.track_focus.snapshot()[0], 1)
+        self.send(0x9F, 84, 127)
+        self.send(0x9F, 84, 0)
+        self.assertEqual(self.track_focus.snapshot()[0], 4)
         self.pad(0)
         self.pad(0)
         self.pad(0, 0)
         self.tap_pad(0)
-        self.assertEqual(self.engine.commands, [(1, "play_toggle", 0, None, 8)] * 2)
+        self.assertEqual(self.engine.commands, [(4, "play_toggle", 0, None, 8)] * 2)
         self.send(0x90, 60, 127)
-        self.assertEqual(self.engine.midi[-1][0], 2)
+        self.assertEqual(self.engine.midi[-1][0], 0)
         with self.assertRaisesRegex(ValueError, "distinct MIDI channels"):
             BeatStepProProfile(control_channel=0)
 
-    def filtered_track(self):
-        track = self.engine.tracks[0]
+    def filtered_track(self, index=0):
+        track = self.engine.tracks[index]
         track.deck.pop("sync_filter", None)
         track.deck["tracks"] = [{"id": str(n)} for n in range(8)]
         track.deck["song_bpms"] = {
@@ -646,7 +675,8 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(self.engine.commands[-1], (0, "index", 5, None, 7))
 
     def test_filtered_empty_selection_leaves_gain_transport_and_seek_available(self):
-        track = self.filtered_track()
+        self.press(3)
+        track = self.filtered_track(3)
         track.deck["song_bpms"] = {"0": None, "1": 0.0}
         for value in (1, 127, 10):
             self.rotary(8, value)
@@ -655,8 +685,8 @@ class BeatStepProTests(unittest.TestCase):
         self.tap_pad(0)
         self.rotary(2, 127)
         self.assertEqual(self.engine.commands, [
-            (0, "mixer", {"gain": 1.0}, None, 7),
-            (0, "play_toggle", 0, None, 7), (0, "seek", 127.0, None, 7)])
+            (3, "mixer", {"gain": 1.0}, None, 7),
+            (3, "play_toggle", 0, None, 7), (3, "seek", 127.0, None, 7)])
 
     def test_filter_optout_steps_include_pending_failed_and_missing_entries(self):
         track = self.filtered_track()

@@ -435,8 +435,10 @@ input after startup and reconnects it after replug. Use `beatstep input [port]`
 to select a port explicitly; `beatstep close` disables automatic reconnection.
 Do not open the same port as a generic MIDI input.
 
-- SEQUENCER 1 -> track 3; SEQUENCER 2 -> track 4; DRUM -> track 5.
-- CONTROL buttons 1–16 select the focused track; pads and rotaries act on it.
+- SEQUENCER 1 -> track 1; SEQUENCER 2 -> track 2; DRUM -> track 3.
+- CONTROL buttons 1–16 select the focused track. Rotaries follow focus on any
+  track, including the exposed source controls on tracks 1–3. Performance
+  pads act on any focused deck, regardless of track number.
 - Mappings live in `controllers/beatstep_pro.py`; vcpi never rewrites hardware
   templates or requires per-session MIDI learn.
 

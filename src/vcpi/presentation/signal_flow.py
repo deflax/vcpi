@@ -7,7 +7,7 @@ from pathlib import Path
 from textwrap import wrap
 
 from vcpi.controllers.akai_midimix import midimix_bindings
-from vcpi.controllers.beatstep_pro import PROFILE_NOTE
+from vcpi.controllers.beatstep_pro import PROFILE_NOTE, SEQUENCE_TRACKS
 from vcpi.controllers.midi_input import DECK_NOTE_BINDINGS, DECK_PITCH_CC, DECK_SELECT_CC
 from vcpi.models import NUM_TRACKS
 from vcpi.presentation.plugin_info import plugin_metadata_rows
@@ -236,7 +236,8 @@ def _build_flow_snapshot(host, engine, details):
     if not details:
         midi_row("Unused channels", str(unused), "unlinked", "neutral")
     if beatstep_input or details:
-        for name, channel, target in zip(("SEQ1", "SEQ2", "DRUM"), host.beatstep.profile.sequence_channels, (2, 3, 4)):
+        for name, channel, target in zip(
+                ("SEQ1", "SEQ2", "DRUM"), host.beatstep.profile.sequence_channels, SEQUENCE_TRACKS):
             state, token = statuses[target]
             if not beatstep_input:
                 state = "disconnected; " + state
