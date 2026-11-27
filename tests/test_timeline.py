@@ -1,4 +1,5 @@
 """Deterministic source arbitration, phase and transport regressions."""
+import math
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -197,6 +198,40 @@ class TimelineTests(unittest.TestCase):
         self.timeline.align()
         self.assertEqual(self.timeline.timeline()[1], 0)
         self.assertTrue(self.timeline.position_confirmed)
+
+    def test_deck_clock_rejects_beatstep_tick_jitter(self):
+        bpm = 137.25
+        self.timeline.midi_message([0xFA])
+        self.pulse(145, bpm=bpm)
+        self.assertEqual(self.timeline.active_source, "beatstep")
+        _, beat, start = self.timeline.clock_timeline()
+        rates, phase_errors = [], []
+        for tick in range(1, 193):
+            ideal = start + tick * 60 / (24 * bpm)
+            jitter = 0.0018 * math.sin(tick * math.tau / 7) + 0.0012 * math.sin(tick * math.tau / 33)
+            self.clock.now = ideal + jitter
+            self.timeline.midi_message([0xF8])
+            rate, phase, now = self.timeline.clock_timeline()
+            rates.append(rate)
+            phase_errors.append(phase - (beat + (now - start) * bpm / 60))
+        self.assertLess(max(rates) - min(rates), 0.35)
+        self.assertLess(max(map(abs, phase_errors)), 0.003)
+
+    def test_deck_clock_tracks_a_sustained_tempo_step_without_rewinding(self):
+        self.timeline.midi_message([0xFA])
+        self.pulse(120)
+        self.assertEqual(self.timeline.active_source, "beatstep")
+        _, start, _ = self.timeline.clock_timeline()
+        previous = start
+        for _ in range(110):
+            self.pulse(bpm=144)
+            bpm, phase, _ = self.timeline.clock_timeline()
+            self.assertGreater(phase, previous)
+            previous = phase
+        self.assertAlmostEqual(bpm, 144, delta=0.5)
+        self.assertAlmostEqual(phase, start + 110 / 24, delta=0.02)
+        self.timeline.midi_message([0xFA])
+        self.assertEqual(self.timeline.clock_timeline()[1], 0)
 
     def test_one_pulse_or_unstable_clock_cannot_steal_authority(self):
         self.pulse()

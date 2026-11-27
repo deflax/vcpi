@@ -1676,6 +1676,11 @@ sets location in sixteenth-note units. `transport align` supplies a manual
 downbeat when no position message is available. MMC Play/Deferred Play resumes
 without claiming a known downbeat; MMC Stop/Pause stops the shared transport.
 
+Once BeatStep clock is locked, vcpi smooths the tempo estimate and filters
+short-term MIDI tick arrival jitter before it reaches decks and sequencers.
+Sustained tempo changes still pass through; MIDI Start and Song Position
+Pointer still apply immediately.
+
 Link is a collaborative tempo/phase session, not a hardware master/slave bus.
 With Link selected, vcpi follows peer phase and shared transport changes. With
 BeatStep Pro selected and Link enabled, vcpi publishes received tempo, phase and

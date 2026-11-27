@@ -36,6 +36,9 @@ class MusicalTimeline:
     BAR = 4.0
     CLOCK_WINDOW = 24
     CLOCK_MINIMUM = 12
+    CLOCK_TEMPO_SMOOTH_SECONDS = 0.55
+    CLOCK_TEMPO_STEP_SECONDS = 0.12
+    CLOCK_PHASE_SMOOTH_SECONDS = 0.25
 
     def __init__(self, link: LinkSync, *, clock=None):
         self.link = link
@@ -159,7 +162,7 @@ class MusicalTimeline:
         else:
             self._pending = None
         if self._active == "beatstep" and self._midi_valid(now):
-            # Pulse phase corrections are bounded: jitter never runs time back.
+            # Follow the filtered pulse phase without running transport backward.
             expected = self._midi_position(now)
             current = self._position(now)
             correction = max(-0.02, min(0.02, expected - current))
@@ -337,6 +340,7 @@ class MusicalTimeline:
                 return
             authority = self._source in ("auto", "beatstep")
             if status == 0xF8:
+                was_stable = self._stable
                 if self._last_pulse is not None:
                     interval = now - self._last_pulse
                     if interval <= 0:
@@ -349,17 +353,37 @@ class MusicalTimeline:
                     self._intervals.append(interval)
                     if len(self._intervals) >= self.CLOCK_MINIMUM:
                         median = statistics.median(self._intervals)
-                        good = [x for x in self._intervals if abs(x - median) <= median * 0.2]
+                        # Use a symmetric spread so a mix of old and new
+                        # intervals is judged the same as the median crosses.
+                        good = [x for x in self._intervals if abs(x - median) <= 0.2 * max(x, median)]
                         self._stable = len(good) >= len(self._intervals) * 0.8
                         if self._stable:
-                            self._midi_bpm = validate_bpm(60 / (statistics.mean(good) * 24))
+                            measured = validate_bpm(60 / (statistics.mean(good) * 24))
+                            if was_stable:
+                                delta = measured - self._midi_bpm
+                                # A large shift in the beat-window estimate
+                                # should not have to wait out the jitter filter.
+                                smoothing = (self.CLOCK_TEMPO_STEP_SECONDS if abs(delta) >= 0.02 * self._midi_bpm
+                                             else self.CLOCK_TEMPO_SMOOTH_SECONDS)
+                                self._midi_bpm += delta * interval / (smoothing + interval)
+                            else:
+                                self._midi_bpm = measured
                 elif not self._midi_confirmed:
                     self._midi_beat = self._position(now)
+                phase_time = now
                 if self._midi_running and not self._first_pulse:
                     self._midi_beat += 1 / 24
+                    if was_stable and self._stable:
+                        # Predict this tick from the last filtered arrival.
+                        # Keep its beat count exact, but don't treat USB arrival
+                        # jitter as a phase jump. Transport messages bypass this.
+                        period = 60 / (self._midi_bpm * 24)
+                        predicted = self._midi_time + period
+                        weight = period / (self.CLOCK_PHASE_SMOOTH_SECONDS + period)
+                        phase_time = predicted + (now - predicted) * weight
                 self._first_pulse = False
                 self._last_pulse = now
-                self._midi_time = now
+                self._midi_time = phase_time
                 self.snapshot()
                 return
             if status == 0xF2:
