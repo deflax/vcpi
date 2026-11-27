@@ -297,20 +297,36 @@ bool Deck::fill(Stream& stream) {
     const auto consumed = stream.read.load(std::memory_order_acquire);
     const auto available = capacity - static_cast<std::size_t>(written - consumed);
     if (available < decodeFrames) return false;
-    // A short, zero-padded tail supplies the sinc look-ahead. EOF is determined
-    // by the logical source cursor, never by read-ahead exhaustion.
-    if (stream.nextSource > stream.length + decodeFrames) return false;
-    decode.clear();
-    const auto begin = std::max<juce::int64>(0, stream.nextSource);
-    const auto end = std::min<juce::int64>(stream.length, stream.nextSource + decodeFrames);
-    if (end > begin) {
-        const auto offset = static_cast<int>(begin - stream.nextSource);
-        if (!stream.reader->read(&decode, offset, static_cast<int>(end - begin), begin, true, true))
-            throw std::runtime_error("Failed reading deck audio");
-        if (stream.reader->numChannels == 1)
-            decode.copyFrom(1, offset, decode, 0, offset, static_cast<int>(end - begin));
+    // Read ahead across EOF so the renderer can wrap without a seek or a
+    // resampler reset. Only preroll before the start of a fresh stream is silent.
+    int offset = 0;
+    if (stream.nextSource < 0) {
+        offset = static_cast<int>(-stream.nextSource);
+        decode.clear(0, offset);
+        stream.nextSource = 0;
     }
-    stream.nextSource += decodeFrames;
+    while (offset < decodeFrames) {
+        const auto count = static_cast<int>(std::min<juce::int64>(
+            decodeFrames - offset, stream.length - stream.nextSource));
+        if (!stream.reader->read(&decode, offset, count, stream.nextSource, true, true))
+            throw std::runtime_error("Failed reading deck audio");
+        const auto start = offset;
+        offset += count;
+        stream.nextSource += count;
+        if (stream.nextSource != stream.length) break;
+        stream.nextSource = 0;
+        if (count != stream.length) continue;
+        // A full short song is already decoded. Tile it instead of seeking
+        // the reader back to zero for every repeat inside this chunk.
+        while (offset < decodeFrames) {
+            const auto copied = std::min(offset - start, decodeFrames - offset);
+            for (unsigned channel = 0; channel < stream.reader->numChannels; ++channel)
+                decode.copyFrom(channel, offset, decode, channel, start, copied);
+            offset += copied;
+        }
+        stream.nextSource = (offset - start) % count;
+    }
+    if (stream.reader->numChannels == 1) decode.copyFrom(1, 0, decode, 0, 0, decodeFrames);
     auto next = written;
     for (int frame = 0; frame < decodeFrames; ++frame) {
         const auto index = static_cast<std::size_t>(next) & (capacity - 1);
@@ -657,10 +673,12 @@ void Deck::render(float* left, float* right, int frames) noexcept {
             const auto used = stream.sinc.process(ratio, stream.ring[0].data() + offset,
                                                   stream.ring[1].data() + offset, lastLeft, lastRight);
             stream.read.store(consumed + static_cast<std::uint64_t>(used), std::memory_order_release);
-            cursor = std::min(cursor + ratio, static_cast<double>(stream.length));
+            cursor += ratio;
             if (cursor >= stream.length) {
-                playing.store(false, std::memory_order_release);
-                ended.store(true, std::memory_order_release);
+                cursor -= stream.length;
+                // At high ratios even one output sample can span several
+                // repetitions of an exceptionally short source.
+                if (cursor >= stream.length) cursor = std::fmod(cursor, stream.length);
             }
         }
         left[frame] = lastLeft * static_cast<float>(gain);

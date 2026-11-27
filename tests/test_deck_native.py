@@ -514,7 +514,7 @@ class NativeDeckTests(unittest.TestCase):
         self.assertAlmostEqual(self.frequency(released, 48000), 1080, delta=5)
         self.assertEqual(plugin.deck_status()["phase_offset"], 0)
 
-    def test_seek_cue_eof_and_restart_at_cue(self):
+    def test_seek_cue_and_playback_wrap_to_start_not_cue(self):
         plugin, runner, _ = self.deck([self.tone(seconds=2)], phase_offset=0.2)
         plugin.deck_command("seek", 0.75)
         self.await_state(plugin, runner, lambda s: not s["loading"] and abs(s["position"] - 0.75) < 1e-8)
@@ -528,16 +528,13 @@ class NativeDeckTests(unittest.TestCase):
         plugin.set_parameter("play", True)
         plugin.deck_command("seek", 1.95)
         self.await_state(plugin, runner, lambda s: not s["loading"] and s["position"] >= 1.95)
-        self.await_state(plugin, runner, lambda s: s["ended"])
-        status = plugin.deck_status()
-        self.assertEqual((status["position"], status["duration"], status["play"]), (2, 2, False))
-        self.render(runner, 4)
-        self.assertEqual(plugin.deck_status()["position"], 2)
-        plugin.set_parameter("play", True)
-        status = self.await_state(plugin, runner, lambda s: not s["loading"] and not s["ended"])
+        status = self.await_state(plugin, runner, lambda s: s["position"] < 0.1)
         self.assertTrue(status["play"])
-        self.assertGreater(status["position"], 0.75)
-        self.assertLess(status["position"], 0.80)
+        self.assertFalse(status["ended"])
+        self.assertEqual(status["cue"], 0.75)
+        audio = self.render(runner, 4)
+        self.assertGreater(np.sqrt(np.mean(audio[:, 0] ** 2)), 0.15)
+        self.assertLess(plugin.deck_status()["position"], 0.1)
         plugin.deck_command("seek", -10)
         plugin.set_parameter("play", False)
         status = self.await_state(plugin, runner, lambda s: not s["loading"])
@@ -548,6 +545,23 @@ class NativeDeckTests(unittest.TestCase):
         runner.render_once()
         self.assertEqual(plugin.deck_status()["phase_offset"], 0.2)
         self.assertEqual(plugin.deck_status()["request_id"], request_id)
+
+    def test_short_stereo_loop_matches_contiguous_audio_at_fractional_speed(self):
+        short = self.tone("short", seconds=257 / 48000, stereo=True)
+        repeated = self.root / "repeated.wav"
+        with wave.open(str(short), "rb") as source, wave.open(str(repeated), "wb") as target:
+            length = source.getnframes()
+            target.setparams(source.getparams())
+            target.writeframes(source.readframes(length) * 32)
+        plugin, runner, _ = self.deck([short], pitch=8, play=True)
+        _, reference, _ = self.deck([repeated], pitch=8, play=True)
+
+        audio = self.render(runner, 6)
+        np.testing.assert_allclose(audio, self.render(reference, 6), atol=1e-6)
+        status = plugin.deck_status()
+        self.assertTrue(status["play"])
+        self.assertFalse(status["buffering"])
+        self.assertAlmostEqual(status["position"], (6 * 512 * 1.08 % length) / 48000)
 
     def test_restore_and_seek_at_duration_remain_ended_not_silently_playing(self):
         plugin, runner, _ = self.deck([self.tone(seconds=2)], cue=2)

@@ -583,7 +583,7 @@ phase correction. Switching away captures its state; switching back resumes
 that remembered state. Unvisited songs start paused at zero with default
 settings. Beat detection uses the source-validated analysis cache, so returning
 to a song retains its detected BPM/grid without sharing another song's phase
-correction. Momentary nudge is reset, not remembered. Looping is not implemented.
+correction. Momentary nudge is reset, not remembered.
 
 ```text
 show 1 --details
@@ -634,7 +634,7 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | `track 1 deck <audio-file|directory> [--bpm-hint <bpm>] [--no-sync-filter] [--name <label>]` | Replace the playlist; default sync-ready selection, optional manual-audio opt-out and expected median tempo; retain mixer, routing and inserts |
 | `track 1 clear` | Remove the whole deck |
 | `set 1 seek 90` | Set position in source seconds, bounded to duration; retain play/pause state |
-| `set 1 play true` / `set 1 play false` | Resume / pause, preserving source position |
+| `set 1 play true` / `set 1 play false` | Play and loop the current song / pause at the current position |
 | `set 1 sync true` / `set 1 sync false` | Follow global/Link tempo and beat phase / use manual pitch and nudge |
 | `set 1 pitch -1.25` | Vinyl-style speed and pitch, -16 to +16 percent |
 | `set 1 nudge 1` / `set 1 nudge 0` | Move the phase target while synced; temporary ±2% speed when unsynced; release to zero |
@@ -902,11 +902,13 @@ selection wins; selecting the active entry cancels a pending
 selection. A failed load keeps current playback and reports the requested identity and error.
 
 Mute continues transport. Stopping output freezes position without changing the
-deck play flag; pending prepared changes commit when rendering resumes. EOF stops
-at duration without wrapping; Play from ended restarts at cue. Temporary shortages
+deck play flag; pending prepared changes commit when rendering resumes. While
+playing, reaching the end loops the current song back to its beginning without
+changing the cue or selecting another song. An explicit seek to the exact end
+still stops there; Play from that position restarts at cue. Temporary shortages
 fade to silence and hold position until matching data arrives. Status progress is
 capped at 10 Hz. There is no key lock/time stretching, scratching, reverse,
-looping, waveform UI or crossfader.
+loop-point editing, waveform UI or crossfader.
 
 Routed generic MIDI input uses the following local deck mapping. Route the device
 channel explicitly with `midi link <channel> <track>`, then open its input port.
