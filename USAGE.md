@@ -1483,34 +1483,34 @@ reconnect by name after replug, not by unstable hardware index. `beatstep close`
 releases held notes/nudges and disables reconnection until explicitly opened.
 Do not open the same port as generic MIDI input.
 
-The code profile in `src/vcpi/controllers/beatstep_pro.py` defines the required
-hardware template. No MIDI learn, template upload or hardware rewriting occurs.
-Its explicit application defaults are:
+The profile in `src/vcpi/controllers/beatstep_pro.py` matches a captured
+BeatStep Pro CONTROL template. No MIDI learn, template upload or hardware
+rewriting occurs. Other hardware templates may send different messages.
 
 | Section | Expected MIDI channel / messages | Destination |
 |---|---|---|
 | SEQUENCER 1 | Channel 1 | Track 1 |
 | SEQUENCER 2 | Channel 2 | Track 2 |
 | DRUM | Channel 10 | Track 3 |
-| CONTROL step buttons 1–16 | USER (channel 16), Gate CCs 36–51 in button order | Select focused track 1–16 only |
-| CONTROL rotaries 1–16 | USER (channel 16), CCs 20–35 in rotary order | Focused track; absolute 0–127 except rotary 9 |
-| CONTROL performance pads 1–7 | USER (channel 16), Gate notes 60–66 in pad order | Focused deck on any track |
+| CONTROL step buttons 1–16 | USER (channel 16), Gate CCs 20–31 then 52–55, in button order | Select focused track 1–16 only |
+| CONTROL rotaries 1–16 | USER (channel 16), CCs `10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72` in rotary order | Focused track; all absolute 0–127 |
+| CONTROL performance pads | USER (channel 16), Gate notes 44–50 (see pad labels below) | Focused deck on any track |
 
 SEQ1, SEQ2, and DRUM keep [Arturia's default channels](https://support.arturia.com/hc/en-us/article_attachments/4428077505938/QuickStart_Using-your-Beatstep-Pro-with-Ableton.pdf#page=3).
 The [Arturia manual (§2.2)](https://dl.arturia.net/products/beatstep-pro/manual/beatstep-pro_Manual_2_0_EN.pdf#page=23)
 defaults CONTROL's USER channel to 1, which overlaps SEQ1. For vcpi, enter
 CONTROL mode, hold CHAN, and press step 16 to set USER to channel 16.
 
-The CC and pad note assignments are vcpi-specific. In MIDI Control Center,
-set the mapped controls to USER, set step buttons to Gate CC and performance
-pads to Gate MIDI Note, and make sure the step buttons send MIDI rather than
-recall Scenes. Custom `BeatStepProProfile` mappings can use notes or CCs for
-buttons and pads, but CONTROL must stay on a channel unused by the sequencers.
+If your template differs, use MIDI Control Center to match these assignments.
+Set the mapped controls to USER, step buttons to Gate CC rather than Scene
+recall, and performance pads to Gate MIDI Note. Custom `BeatStepProProfile`
+mappings can use notes or CCs for buttons and pads, but CONTROL must stay on
+a channel unused by the sequencers.
 
 To check what the hardware actually sends, run `beatstep` to confirm the
 input is open, then run `debug on` and move one control at a time. Look in the
 daemon terminal or service journal (not the client) for
-`vcpi.controllers.beatstep_pro` lines such as `MIDI ch 16 CC 36 value=127`.
+`vcpi.controllers.beatstep_pro` lines such as `MIDI ch 16 CC 20 value=127`.
 The log shows incoming channels and values even when they don't match the
 profile. Clock ticks are omitted. Compare the messages with the table above
 or `show controls beatstep`, then run `debug off`.
@@ -1553,16 +1553,14 @@ does not invent bounds or send NaN values. Bank selection is remembered per
 track generation, resets for a replacement source, and clamps to available banks
 when control metadata changes.
 
-`rotary_modes` defaults to `"absolute"` for every rotary except rotary 9, which
-defaults to relative `"twos_complement"` (1 means +1, 127 means −1). The template
-must match these wire encodings. Alternative relative modes are `"offset"`
-(65 means +1, 63 means −1) and `"sign_magnitude"` (1 means +1, 65 means −1);
-these names describe wire formats, not Arturia mode numbers. If rotary 9 is
-configured absolute, its first sample seeds a baseline and later value changes
-step songs or banks. Absolute fine seek uses the same seed-then-delta behavior,
-not an absolute position. Focus changes clear absolute baselines. Bank changes
-clear other baselines but retain rotary 9's sample so consecutive turns keep
-stepping through banks.
+All rotaries default to `"absolute"`. Rotary 9 (CC 114) uses its first sample
+to set a baseline; later value changes step through songs or banks. Absolute
+fine seek also uses changes rather than a position. Focus changes clear both
+baselines. Bank changes clear other baselines but retain rotary 9's sample.
+At a hardware endpoint (0 or 127), the encoder cannot step farther in that
+direction. Custom profiles can use relative `"twos_complement"` (1/+1, 127/−1),
+`"offset"` (65/+1, 63/−1), or `"sign_magnitude"` (1/+1, 65/−1). These are MIDI
+wire encodings, not Arturia mode numbers; the hardware must match the profile.
 
 Song selection is immediate, without a confirmation button: rotary 9 requests
 the selected playlist entry asynchronously. Accepted requests do not immediately
@@ -1571,13 +1569,16 @@ load leaves the current song playing, and the newest selection wins.
 
 | Performance pad | Default note | Focused deck action |
 |---|---|---|
-| 1 | 60 | `play_toggle`: play/pause |
-| 2 | 61 | `cue`: return to cue, paused |
-| 3 | 62 | `cue_set`: set cue |
-| 4 | 63 | `sync`: toggle sync |
-| 5 | 64 | `nudge_down`: slower while held |
-| 6 | 65 | `nudge_up`: faster while held |
-| 7 | 66 | `phase_reset`: reset phase correction |
+| C# | 44 | `play_toggle`: play/pause |
+| D# | 45 | `cue`: return to cue, paused |
+| Minor | 46 | `cue_set`: set cue |
+| F# | 47 | `sync`: toggle sync |
+| G# | 48 | `nudge_down`: slower while held |
+| A# | 49 | `nudge_up`: faster while held |
+| Blues | 50 | `phase_reset`: reset phase correction |
+
+User (note 51) and the bottom row (notes 36–43) are unassigned. Pad aftertouch
+does not trigger actions.
 
 Performance pads do nothing on non-decks. A deck on tracks 1–3 responds to
 CONTROL pads but still ignores sequencer notes. A held nudge belongs to the

@@ -156,17 +156,17 @@ class BeatStepProTests(unittest.TestCase):
 
     def test_debug_reports_received_midi_before_routing_without_clock_ticks(self):
         with self.assertLogs("vcpi.controllers.beatstep_pro", level="DEBUG") as captured:
-            self.send(0xBF, 36, 127)
+            self.send(0xBF, 20, 127)
             self.send(0xB6, 99, 0)  # Unrouted channel.
-            self.send(0x9F, 60, 100)
-            self.send(0x8F, 60, 0)
+            self.send(0x9F, 44, 100)
+            self.send(0x8F, 44, 64)
             self.send(0xFA)
             self.send(0xF8)
         self.assertEqual([record.getMessage() for record in captured.records], [
-            "MIDI ch 16 CC 36 value=127",
+            "MIDI ch 16 CC 20 value=127",
             "MIDI ch 7 CC 99 value=0",
-            "MIDI ch 16 note_on note=60 velocity=100",
-            "MIDI ch 16 note_off note=60 velocity=0",
+            "MIDI ch 16 note_on note=44 velocity=100",
+            "MIDI ch 16 note_off note=44 velocity=64",
             "MIDI transport raw=[250]",
         ])
 
@@ -184,19 +184,23 @@ class BeatStepProTests(unittest.TestCase):
 
     def test_seq1_and_control_pad_can_play_the_same_note_independently(self):
         self.load_sequence_sources()
-        self.send(0xBF, 39, 127)
-        self.send(0xBF, 39, 0)
-        self.send(0xBF, 20, 127)
-        self.send(0x90, 60, 100)
-        self.send(0x9F, 60, 127)
-        self.send(0x80, 60, 0)
-        self.send(0x8F, 60, 0)
+        self.send(0xBF, 23, 127)
+        self.send(0xBF, 23, 0)
+        self.send(0xBF, 10, 127)
+        self.send(0x90, 44, 100)
+        self.send(0x9F, 44, 127)
+        self.send(0xAF, 44, 70)
+        self.send(0x80, 44, 0)
+        self.send(0x8F, 44, 64)
+        for unassigned in (51, *range(36, 44)):
+            self.send(0x9F, unassigned, 100)
+            self.send(0x8F, unassigned, 64)
         self.assertEqual(self.engine.commands, [
             (3, "mixer", {"gain": 1.0}, None, 7),
             (3, "play_toggle", 0, None, 7)])
         self.assertEqual([(index, message.type, message.note)
                           for index, message, _ in self.engine.midi],
-                         [(0, "note_on", 60), (0, "note_off", 60)])
+                         [(0, "note_on", 44), (0, "note_off", 44)])
 
     def test_generation_safe_note_releases_and_close_sustain_cleanup(self):
         self.load_sequence_sources()
@@ -223,8 +227,10 @@ class BeatStepProTests(unittest.TestCase):
     def test_focus_starts_on_track_one_and_all_sixteen_steps_only_select(self):
         self.assertEqual(self.track_focus.snapshot(), (0, 0))
         self.engine.tracks[15] = deck(80)
-        for index in range(16):
-            self.press(index)
+        for index, cc in enumerate((*range(20, 32), *range(52, 56))):
+            self.send(0xBF, cc, 127)
+            self.assertEqual(self.track_focus.snapshot()[0], index)
+            self.send(0xBF, cc, 0)
             self.assertEqual(self.track_focus.snapshot()[0], index)
         self.assertEqual(self.engine.commands, [])
         self.rotary(0, 127)
@@ -318,11 +324,12 @@ class BeatStepProTests(unittest.TestCase):
 
     def test_pad_edges_actions_and_rapid_sync_toggle(self):
         self.press(3)
-        self.pad(0)
-        self.pad(0)
-        self.pad(0, 0, note_off=True)
-        for ordinal in (1, 2, 3, 3, 6):
-            self.tap_pad(ordinal)
+        self.send(0x9F, 44, 100)
+        self.send(0x9F, 44, 100)
+        self.send(0x8F, 44, 64)
+        for note in (45, 46, 47, 47, 50):
+            self.send(0x9F, note, 100)
+            self.send(0x8F, note, 64)
         self.assertEqual(self.engine.commands, [
             (3, "play_toggle", 0, None, 7), (3, "cue", 0, None, 7),
             (3, "cue_set", 0, None, 7), (3, "sync", True, None, 7),
@@ -394,19 +401,21 @@ class BeatStepProTests(unittest.TestCase):
                                  [17, 12, 12.1])
 
     def test_song_steps_are_immediate_accumulate_and_clamp(self):
-        for expected in (2, 3, 4, 4):
-            self.rotary(8, 1)
-            self.assertEqual(self.engine.commands[-1], (0, "index", expected, None, 7))
-        for expected in (3, 2, 1, 1):
-            self.rotary(8, 127)
+        self.send(0xBF, 114, 10)
+        self.assertEqual(self.engine.commands, [])
+        for value, expected in ((11, 2), (12, 3), (13, 4), (14, 4),
+                                (13, 3), (12, 2), (11, 1), (10, 1)):
+            self.send(0xBF, 114, value)
             self.assertEqual(self.engine.commands[-1], (0, "index", expected, None, 7))
         self.assertEqual(self.engine.tracks[0].plugin.values["index"], 1)
         self.engine.tracks[0] = deck(77)
-        self.rotary(8, 1)
+        count = len(self.engine.commands)
+        self.send(0xBF, 114, 10)
+        self.assertEqual(len(self.engine.commands), count)
+        self.send(0xBF, 114, 11)
         self.assertEqual(self.engine.commands[-1], (0, "index", 2, None, 77))
 
     def test_absolute_delta_controls_seed_again_after_focus_change(self):
-        self.configure(rotary_modes=("absolute",) * 16)
         self.rotary(8, 64)
         self.rotary(3, 64)
         self.assertEqual(self.engine.commands, [])
@@ -428,7 +437,6 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(len(self.engine.commands), 4)
 
     def test_external_focus_away_and_back_reseeds_absolute_delta_controls(self):
-        self.configure(rotary_modes=("absolute",) * 16)
         self.rotary(8, 64)
         self.rotary(3, 64)
         self.track_focus.select(1)
@@ -442,7 +450,6 @@ class BeatStepProTests(unittest.TestCase):
             (0, "index", 2, None, 7), (0, "seek", 12.1, None, 7)])
 
     def test_reselecting_same_focus_preserves_absolute_delta_baselines(self):
-        self.configure(rotary_modes=("absolute",) * 16)
         self.rotary(8, 64)
         self.rotary(3, 64)
         before = self.track_focus.snapshot()
@@ -480,23 +487,24 @@ class BeatStepProTests(unittest.TestCase):
     def test_non_deck_banks_have_fourteen_controls_and_clamp(self):
         self.engine.tracks[2] = self.synth(29)
         self.press(2)
-        slots = (*range(1, 8), *range(9, 16))
-        for ordinal in slots:
-            self.rotary(ordinal, 127)
+        ccs = (74, 71, 76, 77, 93, 73, 75, 18, 19, 16, 17, 91, 79, 72)
+        for cc in ccs:
+            self.send(0xBF, cc, 127)
         self.assertEqual([command[1] for command in self.engine.commands],
                          [f"p{n}" for n in range(14)])
-        self.rotary(8, 1)
-        for ordinal in slots:
-            self.rotary(ordinal, 0)
+        self.rotary(8, 10)
+        self.rotary(8, 11)
+        for cc in ccs:
+            self.send(0xBF, cc, 0)
         self.assertEqual([command[1] for command in self.engine.commands[-14:]],
                          [f"p{n}" for n in range(14, 28)])
-        self.rotary(8, 63)
+        self.rotary(8, 12)
         self.rotary(1, 127)
         self.assertEqual(self.engine.commands[-1], (2, "p28", 127, None, 30))
         count = len(self.engine.commands)
         self.rotary(2, 127)
         self.assertEqual(len(self.engine.commands), count)
-        self.rotary(8, 64)
+        self.rotary(8, 10)
         self.rotary(1, 0)
         self.assertEqual(self.engine.commands[-1], (2, "p0", 0, None, 30))
 
@@ -504,7 +512,8 @@ class BeatStepProTests(unittest.TestCase):
         self.engine.tracks[2] = self.synth(29)
         self.engine.tracks[3] = self.synth(29, generation=31)
         self.press(2)
-        self.rotary(8, 2)
+        self.rotary(8, 10)
+        self.rotary(8, 12)
         self.press(3)
         self.rotary(1, 127)
         self.assertEqual(self.engine.commands[-1], (3, "p0", 127, None, 31))
@@ -519,7 +528,6 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(self.engine.commands[-1], (2, "p0", 127, None, 99))
 
     def test_absolute_bank_delta_tracks_each_step_and_reseeds_on_external_focus(self):
-        self.configure(rotary_modes=("absolute",) * 16)
         self.engine.tracks[2] = self.synth(43)
         self.press(2)
         self.rotary(8, 64)
@@ -635,7 +643,6 @@ class BeatStepProTests(unittest.TestCase):
 
     def test_filtered_absolute_delta_steps_count_eligible_entries(self):
         track = self.filtered_track()
-        self.configure(rotary_modes=("absolute",) * 16)
         self.rotary(8, 64)
         self.assertEqual(self.engine.commands, [])
         for value in (65, 66, 68, 67, 65, 0):
@@ -658,20 +665,21 @@ class BeatStepProTests(unittest.TestCase):
 
     def test_filtered_steps_follow_updated_analysis_and_optimistic_index(self):
         track = self.filtered_track()
-        self.rotary(8, 2)
+        self.rotary(8, 10)
+        self.rotary(8, 12)
         self.assertEqual(self.engine.commands, [(0, "index", 4, None, 7)])
         track.deck["song_bpms"]["3"] = None
-        self.rotary(8, 1)
+        self.rotary(8, 13)
         self.assertEqual(self.engine.commands[-1], (0, "index", 7, None, 7))
         track.deck["song_bpms"]["6"] = 0.0
-        self.rotary(8, 127)
+        self.rotary(8, 12)
         self.assertEqual(self.engine.commands[-1], (0, "index", 2, None, 7))
         self.assertEqual(track.plugin.values["index"], 1)
         track.deck["song_bpms"]["4"] = 125.0
         count = len(self.engine.commands)
         self.controller.control_bindings()
         self.assertEqual(len(self.engine.commands), count)
-        self.rotary(8, 1)
+        self.rotary(8, 13)
         self.assertEqual(self.engine.commands[-1], (0, "index", 5, None, 7))
 
     def test_filtered_empty_selection_leaves_gain_transport_and_seek_available(self):
@@ -691,7 +699,7 @@ class BeatStepProTests(unittest.TestCase):
     def test_filter_optout_steps_include_pending_failed_and_missing_entries(self):
         track = self.filtered_track()
         track.deck["sync_filter"] = False
-        for _ in range(7):
-            self.rotary(8, 1)
+        for value in range(8):
+            self.rotary(8, value)
         self.assertEqual(self.engine.commands, [
             (0, "index", index, None, 7) for index in range(2, 9)])

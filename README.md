@@ -439,8 +439,8 @@ Do not open the same port as a generic MIDI input.
 - CONTROL buttons 1–16 select the focused track. Rotaries follow focus on any
   track, including the exposed source controls on tracks 1–3. Performance
   pads act on any focused deck, regardless of track number.
-- Mappings live in `controllers/beatstep_pro.py`; vcpi never rewrites hardware
-  templates or requires per-session MIDI learn.
+- The CONTROL profile matches a captured BeatStep Pro template. vcpi never
+  rewrites hardware templates or requires per-session MIDI learn.
 
 The profile uses CONTROL (USER) on channel 16 to keep it separate from SEQ1.
 The sequencers keep Arturia's default channels: SEQ1 on 1, SEQ2 on 2, and DRUM

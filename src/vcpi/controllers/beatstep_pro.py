@@ -4,7 +4,7 @@ The sequencers use Arturia's default MIDI channels. CONTROL uses channel 16
 to stay separate from SEQ1. In CONTROL mode, hold CHAN and press step 16;
 the mapped controls must follow the USER channel.
 Step buttons and pads must send Gate messages, not Scenes.
-Control numbers are vcpi-specific (Arturia's 2.0 manual lists them as 'Varies').
+Default CONTROL assignments match MIDI captured from a BeatStep Pro.
 """
 
 from __future__ import annotations
@@ -38,20 +38,20 @@ PAD_ACTIONS = (
 class BeatStepProProfile:
     """Existing-template expectations; MIDI channels are zero-based.
 
-    Control numbers are application assignments, not Arturia factory values.
-    relative modes describe wire encodings, not an unverified Arturia mode ID:
+    CONTROL defaults reflect the captured template, not every device's settings.
+    Relative modes describe wire encodings, not Arturia mode IDs:
     twos_complement: 1/+1, 127/-1; offset: 65/+1, 63/-1;
-    sign_magnitude: 1/+1, 65/-1. Absolute is the documented device default.
+    sign_magnitude: 1/+1, 65/-1.
     """
 
     control_channel: int = 15
     sequence_channels: tuple[int, int, int] = (0, 1, 9)
-    button_numbers: tuple[int, ...] = tuple(range(36, 52))
+    button_numbers: tuple[int, ...] = (*range(20, 32), *range(52, 56))
     button_type: str = "cc"
-    pad_numbers: tuple[int, ...] = tuple(range(60, 67))
+    pad_numbers: tuple[int, ...] = tuple(range(44, 51))
     pad_type: str = "note"
-    rotary_ccs: tuple[int, ...] = tuple(range(20, 36))
-    rotary_modes: tuple[str, ...] = ("absolute",) * 8 + ("twos_complement",) + ("absolute",) * 7
+    rotary_ccs: tuple[int, ...] = (10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72)
+    rotary_modes: tuple[str, ...] = ("absolute",) * 16
     fine_seek_seconds: float = 0.1
     coarse_seek_seconds: float = 5.0
 
