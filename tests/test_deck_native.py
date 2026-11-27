@@ -514,6 +514,36 @@ class NativeDeckTests(unittest.TestCase):
         self.assertAlmostEqual(self.frequency(released, 48000), 1080, delta=5)
         self.assertEqual(plugin.deck_status()["phase_offset"], 0)
 
+    def test_playing_seek_blends_only_the_latest_target_without_a_silence_dip(self):
+        rate, frames = 16000, 64  # The 80-frame crossfade must span blocks.
+        path = self.root / "seek-levels.wav"
+        old, stale, target = [(16384, 8192), (28672, 28672), (8192, 16384)]
+        with wave.open(str(path), "wb") as output:
+            output.setparams((2, 2, rate, 0, "NONE", "not compressed"))
+            output.writeframes(np.repeat(np.array([old, stale, target], dtype="<i2"),
+                                         2 * rate, axis=0).tobytes())
+        plugin, runner, _ = self.deck([path], rate=rate, frames=frames, sync=False, play=True)
+        self.render(runner, 2)  # Clear the startup gain ramp.
+        chunks = [runner.render_once()]
+        plugin.set_parameter("seek", 2.5)
+        plugin.deck_command("seek", 4.5)
+        deadline = time.monotonic() + 1
+        while plugin.deck_status()["loading"]:
+            chunks.append(runner.render_once())
+            self.assertLess(time.monotonic(), deadline, plugin.deck_status())
+            time.sleep(0.001)
+        chunks.append(self.render(runner, 2))
+
+        rendered = np.concatenate(chunks)
+        # Use the renderer's steady output as the reference. The target
+        # swaps channels, so the same sinc response applies to both ends.
+        start = rendered[0]
+        finish = start[::-1]
+        first = np.flatnonzero(np.abs(rendered[:, 0] - start[0]) > 1e-4)[0]
+        weights = np.clip((np.arange(len(rendered)) - first + 1) / 80, 0, 1)[:, None]
+        np.testing.assert_allclose(rendered, start + weights * (finish - start), atol=1e-4)
+        self.assertGreater(plugin.deck_status()["position"], 4.5)
+
     def test_seek_cue_and_playback_wrap_to_start_not_cue(self):
         plugin, runner, _ = self.deck([self.tone(seconds=2)], phase_offset=0.2)
         plugin.deck_command("seek", 0.75)
@@ -596,6 +626,7 @@ class NativeDeckTests(unittest.TestCase):
         self.assertEqual(status["position"], duration)
         self.assertTrue(status["ended"])
         self.assertFalse(status["play"])
+        np.testing.assert_array_equal(runner.render_once(), 0)
 
     def test_newest_selection_failed_load_and_active_cancellation(self):
         paths = [self.tone("a"), self.tone("b", rate=96000), self.tone("c", frequency=700), self.root / "missing.wav"]

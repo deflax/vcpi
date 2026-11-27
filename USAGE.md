@@ -674,6 +674,9 @@ setting and adds effective pitch as a percentage derived from cached playback
 speed, including sync and nudge; the listed range applies to the manual control.
 `get 1 seek` reads position and `set 1 seek <seconds>` moves it while preserving play/pause.
 `track 1 deck seek <seconds>` is equivalent. MIDI seek mappings are unchanged.
+While playing, a seek keeps the old position audible until the newest target
+is ready, then blends into it over 5 ms without waiting for a beat. Seeking
+while paused stays silent.
 Use `show <track>` for operational info: title, transport, detected BPM, manual
 and effective pitch, requested versus active sync and any load, analysis or sync
 errors. Decks also show the whole ordered playlist with per-entry detected BPMs.

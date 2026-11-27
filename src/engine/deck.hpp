@@ -127,8 +127,9 @@ private:
     bool snap(Stream& stream, double error) noexcept;
     void work() noexcept;
     void rememberSong(double phase) noexcept;
-    void commit(int index, double& phase, bool rememberOutgoing = true) noexcept;
+    void commit(int index, double& phase, bool live = true) noexcept;
     void retirePending() noexcept;
+    void retireSeekTail() noexcept;
     void setError(std::uint64_t id, const std::string& error);
     bool cancelled(std::uint64_t id) const noexcept;
     const double outputRate, rampStep, pitchStep, nudgeStep;
@@ -156,7 +157,7 @@ private:
     std::atomic<bool> clockReceived{false};
     std::thread worker;
     // Render-thread-only state, initialized before the worker is started.
-    int current = 0, pending = -1;
+    int current = 0, pending = -1, seekTail = -1;
     double cursor = 0, pitch = 0, nudge = 0, gain = 0;
     // Commands share Plugin's render ownership, never the reader-worker mutex.
     double clockAnchorBeat = 0, clockAnchorTime = 0, nextClockTime = 0, syncSpeed = 1;
@@ -164,6 +165,7 @@ private:
     bool snapPending = false;
     double phaseHold = 0, snapBeat = 0;
     int fadeRemaining = 0;
+    double seekTailRatio = 0;
     float lastLeft = 0, lastRight = 0;
 };
 } // namespace vcpi

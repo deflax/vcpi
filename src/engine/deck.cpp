@@ -193,7 +193,7 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
         ControlOwnership lock(ownership);
         retirePending();
         for (int i = 0; i < static_cast<int>(streams.size()); ++i)
-            if (i != current) streams[i].state.store(retired, std::memory_order_release);
+            if (i != current && i != seekTail) streams[i].state.store(retired, std::memory_order_release);
         oldTrack = appliedTrack.load(std::memory_order_relaxed);
         newTrack = remap[static_cast<std::size_t>(oldTrack - 1)];
         refreshActive = newTrack != 0 &&
@@ -212,7 +212,9 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
         finishedRequest.store(id, std::memory_order_relaxed);
         latestRequest.store(id, std::memory_order_release);
         streams[current].request.id = id;
-        if (newTrack == 0 || refreshActive) prepared = (current + 1) % static_cast<int>(streams.size());
+        if (newTrack == 0 || refreshActive)
+            for (int i = 0; i < static_cast<int>(streams.size()); ++i)
+                if (i != current && i != seekTail) { prepared = i; break; }
     }
     { std::lock_guard<std::mutex> lock(errorMutex); lastError.clear(); }
     // No worker remains, and all pending streams are retired. Clearing this
@@ -588,23 +590,40 @@ void Deck::retirePending() noexcept {
     streams[pending].state.store(retired, std::memory_order_release);
     pending = -1;
 }
+void Deck::retireSeekTail() noexcept {
+    if (seekTail < 0) return;
+    streams[seekTail].state.store(retired, std::memory_order_release);
+    seekTail = -1;
+}
 void Deck::rememberSong(double phase) noexcept {
     tracks[static_cast<std::size_t>(appliedTrack.load(std::memory_order_relaxed) - 1)].memory->store({
         cursor / streams[current].rate, cueSeconds.load(std::memory_order_relaxed),
         pitchTarget.load(std::memory_order_relaxed), phase,
         syncEnabled.load(std::memory_order_relaxed), playing.load(std::memory_order_relaxed)});
 }
-void Deck::commit(int index, double& phase, bool rememberOutgoing) noexcept {
+void Deck::commit(int index, double& phase, bool live) noexcept {
     commitSequence.fetch_add(1, std::memory_order_acq_rel);
     auto& stream = streams[index];
-    if (rememberOutgoing && stream.request.mode == selection) rememberSong(phase);
-    streams[current].state.store(retired, std::memory_order_release);
+    if (live && stream.request.mode == selection) rememberSong(phase);
+    retireSeekTail();
+    fadeRemaining = 0;
+    auto& outgoing = streams[current];
+    if (live && stream.request.mode == seek && gain > 0) {
+        seekTailRatio = outgoing.rate / outputRate * syncSpeed;
+        const auto available = outgoing.written.load(std::memory_order_acquire) - outgoing.read[outgoing.head];
+        if (available >= seekTailRatio * (fadeFrames + 1) + 2) {
+            // Keep the old reader/render head alive until both sides have
+            // contributed to the fade; the worker can't recycle it meanwhile.
+            seekTail = current;
+            fadeRemaining = fadeFrames;
+        } else gain = 0;
+    }
+    if (seekTail < 0) outgoing.state.store(retired, std::memory_order_release);
     current = index;
     pending = -1;
     cursor = stream.target;
     snapPending = false;
     phaseHold = 0;
-    fadeRemaining = 0;
     if (stream.request.mode == selection) {
         const auto& song = stream.request.song;
         phase = song.phaseOffset;
@@ -711,7 +730,9 @@ void Deck::render(float* left, float* right, int frames) noexcept {
     for (int frame = 0; frame < frames; ++frame) {
         if (pending >= 0 && (cancelled(streams[pending].request.id) ||
                              streams[pending].failed.load(std::memory_order_acquire))) retirePending();
-        if (pending >= 0 && gain <= 0) commit(pending, phase);
+        const bool playingSeek = pending >= 0 && streams[pending].request.mode == seek &&
+                                 playing.load(std::memory_order_relaxed) && cursor < streams[current].length;
+        if (pending >= 0 && (gain <= 0 || (playingSeek && fadeRemaining == 0))) commit(pending, phase);
         const bool requestedSync = syncEnabled.load(std::memory_order_relaxed);
         auto& stream = streams[current];
         pitch += (pitchTarget.load(std::memory_order_relaxed) - pitch) * pitchStep;
@@ -726,7 +747,10 @@ void Deck::render(float* left, float* right, int frames) noexcept {
             snapPending = false;
             phaseHold = 0;
         }
-        if (!wantsAudio) fadeRemaining = 0;
+        if (fadeRemaining > 0 && !wantsAudio) {
+            fadeRemaining = 0;
+            retireSeekTail();
+        }
         phaseError = 0;
         if (activeSync) {
             const auto sourceBeat = (cursor / stream.rate - stream.grid.offset) * stream.grid.bpm / 60;
@@ -758,7 +782,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
         const bool hasData = available >= needed;
         const bool audible = wantsAudio && hasData;
         buffering.store(wantsAudio && !hasData, std::memory_order_relaxed);
-        const double targetGain = audible && pending < 0 ? 1.0 : 0.0;
+        const double targetGain = audible && (pending < 0 || playingSeek) ? 1.0 : 0.0;
         gain += std::clamp(targetGain - gain, -rampStep, rampStep);
         if (audible) {
             if (activeSync && targetNudge != 0)
@@ -767,17 +791,25 @@ void Deck::render(float* left, float* right, int frames) noexcept {
             stream.read[stream.head] += stream.sinc[stream.head].process(
                 ratio, stream.ring[0].data() + offset, stream.ring[1].data() + offset, lastLeft, lastRight);
             if (fadeRemaining > 0) {
-                const int tail = stream.head ^ 1;
-                const auto oldOffset = static_cast<std::size_t>(stream.read[tail]) & (stream.capacity - 1);
-                if (written - stream.read[tail] >= needed) {
+                // A phase snap has two heads in one ring; a seek fades
+                // between separately buffered positions using the same blend.
+                auto& tailStream = seekTail >= 0 ? streams[seekTail] : stream;
+                const int tail = seekTail >= 0 ? tailStream.head : stream.head ^ 1;
+                const auto tailRatio = seekTail >= 0 ? seekTailRatio : ratio;
+                const auto tailWritten = seekTail >= 0 ? tailStream.written.load(std::memory_order_acquire) : written;
+                auto& tailRead = tailStream.read[tail];
+                const auto oldOffset = static_cast<std::size_t>(tailRead) & (tailStream.capacity - 1);
+                if (tailWritten - tailRead >= tailRatio + 1) {
                     float oldLeft, oldRight;
-                    stream.read[tail] += stream.sinc[tail].process(
-                        ratio, stream.ring[0].data() + oldOffset, stream.ring[1].data() + oldOffset, oldLeft, oldRight);
+                    tailRead += tailStream.sinc[tail].process(
+                        tailRatio, tailStream.ring[0].data() + oldOffset, tailStream.ring[1].data() + oldOffset,
+                        oldLeft, oldRight);
                     const auto oldWeight = static_cast<float>(fadeRemaining) * fadeStep;
                     lastLeft += (oldLeft - lastLeft) * oldWeight;
                     lastRight += (oldRight - lastRight) * oldWeight;
                     --fadeRemaining;
                 } else fadeRemaining = 0;
+                if (fadeRemaining == 0) retireSeekTail();
             }
             cursor += ratio;
             if (cursor >= stream.length) {
@@ -793,7 +825,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
     }
     auto& stream = streams[current];
     auto oldest = stream.read[stream.head];
-    if (fadeRemaining > 0) oldest = std::min(oldest, stream.read[stream.head ^ 1]);
+    if (fadeRemaining > 0 && seekTail < 0) oldest = std::min(oldest, stream.read[stream.head ^ 1]);
     if (oldest > stream.retain) {
         const auto release = oldest - stream.retain;
         if (release > stream.released.load(std::memory_order_relaxed))

@@ -20,7 +20,7 @@ HELP_TOPICS = {
                             "Pauses at the current position, removes this song's disk cache and bypasses its in-memory result. Analysis runs asynchronously; inspect show <track> until ready. Remains paused and retains cue, pitch, nudge, sync, phase_offset, playlist and effects. A fresh analysis can still reject the song."),
     "track deck seek": ("Seek a deck", "track <1-16> deck seek <seconds>",
                         "seconds: absolute source position in seconds.",
-                        "Retains play state. Seeking to the end wraps to the beginning while playing. Use show <track> to inspect applied transport."),
+                        "Retains play state. While playing, blends to the new position as soon as it is ready. Seeking to the end wraps to the beginning while playing. Use show <track> to inspect applied transport."),
     "track deck cue": ("Recall or store a deck cue", "track <1-16> deck cue\ntrack <1-16> deck cue set",
                        "set: store current source position; omitted: recall cue.",
                        "Recalling a cue pauses playback. Transport requests are asynchronous."),
