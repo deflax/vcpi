@@ -55,7 +55,7 @@ class VcpiCore:
             self.link = LinkSync()
             self.timeline = MusicalTimeline(self.link)
             self.beatstep = BeatStepProController(self.engine, self.timeline, self.track_focus)
-            self.midimix = MidiMixController(self.engine)
+            self.midimix = MidiMixController(self.engine, self.track_focus)
             self.engine.add_state_listener(self.midimix.refresh_leds)
             sequencer_module = importlib.import_module("vcpi.sequencer")
             self.sequencer = sequencer_module.Sequencer(self)

@@ -152,9 +152,9 @@ class DeckOwnerTests(unittest.TestCase):
         host = VcpiCore.__new__(VcpiCore)
         host.engine = engine
         host.midi_inputs = []
-        host.midimix = MidiMixController(engine)
-        host.timeline = MusicalTimeline(LinkSync())
         host.track_focus = TrackFocus()
+        host.midimix = MidiMixController(engine, host.track_focus)
+        host.timeline = MusicalTimeline(LinkSync())
         host.beatstep = BeatStepProController(engine, host.timeline, host.track_focus)
         self.addCleanup(host.beatstep.close)
         self.addCleanup(host.midimix.close)
@@ -333,7 +333,7 @@ class DeckOwnerTests(unittest.TestCase):
             and worker.track.plugin.parameters["seek"].range == (0, 2.5), engine)
         self.assertEqual(worker.track.deck["track_id"], "long")
         self.assertEqual(list(worker.track.plugin.parameters)[:3], ["index", "seek", "nudge"])
-        controller = MidiMixController(engine)
+        controller = MidiMixController(engine, TrackFocus())
         self.addCleanup(controller.close)
         self.assertEqual(controller._build_param_cache(0), [
             ("index", (1, 2)), ("seek", (0, 2.5)), ("nudge", (-1, 1)),

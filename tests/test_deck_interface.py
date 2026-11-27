@@ -182,6 +182,9 @@ class RecordingDeckEngine:
     def enqueue_track_change(self, index, **fields):
         self.commands.append((index, "track", fields))
 
+    def enqueue_master_gain(self, gain):
+        self.commands.append(("master", gain))
+
 
 @unittest.skipUnless(HAS_MIDO, "mido required for raw MIDI dispatch")
 class DeckMidiTests(unittest.TestCase):
@@ -231,7 +234,7 @@ class DeckMidiTests(unittest.TestCase):
 
     def test_midimix_selection_scales_across_ready_original_indexes(self):
         track = self.filtered_track()
-        controller = MidiMixController(self.engine)
+        controller = MidiMixController(self.engine, TrackFocus())
         self.addCleanup(controller.close)
         for value in (0, 31, 32, 63, 64, 95, 96, 127):
             controller.on_midi(([0xB0, KNOB_CCS[0][0], value], 0.0))
@@ -252,7 +255,7 @@ class DeckMidiTests(unittest.TestCase):
     def test_midimix_empty_selection_does_not_filter_mixer_changes(self):
         track = self.filtered_track()
         track.deck["song_bpms"] = {"0": None, "1": 0.0}
-        controller = MidiMixController(self.engine)
+        controller = MidiMixController(self.engine, TrackFocus())
         self.addCleanup(controller.close)
         for value in (0, 64, 127):
             controller.on_midi(([0xB0, KNOB_CCS[0][0], value], 0.0))
@@ -318,7 +321,7 @@ class DeckMidiTests(unittest.TestCase):
         self.assertEqual(self.engine.commands[-1], (0, "nudge", -1, 9))
 
     def test_midimix_integer_selection_and_mute_are_not_nudge(self):
-        controller = MidiMixController(self.engine)
+        controller = MidiMixController(self.engine, TrackFocus())
         self.addCleanup(controller.close)
         controller.on_midi(([0xB0, KNOB_CCS[0][0], 64], 0.0))
         self.assertIsInstance(self.engine.commands[-1][2], int)
@@ -330,8 +333,102 @@ class DeckMidiTests(unittest.TestCase):
         self.assertEqual(len(self.engine.commands), count)
         self.assertFalse(any(command[1] == "nudge" for command in self.engine.commands))
 
+    def test_midimix_factory_solo_chord_and_rec_arm_focus_with_led_feedback(self):
+        focus = TrackFocus()
+        controller = MidiMixController(self.engine, focus)
+        self.addCleanup(controller.close)
+        port = Mock(is_open=True)
+        controller._out_port = port
+        controller.open_output(0)
+        self.assertIn(([0x90, 3, 127],), [call.args for call in port.send.call_args_list])
+        port.send.reset_mock()
+        for event in ([0x90, 27, 127], [0x90, 2, 127], [0x80, 2, 127],
+                      [0x90, 27, 0], [0x90, 1, 127], [0x90, 6, 127]):
+            controller.on_midi((event, 0.0))
+        self.assertEqual(self.engine.commands, [
+            (0, "track", {"generation": 7, "solo": True}),
+            (0, "track", {"generation": 7, "muted": True}),
+        ])
+        self.assertEqual(focus.snapshot()[0], 1)
+        self.assertEqual([call.args[0] for call in port.send.call_args_list],
+                         [[0x90, 2, 127], [0x90, 1, 127], [0x90, 3, 0], [0x90, 6, 127]])
+        port.send.reset_mock()
+        self.engine.tracks[0].solo = self.engine.tracks[0].muted = True
+        controller.refresh_leds([0])
+        port.send.assert_not_called()
+        focus.select(15)
+        port.send.assert_called_once_with([0x90, 6, 0])
+        controller.on_midi(([0x90, 24, 127], 0.0))  # Focus an empty strip.
+        self.assertEqual(focus.snapshot()[0], 7)
+        self.assertEqual(port.send.call_args.args[0], [0x90, 24, 127])
+        self.assertEqual(len(self.engine.commands), 2)
+        rows = {row.control: row for row in controller.control_bindings()}
+        self.assertEqual(rows["Track 1 Solo + Mute"].message, "Note 2")
+        self.assertIn("Red LED off", rows["Track 2 Rec Arm"].feedback)
+
+    def test_midimix_banks_remap_strips_and_pick_up_gain_without_changing_focus(self):
+        self.engine.tracks += [deck_track(9)] + [None] * 6 + [deck_track(16)]
+        self.engine.tracks[8].gain = 0.5
+        self.engine.tracks[8].muted = True
+        self.engine.tracks[8].solo = True
+        focus = TrackFocus()
+        controller = MidiMixController(self.engine, focus)
+        self.addCleanup(controller.close)
+        port = Mock(is_open=True)
+        controller._out_port = port
+        controller.open_output(0)
+
+        def send(status, control, value):
+            controller.on_midi(([status, control, value], 0.0))
+
+        self.assertIn(([0x90, 25, 127],), [call.args for call in port.send.call_args_list])
+        send(0xB0, 19, 10)  # Known physical position before switching.
+        self.assertEqual(self.engine.commands, [(0, "track", {"generation": 7, "gain": 10 / 127})])
+        self.engine.commands.clear()
+        port.send.reset_mock()
+        send(0x90, 26, 127)
+        send(0x80, 26, 127)
+        self.assertEqual(focus.snapshot()[0], 0)
+        self.assertEqual(self.engine.commands, [])
+        self.assertEqual([call.args[0] for call in port.send.call_args_list],
+                         [[0x90, 1, 127], [0x90, 2, 127], [0x90, 3, 0],
+                          [0x90, 25, 0], [0x90, 26, 127]])
+
+        send(0xB0, 19, 50)  # Still below track 9's gain.
+        self.assertEqual(self.engine.commands, [])
+        send(0xB0, 19, 65)  # Cross the target between MIDI values.
+        send(0x90, 26, 127)  # Selecting the current bank doesn't reset pickup.
+        send(0xB0, 19, 55)
+        send(0xB0, 17, 127)  # Strip 1 seek.
+        send(0xB0, 60, 127)  # Strip 8 phase.
+        send(0xB0, 62, 100)
+        send(0x90, 1, 127)
+        send(0x90, 2, 127)
+        send(0x90, 24, 127)
+        self.assertEqual(self.engine.commands, [
+            (8, "track", {"generation": 9, "gain": 65 / 127}),
+            (8, "track", {"generation": 9, "gain": 55 / 127}),
+            (8, "seek", 100, 9), (15, "phase_offset", 0.5, 16),
+            ("master", 100 / 127),
+            (8, "track", {"generation": 9, "muted": False}),
+            (8, "track", {"generation": 9, "solo": False}),
+        ])
+        self.assertEqual(focus.snapshot()[0], 15)
+        port.send.assert_called_with([0x90, 24, 127])
+
+        port.send.reset_mock()
+        send(0x90, 25, 127)
+        self.assertEqual(focus.snapshot()[0], 15)
+        self.assertEqual([call.args[0] for call in port.send.call_args_list],
+                         [[0x90, 24, 0], [0x90, 25, 127], [0x90, 26, 0]])
+        self.engine.commands.clear()
+        send(0xB0, 19, 70)  # Pickup is armed again, now for track 1.
+        self.assertEqual(self.engine.commands, [])
+        send(0xB0, 19, 102)
+        self.assertEqual(self.engine.commands, [(0, "track", {"generation": 7, "gain": 102 / 127})])
+
     def test_midimix_playlist_controls_and_live_seek_range(self):
-        controller = MidiMixController(self.engine)
+        controller = MidiMixController(self.engine, TrackFocus())
         self.addCleanup(controller.close)
         for knob in (1, 2):
             controller.on_midi(([0xB0, KNOB_CCS[0][knob], 127], 0.0))
@@ -347,7 +444,7 @@ class DeckMidiTests(unittest.TestCase):
         self.assertAlmostEqual(track.plugin.parameters["seek"].raw_value, 0.1)
 
     def test_midimix_phase_knob_sets_absolute_target_with_neutral_center(self):
-        controller = MidiMixController(self.engine)
+        controller = MidiMixController(self.engine, TrackFocus())
         self.addCleanup(controller.close)
         for value in (0, 21, 63, 64, 106, 127):
             controller.on_midi(([0xB0, KNOB_CCS[0][2], value], 0.0))

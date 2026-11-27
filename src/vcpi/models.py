@@ -15,19 +15,33 @@ class TrackFocus:
     def __init__(self):
         self._lock = Lock()
         self._state = (0, 0)
+        self._listeners = []
 
     def snapshot(self) -> tuple[int, int]:
         """Return zero-based track index and selection revision atomically."""
         with self._lock:
             return self._state
 
+    def add_listener(self, callback) -> None:
+        with self._lock:
+            self._listeners.append(callback)
+
+    def remove_listener(self, callback) -> None:
+        with self._lock:
+            if callback in self._listeners:
+                self._listeners.remove(callback)
+
     def select(self, index: int) -> None:
         if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < NUM_TRACKS:
             raise ValueError(f"track must be between 1 and {NUM_TRACKS}")
         with self._lock:
             current, revision = self._state
-            if index != current:
-                self._state = (index, revision + 1)
+            if index == current:
+                return
+            self._state = (index, revision + 1)
+            listeners = tuple(self._listeners)
+        for callback in listeners:
+            callback()
 
 
 @dataclass

@@ -58,7 +58,7 @@ class FlowTests(unittest.TestCase):
         self.host = SimpleNamespace(
             engine=self.engine, channel_map=self.engine.channel_map,
             midi_inputs=[SimpleNamespace(port_name="Keyboard")],
-            midimix=SimpleNamespace(input_port_name="Mixer", output_port_name=None),
+            midimix=SimpleNamespace(input_port_name="Mixer", output_port_name=None, bank_offset=0),
             sequencer=SimpleNamespace(banks=[SequenceBank([60], linked_track=15)] + [None]*15,
                                       _running=True),
             link=LinkSync(),
@@ -99,11 +99,16 @@ class FlowTests(unittest.TestCase):
                     flow_display.display_flow(console, snapshot, str(number))
                     self.assertEqual(table.call_args.args[0]["id"], f"track{number}")
 
-    def test_upper_tracks_have_no_physical_midimix_bindings(self):
+    def test_midimix_track_view_follows_the_selected_bank(self):
         self.engine.tracks[15] = copy.deepcopy(self.track)
         rows = self.rows("track16", details=True)
         self.assertFalse(any(row[0].startswith("MIDI Mix:") for row in rows))
         self.assertIn("16", next(row[1] for row in rows if row[0] == "MIDI channels"))
+        self.host.midimix.bank_offset = 8
+        self.assertTrue(any(row[0].startswith("MIDI Mix:") for row in self.rows("track16", details=True)))
+        self.assertFalse(any(row[0].startswith("MIDI Mix:") for row in self.rows("track1", details=True)))
+        right = next(row for row in self.rows("controlsmidimix") if row[0] == "Bank Right")
+        self.assertEqual(right[2:4], ["Tracks 9–16", "selected"])
 
     def test_overview_keeps_problem_marker_when_source_names_are_long(self):
         self.track.plugin.name = "Long source " * 30

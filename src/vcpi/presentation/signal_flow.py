@@ -154,7 +154,8 @@ def _build_flow_snapshot(host, engine, details):
     midimix_output = host.midimix.output_port_name
     beatstep_input = host.beatstep.input_port_name
     bindings = {
-        "midimix": midimix_bindings(engine, midimix_input, midimix_output),
+        "midimix": midimix_bindings(engine, midimix_input, midimix_output,
+                                   host.track_focus.snapshot()[0], host.midimix.bank_offset),
         "beatstep": host.beatstep.control_bindings(),
     }
     ports = {"midimix": midimix_input, "beatstep": beatstep_input}
@@ -283,7 +284,9 @@ def _build_flow_snapshot(host, engine, details):
             rows.append(["Bindings", "-", "No available targets", "-", "unbound"])
             states.append("neutral")
         if details and key == "midimix":
-            rows.append(["LED output", "channel 1", midimix_output or "disconnected", "cached mute / solo", "connected" if midimix_output else "disconnected"])
+            rows.append(["LED output", "channel 1", midimix_output or "disconnected",
+                         "cached mute / solo / focus / bank",
+                         "connected" if midimix_output else "disconnected"])
             states.append("healthy" if midimix_output else "warning")
         section = _section(f"controls{key}", _CONTROLLER_NAMES[key],
                            ["Control", "Message", "Target", "Cached value", "State"], rows,

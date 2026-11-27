@@ -5,7 +5,7 @@ import unittest
 
 from vcpi.controllers.akai_midimix import KNOB_CCS, MidiMixController, midimix_bindings
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
-from vcpi.models import InstrumentTrack, NUM_TRACKS
+from vcpi.models import InstrumentTrack, NUM_TRACKS, TrackFocus
 from vcpi.presentation.plugin_info import plugin_metadata_rows
 
 
@@ -23,7 +23,7 @@ class RecordingEngine:
 class ParameterMappingTests(unittest.TestCase):
     def controller(self, plugin):
         engine = RecordingEngine(plugin)
-        controller = MidiMixController(engine)
+        controller = MidiMixController(engine, TrackFocus())
         self.addCleanup(controller.close)
         return engine, controller
 
@@ -31,7 +31,7 @@ class ParameterMappingTests(unittest.TestCase):
         controller.on_midi(([0xB0, KNOB_CCS[0][knob], value], 0.0))
 
     def knob_rows(self, engine):
-        return midimix_bindings(engine, "MIDI Mix", None)[1:4]
+        return midimix_bindings(engine, "MIDI Mix", None, 0, 0)[1:4]
 
     def test_zero_and_nonautomatable_controls_keep_order_and_cc_ranges(self):
         plugin = PluginSnapshot(1, parameters={
@@ -224,7 +224,7 @@ class ParameterMappingTests(unittest.TestCase):
         self.turn(controller, 0, 127)
         self.turn(controller, 1, 127)
         self.assertEqual(engine.commands, [(0, "amount", 10.0, 7)])
-        bindings = midimix_bindings(engine, "Connected", None)
+        bindings = midimix_bindings(engine, "Connected", None, 0, 0)
         self.assertEqual([row.availability for row in bindings[:4]],
                          ["mapped", "unsupported", "mapped", "unbound"])
         self.assertEqual(bindings[2].value, "3")
@@ -233,7 +233,8 @@ class ParameterMappingTests(unittest.TestCase):
         disconnected = controller.control_bindings()
         self.assertEqual([row.availability for row in disconnected[:4]],
                          ["disconnected", "unsupported", "disconnected", "unbound"])
-        self.assertEqual(disconnected[6].availability, "unavailable")
+        self.assertEqual(next(row for row in disconnected if row.control == "Track 2 Mute").availability,
+                         "unavailable")
         self.assertEqual(disconnected[-1].target, "Master gain")
 
     def test_refresh_removes_cached_destination_and_clears_all_controls(self):

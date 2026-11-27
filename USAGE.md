@@ -946,7 +946,7 @@ Other source types retain their usual MIDI behaviour.
 
 Note-off and velocity-zero note-on both release; opposing nudge holds cancel.
 Closing the input, removing its channel route or replacing the deck clears held
-nudge. MIDI Mix mute/solo buttons are unchanged and are not nudge bindings.
+nudge. MIDI Mix buttons are not nudge bindings.
 Use CLI integer selection to address every entry in playlists larger than MIDI's
 7-bit selection resolution.
 
@@ -1846,6 +1846,22 @@ the latest value for each field without waiting one audio block per CC event.
 Applied-state views and LED reconciliation update after that boundary.
 Track replacements and explicit control barriers retain FIFO ordering;
 mixer batches do not cross them.
+
+On the MIDI Mix, **Mute** toggles the strip's mute. Hold **Solo** and press
+**Mute** to toggle that strip's solo without changing its mute. The factory
+template sends distinct notes: Mute uses 1, 4, …, 22; Solo + Mute uses
+2, 5, …, 23. The amber buttons show mute normally and solo while Solo is held.
+
+**Rec Arm** (notes 3, 6, …, 24) focuses the track on that strip without arming
+recording or changing playback. The red LED follows focus from either controller
+or `focus <track>`; all eight are off when the focused track is in the other bank.
+
+**Bank Left** (note 25) selects tracks 1–8; **Bank Right** (note 26) selects
+tracks 9–16. The mixer starts on Bank Left. Switching banks preserves focus
+and mixer values, and updates the bank and strip LEDs. After switching, each
+strip fader waits until it reaches or crosses the new track's current gain.
+Knobs remain direct and the master fader is global. LED feedback requires
+`midimix output`.
 
 These views perform no hardware discovery, native-owner requests, or routing
 changes. They show cached applied values and routing eligibility, **not live
