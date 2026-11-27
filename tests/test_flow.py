@@ -262,6 +262,11 @@ class FlowTests(unittest.TestCase):
 
     def test_track_contains_relevant_bindings_from_both_controllers(self):
         self.track.source_type = "deck"
+        self.track.plugin = PluginSnapshot(1, name="Deck", parameters={
+            "index": ParameterSnapshot(kind="int", range=(1, 1)),
+            "seek": ParameterSnapshot(range=(0, 90), units="s"),
+            "phase_offset": ParameterSnapshot(range=(-0.5, 0.5), units="beats"),
+        })
         self.track.deck = {"play": True, "duration": 90, "position": 12,
                            "tracks": [{"id": "opening", "title": "Opening"}]}
         with patch.object(BeatStepProController, "input_port_name",
@@ -271,8 +276,7 @@ class FlowTests(unittest.TestCase):
         self.assertTrue(any(label.startswith("MIDI Mix:") for label in labels))
         self.assertTrue(any(label.startswith("BeatStep Pro:") for label in labels))
         self.assertTrue(any("play_toggle" in row[1] for row in rows))
-        self.assertTrue(any("instrument: cutoff" in row[1] or "deck source: cutoff" in row[1]
-                            for row in rows))
+        self.assertTrue(any("deck source: phase_offset" in row[1] for row in rows))
         self.assertFalse(any("Track 2" in row[0] for row in rows))
 
     def test_midi_shows_configured_empty_destinations_without_full_reference(self):

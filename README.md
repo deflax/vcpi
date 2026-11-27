@@ -167,8 +167,8 @@ Each has play/pause, vinyl-style speed/pitch, nudge, seek and one cue point.
 While synced, nudge adjusts a persistent per-song phase correction without
 changing shared BPM; releasing retains alignment. Read or set `phase_offset`
 in beats, or clear it with `track 1 deck phase reset`. Unsynced nudge retains
-its temporary ±2% speed behavior. The first three parameters—track selection,
-seek and nudge—map automatically to MIDI Mix knobs.
+its temporary ±2% speed behavior. The MIDI Mix knobs select the song, seek,
+and set a fixed phase offset, respectively.
 Use `set 1 sync false` for manual beatmatching. See
 [deck commands and MIDI bindings](USAGE.md#deck-commands) for playlist editing,
 analysis limits and controls. There is no key lock, looping or crossfader.

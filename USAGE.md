@@ -644,14 +644,15 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | `get 1 phase_offset` / `set 1 phase_offset 0.125` | Read / set per-song phase correction in beats, -0.5..+0.5; positive advances the deck |
 | `track 1 deck phase reset` | Clear phase correction without seeking, pausing or changing shared BPM |
 
-The first three exposed sound controls are **`index`, `seek`, `nudge`**,
-so MIDI Mix maps them automatically to the top, middle and bottom knobs of each
-track strip. `index` selects the 1-based playlist entry, 1..N, independently of
-the mixer track number; seek spans 0..song duration;
-nudge spans -1..+1. Playlist edits and committed song changes refresh those
-ranges. Return nudge to zero after nudging. Remaining controls are `play`, `pitch`,
-`sync` and `phase_offset`. With active sync, nudge moves the phase target only
-while audio is actually advancing; while unsynced it retains temporary ±2% speed.
+On each MIDI Mix deck strip, the top knob selects **`index`** (the 1-based
+playlist entry), the middle knob controls **`seek`** (zero to song duration),
+and the bottom knob sets **`phase_offset`** (−0.5 to +0.5 beats). The two center
+MIDI values (63 and 64) set exactly zero. With sync active, the deck settles
+at the selected phase instead of continuously drifting.
+
+`nudge` remains a momentary control available via `set` and routed MIDI notes.
+With active sync, it moves the phase target only while audio is advancing.
+Without sync, it temporarily changes speed by up to ±2%.
 
 `get <track>` lists the deck's exposed controls, just like other sources;
 `get <track> <parameter>` reads one value. The `pitch` row keeps the manual

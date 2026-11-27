@@ -55,6 +55,9 @@ def _knob_parameters(track):
     if track is None or track.plugin is None:
         return []
     plugin = track.plugin
+    if track.source_type == "deck":
+        return [(name, plugin.parameters[name]) if name in plugin.parameters else None
+                for name in ("index", "seek", "phase_offset")]
     # This profile uses the fader for track gain, not a knob for plugdata volume.
     skip_volume = (
         plugin.manufacturer_name.casefold() == "plugdata"
@@ -84,12 +87,15 @@ def midimix_bindings(engine, input_name, output_name) -> list[ControlBinding]:
             state, why = availability, reason
             value, bounds = "-", ""
             mode = "absolute"
-            if knob < len(parameters):
-                name, parameter = parameters[knob]
+            entry = parameters[knob] if knob < len(parameters) else None
+            if entry is not None:
+                name, parameter = entry
                 source = "deck source" if track.source_type == "deck" else "instrument"
                 target = f"{label} {source}: {name}"
                 value = parameter_value(track.plugin, name, parameter)
                 bounds = parameter_range(parameter)
+                if track.source_type == "deck" and name == "phase_offset":
+                    mode = "absolute; CC 63-64 = zero"
                 if parameter.kind == "bool":
                     mode = "absolute; CC 0-63 / 64-127"
                 if parameter.kind == "enum" and not parameter.valid_values:
@@ -131,8 +137,8 @@ class MidiMixController:
         self._in_port = MidiInPort()
         self._out_port = MidiOutPort()
         self._cc_to_fader, self._cc_to_knob = build_cc_lookups()
-        # track_index -> [(param_name, (min, max)), ...]
-        self._param_cache: dict[int, list[tuple[str, tuple[float, float]]]] = {}
+        # Keep empty slots so a missing parameter doesn't shift the other knobs.
+        self._param_cache: dict[int, list[Optional[tuple[str, tuple[float, float]]]]] = {}
         self._param_generations: dict[int, int] = {}
         # Full metadata refreshes replace this mapping even within a generation;
         # ordinary value updates only change raw_value/string_value in place.
@@ -152,15 +158,15 @@ class MidiMixController:
             self._param_generations.clear()
             self._param_metadata.clear()
 
-    def _build_param_cache(self, track_index: int, track=None) -> list[tuple[str, tuple[float, float]]]:
-        """Cache the first three sound controls from one metadata snapshot."""
+    def _build_param_cache(self, track_index: int, track=None):
+        """Cache knob destinations and ranges from one metadata snapshot."""
         if track is None:
             track = self._engine.tracks[track_index]
         if track is None or track.plugin is None:
             self.invalidate_param_cache(track_index)
             return []
-        entries = [(name, parameter_bounds(parameter))
-                   for name, parameter in _knob_parameters(track)]
+        entries = [None if entry is None else (entry[0], parameter_bounds(entry[1]))
+                   for entry in _knob_parameters(track)]
         self._param_cache[track_index] = entries
         self._param_generations[track_index] = track.generation
         self._param_metadata[track_index] = track.plugin.parameters
@@ -299,7 +305,8 @@ class MidiMixController:
         if not params:
             logger.debug("track %d knob ignored (no mapped params)", track_idx + 1)
             return
-        if knob_idx >= len(params):
+        entry = params[knob_idx] if knob_idx < len(params) else None
+        if entry is None:
             logger.debug(
                 "track %d knob %d ignored (no mapped param)",
                 track_idx + 1,
@@ -307,13 +314,16 @@ class MidiMixController:
             )
             return
 
-        param_name, (lo, hi) = params[knob_idx]
+        param_name, (lo, hi) = entry
         parameter = track.plugin.parameters[param_name]
         if track.source_type == "deck" and param_name == "index":
             indexes = selectable_indexes(track.deck)
             if not indexes:
                 return
             mapped = indexes[round(value / 127.0 * (len(indexes) - 1))]
+        elif track.source_type == "deck" and param_name == "phase_offset":
+            # A 7-bit knob has two midpoint codes. Make both exactly neutral.
+            mapped = lo * ((63 - value) / 63) if value < 63 else hi * (max(0, value - 64) / 63)
         elif parameter.kind == "bool":
             mapped = value >= 64
         elif parameter.kind == "enum":

@@ -336,7 +336,7 @@ class DeckMidiTests(unittest.TestCase):
         for knob in (1, 2):
             controller.on_midi(([0xB0, KNOB_CCS[0][knob], 127], 0.0))
         self.assertEqual([command[1:3] for command in self.engine.commands],
-                         [("seek", 100), ("nudge", 1)])
+                         [("seek", 100), ("phase_offset", 0.5)])
         track = self.engine.tracks[0]
         metadata = {name: replace(parameter) for name, parameter in track.plugin.parameters.items()}
         metadata["seek"].range = (0, 250)
@@ -345,3 +345,14 @@ class DeckMidiTests(unittest.TestCase):
         self.assertEqual(self.engine.commands[-1][1:3], ("seek", 250))
         self.assertEqual(track.plugin.values["seek"], 25)
         self.assertAlmostEqual(track.plugin.parameters["seek"].raw_value, 0.1)
+
+    def test_midimix_phase_knob_sets_absolute_target_with_neutral_center(self):
+        controller = MidiMixController(self.engine)
+        self.addCleanup(controller.close)
+        for value in (0, 21, 63, 64, 106, 127):
+            controller.on_midi(([0xB0, KNOB_CCS[0][2], value], 0.0))
+        self.assertEqual(self.engine.commands, [
+            (0, "phase_offset", phase, 7) for phase in (-0.5, -1 / 3, 0, 0, 1 / 3, 0.5)])
+        binding = next(binding for binding in controller.control_bindings()
+                       if binding.control == "Track 1 knob 3")
+        self.assertEqual(binding.target, "Track 1 deck source: phase_offset")
