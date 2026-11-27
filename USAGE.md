@@ -1496,6 +1496,14 @@ pads to Gate MIDI Note, and make sure the step buttons send MIDI rather than
 recall Scenes. Custom `BeatStepProProfile` mappings can use notes or CCs for
 buttons and pads, but CONTROL must stay on a channel unused by the sequencers.
 
+To check what the hardware actually sends, run `beatstep` to confirm the
+input is open, then run `debug on` and move one control at a time. Look in the
+daemon terminal or service journal (not the client) for
+`vcpi.controllers.beatstep_pro` lines such as `MIDI ch 16 CC 36 value=127`.
+The log shows incoming channels and values even when they don't match the
+profile. Clock ticks are omitted. Compare the messages with the table above
+or `show controls beatstep`, then run `debug off`.
+
 All rotaries follow the application's shared focused track, initially track 1.
 The `focus [1-16]` command and CONTROL step buttons read or select the same
 application-owned state; focus is saved with sessions, not owned by a controller.

@@ -284,6 +284,7 @@ class BeatStepProController:
             return
         # rtmidi delta is NOT a monotonic timestamp. Timeline samples its clock.
         if raw[0] == 0xF0:
+            logger.debug("MIDI SysEx raw=%s", raw)
             # Universal realtime MMC: device ID may be specific or all-call.
             if (len(raw) == 6 and raw[1] == 0x7F and 0 <= raw[2] <= 0x7F
                     and raw[3] == 0x06 and raw[5] == 0xF7):
@@ -296,9 +297,12 @@ class BeatStepProController:
                         self._transport([0xFB])
             return
         if raw[0] in (0xFA, 0xFB, 0xFC):
+            logger.debug("MIDI transport raw=%s", raw)
             self._transport(raw)
             return
         if raw[0] in (0xF8, 0xF2):
+            if raw[0] == 0xF2:
+                logger.debug("MIDI song position raw=%s", raw)
             self._timeline.midi_message(raw)
             return
         if raw[0] >= 0xF0 or not HAS_MIDO:
@@ -308,6 +312,15 @@ class BeatStepProController:
         except (ValueError, TypeError) as error:
             logger.debug("BeatStep Pro malformed MIDI %s: %s", raw, error)
             return
+        if logger.isEnabledFor(logging.DEBUG):
+            channel = message.channel + 1
+            if message.type == "control_change":
+                logger.debug("MIDI ch %d CC %d value=%d", channel, message.control, message.value)
+            elif message.type in ("note_on", "note_off"):
+                logger.debug("MIDI ch %d %s note=%d velocity=%d",
+                             channel, message.type, message.note, message.velocity)
+            else:
+                logger.debug("MIDI ch %d %s raw=%s", channel, message.type, raw)
         with self._lock:
             if message.channel == self.profile.control_channel:
                 self._control(message)

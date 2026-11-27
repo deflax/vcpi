@@ -151,6 +151,22 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(self.timeline.snapshot().beat, 0)
         self.assertTrue(self.timeline.position_confirmed)
 
+    def test_debug_reports_received_midi_before_routing_without_clock_ticks(self):
+        with self.assertLogs("vcpi.controllers.beatstep_pro", level="DEBUG") as captured:
+            self.send(0xBF, 36, 127)
+            self.send(0xB6, 99, 0)  # Unrouted channel.
+            self.send(0x9F, 60, 100)
+            self.send(0x8F, 60, 0)
+            self.send(0xFA)
+            self.send(0xF8)
+        self.assertEqual([record.getMessage() for record in captured.records], [
+            "MIDI ch 16 CC 36 value=127",
+            "MIDI ch 7 CC 99 value=0",
+            "MIDI ch 16 note_on note=60 velocity=100",
+            "MIDI ch 16 note_off note=60 velocity=0",
+            "MIDI transport raw=[250]",
+        ])
+
     def test_sequences_route_to_tracks_three_four_five_independently(self):
         for channel in (0, 1, 9):
             self.send(0x90 | channel, 60, 100)
