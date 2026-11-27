@@ -149,7 +149,7 @@ private:
     double cursor = 0, pitch = 0, nudge = 0, gain = 0;
     // Commands share Plugin's render ownership, never the reader-worker mutex.
     double clockAnchorBeat = 0, clockAnchorTime = 0, nextClockTime = 0, syncSpeed = 1;
-    bool clockReset = false;
+    bool clockUpdated = false;
     float lastLeft = 0, lastRight = 0;
 };
 } // namespace vcpi

@@ -583,11 +583,13 @@ class NativeDeckSyncTests(unittest.TestCase):
         for pulse in pulses[0][1:-1]:
             self.assertLess(float(np.min(np.abs(pulses[1] - pulse))), 0.018)
         self.clock(decks, 135, beat=24)
-        self.render(decks, 6)
+        self.render(decks, 1.8)
+        for plugin, _ in decks:
+            self.assertLess(abs(plugin.deck_status()["beat_phase_error"]), 0.01)
+        self.render(decks, 0.5)
         for plugin, _ in decks:
             status = plugin.deck_status()
             self.assertAlmostEqual(status["bpm"] * status["playback_speed"], 135, delta=0.3)
-            self.assertLess(abs(status["beat_phase_error"]), 0.01)
 
     def test_delayed_clock_delivery_does_not_pull_decks_apart(self):
         path = self.percussion("delayed-clock")
@@ -607,6 +609,26 @@ class NativeDeckSyncTests(unittest.TestCase):
         pulses = [self.pulse_times(samples) for samples in audio]
         for pulse in pulses[0][1:-1]:
             self.assertLess(float(np.min(np.abs(pulses[1] - pulse))), 0.012)
+
+    def test_steady_clock_refresh_keeps_sample_phase_during_bursty_rendering(self):
+        plugin, runner = self.deck([self.percussion("bursty-clock")], play=True)
+        status = plugin.deck_status()
+        bpm = status["bpm"]
+        beat = -status["beat_offset"] * bpm / 60
+        sampled_at = time.monotonic()
+        plugin.set_deck_clock(bpm, beat, sampled_at)
+        # Render a short burst ahead of wall time, as when a worker catches up.
+        # Keep it under the discontinuity threshold used for offline rendering.
+        for _ in range(4):
+            runner.render_once()
+        before = plugin.deck_status()
+        refreshed_at = time.monotonic()
+        plugin.set_deck_clock(bpm, beat + (refreshed_at - sampled_at) * bpm / 60, refreshed_at)
+        runner.render_once()
+        after = plugin.deck_status()
+        self.assertTrue(after["sync_active"])
+        self.assertAlmostEqual(after["beat_phase_error"], before["beat_phase_error"], delta=0.015)
+        self.assertAlmostEqual(after["playback_speed"], 1, delta=0.015)
 
     def test_synced_nudge_retains_opposite_acoustic_offsets_without_changing_tempo(self):
         path = self.percussion("phase", seconds=60)
@@ -652,7 +674,7 @@ class NativeDeckSyncTests(unittest.TestCase):
             plugin.set_parameter("play", True)
         self.render(decks, 8)
         plugin, _ = decks[1]
-        for offset in (0.25, -0.25, 0):
+        for offset, deadline in ((0.25, 1.1), (-0.25, 1.8), (0, 1.1)):
             with self.subTest(offset=offset):
                 before = plugin.deck_status()
                 if offset:
@@ -663,10 +685,13 @@ class NativeDeckSyncTests(unittest.TestCase):
                 self.assertEqual(after["phase_offset"], offset)
                 for key in ("position", "cue", "play", "playback_speed", "request_id"):
                     self.assertEqual(after[key], before[key], key)
-                self.render(decks, 6)
+                self.render(decks, self.frames / self.rate)
+                advance = plugin.deck_status()["position"] - before["position"]
+                self.assertAlmostEqual(advance, self.frames / self.rate, delta=0.004)
+                self.render(decks, deadline - self.frames / self.rate)
+                self.assertLess(abs(plugin.deck_status()["beat_phase_error"]), 0.01)
                 reference, corrected = map(self.pulse_times, self.render(decks, 2))
                 status = plugin.deck_status()
-                self.assertLess(abs(status["beat_phase_error"]), 0.01)
                 self.assertAlmostEqual(status["bpm"] * status["playback_speed"], 120, delta=0.3)
                 for pulse in reference[1:-1]:
                     nearest = corrected[np.argmin(np.abs(corrected - pulse))]

@@ -67,8 +67,7 @@ class VcpiCore:
             self._close_resources()
             raise
 
-    def _feed_deck_clock(self):
-        bpm, beat, sampled_at = self.timeline.clock_timeline()
+    def _feed_deck_clock(self, bpm, beat, sampled_at):
         decks = [(index, track.generation)
                  for index, track in enumerate(self.engine.tracks)
                  if track is not None and track.source_type == "deck"]
@@ -81,12 +80,16 @@ class VcpiCore:
     def _run_deck_clock(self):
         failed = False
         next_feed = 0.0
+        last_bpm = None
         while not self._deck_clock_stop.is_set():
             try:
                 now = time.monotonic()
-                self.timeline.timeline()
-                if now >= next_feed:
-                    self._feed_deck_clock()
+                bpm, beat, sampled_at = self.timeline.clock_timeline()
+                # Push tempo steps promptly without streaming small MIDI clock
+                # fluctuations on every tick. The periodic feed still carries phase.
+                if now >= next_feed or last_bpm is None or abs(bpm - last_bpm) >= 0.25:
+                    self._feed_deck_clock(bpm, beat, sampled_at)
+                    last_bpm = bpm
                     next_feed = now + 0.1
                 if now >= self._beatstep_discovery_at:
                     self._discover_beatstep()

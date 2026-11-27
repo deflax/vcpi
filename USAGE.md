@@ -650,6 +650,13 @@ and the bottom knob sets **`phase_offset`** (−0.5 to +0.5 beats). The two cent
 MIDI values (63 and 64) set exactly zero. With sync active, the deck settles
 at the selected phase instead of continuously drifting.
 
+Large phase gaps close with up to ±16% temporary speed correction, tapering
+back to the shared tempo as the deck locks in. This bends pitch briefly but
+doesn't jump the playhead. The host sends material tempo changes on its next
+timing tick rather than waiting for the regular clock refresh.
+Routine clock refreshes keep the deck's sample timing continuous so worker
+wake-up jitter doesn't trigger a new pitch correction on every refresh.
+
 `nudge` remains a momentary control available via `set` and routed MIDI notes.
 With active sync, it moves the phase target only while audio is advancing.
 Without sync, it temporarily changes speed by up to ±2%.

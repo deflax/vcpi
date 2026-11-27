@@ -624,17 +624,24 @@ void Deck::render(float* left, float* right, int frames) noexcept {
             streams[index].state.store(retired, std::memory_order_release);
         else { retirePending(); pending = index; }
     }
-    const auto now = monotonicSeconds();
-    // Sample-time continuity supports both hardware callbacks and offline
-    // rendering. Clock snapshots retain their original sample time, so delayed
-    // delivery does not shift the shared beat reference to the reception time.
-    if (clockReset || nextClockTime == 0 || now > nextClockTime + 0.1) nextClockTime = now;
-    clockReset = false;
+    const double blockSeconds = frames / outputRate;
+    const bool clockValid = clockReceived.load(std::memory_order_relaxed);
+    if (clockValid) {
+        const auto now = monotonicSeconds();
+        const auto drift = now - nextClockTime;
+        // Do not turn callback/worker wakeup jitter into a beat jump at each
+        // refresh. Track slow wall-clock drift without dropping sample continuity.
+        // Re-anchor after a pause or when a fresh clock meets fast offline renders.
+        if (nextClockTime == 0 || drift > 0.1 || (clockUpdated && drift < -0.1))
+            nextClockTime = now;
+        else if (drift >= -0.1)
+            nextClockTime += blockSeconds * std::clamp(drift * 0.5, -0.005, 0.005);
+        clockUpdated = false;
+    }
     const auto tempo = targetTempo.load(std::memory_order_relaxed);
     const auto beatStep = tempo / (60 * outputRate);
     double globalBeat = clockAnchorBeat + (nextClockTime - clockAnchorTime) * tempo / 60;
-    nextClockTime += frames / outputRate;
-    const bool clockValid = clockReceived.load(std::memory_order_relaxed) && tempo > 0;
+    if (clockValid) nextClockTime += blockSeconds;
     bool activeSync = false;
     double speed = 1, phaseError = 0;
     // Controls share render ownership. Accumulate locally, publishing once per
@@ -657,7 +664,9 @@ void Deck::render(float* left, float* right, int frames) noexcept {
         if (activeSync) {
             const auto sourceBeat = (cursor / stream.rate - stream.grid.offset) * stream.grid.bpm / 60;
             phaseError = std::remainder(globalBeat + phase - sourceBeat, 1.0);
-            const auto corrected = baseSpeed * (1 + std::clamp(phaseError * 1.5, -0.08, 0.08));
+            // Close large gaps faster without seeking; taper back to the clock
+            // tempo as the deck approaches lock.
+            const auto corrected = baseSpeed * (1 + std::clamp(phaseError * 3.0, -0.16, 0.16));
             syncSpeed += (corrected - syncSpeed) * pitchStep;
             speed = syncSpeed;
         } else syncSpeed = speed;
@@ -742,7 +751,7 @@ void Deck::setClock(double bpm, double beat, double sampledAtSeconds) {
     clockAnchorBeat = beat;
     clockAnchorTime = sampledAtSeconds;
     targetTempo.store(bpm, std::memory_order_release);
-    clockReset = true;
+    clockUpdated = true;
     clockReceived.store(true, std::memory_order_release);
 }
 void Deck::command(const std::string& action, double value) {

@@ -45,6 +45,7 @@ class DeckClockTests(unittest.TestCase):
         host = VcpiCore.__new__(VcpiCore)
         host.link = LinkSync(120)
         host.timeline = MusicalTimeline(host.link)
+        host._controller_lock = threading.RLock()
         host.controller_discovery_enabled = False
         host._beatstep_discovery_at = 0.0
         host._deck_clock_stop = threading.Event()
@@ -56,11 +57,36 @@ class DeckClockTests(unittest.TestCase):
             enqueue_deck_clock=Mock(return_value=True))
         return host
 
+    def test_tempo_step_is_forwarded_before_the_periodic_refresh(self):
+        with patch("vcpi.host.time.monotonic", return_value=10.0) as clock:
+            host = self.host()
+            ticks = iter([(10.01, 120.1), (10.02, 135), (10.03, 135), (10.125, 135)])
+
+            def next_tick(_):
+                tick = next(ticks, None)
+                if tick is None:
+                    host._deck_clock_stop.set()
+                else:
+                    clock.return_value, host.timeline.bpm = tick
+
+            host._deck_clock_stop.wait = next_tick
+            host._run_deck_clock()
+
+        calls = host.engine.enqueue_deck_clock.call_args_list
+        self.assertEqual([(args[0], args[1], args[3], kwargs["generation"])
+                          for args, kwargs in calls],
+                         [(index, bpm, when, generation)
+                          for bpm, when in [(120, 10.0), (135, 10.02), (135, 10.125)]
+                          for index, generation in [(0, 7), (3, 9)]])
+        for (args, _), (other, _) in zip(calls[::2], calls[1::2]):
+            self.assertEqual(args[1:], other[1:])
+        self.assertAlmostEqual(calls[2].args[2], (120 + 120.1) / 6000)
+
     def test_failed_feeder_is_stoppable_and_logs_once_per_failure_run(self):
         host = self.host()
         attempts = threading.Event()
 
-        def fail():
+        def fail(bpm, beat, sampled_at):
             attempts.set()
             raise RuntimeError("owner unavailable")
 
