@@ -254,6 +254,39 @@ In standalone Pure Data, enable DSP and configure a MIDI input; vcpi handles
 audio processing when hosted in plugdata. The patch itself accepts all MIDI
 channels, so use vcpi's routing to select which channel reaches the track.
 
+### TB-303-style acid bass
+
+```text
+track 1 pd tb-303 --name Acid
+midi link 1 1
+audio start
+note 1 36 --velocity 85 --duration-ms 150
+note 1 36 --velocity 115 --duration-ms 150
+```
+
+Use a keyboard or MIDI sequencer for patterns. Separate notes retrigger the
+filter envelope; a fresh note at velocity **100 or above** adds a short
+cutoff and volume accent. For a slide, send the next note-on before the
+previous note-off. The pitch glides over 60 ms without retriggering the
+envelopes. Releasing the current note returns to the most recently held
+note, if any.
+
+| Parameter | Default | Range |
+|---|---:|---|
+| `cutoff` | 290 Hz | 60–4000 Hz |
+| `resonance` | 3.2 | 0–3.9 |
+| `envelope_amount` | 37 semitones | 0–72 semitones |
+| `decay` | 260 ms | 50–1500 ms |
+| `accent` | 0.65 | 0–1 |
+| `waveform` | Saw | `0` saw, `1` pulse |
+| `tune` | 0 semitones | −1 to +1 semitones |
+
+Try `set 1 waveform 1` for pulse or `set 1 cutoff 180` for a darker bass.
+The patch approximates the 303's response with a resonant nonlinear ladder;
+it is not a circuit model and does not include the hardware pattern sequencer.
+
+### Short notes
+
 For short sequencer notes, use `sine` or `classic-subtractive-synth` rather
 than the pad's slow swell. For example:
 
