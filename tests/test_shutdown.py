@@ -13,10 +13,13 @@ from unittest.mock import patch
 from vcpi import deps
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.audio.control import AudioEngine
+from vcpi.client import _read_response_lines
 from vcpi.audio_state import PluginSnapshot
 from vcpi.models import InstrumentTrack
 from vcpi.host import VcpiCore
 from vcpi.main import _boot_host
+from vcpi.midi import MidiInPort
+from vcpi.server import VcpiServer
 
 
 class _ControlEngine(AudioEngine):
@@ -259,6 +262,96 @@ class HostShutdownTests(unittest.TestCase):
             self.assertIs(raised.exception, failure)
             self.assertFalse(path.exists())
             self._assert_closed(host)
+
+
+class ShutdownLifecycleTests(unittest.TestCase):
+    def test_client_gets_shutdown_reply_before_cleanup_and_socket_removal(self):
+        entered, release, listening = (threading.Event() for _ in range(3))
+        cleanup_threads = []
+
+        def shutdown():
+            cleanup_threads.append(threading.get_ident())
+            entered.set()
+            release.wait(3)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "vcpi.sock"
+            server = VcpiServer(SimpleNamespace(shutdown=shutdown), path)
+            listen = socket.socket.listen
+
+            def listen_and_signal(sock, backlog):
+                listen(sock, backlog)
+                listening.set()
+
+            worker = threading.Thread(target=server.start, daemon=True)
+            with patch.object(socket.socket, "listen", listen_and_signal):
+                worker.start()
+                try:
+                    self.assertTrue(listening.wait(1))
+                    with socket.socket(socket.AF_UNIX) as client:
+                        client.settimeout(1)
+                        client.connect(str(path))
+                        with client.makefile("r", encoding="utf-8") as stream:
+                            self.assertIsNotNone(_read_response_lines(stream))
+                            client.sendall(b"shutdown\n")
+                            self.assertIn("Shutting down vcpi", "\n".join(_read_response_lines(stream)))
+                            self.assertEqual(stream.readline(), "")
+                    self.assertTrue(entered.wait(1))
+                    self.assertTrue(worker.is_alive())
+                    self.assertTrue(path.is_socket())
+                    with socket.socket(socket.AF_UNIX) as late_client:
+                        with self.assertRaises(ConnectionRefusedError):
+                            late_client.connect(str(path))
+                finally:
+                    release.set()
+                    worker.join(2)
+            self.assertFalse(worker.is_alive())
+            self.assertFalse(path.exists())
+            self.assertEqual(cleanup_threads, [worker.ident])
+
+    def test_midi_input_stops_dispatch_before_closing_native_port(self):
+        arrived, release, processed = (threading.Event() for _ in range(3))
+        events = []
+        event = ([0x90, 60, 127], 0.25)
+
+        class Hardware:
+            def get_port_name(self, index):
+                return "Test MIDI"
+
+            def open_port(self, index):
+                pass
+
+            def get_message(self):
+                return event
+
+            def close_port(self):
+                events.append(("closed", processed.is_set()))
+
+            def delete(self):
+                events.append(("deleted", processed.is_set()))
+
+        def callback(message):
+            events.append(message)
+            arrived.set()
+            release.wait(2)
+            processed.set()
+
+        port = MidiInPort()
+        closer = threading.Thread(target=port.close, daemon=True)
+        with patch("vcpi.midi.HAS_RTMIDI", True), patch("vcpi.midi.rtmidi", SimpleNamespace(MidiIn=Hardware)):
+            port.open_input_port(0, callback)
+            try:
+                self.assertTrue(arrived.wait(1))
+                closer.start()
+                self.assertTrue(port._stop.wait(1))
+            finally:
+                release.set()
+                if closer.ident is not None:
+                    closer.join(2)
+                else:
+                    port.close()
+        self.assertEqual(events, [event, ("closed", True), ("deleted", True)])
+        self.assertFalse(port.is_open)
 
 
 class ShutdownTests(unittest.TestCase):

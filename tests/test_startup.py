@@ -67,8 +67,9 @@ class MidiHardware:
     def open_port(self, index):
         self.opened.append(self.names[index])
 
-    def set_callback(self, callback):
-        self.callback = callback
+    def get_message(self):
+        return None
+
     def ignore_types(self, **kwargs):
         pass
 

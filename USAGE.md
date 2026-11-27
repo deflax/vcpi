@@ -1916,6 +1916,10 @@ Choice parameters list available choices instead of a numeric range:
 | `shutdown` | Shut down the vcpi daemon process |
 | `quit` / `exit` / `Ctrl-D` | Disconnect this client session |
 
+`shutdown` acknowledges the request before saving and closing audio and MIDI
+resources. The client can exit while teardown is still running; wait for
+`[Host] Shutdown complete` in the daemon log before restarting.
+
 The interactive startup banner and `about` logo use a diagonal yellow
 (`#FFE037`) → green (`#00C600`) → purple (`#8404D9`) gradient, with broad yellow
 and purple regions and a narrow green centre. Truecolour terminals display the

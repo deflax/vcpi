@@ -49,8 +49,11 @@ def connect(sock_path: str | Path | None = None):
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         sock.connect(str(path))
-    except (ConnectionRefusedError, OSError) as e:
+    except OSError as e:
+        sock.close()
         print(f"Error: cannot connect to {path}: {e}", file=sys.stderr)
+        if isinstance(e, ConnectionRefusedError):
+            print("The daemon may still be shutting down.", file=sys.stderr)
         sys.exit(1)
 
     rfile = sock.makefile("r", encoding="utf-8", errors="replace")
@@ -112,6 +115,8 @@ def connect(sock_path: str | Path | None = None):
                 # Explicit disconnect command completed.
                 break
 
+    except KeyboardInterrupt:
+        print()
     finally:
         try:
             wfile.close()

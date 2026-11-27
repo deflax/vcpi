@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+from threading import Event, Thread
 from typing import Callable, Optional
 
 from vcpi.deps import HAS_RTMIDI, rtmidi
+
+logger = logging.getLogger(__name__)
 
 
 def list_midi_input_ports() -> list[str]:
@@ -33,6 +37,8 @@ class MidiInPort:
         self._name: Optional[str] = None
         self._receive_clock = receive_clock
         self._receive_sysex = receive_sysex
+        self._stop = Event()
+        self._reader: Optional[Thread] = None
 
     @staticmethod
     def list_ports() -> list[str]:
@@ -48,7 +54,7 @@ class MidiInPort:
                                     sysex=not self._receive_sysex)
         self._port.open_port(port_index)
         self._name = self._port.get_port_name(port_index) or f"midi-in-{port_index}"
-        self._port.set_callback(callback)
+        self._start_reader(callback)
         return str(self._name)
 
     def open_virtual_input_port(self, name: str, callback: Callable) -> str:
@@ -61,10 +67,35 @@ class MidiInPort:
                                     sysex=not self._receive_sysex)
         self._port.open_virtual_port(name)
         self._name = name
-        self._port.set_callback(callback)
+        self._start_reader(callback)
         return str(self._name)
 
+    def _start_reader(self, callback: Callable):
+        # python-rtmidi closes a port with the GIL held. ALSA joins its
+        # native reader there, so a native callback waiting for the GIL
+        # can deadlock close. Poll RtMidi's queue from a Python thread instead.
+        port = self._port
+        self._stop.clear()
+
+        def read():
+            while not self._stop.is_set():
+                event = port.get_message()
+                if event is None:
+                    self._stop.wait(0.001)
+                    continue
+                try:
+                    callback(event)
+                except Exception:
+                    logger.exception("MIDI input callback failed")
+
+        self._reader = Thread(target=read, name="vcpi-midi-input", daemon=True)
+        self._reader.start()
+
     def close(self):
+        if self._reader is not None:
+            self._stop.set()
+            self._reader.join()
+            self._reader = None
         if self._port:
             self._port.close_port()
             self._port.delete()

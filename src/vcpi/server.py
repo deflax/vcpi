@@ -66,6 +66,7 @@ class _CommandRequest(NamedTuple):
     # [0] = output (str | None), [1] = shutdown_requested (bool)
     result_box: list[str | bool | None]
     disconnected: bool = False
+    reply_sent: threading.Event | None = None
 
 
 class VcpiServer:
@@ -77,6 +78,7 @@ class VcpiServer:
         self._shutdown_lock = threading.Lock()
         self._shutdown_done = False
         self._server_sock: socket.socket | None = None
+        self._socket_bound = False
         self._running = False
         # Commands enqueued by reader threads, executed on the main thread.
         self._cmd_queue: queue.Queue[_CommandRequest] = queue.Queue()
@@ -106,6 +108,7 @@ class VcpiServer:
 
         self._server_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._server_sock.bind(str(self.sock_path))
+        self._socket_bound = True
         self._server_sock.listen(4)
         self._server_sock.settimeout(0.05)
 
@@ -131,7 +134,7 @@ class VcpiServer:
                 # 2. Drain command queue — execute on main thread
                 self._drain_commands()
         finally:
-            self.stop()
+            self._close_listener()
 
     def _drain_commands(self):
         """Execute all pending commands on the main thread."""
@@ -148,8 +151,11 @@ class VcpiServer:
                 output, shutdown = self._run_command(req.line, req.client_id)
                 req.result_box[:] = [output, shutdown]
                 if shutdown:
-                    # Native plugin teardown must run on the same main
-                    # thread as plugin loading, not the socket reader.
+                    # Acknowledge before any slow save/teardown. Don't make
+                    # daemon shutdown depend on a client still reading.
+                    req.result.set()
+                    if req.reply_sent is not None:
+                        req.reply_sent.wait(timeout=0.25)
                     self.shutdown()
                     return
             except Exception as exc:
@@ -157,8 +163,7 @@ class VcpiServer:
             finally:
                 req.result.set()
 
-    def stop(self):
-        """Shut down the server and clean up."""
+    def _close_listener(self):
         self._running = False
         self._release_benchmark(self._benchmark_owner)
         if self._server_sock:
@@ -171,11 +176,8 @@ class VcpiServer:
             except OSError:
                 pass
             self._server_sock = None
-        if self.sock_path.exists():
-            try:
-                self.sock_path.unlink()
-            except OSError:
-                pass
+        # Keep the socket path until host teardown finishes. New connections
+        # fail promptly while the listener is closed.
 
     def shutdown(self):
         """Stop the server and shut down the host exactly once."""
@@ -183,21 +185,38 @@ class VcpiServer:
             if self._shutdown_done:
                 return
             self._shutdown_done = True
+            while True:
+                try:
+                    req = self._cmd_queue.get_nowait()
+                except queue.Empty:
+                    break
+                req.result_box[:] = ["  Shutting down vcpi...\n", True]
+                req.result.set()
 
-        self.stop()
-
+        self._close_listener()
         try:
             self.host.shutdown()
         except Exception:
             logger.exception("host shutdown failed")
+        finally:
+            if self._socket_bound:
+                try:
+                    self.sock_path.unlink(missing_ok=True)
+                except OSError:
+                    logger.exception("could not remove daemon socket")
+                self._socket_bound = False
 
     # ------------------------------------------------------------------
 
-    def _submit_command(self, line: str, client_id: str) -> tuple[str | None, bool]:
+    def _submit_command(self, line: str, client_id: str,
+                        reply_sent: threading.Event) -> tuple[str | None, bool]:
         """Enqueue a command for main-thread execution and block for the result."""
         evt = threading.Event()
         box: list[str | bool | None] = [None, False]
-        self._cmd_queue.put(_CommandRequest(line, client_id, evt, box))
+        with self._shutdown_lock:
+            if self._shutdown_done:
+                return "  Shutting down vcpi...\n", True
+            self._cmd_queue.put(_CommandRequest(line, client_id, evt, box, reply_sent=reply_sent))
         _ = evt.wait()
         output, shutdown = box[0], box[1]
         if output is not None and not isinstance(output, str):
@@ -210,6 +229,7 @@ class VcpiServer:
         """Serve one connected CLI client (reader thread — I/O only)."""
         client_id = f"client-{uuid.uuid4().hex}"
         logger.info("%s connected", client_id)
+        reply_sent = threading.Event()
         try:
             rfile = conn.makefile("r", encoding="utf-8", errors="replace")
             wfile = conn.makefile("w", encoding="utf-8")
@@ -229,7 +249,7 @@ class VcpiServer:
                     continue
 
                 # Submit to main thread and wait for result
-                output, shutdown_requested = self._submit_command(line, client_id)
+                output, shutdown_requested = self._submit_command(line, client_id, reply_sent)
 
                 if output is None:
                     # quit / exit / EOF  -> close this client
@@ -246,15 +266,19 @@ class VcpiServer:
                 wfile.flush()
 
                 if shutdown_requested:
+                    reply_sent.set()
                     logger.info("%s requested daemon shutdown", client_id)
                     break
 
         except (BrokenPipeError, ConnectionResetError, OSError) as e:
             logger.warning("%s connection error: %s", client_id, e)
         finally:
+            reply_sent.set()
             # Cleanup must run on the control thread, not this socket reader.
-            self._cmd_queue.put(_CommandRequest(
-                "", client_id, threading.Event(), [None, False], disconnected=True))
+            with self._shutdown_lock:
+                if not self._shutdown_done:
+                    self._cmd_queue.put(_CommandRequest(
+                        "", client_id, threading.Event(), [None, False], disconnected=True))
             for stream in (locals().get("rfile"), locals().get("wfile")):
                 if stream is not None:
                     try:
@@ -373,6 +397,8 @@ def run_server(host: VcpiCore, sock_path: str | None = None):
 
     def _shutdown(signum, frame):
         del signum, frame
+        if server._shutdown_done:
+            return  # A second Ctrl-C must not interrupt resource cleanup.
         logger.info("shutting down")
         sys.exit(0)
 
