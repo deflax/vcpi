@@ -563,7 +563,7 @@ class NativeDeckTests(unittest.TestCase):
         self.assertFalse(status["buffering"])
         self.assertAlmostEqual(status["position"], (6 * 512 * 1.08 % length) / 48000)
 
-    def test_restore_and_seek_at_duration_remain_ended_not_silently_playing(self):
+    def test_restore_and_play_from_cue_at_duration_stay_ended(self):
         plugin, runner, _ = self.deck([self.tone(seconds=2)], cue=2)
         status = plugin.deck_status()
         self.assertTrue(status["ended"])
@@ -573,13 +573,27 @@ class NativeDeckTests(unittest.TestCase):
         self.assertEqual(status["position"], 2)
         self.assertTrue(status["ended"])
         self.assertFalse(status["play"])
-        plugin.deck_command("seek", 0)
-        self.await_state(plugin, runner, lambda s: not s["loading"])
+
+    def test_seek_knob_at_duration_wraps_only_while_playing(self):
+        plugin, runner, _ = self.deck([self.tone(seconds=2)], cue=0.75)
         plugin.set_parameter("play", True)
-        runner.render_once()
-        plugin.deck_command("seek", 2)
+        self.render(runner, 16)
+        self.assertGreater(plugin.deck_status()["position"], 0.1)
+        duration = plugin.parameter("seek")["range"][1]
+        self.assertEqual(duration, 2)
+
+        plugin.set_parameter("seek", duration)
         status = self.await_state(plugin, runner, lambda s: not s["loading"])
-        self.assertEqual(status["position"], 2)
+        self.assertTrue(status["play"])
+        self.assertFalse(status["ended"])
+        self.assertLessEqual(status["position"], 512 / 48000)
+        self.assertEqual(status["cue"], 0.75)
+        self.assertGreater(np.sqrt(np.mean(self.render(runner, 4)[:, 0] ** 2)), 0.15)
+
+        plugin.set_parameter("play", False)
+        plugin.deck_command("seek", duration)
+        status = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertEqual(status["position"], duration)
         self.assertTrue(status["ended"])
         self.assertFalse(status["play"])
 

@@ -905,11 +905,12 @@ selection. A failed load keeps current playback and reports the requested identi
 Mute continues transport. Stopping output freezes position without changing the
 deck play flag; pending prepared changes commit when rendering resumes. While
 playing, reaching the end loops the current song back to its beginning without
-changing the cue or selecting another song. An explicit seek to the exact end
-still stops there; Play from that position restarts at cue. Temporary shortages
-fade to silence and hold position until matching data arrives. Status progress is
-capped at 10 Hz. There is no key lock/time stretching, scratching, reverse,
-loop-point editing, waveform UI or crossfader.
+changing the cue or selecting another song. Seeking to the exact end (including
+turning the position knob fully clockwise) also wraps while playing. While
+paused, an end seek parks at the end; Play from there restarts at cue. Temporary
+shortages fade to silence and hold position until matching data arrives.
+Status progress is capped at 10 Hz. There is no key lock/time stretching,
+scratching, reverse, loop-point editing, waveform UI or crossfader.
 
 Routed generic MIDI input uses the following local deck mapping. Route the device
 channel explicitly with `midi link <channel> <track>`, then open its input port.

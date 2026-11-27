@@ -476,7 +476,10 @@ bool Deck::prepare(Stream& stream, const Request& wanted, Track& track, bool req
     stream.grid = *track.grid;
     if (requireGrid && stream.grid.bpm <= 0)
         throw std::runtime_error("Deck playlist entry is not sync-ready: no reliable beat grid");
-    stream.target = std::clamp(wanted.seconds * stream.rate, 0.0, static_cast<double>(stream.length));
+    const auto length = static_cast<double>(stream.length);
+    // The duration advertised to controls must round-trip to the exact end.
+    stream.target = wanted.seconds >= length / stream.rate ? length
+        : std::clamp(wanted.seconds * stream.rate, 0.0, length);
     const auto targetFrame = static_cast<juce::int64>(std::floor(stream.target));
     stream.nextSource = targetFrame - history / 2;
     const auto goal = static_cast<std::uint64_t>(std::clamp(stream.rate * 0.25, 8192.0, static_cast<double>(capacity / 2)));
@@ -596,6 +599,9 @@ void Deck::commit(int index, double& phase, bool rememberOutgoing) noexcept {
         nudgeTarget.store(0, std::memory_order_release);
         nudge = 0;
     }
+    // Read-ahead for an end seek already continues with the start of the file.
+    if (stream.request.mode == seek && cursor >= stream.length &&
+        playing.load(std::memory_order_relaxed)) cursor = 0;
     ended.store(cursor >= stream.length, std::memory_order_release);
     if (cursor >= stream.length) playing.store(false, std::memory_order_release);
     buffering.store(false, std::memory_order_release);
@@ -712,7 +718,7 @@ double Deck::setParameter(const std::string& key, double value) {
         command("seek", value);
     } else if (key == "play") {
         if (value != 0 && ended.load(std::memory_order_acquire))
-            request(appliedTrack.load(std::memory_order_acquire), cueSeconds.load(std::memory_order_acquire), seek);
+            request(appliedTrack.load(std::memory_order_acquire), cueSeconds.load(std::memory_order_acquire), restart);
         playing.store(value != 0, std::memory_order_release);
     } else if (key == "pitch") {
         if (value < -16 || value > 16) throw std::invalid_argument("Deck pitch must be in [-16, 16]");
@@ -754,7 +760,7 @@ void Deck::command(const std::string& action, double value) {
         auto previous = playing.load(std::memory_order_acquire);
         while (!playing.compare_exchange_weak(previous, !previous, std::memory_order_acq_rel)) {}
         if (!previous && ended.load(std::memory_order_acquire))
-            request(appliedTrack.load(std::memory_order_acquire), cueSeconds.load(std::memory_order_acquire), seek);
+            request(appliedTrack.load(std::memory_order_acquire), cueSeconds.load(std::memory_order_acquire), restart);
     } else if (action == "seek" || action == "cue" || action == "restore") {
         const auto seconds = action == "cue" ? cueSeconds.load(std::memory_order_acquire) : value;
         const auto bounded = std::clamp(seconds, 0.0, durationSeconds.load(std::memory_order_acquire));

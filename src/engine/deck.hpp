@@ -59,7 +59,7 @@ private:
     static constexpr std::size_t capacity = 262144, mirror = 512;
     static constexpr int decodeFrames = 4096, history = StereoSinc::history;
     enum State { free, preparing, ready, held, active, retired };
-    enum Mode { selection, seek, recall, restore, reanalysis };
+    enum Mode { selection, seek, restart, recall, restore, reanalysis };
     // Atomic scalars keep concurrent status snapshots race-free. Only the
     // render owner writes remembered state, at successful selection commits.
     struct SongMemory {
