@@ -112,6 +112,44 @@ class NativeAudioTests(unittest.TestCase):
         np.testing.assert_allclose(self.block(), 1, atol=1e-6)
         self.assertAlmostEqual(self.engine.stats()["output_peak"], 1.0)
 
+    def test_deck_eq_changes_only_the_selected_frequency_band(self):
+        rate = 44100
+        frequencies = np.array([60, 1000, 10000])
+        t = np.arange(rate) / rate
+        mono = (3000 * np.sin(2 * np.pi * t[:, None] * frequencies).sum(axis=1)).astype("<i2")
+        with wave.open(str(self.sample), "wb") as sample:
+            sample.setnchannels(2)
+            sample.setsampwidth(2)
+            sample.setframerate(rate)
+            sample.writeframes(np.column_stack((mono, -mono)).astype("<i2").tobytes())
+        track = self.track(0)
+        self.block()
+
+        def amplitudes():
+            samples = np.concatenate([self.block() for _ in range(42)])[512:]
+            np.testing.assert_allclose(samples[:, 0], -samples[:, 1], atol=1e-6)
+            # Fit both quadratures, so block alignment and EQ phase do not affect amplitude.
+            radians = 2 * np.pi * t[:len(samples), None] * frequencies
+            fit, *_ = np.linalg.lstsq(np.column_stack((np.sin(radians), np.cos(radians))),
+                                      samples[:, 0], rcond=None)
+            return np.hypot(fit[:3], fit[3:])
+
+        baseline = amplitudes()
+        bands = ("eq_low", "eq_mid", "eq_high")
+        for i, band in enumerate(bands):
+            with self.subTest(band=band):
+                for other in bands:
+                    self.engine.enqueue_track_change(0, **{other: -18.0 if other == band else 0.0})
+                self.engine.flush_controls()
+                ratios = amplitudes() / baseline
+                self.assertLess(ratios[i], 0.21)
+                self.assertTrue(np.all(np.delete(ratios, i) > 0.75), ratios)
+                self.assertEqual(getattr(track, band), -18.0)
+        self.engine.set_track_state(0, eq_low=6.0, eq_high=0.0)
+        self.assertGreater((amplitudes() / baseline)[0], 1.8)
+        self.engine.set_track_state(0, eq_low=0.0)
+        np.testing.assert_allclose(amplitudes(), baseline, rtol=0.01)
+
     def test_native_track_bounds_and_final_track_state(self):
         self.track(15)
         self.block()
@@ -219,26 +257,27 @@ class NativeAudioTests(unittest.TestCase):
         self.track(0)
         self.track(15)
         self.block()
-        states = [(1.0, False, False)] * 16
-        states[0] = (0.5, False, False)
-        states[15] = (0.25, False, True)
+        flat = (0.0, 0.0, 0.0)
+        states = [(1.0, False, False, flat)] * 16
+        states[0] = (0.5, False, False, flat)
+        states[15] = (0.25, False, True, flat)
         self.engine._native.set_mixer(states, 0.5)
         np.testing.assert_allclose(self.block(), self.level * 0.125, atol=1e-6)
         for invalid in (-1.0, float("nan"), float("inf"), 1e39):
             with self.subTest(gain=invalid):
                 rejected = list(states)
-                rejected[0] = (0.0, True, False)
-                rejected[15] = (invalid, False, False)
+                rejected[0] = (0.0, True, False, flat)
+                rejected[15] = (invalid, False, False, flat)
                 with self.assertRaises(ValueError):
                     self.engine._native.set_mixer(rejected, 0.1)
                 np.testing.assert_allclose(self.block(), self.level * 0.125, atol=1e-6)
         with self.assertRaises(ValueError):
-            self.engine._native.set_mixer([(0.0, True, False)] * 16, float("nan"))
+            self.engine._native.set_mixer([(0.0, True, False, flat)] * 16, float("nan"))
         np.testing.assert_allclose(self.block(), self.level * 0.125, atol=1e-6)
         for count in (8, 15, 17):
             with self.subTest(count=count):
                 with self.assertRaises(TypeError):
-                    self.engine._native.set_mixer([(0.0, True, False)] * count, 0.1)
+                    self.engine._native.set_mixer([(0.0, True, False, flat)] * count, 0.1)
                 np.testing.assert_allclose(self.block(), self.level * 0.125, atol=1e-6)
 
     def test_gain_burst_preserves_fields_and_track_replacement_order(self):

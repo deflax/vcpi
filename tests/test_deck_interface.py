@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 from rich.console import Console
 
-from vcpi.controllers.akai_midimix import FADER_CCS, KNOB_CCS, MUTE_NOTES, MidiMixController
+from vcpi.controllers.akai_midimix import KNOB_CCS, MUTE_NOTES, MidiMixController
 from vcpi.controllers.midi_input import MidiInputController
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot, apply_deck_status
 from vcpi.commands.cli import HostCLI
@@ -249,41 +249,23 @@ class DeckMidiTests(unittest.TestCase):
         self.assertEqual(self.engine.commands, [(1, "loop_toggle", 0, 8)] * 2 + [
             (1, "loop_bars", bars, 8) for bars in (1, 2, 4, 8, 16, 32)])
 
-    def test_midimix_selection_scales_across_ready_original_indexes(self):
-        track = self.filtered_track()
-        controller = MidiMixController(self.engine, TrackFocus())
-        self.addCleanup(controller.close)
-        for value in (0, 31, 32, 63, 64, 95, 96, 127):
-            controller.on_midi(([0xB0, KNOB_CCS[0][0], value], 0.0))
-        self.assertEqual(self.engine.commands, [
-            (0, "index", index, 7) for index in (2, 2, 5, 5, 5, 5, 257, 257)])
-        binding = next(binding for binding in controller.control_bindings()
-                       if binding.control == "Track 1 knob 1")
-        self.assertEqual(binding.range, "1 .. 257")
-        track.deck["song_bpms"]["1"] = 0.0
-        controller.on_midi(([0xB0, KNOB_CCS[0][0], 0], 0.0))
-        self.assertEqual(self.engine.commands[-1], (0, "index", 5, 7))
-        track.deck["sync_filter"] = False
-        for value in (0, 64, 127):
-            controller.on_midi(([0xB0, KNOB_CCS[0][0], value], 0.0))
-        self.assertEqual(self.engine.commands[-3:], [
-            (0, "index", index, 7) for index in (1, 130, 257)])
-
-    def test_midimix_empty_selection_does_not_filter_mixer_changes(self):
+    def test_midimix_deck_knobs_eq_even_when_no_songs_are_selectable(self):
         track = self.filtered_track()
         track.deck["song_bpms"] = {"0": None, "1": 0.0}
+        track.eq_mid = -3.5
         controller = MidiMixController(self.engine, TrackFocus())
         self.addCleanup(controller.close)
-        for value in (0, 64, 127):
-            controller.on_midi(([0xB0, KNOB_CCS[0][0], value], 0.0))
-        self.assertEqual(self.engine.commands, [])
-        controller.on_midi(([0xB0, FADER_CCS[0], 127], 0.0))
-        controller.on_midi(([0x90, MUTE_NOTES[0], 127], 0.0))
-        controller.on_midi(([0xB0, KNOB_CCS[0][1], 127], 0.0))
-        self.assertEqual(self.engine.commands, [
-            (0, "track", {"generation": 7, "gain": 1.0}),
-            (0, "track", {"generation": 7, "muted": True}),
-            (0, "seek", 100, 7)])
+        for knob, band in enumerate(("high", "mid", "low")):
+            for value in (0, 63, 64, 127):
+                controller.on_midi(([0xB0, KNOB_CCS[0][knob], value], 0.0))
+            self.assertEqual(self.engine.commands[-4:], [
+                (0, "track", {"generation": 7, f"eq_{band}": db})
+                for db in (-24, 0, 0, 6)])
+        rows = {row.control: row for row in controller.control_bindings()}
+        self.assertEqual(rows["Track 1 knob 1"].target, "Track 1 high EQ")
+        self.assertEqual(rows["Track 1 knob 2"].value, "-3.5 dB")
+        self.assertEqual(rows["Track 1 knob 3"].target, "Track 1 low EQ")
+        self.assertEqual(rows["Track 1 knob 3"].range, "-24 .. +6 dB")
 
     def test_channel_filter_release_and_velocity_zero_isolate_decks(self):
         self.send(0x92, 64, 127)  # unrouted channel
@@ -337,12 +319,9 @@ class DeckMidiTests(unittest.TestCase):
         self.send(0x90, 63, 127)
         self.assertEqual(self.engine.commands[-1], (0, "nudge", -1, 9))
 
-    def test_midimix_integer_selection_and_mute_are_not_nudge(self):
+    def test_midimix_mute_press_and_release_are_not_nudge(self):
         controller = MidiMixController(self.engine, TrackFocus())
         self.addCleanup(controller.close)
-        controller.on_midi(([0xB0, KNOB_CCS[0][0], 64], 0.0))
-        self.assertIsInstance(self.engine.commands[-1][2], int)
-        self.assertEqual(self.engine.commands[-1][1], "index")
         controller.on_midi(([0x90, MUTE_NOTES[0], 127], 0.0))
         self.assertEqual(self.engine.commands[-1][1], "track")
         count = len(self.engine.commands)
@@ -416,8 +395,8 @@ class DeckMidiTests(unittest.TestCase):
         send(0xB0, 19, 65)  # Cross the target between MIDI values.
         send(0x90, 26, 127)  # Selecting the current bank doesn't reset pickup.
         send(0xB0, 19, 55)
-        send(0xB0, 17, 127)  # Strip 1 seek.
-        send(0xB0, 60, 127)  # Strip 8 phase.
+        send(0xB0, 17, 127)  # Strip 1 mid EQ.
+        send(0xB0, 60, 0)  # Strip 8 low EQ.
         send(0xB0, 62, 100)
         send(0x90, 1, 127)
         send(0x90, 2, 127)
@@ -425,7 +404,8 @@ class DeckMidiTests(unittest.TestCase):
         self.assertEqual(self.engine.commands, [
             (8, "track", {"generation": 9, "gain": 65 / 127}),
             (8, "track", {"generation": 9, "gain": 55 / 127}),
-            (8, "seek", 100, 9), (15, "phase_offset", 0.5, 16),
+            (8, "track", {"generation": 9, "eq_mid": 6.0}),
+            (15, "track", {"generation": 16, "eq_low": -24.0}),
             ("master", 100 / 127),
             (8, "track", {"generation": 9, "muted": False}),
             (8, "track", {"generation": 9, "solo": False}),
@@ -444,29 +424,12 @@ class DeckMidiTests(unittest.TestCase):
         send(0xB0, 19, 102)
         self.assertEqual(self.engine.commands, [(0, "track", {"generation": 7, "gain": 102 / 127})])
 
-    def test_midimix_playlist_controls_and_live_seek_range(self):
-        controller = MidiMixController(self.engine, TrackFocus())
-        self.addCleanup(controller.close)
-        for knob in (1, 2):
-            controller.on_midi(([0xB0, KNOB_CCS[0][knob], 127], 0.0))
-        self.assertEqual([command[1:3] for command in self.engine.commands],
-                         [("seek", 100), ("phase_offset", 0.5)])
+    def test_deck_status_refreshes_live_seek_range(self):
         track = self.engine.tracks[0]
         metadata = {name: replace(parameter) for name, parameter in track.plugin.parameters.items()}
         metadata["seek"].range = (0, 250)
         apply_deck_status(track, {"duration": 250, "position": 25, "parameters": metadata})
-        controller.on_midi(([0xB0, KNOB_CCS[0][1], 127], 0.0))
-        self.assertEqual(self.engine.commands[-1][1:3], ("seek", 250))
+        self.assertEqual(track.plugin.parameters["seek"].range, (0, 250))
         self.assertEqual(track.plugin.values["seek"], 25)
         self.assertAlmostEqual(track.plugin.parameters["seek"].raw_value, 0.1)
 
-    def test_midimix_phase_knob_sets_absolute_target_with_neutral_center(self):
-        controller = MidiMixController(self.engine, TrackFocus())
-        self.addCleanup(controller.close)
-        for value in (0, 21, 63, 64, 106, 127):
-            controller.on_midi(([0xB0, KNOB_CCS[0][2], value], 0.0))
-        self.assertEqual(self.engine.commands, [
-            (0, "phase_offset", phase, 7) for phase in (-0.5, -1 / 3, 0, 0, 1 / 3, 0.5)])
-        binding = next(binding for binding in controller.control_bindings()
-                       if binding.control == "Track 1 knob 3")
-        self.assertEqual(binding.target, "Track 1 deck source: phase_offset")

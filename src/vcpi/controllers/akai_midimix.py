@@ -7,7 +7,7 @@ from itertools import islice
 from threading import RLock
 from typing import Optional
 
-from vcpi.deck_bank import selectable_indexes
+from vcpi.models import MIXER_EQ_BANDS, MIXER_EQ_MAX_DB, MIXER_EQ_MIN_DB
 from vcpi.midi import MidiInPort, MidiOutPort
 from vcpi.controllers.bindings import (
     ControlBinding, cached_value, input_availability, parameter_bounds,
@@ -60,8 +60,7 @@ def _knob_parameters(track):
         return []
     plugin = track.plugin
     if track.source_type == "deck":
-        return [(name, plugin.parameters[name]) if name in plugin.parameters else None
-                for name in ("index", "seek", "phase_offset")]
+        return []
     # This profile uses the fader for track gain, not a knob for plugdata volume.
     skip_volume = (
         plugin.manufacturer_name.casefold() == "plugdata"
@@ -94,14 +93,17 @@ def midimix_bindings(engine, input_name, output_name, focused_index, bank_offset
             value, bounds = "-", ""
             mode = "absolute"
             entry = parameters[knob] if knob < len(parameters) else None
-            if entry is not None:
+            if track is not None and track.source_type == "deck":
+                field = MIXER_EQ_BANDS[2 - knob]
+                target = f"{label} {field[3:]} EQ"
+                value = f"{getattr(track, field):+.1f} dB"
+                bounds = f"{MIXER_EQ_MIN_DB:g} .. +{MIXER_EQ_MAX_DB:g} dB"
+                mode = "absolute; CC 63-64 = 0 dB"
+            elif entry is not None:
                 name, parameter = entry
-                source = "deck source" if track.source_type == "deck" else "instrument"
-                target = f"{label} {source}: {name}"
+                target = f"{label} instrument: {name}"
                 value = parameter_value(track.plugin, name, parameter)
                 bounds = parameter_range(parameter)
-                if track.source_type == "deck" and name == "phase_offset":
-                    mode = "absolute; CC 63-64 = zero"
                 if parameter.kind == "bool":
                     mode = "absolute; CC 0-63 / 64-127"
                 if parameter.kind == "enum" and not parameter.valid_values:
@@ -376,6 +378,13 @@ class MidiMixController:
         if track is None:
             logger.debug("knob on track %d ignored (empty track)", track_idx + 1)
             return
+        if track.source_type == "deck":
+            field = MIXER_EQ_BANDS[2 - knob_idx]
+            db = (MIXER_EQ_MIN_DB * (63 - value) / 63 if value < 63
+                  else MIXER_EQ_MAX_DB * max(0, value - 64) / 63)
+            self._engine.enqueue_track_change(track_idx, generation=track.generation, **{field: db})
+            logger.debug("track %d %s -> %.2f dB", track_idx + 1, field, db)
+            return
 
         # Metadata is plain cached state, safe to read on the rtmidi thread.
         params = self._param_cache.get(track_idx)
@@ -398,15 +407,7 @@ class MidiMixController:
 
         param_name, (lo, hi) = entry
         parameter = track.plugin.parameters[param_name]
-        if track.source_type == "deck" and param_name == "index":
-            indexes = selectable_indexes(track.deck)
-            if not indexes:
-                return
-            mapped = indexes[round(value / 127.0 * (len(indexes) - 1))]
-        elif track.source_type == "deck" and param_name == "phase_offset":
-            # A 7-bit knob has two midpoint codes. Make both exactly neutral.
-            mapped = lo * ((63 - value) / 63) if value < 63 else hi * (max(0, value - 64) / 63)
-        elif parameter.kind == "bool":
+        if parameter.kind == "bool":
             mapped = value >= 64
         elif parameter.kind == "enum":
             if not parameter.valid_values:

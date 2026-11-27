@@ -79,6 +79,64 @@ float Engine::validateGain(double gain) {
         throw std::invalid_argument("Gain must be a finite nonnegative float");
     return static_cast<float>(gain);
 }
+Engine::Eq Engine::prepareEq(const EqGains& gains, const Eq& previous) const {
+    // RBJ low shelf, peaking mid (Q = 0.7), and high shelf (slope = 1).
+    constexpr std::array<double, 3> frequency{250.0, 1000.0, 4000.0};
+    Eq eq = previous;
+    for (std::size_t band = 0; band < eq.size(); ++band) {
+        const auto db = gains[band];
+        if (!(db >= -24.0 && db <= 6.0)) throw std::invalid_argument("EQ must be between -24 and +6 dB");
+        if (db == eq[band].db) continue;
+        if (db == 0.0) {
+            eq[band] = {};
+            continue;
+        }
+        const double w = juce::MathConstants<double>::twoPi * std::min(frequency[band], sampleRate * 0.45) / sampleRate;
+        const double c = std::cos(w), s = std::sin(w), a = std::pow(10.0, db / 40.0);
+        double b0, b1, b2, a0, a1, a2;
+        if (band == 1) {
+            const auto alpha = s / 1.4;
+            b0 = 1.0 + alpha * a; b1 = -2.0 * c; b2 = 1.0 - alpha * a;
+            a0 = 1.0 + alpha / a; a1 = b1;       a2 = 1.0 - alpha / a;
+        } else {
+            const double p = a + 1.0, m = a - 1.0, t = s * std::sqrt(2.0 * a);
+            const double sign = band == 0 ? 1.0 : -1.0;
+            b0 = a * (p - sign * m * c + t);
+            b1 = 2.0 * sign * a * (m - sign * p * c);
+            b2 = a * (p - sign * m * c - t);
+            a0 = p + sign * m * c + t;
+            a1 = -2.0 * sign * (m + sign * p * c);
+            a2 = p + sign * m * c - t;
+        }
+        eq[band] = {db, b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0};
+    }
+    return eq;
+}
+void Engine::EqMemory::clearTiny() noexcept {
+    // Prevent lingering subnormal state (and recover from non-finite input).
+    if (!std::isfinite(s1) || std::abs(s1) < 1e-30) s1 = 0;
+    if (!std::isfinite(s2) || std::abs(s2) < 1e-30) s2 = 0;
+}
+void Engine::Track::applyEq(const Eq& next) noexcept {
+    for (std::size_t band = 0; band < eq.size(); ++band) {
+        if (eq[band].db == next[band].db) continue;
+        if (next[band].db == 0.0) eqMemory[band] = {};
+        eq[band] = next[band];
+    }
+}
+void Engine::Track::filter(float* left, float* right, int frames) noexcept {
+    for (std::size_t band = 0; band < eq.size(); ++band) {
+        const auto& c = eq[band];
+        if (c.db == 0.0) continue;
+        auto& [l, r] = eqMemory[band];
+        for (int frame = 0; frame < frames; ++frame) {
+            left[frame] = l.process(left[frame], c);
+            right[frame] = r.process(right[frame], c);
+        }
+        l.clearTiny();
+        r.clearTiny();
+    }
+}
 void Engine::submitControl(const Command& command) {
     checkOperational();
     const auto write = commandWrite.load(std::memory_order_relaxed);
@@ -114,6 +172,8 @@ void Engine::applyControls() noexcept {
             case CommandType::Attach:
                 tracks[command.index].transport = command.transport;
                 tracks[command.index].failureReported = false;
+                tracks[command.index].eqMemory = {};
+                tracks[command.index].applyEq(command.attachEq);
                 [[fallthrough]];
             case CommandType::Track:
                 tracks[command.index].gain = command.gain;
@@ -126,6 +186,7 @@ void Engine::applyControls() noexcept {
                     tracks[i].gain = command.mixerTracks[i].gain;
                     tracks[i].muted = command.mixerTracks[i].muted;
                     tracks[i].solo = command.mixerTracks[i].solo;
+                    tracks[i].applyEq(command.mixerTracks[i].eq);
                 }
                 masterGain = command.gain;
                 break;
@@ -151,19 +212,21 @@ void Engine::reconcileRetained() {
     retained.swap(active);
     pendingRetirement.clear();
 }
-void Engine::attach(int index, std::shared_ptr<Transport> transport, double gain, bool muted, bool solo) {
+void Engine::attach(int index, std::shared_ptr<Transport> transport, double gain, bool muted, bool solo, const EqGains& eq) {
     validateTrack(index);
     const auto scalar = validateGain(gain);
     if (transport && transport->frameCount() != frames) throw std::invalid_argument("Transport block size differs from engine");
     std::lock_guard<std::mutex> control(controls);
     checkOperational();
+    Command command{CommandType::Attach, index, transport.get(), scalar, muted, solo, 0};
+    command.attachEq = prepareEq(eq, tracks[index].eq);
     if (transport) {
         for (std::size_t i = 0; i < retained.size(); ++i)
             if (i != static_cast<std::size_t>(index) && retained[i] && retained[i]->filePath() == transport->filePath())
                 throw std::invalid_argument("A transport can be attached to only one output track");
         pendingRetirement.push_back(transport);
     }
-    submitControl({CommandType::Attach, index, transport.get(), scalar, muted, solo, 0});
+    submitControl(command);
 }
 void Engine::setTrack(int index, double gain, bool muted, bool solo) {
     validateTrack(index);
@@ -176,15 +239,17 @@ void Engine::setMasterGain(double gain) {
     std::lock_guard<std::mutex> control(controls);
     submitControl({CommandType::MasterGain, 0, nullptr, scalar, false, false, 0});
 }
-void Engine::setMixer(const std::array<std::tuple<double, bool, bool>, trackCount>& mixing, double gain) {
+void Engine::setMixer(const std::array<MixerSettings, trackCount>& mixing, double gain) {
     Command command;
     command.type = CommandType::Mixer;
     command.gain = validateGain(gain);
-    for (std::size_t i = 0; i < mixing.size(); ++i) {
-        const auto& [trackGain, muted, solo] = mixing[i];
-        command.mixerTracks[i] = {validateGain(trackGain), muted, solo};
-    }
     std::lock_guard<std::mutex> control(controls);
+    checkOperational();
+    // The previous command was acknowledged; render only reads coefficients.
+    for (std::size_t i = 0; i < mixing.size(); ++i) {
+        const auto& [trackGain, muted, solo, eq] = mixing[i];
+        command.mixerTracks[i] = {validateGain(trackGain), muted, solo, prepareEq(eq, tracks[i].eq)};
+    }
     submitControl(command);
 }
 void Engine::setMasterEffects(const std::vector<std::shared_ptr<Plugin>>& chain) {
@@ -320,6 +385,7 @@ void Engine::render(float* output) noexcept {
         track.transport->request();
         if (track.muted || (hasSolo && !track.solo)) continue;
         ++eligible;
+        track.filter(trackLeft.data(), trackRight.data(), frames);
         for (int frame = 0; frame < frames; ++frame) {
             left[frame] += trackLeft[frame] * track.gain;
             right[frame] += trackRight[frame] * track.gain;

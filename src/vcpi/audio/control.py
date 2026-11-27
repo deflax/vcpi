@@ -11,7 +11,9 @@ from contextlib import contextmanager
 
 from vcpi.audio_deps import require_native
 from vcpi.audio_state import plain_value
-from vcpi.models import InstrumentTrack, NUM_TRACKS
+from vcpi.models import (
+    MIXER_EQ_BANDS, MIXER_EQ_MAX_DB, MIXER_EQ_MIN_DB, InstrumentTrack, NUM_TRACKS,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -31,8 +33,10 @@ class _Control:
 class AudioEngine:
     """Python owns commands and snapshots; native code owns every audio thread."""
 
-    _track_fields = frozenset(
-        ("gain", "muted", "solo", "enabled", "source_type", "vcv_patch_path", "pd_patch_path"))
+    _track_fields = frozenset((
+        "gain", "muted", "solo", "enabled", "source_type", "vcv_patch_path", "pd_patch_path",
+        *MIXER_EQ_BANDS,
+    ))
     _gain_log_quiet_seconds = 0.3
 
     def __init__(self, sample_rate=44100, buffer_size=512, output_channels=2,
@@ -180,8 +184,11 @@ class AudioEngine:
             index, track = arguments
             if self._native is not None:
                 transport = track.render_owner.transport if track is not None else None
-                self._native.attach(index, transport, track.gain if track else 1.0,
-                                    track.muted if track else False, track.solo if track else False)
+                if track is None:
+                    self._native.attach(index, None)
+                else:
+                    self._native.attach(index, transport, track.gain, track.muted, track.solo,
+                                        (track.eq_low, track.eq_mid, track.eq_high))
             with self._control_lock:
                 retired = self.tracks[index]
                 self.tracks[index] = track
@@ -257,8 +264,9 @@ class AudioEngine:
 
     def _apply_mixer_controls(self, controls):
         """Publish adjacent mixer edits with one callback acknowledgment."""
-        states = [(track.gain, track.muted, track.solo) if track is not None
-                  else (1.0, False, False) for track in self.tracks]
+        states = [(track.gain, track.muted, track.solo, (track.eq_low, track.eq_mid, track.eq_high))
+                  if track is not None else (1.0, False, False, (0.0, 0.0, 0.0))
+                  for track in self.tracks]
         master = self.master_gain
         updates = {}
         master_changed = False
@@ -269,6 +277,12 @@ class AudioEngine:
                 raise ValueError("Gain must be a finite nonnegative float")
             return value
 
+        def eq_db(value):
+            value = float(value)
+            if not MIXER_EQ_MIN_DB <= value <= MIXER_EQ_MAX_DB:
+                raise ValueError(f"EQ must be between {MIXER_EQ_MIN_DB:g} and {MIXER_EQ_MAX_DB:g} dB")
+            return value
+
         for control in controls:
             try:
                 if control.operation == "track":
@@ -277,12 +291,14 @@ class AudioEngine:
                     unknown = fields.keys() - self._track_fields
                     if unknown:
                         raise TypeError(f"unsupported track fields: {', '.join(sorted(unknown))}")
-                    applied = {name: (gain(value) if name == "gain" else bool(value)
+                    applied = {name: (gain(value) if name == "gain" else eq_db(value)
+                               if name in MIXER_EQ_BANDS else bool(value)
                                if name in ("muted", "solo", "enabled") else str(value))
                                for name, value in fields.items()}
-                    old_gain, muted, solo = states[index]
-                    states[index] = (applied.get("gain", old_gain),
-                                     applied.get("muted", muted), applied.get("solo", solo))
+                    old_gain, muted, solo, eq = states[index]
+                    states[index] = (applied.get("gain", old_gain), applied.get("muted", muted),
+                                     applied.get("solo", solo),
+                                     tuple(applied.get(band, db) for band, db in zip(MIXER_EQ_BANDS, eq)))
                     updates.setdefault(index, {}).update(applied)
                 else:
                     value = gain(control.arguments[0])

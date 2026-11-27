@@ -16,9 +16,7 @@ Source of truth:
 - MIDI channels are **1-16**.
 - `fx_index` values are **1-based** in CLI commands.
 - `master` means the global master effects bus.
-- MIDI Mix has eight physical strips fixed to tracks **1-8**, with no banking.
-  Use CLI commands or routed generic MIDI for tracks **9-16**, for example
-  `midi link 16 16` to route channel 16 to track 16.
+- MIDI Mix has eight physical strips; Bank Left controls tracks **1–8** and Bank Right controls **9–16**.
 - Hardware audio/MIDI port indexes are **0-based**; use the indexes printed by discovery.
 - Closing a MIDI input uses its **1-based active-input number**, not its hardware port index.
 - Main targets and values are positional; optional labels and modifiers use `--flags`.
@@ -587,8 +585,8 @@ It disables selection filtering, not the separate playback `sync` control.
 The filter choice is saved with the deck and restored with the session;
 omitting the setting means filtering is on.
 
-With filtering enabled, MIDI Mix, BeatStep Pro, generic MIDI selection and
-index completion offer only entries whose analysis has completed successfully.
+With filtering enabled, BeatStep Pro, generic MIDI selection and index
+completion offer only entries whose analysis has completed successfully.
 Pending entries become selectable as background analysis finishes. Explicit
 `set <track> index <n>` may prioritize analysis of a pending entry, but an
 unreliable result is rejected before switching and the current audio continues.
@@ -702,11 +700,17 @@ and any queued resize or exit. A restored armed loop or queued resize uses the
 next downbeat of the restored clock. If the saved song cannot be used or its
 loop no longer fits, the loop is cleared but the selected size is kept.
 
-On each MIDI Mix deck strip, the top knob selects **`index`** (the 1-based
-playlist entry), the middle knob controls **`seek`** (zero to song duration),
-and the bottom knob sets **`phase_offset`** (−0.5 to +0.5 beats). The two center
-MIDI values (63 and 64) set exactly zero. With sync active, the deck settles
-at the selected phase instead of continuously drifting.
+On the Arturia BeatStep Pro in CONTROL mode, focus a deck with its step button
+or the MIDI Mix strip's Rec Arm. Rotary **9** steps through playlist entries;
+**3** seeks through the song, **4** makes fine seek adjustments, and **5** sets
+phase correction (−0.5 to +0.5 beats; absolute CC 63 and 64 both set zero).
+With sync active, the deck settles at the selected phase instead of drifting.
+
+The MIDI Mix deck strip's rotaries are for mixing: **high** (top), **mid**
+(middle), and **low** (bottom). Each band cuts to −24 dB or boosts to +6 dB,
+with both center MIDI values (63 and 64) flat. The EQ runs after track inserts
+and before track gain and the master bus. EQ belongs to the deck strip, not
+the song, and is saved with the session.
 
 While a synced deck is playing, direct phase changes, phase reset, and large
 shared-clock phase jumps (such as a BeatStep restart) realign on the next beat
@@ -1590,7 +1594,7 @@ but their rotaries and performance pads make no changes.
 | 2 | Pitch, −16% to +16% | Bank control 1 |
 | 3 | Coarse seek; absolute mode spans the song | Bank control 2 |
 | 4 | Fine seek; 0.1 seconds per increment | Bank control 3 |
-| 5 | Phase offset, −0.5 to +0.5 beats | Bank control 4 |
+| 5 | Phase offset, −0.5 to +0.5 beats; absolute center is flat | Bank control 4 |
 | 6 | Loop length: 1, 2, 4, 8, 16 or 32 bars | Bank control 5 |
 | 7 | Unassigned | Bank control 6 |
 | 8 | Unassigned | Bank control 7 |
@@ -1901,11 +1905,13 @@ yellow for warnings/unavailable conditions, red for errors and dim for neutral
 entries—not words found inside plugin names or descriptions.
 
 Generic MIDI inputs share the channel map; sequencer banks target tracks directly.
-MIDI Mix knobs map to the first three **instrument sound controls** in insertion
-order, skipping plugin settings, MIDI parameters, unused slots and plugdata's global
-volume—not insert or master-effect parameters. Zero and non-automatable sound
-controls remain eligible. Muting, solo exclusion, disabled tracks, zero gains,
-paused decks and worker/owner failures are output blockers, not binding states.
+On non-deck strips, MIDI Mix knobs map to the first three **instrument sound
+controls** in insertion order, skipping plugin settings, MIDI parameters,
+unused slots and plugdata's global volume—not insert or master-effect
+parameters. Zero and non-automatable sound controls remain eligible. On deck
+strips the knobs control high, mid and low EQ instead. Muting, solo exclusion,
+disabled tracks, zero gains, paused decks and worker/owner failures are output
+blockers, not binding states.
 
 MIDI Mix faders adjust track gains and the master gain. Adjacent queued mixer
 edits are combined into one snapshot at an audio callback boundary, keeping

@@ -333,11 +333,6 @@ class DeckOwnerTests(unittest.TestCase):
             and worker.track.plugin.parameters["seek"].range == (0, 2.5), engine)
         self.assertEqual(worker.track.deck["track_id"], "long")
         self.assertEqual(list(worker.track.plugin.parameters)[:3], ["index", "seek", "nudge"])
-        controller = MidiMixController(engine, TrackFocus())
-        self.addCleanup(controller.close)
-        self.assertEqual(controller._build_param_cache(0), [
-            ("index", (1, 2)), ("seek", (0, 2.5)), ("nudge", (-1, 1)),
-        ])
         worker.request("set_parameter", name="seek", value=2.5)
         worker.request("set_parameter", name="nudge", value=1)
         status = self.await_status(

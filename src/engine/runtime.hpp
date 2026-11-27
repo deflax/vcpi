@@ -61,12 +61,14 @@ struct EngineStats {
 class Engine {
     static constexpr std::size_t trackCount = 16;
 public:
+    using EqGains = std::array<double, 3>; // low, mid, high in dB
+    using MixerSettings = std::tuple<double, bool, bool, EqGains>;
     Engine(double sampleRate, int frames);
     ~Engine();
-    void attach(int index, std::shared_ptr<Transport> transport, double gain, bool muted, bool solo);
+    void attach(int index, std::shared_ptr<Transport> transport, double gain, bool muted, bool solo, const EqGains& eq);
     void setTrack(int index, double gain, bool muted, bool solo);
     void setMasterGain(double gain);
-    void setMixer(const std::array<std::tuple<double, bool, bool>, trackCount>& mixing, double masterGain);
+    void setMixer(const std::array<MixerSettings, trackCount>& mixing, double masterGain);
     void setMasterEffects(const std::vector<std::shared_ptr<Plugin>>& effects);
     void start(int deviceIndex = -1, const std::string& deviceName = {});
     void stop();
@@ -77,9 +79,25 @@ public:
 private:
     static constexpr std::size_t commandCapacity = 128;
     enum class CommandType { Attach, Track, MasterGain, Mixer, Barrier };
+    struct EqCoefficients {
+        double db = 0;
+        double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+    };
+    using Eq = std::array<EqCoefficients, 3>;
+    struct EqMemory {
+        double s1 = 0, s2 = 0;
+        float process(float sample, const EqCoefficients& c) noexcept {
+            const double out = c.b0 * sample + s1;
+            s1 = c.b1 * sample - c.a1 * out + s2;
+            s2 = c.b2 * sample - c.a2 * out;
+            return static_cast<float>(out);
+        }
+        void clearTiny() noexcept;
+    };
     struct MixerTrack {
         float gain = 1.0f;
         bool muted = false, solo = false;
+        Eq eq{};
     };
     struct Command {
         CommandType type = CommandType::Barrier;
@@ -89,12 +107,17 @@ private:
         bool muted = false, solo = false;
         std::uint64_t ticket = 0;
         std::array<MixerTrack, trackCount> mixerTracks{};
+        Eq attachEq{};
     };
     struct Track {
         Transport* transport = nullptr;
         float gain = 1.0f;
         bool muted = false, solo = false;
         bool failureReported = false;
+        Eq eq{};
+        std::array<std::array<EqMemory, 2>, 3> eqMemory{};
+        void applyEq(const Eq& next) noexcept;
+        void filter(float* left, float* right, int frames) noexcept;
     };
     void submitControl(const Command& command);
     void applyControls() noexcept;
@@ -107,6 +130,7 @@ private:
     static int callback(const void*, void*, unsigned long, const PaStreamCallbackTimeInfo*, PaStreamCallbackFlags, void*) noexcept;
     static void validateTrack(int index);
     static float validateGain(double gain);
+    Eq prepareEq(const EqGains& gains, const Eq& previous) const;
     const double sampleRate;
     const int frames;
     std::mutex controls;

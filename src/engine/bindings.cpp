@@ -269,7 +269,9 @@ PYBIND11_MODULE(_vcpi_native, module) {
         });
     py::class_<Engine, std::shared_ptr<Engine>>(module, "Engine")
         .def(py::init<double, int>(), py::arg("sample_rate"), py::arg("frames"), py::call_guard<py::gil_scoped_release>())
-        .def("attach", &Engine::attach, py::arg("index"), py::arg("transport"), py::arg("gain") = 1.0, py::arg("muted") = false, py::arg("solo") = false, py::call_guard<py::gil_scoped_release>())
+        .def("attach", &Engine::attach, py::arg("index"), py::arg("transport"), py::arg("gain") = 1.0,
+             py::arg("muted") = false, py::arg("solo") = false, py::arg("eq") = Engine::EqGains{},
+             py::call_guard<py::gil_scoped_release>())
         .def("set_track", &Engine::setTrack, py::arg("index"), py::arg("gain"), py::arg("muted"), py::arg("solo"), py::call_guard<py::gil_scoped_release>())
         .def("set_master_gain", &Engine::setMasterGain, py::arg("gain"), py::call_guard<py::gil_scoped_release>())
         .def("set_mixer", &Engine::setMixer, py::arg("tracks"), py::arg("master_gain"), py::call_guard<py::gil_scoped_release>())

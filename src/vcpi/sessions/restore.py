@@ -46,6 +46,9 @@ def _restore_tracks(host: VcpiCore, data: dict, errors: list[str]):
                 solo=track_data.get("solo", False),
                 vcv_patch_path=track_data.get("vcv_patch_path", ""),
                 pd_patch_path=track_data.get("pd_patch_path", ""),
+                eq_low=track_data.get("eq_low", 0.0),
+                eq_mid=track_data.get("eq_mid", 0.0),
+                eq_high=track_data.get("eq_high", 0.0),
             )
             if track_kind != "deck":
                 _restore_plugin_state(host, idx, track_data)

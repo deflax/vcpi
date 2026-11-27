@@ -192,6 +192,7 @@ class BeatStepProController:
         for rotary, number in enumerate(self.profile.rotary_ccs):
             state, value, bounds = base, "", ""
             target = "unassigned"
+            mode = self.profile.rotary_modes[rotary]
             if track is not None:
                 deck = track.source_type == "deck"
                 if rotary == 0:
@@ -210,6 +211,8 @@ class BeatStepProController:
                     value = cached_value(track.deck.get(field, 0))
                     bounds = ("-16 .. 16" if rotary == 1 else "-0.5 .. 0.5"
                               if rotary == 4 else f"0 .. {track.deck.get('duration', 0)} s")
+                    if rotary == 4 and mode == "absolute":
+                        mode = "absolute; CC 63-64 = zero"
                 elif deck and rotary == 5:
                     target = "loop_bars"
                     value = f"{cached_value(track.deck.get(target, 16))} bars"
@@ -231,7 +234,7 @@ class BeatStepProController:
             bindings.append(ControlBinding(
                 "beatstep", f"Rotary {rotary + 1}", f"ch {channel} CC {number}",
                 f"Track {index + 1}: {target}", value, *state, index + 1,
-                bounds, self.profile.rotary_modes[rotary],
+                bounds, mode,
             ))
         return bindings
 
@@ -521,8 +524,13 @@ class BeatStepProController:
             low, high = (-16.0, 16.0) if rotary == 1 else (-0.5, 0.5)
             observed = float(track.deck.get(field, 0))
             current = self._current(index, track, field, observed)
-            target = (low + (high - low) * value / 127.0 if delta is None
-                      else max(low, min(high, current + delta * (high - low) / 127.0)))
+            if delta is not None:
+                target = max(low, min(high, current + delta * (high - low) / 127.0))
+            elif rotary == 4:
+                # Both midpoint codes are neutral on an absolute encoder.
+                target = low * (63 - value) / 63 if value < 63 else high * max(0, value - 64) / 63
+            else:
+                target = low + (high - low) * value / 127.0
             self._set(index, track, field, target, observed)
         elif rotary == 5:
             observed = track.deck.get("loop_bars", 16)

@@ -48,6 +48,7 @@ def _snapshot_cached(host: VcpiCore) -> dict:
             "effects": effects_data,
         }
         if track.source_type == "deck":
+            track_entry.update(eq_low=track.eq_low, eq_mid=track.eq_mid, eq_high=track.eq_high)
             status = track.deck
             active_state = {
                 "position": status.get("position", status["cue"]),

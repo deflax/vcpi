@@ -391,14 +391,15 @@ class BeatStepProTests(unittest.TestCase):
     def test_rotaries_cover_gain_pitch_coarse_fine_and_phase(self):
         self.press(1)
         for ordinal, value in ((0, 127), (1, 0), (2, 64), (3, 64),
-                               (3, 65), (4, 0), (4, 127)):
+                               (3, 65), (4, 0), (4, 63), (4, 64), (4, 127)):
             self.rotary(ordinal, value)
         for ordinal in (6, 7):
             self.rotary(ordinal, 127)
         self.assertEqual(self.engine.commands, [
             (1, "mixer", {"gain": 1.0}, None, 8), (1, "pitch", -16, None, 8),
             (1, "seek", 64, None, 8), (1, "seek", 64.1, None, 8),
-            (1, "phase_offset", -.5, None, 8), (1, "phase_offset", .5, None, 8)])
+            (1, "phase_offset", -.5, None, 8), (1, "phase_offset", 0, None, 8),
+            (1, "phase_offset", 0, None, 8), (1, "phase_offset", .5, None, 8)])
 
     def test_rotary_six_selects_six_loop_sizes_and_reports_cached_selection(self):
         self.press(4)
