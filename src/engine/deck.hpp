@@ -100,8 +100,13 @@ private:
         Request request;
         std::unique_ptr<juce::AudioFormatReader> reader;
         std::array<std::vector<float>, 2> ring;
-        StereoSinc sinc;
-        std::atomic<std::uint64_t> read{0}, written{0};
+        std::array<StereoSinc, 2> sinc;
+        std::array<std::uint64_t, 2> read{};
+        std::atomic<std::uint64_t> released{0}, written{0};
+        std::size_t capacity = 0;
+        std::uint64_t retain = 0;
+        std::int64_t sourceZero = 0;
+        int head = 0;
         double rate = 0, target = 0;
         BeatAnalysis grid;
         juce::int64 length = 0, nextSource = 0;
@@ -117,6 +122,9 @@ private:
     bool analyze(Track& track, juce::AudioFormatReader& reader, std::uint64_t id, BeatAnalysis& grid);
     void unavailable(Track& track, std::uint64_t id);
     void publishGrid(const Stream& stream) noexcept;
+    void setPhase(double value) noexcept;
+    void queueSnap(double phaseChange) noexcept;
+    bool snap(Stream& stream, double error) noexcept;
     void work() noexcept;
     void rememberSong(double phase) noexcept;
     void commit(int index, double& phase, bool rememberOutgoing = true) noexcept;
@@ -124,6 +132,9 @@ private:
     void setError(std::uint64_t id, const std::string& error);
     bool cancelled(std::uint64_t id) const noexcept;
     const double outputRate, rampStep, pitchStep, nudgeStep;
+    const int fadeFrames;
+    const float fadeStep;
+    const bool phaseSnap;
     std::string bank, locator;
     std::vector<Track> tracks;
     bool syncFilter = true; // Control-owned; worker changes only while joined.
@@ -150,6 +161,9 @@ private:
     // Commands share Plugin's render ownership, never the reader-worker mutex.
     double clockAnchorBeat = 0, clockAnchorTime = 0, nextClockTime = 0, syncSpeed = 1;
     bool clockUpdated = false;
+    bool snapPending = false;
+    double phaseHold = 0, snapBeat = 0;
+    int fadeRemaining = 0;
     float lastLeft = 0, lastRight = 0;
 };
 } // namespace vcpi

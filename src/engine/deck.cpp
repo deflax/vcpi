@@ -2,8 +2,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <future>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
@@ -12,6 +14,11 @@
 namespace vcpi {
 namespace {
 constexpr double minimumSyncSpeed = 0.5, maximumSyncSpeed = 2.0;
+constexpr double clockSnapThreshold = 0.08; // Beats; routine clock correction stays continuous.
+bool phaseSnapEnabled() noexcept {
+    const auto* setting = std::getenv("VCPI_DECK_PHASE_SNAP");
+    return setting == nullptr || std::string_view(setting) != "0";
+}
 double monotonicSeconds() noexcept {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -100,7 +107,11 @@ Deck::Catalog Deck::parseCatalog(const juce::var& parsed) {
 Deck::Deck(const std::string& catalog, double rate)
     : outputRate(rate), rampStep(1.0 / std::max(1.0, rate * 0.005)),
       pitchStep(1.0 - std::exp(-1.0 / (rate * 0.020))),
-      nudgeStep(1.0 - std::exp(-1.0 / (rate * 0.010))) {
+      nudgeStep(1.0 - std::exp(-1.0 / (rate * 0.010))),
+      fadeFrames(static_cast<int>(std::round(0.005 * (std::isfinite(rate)
+          ? std::clamp(rate, 8000.0, 768000.0) : 8000.0)))),
+      fadeStep(1.0f / static_cast<float>(fadeFrames)),
+      phaseSnap(phaseSnapEnabled()) {
     if (!std::isfinite(rate) || rate < 8000 || rate > 768000)
         throw std::invalid_argument("Invalid deck output sample rate");
     const auto parsed = juce::JSON::parse(juce::String::fromUTF8(catalog.c_str()));
@@ -111,8 +122,6 @@ Deck::Deck(const std::string& catalog, double rate)
     syncFilter = resolved.syncFilter;
     const auto initial = resolved.initialTrack;
     auto initialState = tracks[static_cast<std::size_t>(initial - 1)].memory->load();
-    for (auto& stream : streams)
-        for (auto& channel : stream.ring) channel.resize(capacity + mirror);
     requested = {0, static_cast<int>(initial), initialState.position, restore, initialState};
     formats.registerFormat(new juce::WavAudioFormat(), true);
     formats.registerFormat(new juce::AiffAudioFormat(), false);
@@ -294,8 +303,8 @@ void Deck::setError(std::uint64_t id, const std::string& text) {
 bool Deck::fill(Stream& stream) {
     if (stream.failed.load(std::memory_order_relaxed)) return false;
     const auto written = stream.written.load(std::memory_order_relaxed);
-    const auto consumed = stream.read.load(std::memory_order_acquire);
-    const auto available = capacity - static_cast<std::size_t>(written - consumed);
+    const auto released = stream.released.load(std::memory_order_acquire);
+    const auto available = stream.capacity - static_cast<std::size_t>(written - released);
     if (available < decodeFrames) return false;
     // Read ahead across EOF so the renderer can wrap without a seek or a
     // resampler reset. Only preroll before the start of a fresh stream is silent.
@@ -329,11 +338,11 @@ bool Deck::fill(Stream& stream) {
     if (stream.reader->numChannels == 1) decode.copyFrom(1, 0, decode, 0, 0, decodeFrames);
     auto next = written;
     for (int frame = 0; frame < decodeFrames; ++frame) {
-        const auto index = static_cast<std::size_t>(next) & (capacity - 1);
+        const auto index = static_cast<std::size_t>(next) & (stream.capacity - 1);
         for (int channel = 0; channel < 2; ++channel) {
             const auto value = decode.getSample(channel, frame);
             stream.ring[channel][index] = value;
-            if (index < mirror) stream.ring[channel][capacity + index] = value;
+            if (index < mirror) stream.ring[channel][stream.capacity + index] = value;
         }
         ++next;
     }
@@ -467,7 +476,8 @@ void Deck::prepareCatalog(Stream& stream, Request wanted, std::vector<Track>& en
 bool Deck::prepare(Stream& stream, const Request& wanted, Track& track, bool requireGrid) {
     stream.request = wanted;
     stream.failed.store(false);
-    stream.read.store(0);
+    stream.released.store(0);
+    stream.head = 0;
     stream.written.store(0);
     stream.reader = openReader(track);
     stream.rate = stream.reader->sampleRate;
@@ -481,8 +491,20 @@ bool Deck::prepare(Stream& stream, const Request& wanted, Track& track, bool req
     stream.target = wanted.seconds >= length / stream.rate ? length
         : std::clamp(wanted.seconds * stream.rate, 0.0, length);
     const auto targetFrame = static_cast<juce::int64>(std::floor(stream.target));
-    stream.nextSource = targetFrame - history / 2;
-    const auto goal = static_cast<std::uint64_t>(std::clamp(stream.rate * 0.25, 8192.0, static_cast<double>(capacity / 2)));
+    // Keep a half-beat on either side, including the priming window and fades.
+    // Grow only for songs whose source rate/grid won't fit in the default ring.
+    stream.retain = phaseSnap && stream.grid.bpm > 0 ? static_cast<std::uint64_t>(
+        std::ceil(30 * stream.rate / stream.grid.bpm + 0.012 * stream.rate)) + history : 0;
+    stream.capacity = capacity;
+    while (stream.capacity < 2 * stream.retain + 2 * decodeFrames) stream.capacity *= 2;
+    for (auto& channel : stream.ring) channel.resize(stream.capacity + mirror);
+    const auto start = std::max<juce::int64>(0, targetFrame - static_cast<juce::int64>(stream.retain));
+    stream.nextSource = (stream.retain == 0 ? targetFrame : start) - history / 2;
+    stream.sourceZero = -stream.nextSource;
+    const auto prime = static_cast<std::uint64_t>(targetFrame - stream.nextSource - history / 2);
+    const auto ahead = static_cast<std::uint64_t>(std::clamp(stream.rate * 0.25, 8192.0,
+                                                             static_cast<double>(capacity / 2)));
+    const auto goal = prime + std::max(ahead, stream.retain + history);
     while (stream.written.load() < goal) {
         if (cancelled(wanted.id)) return false;
         if (!fill(stream)) break;
@@ -490,9 +512,9 @@ bool Deck::prepare(Stream& stream, const Request& wanted, Track& track, bool req
     if (cancelled(wanted.id)) return false;
     // Prime the retained history directly; no discarded convolution is needed.
     // Preserve the fractional source-frame seek phase for the first output.
-    stream.sinc.reset(stream.ring[0].data(), stream.ring[1].data(),
-                      stream.target - targetFrame);
-    stream.read.store(history, std::memory_order_release);
+    stream.sinc[0].reset(stream.ring[0].data() + prime, stream.ring[1].data() + prime,
+                         stream.target - targetFrame);
+    stream.read[0] = prime + history;
     return true;
 }
 void Deck::work() noexcept {
@@ -580,6 +602,9 @@ void Deck::commit(int index, double& phase, bool rememberOutgoing) noexcept {
     current = index;
     pending = -1;
     cursor = stream.target;
+    snapPending = false;
+    phaseHold = 0;
+    fadeRemaining = 0;
     if (stream.request.mode == selection) {
         const auto& song = stream.request.song;
         phase = song.phaseOffset;
@@ -601,7 +626,10 @@ void Deck::commit(int index, double& phase, bool rememberOutgoing) noexcept {
     }
     // Read-ahead for an end seek already continues with the start of the file.
     if (stream.request.mode == seek && cursor >= stream.length &&
-        playing.load(std::memory_order_relaxed)) cursor = 0;
+        playing.load(std::memory_order_relaxed)) {
+        cursor = 0;
+        stream.sourceZero += stream.length;
+    }
     ended.store(cursor >= stream.length, std::memory_order_release);
     if (cursor >= stream.length) playing.store(false, std::memory_order_release);
     buffering.store(false, std::memory_order_release);
@@ -613,6 +641,39 @@ void Deck::commit(int index, double& phase, bool rememberOutgoing) noexcept {
     stream.state.store(active, std::memory_order_release);
     lastLeft = lastRight = 0;
     commitSequence.fetch_add(1, std::memory_order_release);
+}
+void Deck::queueSnap(double phaseChange) noexcept {
+    if (!phaseSnap || !clockReceived.load(std::memory_order_relaxed) ||
+        !syncEnabled.load(std::memory_order_relaxed) || !playing.load(std::memory_order_relaxed)) return;
+    phaseHold = std::remainder(phaseHold - phaseChange, 1.0);
+    snapPending = true;
+    snapBeat = std::numeric_limits<double>::quiet_NaN();
+}
+void Deck::setPhase(double value) noexcept {
+    const auto change = std::remainder(value - phaseOffset.load(std::memory_order_relaxed), 1.0);
+    if (change != 0) queueSnap(change);
+    phaseOffset.store(value, std::memory_order_release);
+}
+bool Deck::snap(Stream& stream, double error) noexcept {
+    const auto target = cursor + error * 60 * stream.rate / stream.grid.bpm;
+    if (std::abs(target - cursor) < 1 || std::abs(error) < 0.002) return true;
+    // A loop boundary need not be beat-aligned. Retry at the next beat rather
+    // than wrapping the target onto the wrong phase or emitting a silent fade.
+    if (target < 0 || target >= stream.length) return false;
+    const auto frame = static_cast<std::int64_t>(std::floor(target));
+    const auto prime = stream.sourceZero + frame - history / 2;
+    const auto written = stream.written.load(std::memory_order_acquire);
+    const auto fadeInput = mirror + static_cast<std::uint64_t>(0.012 * stream.rate);
+    if (prime < 0 || static_cast<std::uint64_t>(prime) < stream.released.load(std::memory_order_relaxed) ||
+        static_cast<std::uint64_t>(prime) + history + fadeInput > written ||
+        stream.read[stream.head] + fadeInput > written) return false;
+    const auto offset = static_cast<std::size_t>(prime) & (stream.capacity - 1);
+    stream.head ^= 1;
+    stream.sinc[stream.head].reset(stream.ring[0].data() + offset, stream.ring[1].data() + offset, target - frame);
+    stream.read[stream.head] = static_cast<std::uint64_t>(prime) + history;
+    cursor = target;
+    fadeRemaining = fadeFrames;
+    return true;
 }
 void Deck::render(float* left, float* right, int frames) noexcept {
     if (pending >= 0 && (cancelled(streams[pending].request.id) ||
@@ -660,23 +721,41 @@ void Deck::render(float* left, float* right, int frames) noexcept {
         const auto baseSpeed = stream.grid.bpm > 0 ? tempo / stream.grid.bpm : 0;
         activeSync = requestedSync && clockValid && stream.grid.bpm > 0 &&
                      baseSpeed >= minimumSyncSpeed && baseSpeed <= maximumSyncSpeed;
+        const bool wantsAudio = playing.load(std::memory_order_relaxed) && cursor < stream.length;
+        if (!activeSync || !wantsAudio || pending >= 0) {
+            snapPending = false;
+            phaseHold = 0;
+        }
+        if (!wantsAudio) fadeRemaining = 0;
         phaseError = 0;
         if (activeSync) {
             const auto sourceBeat = (cursor / stream.rate - stream.grid.offset) * stream.grid.bpm / 60;
             phaseError = std::remainder(globalBeat + phase - sourceBeat, 1.0);
+            if (snapPending) {
+                if (std::isnan(snapBeat)) snapBeat = std::ceil(globalBeat);
+                if (globalBeat >= snapBeat && fadeRemaining == 0) {
+                    if (snap(stream, phaseError)) {
+                        snapPending = false;
+                        phaseHold = 0;
+                        phaseError = 0;
+                    } else ++snapBeat;
+                }
+            }
             // Close large gaps faster without seeking; taper back to the clock
             // tempo as the deck approaches lock.
-            const auto corrected = baseSpeed * (1 + std::clamp(phaseError * 3.0, -0.16, 0.16));
+            const auto trackingError = snapPending ? std::remainder(phaseError + phaseHold, 1.0) : phaseError;
+            const auto corrected = baseSpeed * (1 + std::clamp(trackingError * 3.0, -0.16, 0.16));
             syncSpeed += (corrected - syncSpeed) * pitchStep;
             speed = syncSpeed;
         } else syncSpeed = speed;
         const auto ratio = stream.rate / outputRate * speed;
-        const auto consumed = stream.read.load(std::memory_order_relaxed);
-        const auto available = stream.written.load(std::memory_order_acquire) - consumed;
-        const bool wantsAudio = playing.load(std::memory_order_relaxed) && cursor < stream.length;
+        const auto consumed = stream.read[stream.head];
+        const auto written = stream.written.load(std::memory_order_acquire);
+        const auto available = written - consumed;
         // The sinc retains its own fractional phase; ceil(ratio)+1 covers the
         // exact next input consumption without mutating history on starvation.
-        const bool hasData = available >= static_cast<std::uint64_t>(std::ceil(ratio) + 1);
+        const auto needed = static_cast<std::uint64_t>(std::ceil(ratio) + 1);
+        const bool hasData = available >= needed;
         const bool audible = wantsAudio && hasData;
         buffering.store(wantsAudio && !hasData, std::memory_order_relaxed);
         const double targetGain = audible && pending < 0 ? 1.0 : 0.0;
@@ -684,21 +763,41 @@ void Deck::render(float* left, float* right, int frames) noexcept {
         if (audible) {
             if (activeSync && targetNudge != 0)
                 phase = std::remainder(phase + 0.02 * targetNudge * beatStep, 1.0);
-            const auto offset = static_cast<std::size_t>(consumed) & (capacity - 1);
-            const auto used = stream.sinc.process(ratio, stream.ring[0].data() + offset,
-                                                  stream.ring[1].data() + offset, lastLeft, lastRight);
-            stream.read.store(consumed + static_cast<std::uint64_t>(used), std::memory_order_release);
+            const auto offset = static_cast<std::size_t>(consumed) & (stream.capacity - 1);
+            stream.read[stream.head] += stream.sinc[stream.head].process(
+                ratio, stream.ring[0].data() + offset, stream.ring[1].data() + offset, lastLeft, lastRight);
+            if (fadeRemaining > 0) {
+                const int tail = stream.head ^ 1;
+                const auto oldOffset = static_cast<std::size_t>(stream.read[tail]) & (stream.capacity - 1);
+                if (written - stream.read[tail] >= needed) {
+                    float oldLeft, oldRight;
+                    stream.read[tail] += stream.sinc[tail].process(
+                        ratio, stream.ring[0].data() + oldOffset, stream.ring[1].data() + oldOffset, oldLeft, oldRight);
+                    const auto oldWeight = static_cast<float>(fadeRemaining) * fadeStep;
+                    lastLeft += (oldLeft - lastLeft) * oldWeight;
+                    lastRight += (oldRight - lastRight) * oldWeight;
+                    --fadeRemaining;
+                } else fadeRemaining = 0;
+            }
             cursor += ratio;
             if (cursor >= stream.length) {
-                cursor -= stream.length;
-                // At high ratios even one output sample can span several
-                // repetitions of an exceptionally short source.
-                if (cursor >= stream.length) cursor = std::fmod(cursor, stream.length);
+                // At high ratios even one output sample can span several repetitions.
+                const auto loops = static_cast<std::int64_t>(cursor / stream.length);
+                cursor -= static_cast<double>(loops * stream.length);
+                stream.sourceZero += loops * stream.length;
             }
         }
         left[frame] = lastLeft * static_cast<float>(gain);
         right[frame] = lastRight * static_cast<float>(gain);
         globalBeat += beatStep;
+    }
+    auto& stream = streams[current];
+    auto oldest = stream.read[stream.head];
+    if (fadeRemaining > 0) oldest = std::min(oldest, stream.read[stream.head ^ 1]);
+    if (oldest > stream.retain) {
+        const auto release = oldest - stream.retain;
+        if (release > stream.released.load(std::memory_order_relaxed))
+            stream.released.store(release, std::memory_order_release);
     }
     phaseOffset.store(phase, std::memory_order_release);
     positionSeconds.store(cursor / streams[current].rate, std::memory_order_release);
@@ -738,7 +837,7 @@ double Deck::setParameter(const std::string& key, double value) {
     } else if (key == "phase_offset") {
         if (value < -0.5 || value > 0.5)
             throw std::invalid_argument("Deck phase_offset must be in [-0.5, 0.5]");
-        phaseOffset.store(value, std::memory_order_release);
+        setPhase(value);
     } else if (key == "sync") {
         syncEnabled.store(value != 0, std::memory_order_release);
         if (value == 0) syncActive.store(false, std::memory_order_release);
@@ -748,6 +847,14 @@ double Deck::setParameter(const std::string& key, double value) {
 void Deck::setClock(double bpm, double beat, double sampledAtSeconds) {
     if (!std::isfinite(bpm) || bpm <= 0 || !std::isfinite(beat) || !std::isfinite(sampledAtSeconds))
         throw std::invalid_argument("Deck clock requires positive finite tempo and finite beat/time");
+    if (clockReceived.load(std::memory_order_relaxed)) {
+        const auto oldTempo = targetTempo.load(std::memory_order_relaxed);
+        const auto jump = beat - (clockAnchorBeat + (sampledAtSeconds - clockAnchorTime) * oldTempo / 60);
+        const auto phaseChange = std::remainder(jump, 1.0);
+        if (std::abs(phaseChange) >= clockSnapThreshold) queueSnap(phaseChange);
+        else if (snapPending && std::abs(jump) >= clockSnapThreshold)
+            snapBeat = std::numeric_limits<double>::quiet_NaN();
+    }
     clockAnchorBeat = beat;
     clockAnchorTime = sampledAtSeconds;
     targetTempo.store(bpm, std::memory_order_release);
@@ -757,7 +864,7 @@ void Deck::setClock(double bpm, double beat, double sampledAtSeconds) {
 void Deck::command(const std::string& action, double value) {
     if (!std::isfinite(value)) throw std::invalid_argument("Deck command value must be finite");
     if (action == "phase_reset") {
-        phaseOffset.store(0, std::memory_order_release);
+        setPhase(0);
     } else if (action == "reanalyze") {
         playing.store(false, std::memory_order_release);
         request(appliedTrack.load(std::memory_order_acquire),

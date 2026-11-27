@@ -666,15 +666,24 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertEqual(reference_status["phase_offset"], 0)
         self.assertAlmostEqual(reference_status["bpm"] * reference_status["playback_speed"], 120, delta=0.3)
 
-    def test_direct_phase_and_reset_slew_audio_without_transport_jumps(self):
+    def test_direct_phase_and_reset_snap_on_beat_with_a_crossfade(self):
         path = self.percussion("direct-phase", seconds=50)
+        # Keep percussion on the left for phase checks and a quiet ramp on the
+        # right, where any unblended playhead jump would make a visible step.
+        with wave.open(str(path), "rb") as source:
+            mono = np.frombuffer(source.readframes(source.getnframes()), dtype="<i2")
+        ramp = 0.1 * np.clip(np.arange(len(mono)) / self.rate - 11, -5, 7)
+        stereo = np.column_stack((mono, ramp * 32767)).astype("<i2")
+        with wave.open(str(path), "wb") as output:
+            output.setparams((2, 2, self.rate, 0, "NONE", "not compressed"))
+            output.writeframes(stereo.tobytes())
         decks = [self.deck([path]), self.deck([path])]
         self.clock(decks, 120)
         for plugin, _ in decks:
             plugin.set_parameter("play", True)
-        self.render(decks, 8)
-        plugin, _ = decks[1]
-        for offset, deadline in ((0.25, 1.1), (-0.25, 1.8), (0, 1.1)):
+        self.render(decks, 8.125)
+        plugin, runner = decks[1]
+        for offset in (0.25, -0.20, 0):
             with self.subTest(offset=offset):
                 before = plugin.deck_status()
                 if offset:
@@ -685,10 +694,24 @@ class NativeDeckSyncTests(unittest.TestCase):
                 self.assertEqual(after["phase_offset"], offset)
                 for key in ("position", "cue", "play", "playback_speed", "request_id"):
                     self.assertEqual(after[key], before[key], key)
-                self.render(decks, self.frames / self.rate)
-                advance = plugin.deck_status()["position"] - before["position"]
-                self.assertAlmostEqual(advance, self.frames / self.rate, delta=0.004)
-                self.render(decks, deadline - self.frames / self.rate)
+                previous, ramp_blocks, jumps = before["position"], [], []
+                block_seconds = self.frames / self.rate
+                for _ in range(math.ceil(0.52 / block_seconds)):
+                    decks[0][1].render_once()
+                    ramp_blocks.append(runner.render_once()[:, 1])
+                    state = plugin.deck_status()
+                    step = state["position"] - previous - block_seconds
+                    if abs(step) > 0.03:
+                        ref = decks[0][0].deck_status()
+                        beat = (ref["position"] - ref["beat_offset"]) * ref["bpm"] / 60
+                        self.assertLess(abs(math.remainder(beat, 1)), 0.045)
+                        jumps.append(step)
+                    previous = state["position"]
+                    self.assertAlmostEqual(state["bpm"] * state["playback_speed"], 120, delta=0.35)
+                expected = math.remainder(offset - before["phase_offset"], 1) * 0.5
+                self.assertEqual(len(jumps), 1)
+                self.assertAlmostEqual(jumps[0], expected, delta=0.003)
+                self.assertLess(np.max(np.abs(np.diff(np.concatenate(ramp_blocks)))), 0.001)
                 self.assertLess(abs(plugin.deck_status()["beat_phase_error"]), 0.01)
                 reference, corrected = map(self.pulse_times, self.render(decks, 2))
                 status = plugin.deck_status()
@@ -696,6 +719,30 @@ class NativeDeckSyncTests(unittest.TestCase):
                 for pulse in reference[1:-1]:
                     nearest = corrected[np.argmin(np.abs(corrected - pulse))]
                     self.assertAlmostEqual(nearest - pulse, -offset * 0.5, delta=0.012)
+
+    def test_shared_phase_reset_snaps_without_a_speed_bend(self):
+        plugin, runner = self.deck([self.percussion("clock-reset")], play=True)
+        status = plugin.deck_status()
+        bpm = status["bpm"]
+        beat = -status["beat_offset"] * bpm / 60
+        sampled_at = time.monotonic()
+        plugin.set_deck_clock(bpm, beat, sampled_at)
+        for _ in range(4):
+            runner.render_once()
+        previous = plugin.deck_status()["position"]
+        plugin.set_deck_clock(bpm, beat + 0.3, sampled_at)
+        jumps = []
+        for _ in range(32):
+            runner.render_once()
+            status = plugin.deck_status()
+            step = status["position"] - previous - self.frames / self.rate
+            if abs(step) > 0.03:
+                jumps.append(step)
+            self.assertAlmostEqual(status["playback_speed"], 1, delta=0.006)
+            previous = status["position"]
+        self.assertEqual(len(jumps), 1)
+        self.assertAlmostEqual(jumps[0], 0.3 * 60 / bpm, delta=0.003)
+        self.assertLess(abs(status["beat_phase_error"]), 0.01)
 
     def test_phase_wrap_pause_end_and_sync_toggle_preserve_correction(self):
         path = self.percussion("wrap")

@@ -642,7 +642,7 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | `track 1 deck cue set` | Store current source position without moving |
 | `track 1 deck cue` | Recall cue and pause |
 | `get 1 phase_offset` / `set 1 phase_offset 0.125` | Read / set per-song phase correction in beats, -0.5..+0.5; positive advances the deck |
-| `track 1 deck phase reset` | Clear phase correction without seeking, pausing or changing shared BPM |
+| `track 1 deck phase reset` | Clear phase correction without pausing or changing shared BPM |
 
 On each MIDI Mix deck strip, the top knob selects **`index`** (the 1-based
 playlist entry), the middle knob controls **`seek`** (zero to song duration),
@@ -650,10 +650,17 @@ and the bottom knob sets **`phase_offset`** (−0.5 to +0.5 beats). The two cent
 MIDI values (63 and 64) set exactly zero. With sync active, the deck settles
 at the selected phase instead of continuously drifting.
 
-Large phase gaps close with up to ±16% temporary speed correction, tapering
-back to the shared tempo as the deck locks in. This bends pitch briefly but
-doesn't jump the playhead. The host sends material tempo changes on its next
-timing tick rather than waiting for the regular clock refresh.
+While a synced deck is playing, direct phase changes, phase reset, and large
+shared-clock phase jumps (such as a BeatStep restart) realign on the next beat
+with a 5 ms crossfade. A snap can skip or repeat up to half a source beat, but
+doesn't bend pitch to close the phase gap. If the target crosses a song loop
+boundary or isn't buffered yet, the deck retries on the following beat.
+Set `VCPI_DECK_PHASE_SNAP=0` in the daemon environment before startup to use
+continuous speed correction instead of snaps.
+
+Ordinary drift and synced nudge still use gradual speed correction. The host
+sends material tempo changes on its next timing tick rather than waiting for
+the regular clock refresh. A real tempo change still changes pitch.
 Routine clock refreshes keep the deck's sample timing continuous so worker
 wake-up jitter doesn't trigger a new pitch correction on every refresh.
 
@@ -885,8 +892,9 @@ track 1 deck phase reset
 
 `phase_offset` is separate from the analyzer's `beat_offset`; it never edits the
 shared analysis cache. Its range is -0.5..+0.5 beats, and continued nudging wraps
-at half a beat. This adjusts beat phase, not bar/downbeat position. Direct setting
-or resetting changes the target without seeking; active sync realigns smoothly.
+at half a beat. This adjusts beat phase, not bar/downbeat position. Direct
+setting or resetting snaps on the next beat while a synced deck is playing,
+unless phase snaps are disabled.
 The correction survives pause, seek, cue recall, reanalysis, sync/tempo changes,
 song switching and session save/restore. Each song has its own correction;
 replacing the whole playlist resets it.
