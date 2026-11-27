@@ -436,16 +436,13 @@ to select a port explicitly; `beatstep close` disables automatic reconnection.
 Do not open the same port as a generic MIDI input.
 
 - SEQUENCER 1 -> track 3; SEQUENCER 2 -> track 4; DRUM -> track 5.
-- CONTROL buttons 1–8 operate the deck on track 1; buttons 9–16 operate track 2.
-- Rotaries 1–4 and 9–12 target track 1; 5–8 and 13–16 target track 2.
+- CONTROL buttons 1–16 select the focused track; pads and rotaries act on it.
 - Mappings live in `controllers/beatstep_pro.py`; vcpi never rewrites hardware
   templates or requires per-session MIDI learn.
 
-The explicit application profile expects CONTROL channel 16, sequence channels
-1/2/10, Gate button CCs 36–51 and absolute rotary CCs 20–35. **These are not
-verified Arturia factory CC assignments.** Adapt the code profile to the
-controller's existing template once; CONTROL and sequencer channels must be
-distinct. See [BeatStep Pro setup](USAGE.md#beatstep-pro-controller) for details.
+The profile uses CONTROL (USER) on channel 16 to keep it separate from SEQ1.
+The sequencers keep Arturia's default channels: SEQ1 on 1, SEQ2 on 2, and DRUM
+on 10. See [BeatStep Pro setup](USAGE.md#beatstep-pro-controller) for the control map.
 
 ### Shared clock and transport
 

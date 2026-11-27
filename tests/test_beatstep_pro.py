@@ -162,6 +162,21 @@ class BeatStepProTests(unittest.TestCase):
         self.send(0x92, 60, 100)
         self.assertEqual(len(self.engine.midi), 6)
 
+    def test_seq1_and_control_pad_can_play_the_same_note_independently(self):
+        self.send(0xBF, 37, 127)
+        self.send(0xBF, 37, 0)
+        self.send(0xBF, 20, 127)
+        self.send(0x90, 60, 100)
+        self.send(0x9F, 60, 127)
+        self.send(0x80, 60, 0)
+        self.send(0x8F, 60, 0)
+        self.assertEqual(self.engine.commands, [
+            (1, "mixer", {"gain": 1.0}, None, 8),
+            (1, "play_toggle", 0, None, 8)])
+        self.assertEqual([(index, message.type, message.note)
+                          for index, message, _ in self.engine.midi],
+                         [(2, "note_on", 60), (2, "note_off", 60)])
+
     def test_generation_safe_note_releases_and_close_sustain_cleanup(self):
         self.send(0x90, 60, 100)
         self.send(0xB0, 64, 127)
@@ -543,7 +558,7 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(self.engine.commands, [(1, "play_toggle", 0, None, 8)] * 2)
         self.send(0x90, 60, 127)
         self.assertEqual(self.engine.midi[-1][0], 2)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "distinct MIDI channels"):
             BeatStepProProfile(control_channel=0)
 
     def filtered_track(self):

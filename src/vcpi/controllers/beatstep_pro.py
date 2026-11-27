@@ -1,12 +1,10 @@
 """BeatStep Pro input, without changing the device's stored controller map.
 
-The explicit vcpi profile below is NOT an Arturia factory-map claim. The 2.0
-manual, sections 2.2 and 11.1, lists controller numbers as 'Varies'. Match this
-profile in code to the existing device template: no learning or SysEx uploads.
-CONTROL must use a channel distinct from all sequencers (default here: 16).
-Select CONTROL, hold CHAN and press step 16; controls must follow USER channel.
+The sequencers use Arturia's default MIDI channels. CONTROL uses channel 16
+to stay separate from SEQ1. In CONTROL mode, hold CHAN and press step 16;
+the mapped controls must follow the USER channel.
 Step buttons and pads must send Gate messages, not Scenes.
-The profile also accepts Gate notes and explicitly selected relative encodings.
+Control numbers are vcpi-specific (Arturia's 2.0 manual lists them as 'Varies').
 """
 
 from __future__ import annotations
@@ -39,7 +37,7 @@ PAD_ACTIONS = (
 class BeatStepProProfile:
     """Existing-template expectations; MIDI channels are zero-based.
 
-    Numbers are deliberately explicit application defaults, not factory values.
+    Control numbers are application assignments, not Arturia factory values.
     relative modes describe wire encodings, not an unverified Arturia mode ID:
     twos_complement: 1/+1, 127/-1; offset: 65/+1, 63/-1;
     sign_magnitude: 1/+1, 65/-1. Absolute is the documented device default.

@@ -1474,21 +1474,20 @@ Its explicit application defaults are:
 | SEQUENCER 1 | Channel 1 | Track 3 |
 | SEQUENCER 2 | Channel 2 | Track 4 |
 | DRUM | Channel 10 | Track 5 |
-| CONTROL step buttons 1–16 | Channel 16, Gate CCs 36–51 in button order | Select focused track 1–16 only |
-| CONTROL rotaries 1–16 | Channel 16, CCs 20–35 in rotary order | Focused track; absolute 0–127 except rotary 9 |
-| CONTROL performance pads 1–7 | Channel 16, Gate notes 60–66 in pad order | Focused deck actions |
+| CONTROL step buttons 1–16 | USER (channel 16), Gate CCs 36–51 in button order | Select focused track 1–16 only |
+| CONTROL rotaries 1–16 | USER (channel 16), CCs 20–35 in rotary order | Focused track; absolute 0–127 except rotary 9 |
+| CONTROL performance pads 1–7 | USER (channel 16), Gate notes 60–66 in pad order | Focused deck actions |
 
-**These numerical assignments are not claimed to be Arturia factory defaults.**
-The [Arturia 2.0 manual](https://dl.arturia.net/products/beatstep-pro/manual/beatstep-pro_Manual_2_0_EN.pdf),
-sections 2.2, 9 and 11, lists controller CC numbers as “Varies” and the default
-USER channel as 1. Match `BeatStepProProfile` to the hardware template in code.
-CONTROL must have a distinct channel from the sequencers; controls using USER
-follow the channel chosen with CONTROL → hold CHAN → step number. Step buttons
-must transmit MIDI rather than recall Scenes. Configure step buttons and pads
-as Gate controls, with press and release messages. `button_type` and `pad_type`
-each support `"cc"` or `"note"`; the default `pad_type` is `"note"` and
-`pad_numbers` is `tuple(range(60, 67))`. Pads use the same CONTROL channel.
-Avoid overlapping channel/message assignments: software cannot distinguish them.
+SEQ1, SEQ2, and DRUM keep [Arturia's default channels](https://support.arturia.com/hc/en-us/article_attachments/4428077505938/QuickStart_Using-your-Beatstep-Pro-with-Ableton.pdf#page=3).
+The [Arturia manual (§2.2)](https://dl.arturia.net/products/beatstep-pro/manual/beatstep-pro_Manual_2_0_EN.pdf#page=23)
+defaults CONTROL's USER channel to 1, which overlaps SEQ1. For vcpi, enter
+CONTROL mode, hold CHAN, and press step 16 to set USER to channel 16.
+
+The CC and pad note assignments are vcpi-specific. In MIDI Control Center,
+set the mapped controls to USER, set step buttons to Gate CC and performance
+pads to Gate MIDI Note, and make sure the step buttons send MIDI rather than
+recall Scenes. Custom `BeatStepProProfile` mappings can use notes or CCs for
+buttons and pads, but CONTROL must stay on a channel unused by the sequencers.
 
 All rotaries follow the application's shared focused track, initially track 1.
 The `focus [1-16]` command and CONTROL step buttons read or select the same
