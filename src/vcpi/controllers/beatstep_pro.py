@@ -213,7 +213,7 @@ class BeatStepProController:
                               if rotary == 4 else f"0 .. {track.deck.get('duration', 0)} s")
                     if rotary == 4 and mode == "absolute":
                         mode = "absolute; CC 63-64 = zero"
-                elif deck and rotary == 5:
+                elif deck and rotary == 7:
                     target = "loop_bars"
                     value = f"{cached_value(track.deck.get(target, 16))} bars"
                     bounds = " / ".join(map(str, DECK_LOOP_SIZES))
@@ -532,7 +532,7 @@ class BeatStepProController:
             else:
                 target = low + (high - low) * value / 127.0
             self._set(index, track, field, target, observed)
-        elif rotary == 5:
+        elif rotary == 7:
             observed = track.deck.get("loop_bars", 16)
             if delta is None:
                 self._set(index, track, "loop_bars", deck_loop_bars_from_cc(value), observed)

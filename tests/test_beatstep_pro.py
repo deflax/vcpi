@@ -393,7 +393,7 @@ class BeatStepProTests(unittest.TestCase):
         for ordinal, value in ((0, 127), (1, 0), (2, 64), (3, 64),
                                (3, 65), (4, 0), (4, 63), (4, 64), (4, 127)):
             self.rotary(ordinal, value)
-        for ordinal in (6, 7):
+        for ordinal in (5, 6):
             self.rotary(ordinal, 127)
         self.assertEqual(self.engine.commands, [
             (1, "mixer", {"gain": 1.0}, None, 8), (1, "pitch", -16, None, 8),
@@ -401,20 +401,20 @@ class BeatStepProTests(unittest.TestCase):
             (1, "phase_offset", -.5, None, 8), (1, "phase_offset", 0, None, 8),
             (1, "phase_offset", 0, None, 8), (1, "phase_offset", .5, None, 8)])
 
-    def test_rotary_six_selects_six_loop_sizes_and_reports_cached_selection(self):
+    def test_rotary_eight_selects_six_loop_sizes_and_reports_cached_selection(self):
         self.press(4)
         for value in (0, 22, 43, 64, 86, 127):
-            self.send(0xBF, 93, value)
+            self.send(0xBF, 75, value)
         self.assertEqual(self.engine.commands, [
             (4, "loop_bars", bars, None, 8) for bars in (1, 2, 4, 8, 16, 32)])
         self.engine.tracks[4].deck["loop_bars"] = 8
         bindings = {binding.control: binding for binding in self.controller.control_bindings()}
-        self.assertEqual(bindings["Rotary 6"].value, "8 bars")
+        self.assertEqual(bindings["Rotary 8"].value, "8 bars")
 
-    def test_relative_rotary_six_steps_and_clamps_loop_sizes(self):
+    def test_relative_rotary_eight_steps_and_clamps_loop_sizes(self):
         self.configure(rotary_modes=("offset",) * 16)
         for value in (65, 65, 63, 63, 63):
-            self.rotary(5, value)
+            self.rotary(7, value)
         self.assertEqual(self.engine.commands, [
             (0, "loop_bars", bars, None, 7) for bars in (32, 16, 8, 4)])
 

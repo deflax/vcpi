@@ -1595,9 +1595,9 @@ but their rotaries and performance pads make no changes.
 | 3 | Coarse seek; absolute mode spans the song | Bank control 2 |
 | 4 | Fine seek; 0.1 seconds per increment | Bank control 3 |
 | 5 | Phase offset, −0.5 to +0.5 beats; absolute center is flat | Bank control 4 |
-| 6 | Loop length: 1, 2, 4, 8, 16 or 32 bars | Bank control 5 |
+| 6 | Unassigned | Bank control 5 |
 | 7 | Unassigned | Bank control 6 |
-| 8 | Unassigned | Bank control 7 |
+| 8 | Loop length: 1, 2, 4, 8, 16 or 32 bars | Bank control 7 |
 | 9 | Immediate stepped `index` | Previous/next source-control bank |
 | 10 | Insert-effect control 1 | Bank control 8 |
 | 11 | Insert-effect control 2 | Bank control 9 |
@@ -1643,7 +1643,7 @@ load leaves the current song playing, and the newest selection wins.
 | User | 51 | `loop_toggle`: arm or exit the deck loop |
 
 The bottom row (notes 36–43) is unassigned. Pad aftertouch does not trigger actions.
-Rotary 6 (CC 93) selects one of six loop lengths in equal zones in absolute mode,
+Rotary 8 (CC 75) selects one of six loop lengths in equal zones in absolute mode,
 or steps through them in a relative mode. On a focused deck, `show controls beatstep`
 shows the selected length and the User pad's loop state.
 
