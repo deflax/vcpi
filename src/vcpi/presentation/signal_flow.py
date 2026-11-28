@@ -8,8 +8,9 @@ from textwrap import wrap
 
 from vcpi.controllers.akai_midimix import midimix_bindings
 from vcpi.controllers.beatstep_pro import PROFILE_NOTE, SEQUENCE_TRACKS
+from vcpi.controllers.bindings import DECK_LOOP_SIZES
 from vcpi.controllers.midi_input import (
-    DECK_LOOP_BARS_CC, DECK_LOOP_SIZES, DECK_NOTE_BINDINGS, DECK_PITCH_CC, DECK_SELECT_CC,
+    DECK_LOOP_BARS_CC, DECK_NOTE_BINDINGS, DECK_PITCH_CC, DECK_SELECT_CC,
 )
 from vcpi.models import NUM_TRACKS
 from vcpi.presentation.plugin_info import plugin_metadata_rows

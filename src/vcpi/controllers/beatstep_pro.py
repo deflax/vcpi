@@ -20,8 +20,8 @@ from vcpi.deck_bank import selectable_indexes
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.midi import MidiInPort
 from vcpi.controllers.bindings import (
-    ControlBinding, cached_value, input_availability, parameter_range,
-    parameter_value, supported_parameter,
+    ControlBinding, DECK_LOOP_SIZES, cached_value, deck_loop_bars_from_cc,
+    input_availability, parameter_range, parameter_value, supported_parameter,
 )
 
 
@@ -30,7 +30,7 @@ PROFILE_NOTE = "Expected vcpi profile; device template not verified."
 SEQUENCE_TRACKS = (0, 1, 2)
 PAD_ACTIONS = (
     "play_toggle", "cue", "cue_set", "sync", "nudge_down", "nudge_up",
-    "phase_reset",
+    "phase_reset", "loop_toggle",
 )
 
 
@@ -48,7 +48,7 @@ class BeatStepProProfile:
     sequence_channels: tuple[int, int, int] = (0, 1, 9)
     button_numbers: tuple[int, ...] = (*range(20, 32), *range(52, 56))
     button_type: str = "cc"
-    pad_numbers: tuple[int, ...] = tuple(range(44, 51))
+    pad_numbers: tuple[int, ...] = tuple(range(44, 52))
     pad_type: str = "note"
     rotary_ccs: tuple[int, ...] = (10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72)
     rotary_modes: tuple[str, ...] = ("absolute",) * 16
@@ -71,7 +71,7 @@ class BeatStepProProfile:
         if (self.pad_type not in ("cc", "note") or len(self.pad_numbers) != len(PAD_ACTIONS)
                 or len(set(self.pad_numbers)) != len(self.pad_numbers)
                 or any(not 0 <= number <= 127 for number in self.pad_numbers)):
-            raise ValueError("supply seven distinct Gate pad messages")
+            raise ValueError(f"supply {len(PAD_ACTIONS)} distinct Gate pad messages")
         if self.pad_type == self.button_type and set(self.pad_numbers) & set(self.button_numbers):
             raise ValueError("pad and step messages must not overlap")
         if self.pad_type == "cc" and set(self.pad_numbers) & set(self.rotary_ccs):
@@ -176,14 +176,18 @@ class BeatStepProController:
                 *connected, button + 1, mode="Gate: press",
             ))
         for pad, number in enumerate(self.profile.pad_numbers):
+            action = PAD_ACTIONS[pad]
+            value = ""
             state = base
             if track is not None and track.source_type != "deck":
                 state = ("unsupported", "deck-only performance control")
+            elif track is not None and action == "loop_toggle":
+                value = track.deck.get("loop_state", "off")
             bindings.append(ControlBinding(
                 "beatstep", f"Pad {pad + 1}",
                 f"ch {channel} {self.profile.pad_type.upper()} {number}",
-                f"Track {index + 1}: {PAD_ACTIONS[pad]}", "", *state,
-                index + 1, mode="Gate: press/release",
+                f"Track {index + 1}: {action}", value, *state,
+                index + 1, mode="Gate: press/release" if pad in (4, 5) else "Gate: press",
             ))
         for rotary, number in enumerate(self.profile.rotary_ccs):
             state, value, bounds = base, "", ""
@@ -206,6 +210,10 @@ class BeatStepProController:
                     value = cached_value(track.deck.get(field, 0))
                     bounds = ("-16 .. 16" if rotary == 1 else "-0.5 .. 0.5"
                               if rotary == 4 else f"0 .. {track.deck.get('duration', 0)} s")
+                elif deck and rotary == 5:
+                    target = "loop_bars"
+                    value = f"{cached_value(track.deck.get(target, 16))} bars"
+                    bounds = " / ".join(map(str, DECK_LOOP_SIZES))
                 else:
                     binding = self._binding(index, track, rotary)
                     if binding is None:
@@ -516,6 +524,16 @@ class BeatStepProController:
             target = (low + (high - low) * value / 127.0 if delta is None
                       else max(low, min(high, current + delta * (high - low) / 127.0)))
             self._set(index, track, field, target, observed)
+        elif rotary == 5:
+            observed = track.deck.get("loop_bars", 16)
+            if delta is None:
+                self._set(index, track, "loop_bars", deck_loop_bars_from_cc(value), observed)
+            elif delta:
+                current = self._current(index, track, "loop_bars", observed)
+                step = DECK_LOOP_SIZES.index(current)
+                target = DECK_LOOP_SIZES[max(0, min(len(DECK_LOOP_SIZES) - 1, step + delta))]
+                if target != current:
+                    self._set(index, track, "loop_bars", target, observed)
         elif rotary in (2, 3):
             observed = float(track.deck.get("position", 0))
             current = self._current(index, track, "seek", observed)

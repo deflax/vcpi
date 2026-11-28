@@ -192,7 +192,7 @@ class BeatStepProTests(unittest.TestCase):
         self.send(0xAF, 44, 70)
         self.send(0x80, 44, 0)
         self.send(0x8F, 44, 64)
-        for unassigned in (51, *range(36, 44)):
+        for unassigned in range(36, 44):
             self.send(0x9F, unassigned, 100)
             self.send(0x8F, unassigned, 64)
         self.assertEqual(self.engine.commands, [
@@ -243,7 +243,7 @@ class BeatStepProTests(unittest.TestCase):
         self.press(14)
         for ordinal in range(16):
             self.rotary(ordinal, 127)
-        for ordinal in range(7):
+        for ordinal in range(8):
             self.tap_pad(ordinal)
         self.assertEqual(self.track_focus.snapshot()[0], 14)
         self.assertEqual(self.engine.commands, [])
@@ -335,6 +335,19 @@ class BeatStepProTests(unittest.TestCase):
             (3, "cue_set", 0, None, 7), (3, "sync", True, None, 7),
             (3, "sync", False, None, 7), (3, "phase_reset", 0, None, 7)])
 
+    def test_user_pad_toggles_once_per_press_on_focused_deck(self):
+        self.press(3)
+        self.send(0x9F, 51, 100)
+        self.send(0x9F, 51, 110)
+        self.press(4)
+        self.send(0x8F, 51, 0)
+        self.send(0x9F, 51, 100)
+        self.assertEqual(self.engine.commands, [
+            (3, "loop_toggle", 0, None, 7), (4, "loop_toggle", 0, None, 8)])
+        self.engine.tracks[4].deck["loop_state"] = "exit queued"
+        bindings = {binding.control: binding for binding in self.controller.control_bindings()}
+        self.assertEqual(bindings["Pad 8"].value, "exit queued")
+
     def test_opposed_nudges_release_original_track_after_focus_change(self):
         self.press(3)
         self.pad(4)
@@ -380,12 +393,29 @@ class BeatStepProTests(unittest.TestCase):
         for ordinal, value in ((0, 127), (1, 0), (2, 64), (3, 64),
                                (3, 65), (4, 0), (4, 127)):
             self.rotary(ordinal, value)
-        for ordinal in (5, 6, 7):
+        for ordinal in (6, 7):
             self.rotary(ordinal, 127)
         self.assertEqual(self.engine.commands, [
             (1, "mixer", {"gain": 1.0}, None, 8), (1, "pitch", -16, None, 8),
             (1, "seek", 64, None, 8), (1, "seek", 64.1, None, 8),
             (1, "phase_offset", -.5, None, 8), (1, "phase_offset", .5, None, 8)])
+
+    def test_rotary_six_selects_six_loop_sizes_and_reports_cached_selection(self):
+        self.press(4)
+        for value in (0, 22, 43, 64, 86, 127):
+            self.send(0xBF, 93, value)
+        self.assertEqual(self.engine.commands, [
+            (4, "loop_bars", bars, None, 8) for bars in (1, 2, 4, 8, 16, 32)])
+        self.engine.tracks[4].deck["loop_bars"] = 8
+        bindings = {binding.control: binding for binding in self.controller.control_bindings()}
+        self.assertEqual(bindings["Rotary 6"].value, "8 bars")
+
+    def test_relative_rotary_six_steps_and_clamps_loop_sizes(self):
+        self.configure(rotary_modes=("offset",) * 16)
+        for value in (65, 65, 63, 63, 63):
+            self.rotary(5, value)
+        self.assertEqual(self.engine.commands, [
+            (0, "loop_bars", bars, None, 7) for bars in (32, 16, 8, 4)])
 
     def test_all_relative_encodings_use_signed_seek_deltas(self):
         for mode, positive, negative in (
@@ -586,7 +616,7 @@ class BeatStepProTests(unittest.TestCase):
     def test_non_deck_pads_and_sequences_to_decks_do_not_trigger(self):
         self.engine.tracks[3] = self.synth(1)
         self.press(3)
-        for ordinal in range(7):
+        for ordinal in range(8):
             self.tap_pad(ordinal)
         for index, channel in enumerate((0, 1, 9)):
             self.engine.tracks[index] = deck(90 + index)
@@ -600,7 +630,7 @@ class BeatStepProTests(unittest.TestCase):
     def test_configurable_note_steps_cc_pads_and_channel_separation(self):
         self.load_sequence_sources()
         self.configure(button_type="note", button_numbers=tuple(range(80, 96)),
-                       pad_type="cc", pad_numbers=tuple(range(60, 67)))
+                       pad_type="cc", pad_numbers=tuple(range(60, 68)))
         self.send(0x9F, 84, 127)
         self.send(0x9F, 84, 0)
         self.assertEqual(self.track_focus.snapshot()[0], 4)

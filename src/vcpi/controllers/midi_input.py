@@ -11,6 +11,7 @@ import logging
 from threading import RLock
 from typing import Optional
 
+from vcpi.controllers.bindings import deck_loop_bars_from_cc
 from vcpi.deck_bank import selectable_indexes
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.midi import MidiInPort
@@ -27,7 +28,6 @@ DECK_NOTE_BINDINGS = {
 DECK_PITCH_CC = 20
 DECK_SELECT_CC = 21
 DECK_LOOP_BARS_CC = 22
-DECK_LOOP_SIZES = (1, 2, 4, 8, 16, 32)
 
 
 class MidiInputController:
@@ -121,9 +121,9 @@ class MidiInputController:
                     self._engine.enqueue_param_change(
                         track_index, "index", selection, generation=generation)
             elif msg.control == DECK_LOOP_BARS_CC:
-                bars = DECK_LOOP_SIZES[msg.value * len(DECK_LOOP_SIZES) // 128]
                 self._engine.enqueue_param_change(
-                    track_index, "loop_bars", bars, generation=generation)
+                    track_index, "loop_bars", deck_loop_bars_from_cc(msg.value),
+                    generation=generation)
 
     def on_midi(self, event, data=None):
         """rtmidi callback forwarding MIDI into routed tracks."""

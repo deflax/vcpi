@@ -1551,7 +1551,7 @@ rewriting occurs. Other hardware templates may send different messages.
 | DRUM | Channel 10 | Track 3 |
 | CONTROL step buttons 1–16 | USER (channel 16), Gate CCs 20–31 then 52–55, in button order | Select focused track 1–16 only |
 | CONTROL rotaries 1–16 | USER (channel 16), CCs `10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72` in rotary order | Focused track; all absolute 0–127 |
-| CONTROL performance pads | USER (channel 16), Gate notes 44–50 (see pad labels below) | Focused deck on any track |
+| CONTROL performance pads | USER (channel 16), Gate notes 44–51 (see pad labels below) | Focused deck on any track |
 
 SEQ1, SEQ2, and DRUM keep [Arturia's default channels](https://support.arturia.com/hc/en-us/article_attachments/4428077505938/QuickStart_Using-your-Beatstep-Pro-with-Ableton.pdf#page=3).
 The [Arturia manual (§2.2)](https://dl.arturia.net/products/beatstep-pro/manual/beatstep-pro_Manual_2_0_EN.pdf#page=23)
@@ -1588,7 +1588,7 @@ but their rotaries and performance pads make no changes.
 | 3 | Coarse seek; absolute mode spans the song | Bank control 2 |
 | 4 | Fine seek; 0.1 seconds per increment | Bank control 3 |
 | 5 | Phase offset, −0.5 to +0.5 beats | Bank control 4 |
-| 6 | Unassigned | Bank control 5 |
+| 6 | Loop length: 1, 2, 4, 8, 16 or 32 bars | Bank control 5 |
 | 7 | Unassigned | Bank control 6 |
 | 8 | Unassigned | Bank control 7 |
 | 9 | Immediate stepped `index` | Previous/next source-control bank |
@@ -1633,9 +1633,12 @@ load leaves the current song playing, and the newest selection wins.
 | G# | 48 | `nudge_down`: slower while held |
 | A# | 49 | `nudge_up`: faster while held |
 | Blues | 50 | `phase_reset`: reset phase correction |
+| User | 51 | `loop_toggle`: arm or exit the deck loop |
 
-User (note 51) and the bottom row (notes 36–43) are unassigned. Pad aftertouch
-does not trigger actions.
+The bottom row (notes 36–43) is unassigned. Pad aftertouch does not trigger actions.
+Rotary 6 (CC 93) selects one of six loop lengths in equal zones in absolute mode,
+or steps through them in a relative mode. On a focused deck, `show controls beatstep`
+shows the selected length and the User pad's loop state.
 
 Performance pads do nothing on non-decks. A deck on tracks 1–3 responds to
 CONTROL pads but still ignores sequencer notes. A held nudge belongs to the
