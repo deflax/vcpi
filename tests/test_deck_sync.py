@@ -98,6 +98,83 @@ class NativeDeckSyncTests(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, status)
             time.sleep(0.001)
 
+    def test_loop_arms_on_downbeat_wraps_resizes_and_exits_at_source_end(self):
+        deck = self.deck([self.percussion("loop")], bpm_hint=120, play=True, sync=False)
+        plugin, runner = deck
+        self.assertEqual(plugin.get_parameter("loop_bars"), 16)
+        with self.assertRaisesRegex(ValueError, "loop_bars"):
+            plugin.set_parameter("loop_bars", 3)
+        plugin.set_parameter("loop_bars", 4)
+        self.clock([deck], 120, beat=3.5)
+        plugin.deck_command("loop_toggle")
+        self.render([deck], 0.1)
+        self.assertEqual(plugin.deck_status()["loop_state"], "armed")
+        plugin.deck_command("loop_toggle")
+        self.assertEqual(plugin.deck_status()["loop_state"], "off")
+        plugin.deck_command("loop_toggle")
+
+        def until(predicate, seconds):
+            for block in range(round(seconds * self.rate / self.frames)):
+                runner.render_once()
+                status = plugin.deck_status()
+                if predicate(status):
+                    return status
+                if block % 4 == 0 or status["buffering"]:
+                    time.sleep(0.001)
+            self.fail(f"Loop transition did not arrive: {status}")
+
+        def has_state(state):
+            return lambda status: status["loop_state"] == state
+
+        start = until(has_state("looping"), 0.4)["position"]
+        self.assertAlmostEqual(start, 0.25, delta=0.04)
+        self.render([deck], 4.5)
+        before = plugin.deck_status()["position"]
+        plugin.set_parameter("loop_bars", 2)
+        plugin.set_parameter("loop_bars", 1)
+        self.assertEqual(plugin.deck_status()["active_loop_bars"], 4)
+        self.assertEqual(plugin.deck_status()["loop_state"], "resize queued")
+        self.render([deck], 0.3)
+        self.assertGreater(plugin.deck_status()["position"], before)
+        status = until(has_state("looping"), 2)
+        self.assertEqual(status["active_loop_bars"], 1)
+        self.assertAlmostEqual(status["position"], start, delta=0.03)
+
+        self.render([deck], 1.1)
+        wrapped = until(lambda status: status["position"] < start + 0.1, 1.2)
+        self.assertEqual(wrapped["loop_state"], "looping")
+        plugin.set_parameter("loop_bars", 2)  # Extending never relocates the head.
+        self.assertEqual(plugin.deck_status()["position"], wrapped["position"])
+        audio, = self.render([deck], 2.4)
+        self.assertGreater(np.max(np.abs(audio)), 0.2)
+        plugin.set_parameter("loop_bars", 1)
+        self.assertEqual(plugin.deck_status()["loop_state"], "resize queued")
+        plugin.deck_command("loop_toggle")
+        self.assertEqual(plugin.deck_status()["loop_state"], "exit queued")
+        exited = until(has_state("off"), 2)
+        self.assertAlmostEqual(exited["position"], start + 480 / exited["bpm"], delta=0.04)
+        self.assertTrue(exited["play"])
+        self.render([deck], 0.2)
+        self.assertGreater(plugin.deck_status()["position"], exited["position"])
+
+    def test_queued_shrink_waits_for_downbeat_even_past_old_loop_end(self):
+        deck = self.deck([self.percussion("manual-loop")], bpm_hint=120, play=True, sync=False)
+        plugin, _ = deck
+        plugin.set_parameter("loop_bars", 2)
+        self.clock([deck], 80, beat=3.5)
+        plugin.deck_command("loop_toggle")
+        self.render([deck], 3.6)
+        self.assertEqual(plugin.deck_status()["loop_state"], "looping")
+        plugin.set_parameter("loop_bars", 1)
+        self.render([deck], 1.2)
+        status = plugin.deck_status()
+        self.assertEqual(status["loop_state"], "resize queued")
+        self.assertGreater(status["position"], 4.5)
+        self.render([deck], 2)
+        status = plugin.deck_status()
+        self.assertEqual(status["active_loop_bars"], 1)
+        self.assertLess(status["position"], 1.1)
+
     def test_filter_defaults_on_and_fallback_restores_state_without_autoplay(self):
         paths = [self.root / "missing.wav", self.percussion("silent", bpm=0),
                  self.percussion("ready")]

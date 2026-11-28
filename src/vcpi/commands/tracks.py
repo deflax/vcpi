@@ -122,9 +122,9 @@ def deck(ctx, track_num, parts, text):
     try:
         tokens = parts[2:]
         if not tokens:
-            raise ValueError("expected audio path, reanalyze, seek <seconds>, cue [set], or phase reset")
+            raise ValueError("expected audio path, reanalyze, seek <seconds>, cue [set], phase reset, or loop")
         action = tokens[0]
-        if action in ("reanalyze", "seek", "cue", "phase"):
+        if action in ("reanalyze", "seek", "cue", "phase", "loop"):
             track = ctx.host.engine.tracks[idx]
             if track is None or track.source_type != "deck":
                 raise ValueError(f"Track {track_num} is not a deck")
@@ -135,6 +135,9 @@ def deck(ctx, track_num, parts, text):
             elif tokens == ["phase", "reset"]:
                 ctx.host.engine.deck_command(idx, "phase_reset")
                 ctx.emit("  phase offset reset accepted")
+            elif tokens == ["loop"]:
+                ctx.host.engine.deck_command(idx, "loop_toggle")
+                ctx.emit(f"  loop toggle accepted; check show {track_num} for loop state")
             elif action == "seek" and len(tokens) == 2:
                 ctx.host.engine.deck_command(idx, "seek", float(tokens[1]))
                 ctx.emit("  seek accepted")
@@ -143,7 +146,7 @@ def deck(ctx, track_num, parts, text):
                 ctx.host.engine.deck_command(idx, command)
                 ctx.emit(f"  {command} accepted")
             else:
-                raise ValueError("expected reanalyze, seek <seconds>, cue [set], or phase reset")
+                raise ValueError("expected reanalyze, seek <seconds>, cue [set], phase reset, or loop")
         else:
             if tokens.count("--no-sync-filter") > 1:
                 raise ValueError("--no-sync-filter may only be supplied once")

@@ -129,6 +129,7 @@ class FlowTests(unittest.TestCase):
             "sync_error": "Waiting for global clock", "error": "Could not load next song",
             "beat_offset": 0.125, "beat_confidence": 0.9,
             "playback_speed": 1.02, "beat_phase_error": -0.01,
+            "loop_state": "resize queued", "loop_bars": 4, "active_loop_bars": 16,
             "tracks": [{"id": "opening", "title": "Opening title", "path": "/music/opening.wav"}],
         }
         compact = self.rows("track1")
@@ -137,6 +138,7 @@ class FlowTests(unittest.TestCase):
         by_label = {row[0]: row for row in compact}
         self.assertEqual(by_label["Detected BPM"][1], "123.5 BPM")
         self.assertIn("loading", by_label["Deck transport"][2])
+        self.assertEqual(by_label["Deck loop"][1:], ["resize queued", "16 bars active; 4 selected"])
         self.assertEqual(by_label["Deck sync"][1], "requested true; active false")
         self.assertEqual(by_label["Deck sync_error"][1], "Waiting for global clock")
         self.assertEqual(by_label["Deck error"][1], "Could not load next song")

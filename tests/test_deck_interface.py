@@ -30,6 +30,8 @@ def deck_track(generation=7):
         "pitch": ParameterSnapshot(range=(-16, 16), units="%"),
         "sync": ParameterSnapshot(kind="bool", is_boolean=True, range=(0, 1)),
         "phase_offset": ParameterSnapshot(range=(-0.5, 0.5), units="beats"),
+        "loop_bars": ParameterSnapshot(kind="int", range=(1, 32), units="bars",
+                                       valid_values=("1", "2", "4", "8", "16", "32")),
     }, values={"index": 1, "seek": 12.5, "play": False, "pitch": 0.0,
                "nudge": 0.0, "sync": True, "phase_offset": 0.25})
     track = InstrumentTrack("Deck A", "/bank.json", plugin,
@@ -60,10 +62,17 @@ class DeckCLITests(unittest.TestCase):
 
     def test_invalid_transport_grammar_does_not_mutate_deck(self):
         for invalid in ("cue extra", "status extra", "reanalyze extra", "seek", "seek xx", "seek 1 2",
-                        "phase", "phase extra", "phase reset extra"):
+                        "phase", "phase extra", "phase reset extra", "loop extra"):
             self.cli.onecmd("track 1 deck " + invalid)
         self.engine.deck_command.assert_not_called()
         self.assertIn("Error:", self.output.getvalue())
+
+    def test_loop_size_completion_and_cached_state(self):
+        self.assertEqual(set(complete_line(self.cli, "set 1 loop_bars ")["matches"]),
+                         {"1", "2", "4", "8", "16", "32"})
+        apply_deck_status(self.track, {"loop_bars": 4})
+        self.cli.onecmd("get 1 loop_bars")
+        self.assertIn("loop_bars = 4 bars", self.output.getvalue())
 
     def test_malformed_analysis_hint_options_do_not_replace_loaded_deck(self):
         for suffix in ("--bpm-hint", "--bpm-hint nope",
@@ -231,6 +240,14 @@ class DeckMidiTests(unittest.TestCase):
         self.send(0x90, 60, 127)
         self.assertEqual(self.engine.commands, [
             (0, "pitch", 16.0, 7), (0, "play_toggle", 0, 7)])
+
+    def test_loop_button_uses_press_edges_and_knob_selects_six_sizes(self):
+        for velocity in (100, 127, 0, 100):
+            self.send(0x91, 65, velocity)
+        for value in (0, 22, 43, 64, 86, 127):
+            self.send(0xB1, 22, value)
+        self.assertEqual(self.engine.commands, [(1, "loop_toggle", 0, 8)] * 2 + [
+            (1, "loop_bars", bars, 8) for bars in (1, 2, 4, 8, 16, 32)])
 
     def test_midimix_selection_scales_across_ready_original_indexes(self):
         track = self.filtered_track()

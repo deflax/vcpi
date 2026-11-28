@@ -72,6 +72,10 @@ py::dict deckDict(const DeckStatus& info) {
     result["pitch"] = info.pitch;
     result["nudge"] = info.nudge;
     result["phase_offset"] = info.phaseOffset;
+    result["loop_bars"] = info.loopBars;
+    result["active_loop_bars"] = info.activeLoopBars;
+    result["loop_state"] = info.loopState;
+    result["loop_error"] = info.loopError;
     result["bpm"] = info.bpm;
     result["beat_offset"] = info.beatOffset;
     result["beat_confidence"] = info.beatConfidence;

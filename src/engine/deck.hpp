@@ -24,6 +24,8 @@ struct DeckSongState {
 struct DeckStatus {
     std::string bankId, trackId, trackTitle, requestedTrackId, state, error, syncError;
     int trackSelect = 1, requestedTrackSelect = 1;
+    std::string loopState, loopError;
+    int loopBars = 16, activeLoopBars = 0;
     std::uint64_t requestId = 0;
     bool loading = false, ready = true, buffering = false, ended = false, play = false;
     double position = 0, duration = 0, cue = 0, pitch = 0, nudge = 0, phaseOffset = 0;
@@ -58,7 +60,9 @@ public:
 private:
     static constexpr std::size_t capacity = 262144, mirror = 512;
     static constexpr int decodeFrames = 4096, history = StereoSinc::history;
-    enum State { free, preparing, ready, held, active, retired };
+    enum State { free, preparing, ready, held, active, retired, loopReady };
+    enum LoopState { loopOff, loopArmed, looping, loopResizing, loopExiting };
+    enum LoopError { noLoopError, loopTooLong, loopReadFailed };
     enum Mode { selection, seek, restart, recall, restore, reanalysis };
     // Atomic scalars keep concurrent status snapshots race-free. Only the
     // render owner writes remembered state, at successful selection commits.
@@ -114,6 +118,8 @@ private:
     };
     void request(int track, double seconds, Mode mode);
     bool prepare(Stream& stream, const Request& request, Track& track, bool requireGrid = false);
+    bool prepareAudio(Stream& stream, double target);
+    bool prepareLoop();
     void prepareCatalog(Stream& stream, Request request, std::vector<Track>& entries, bool filter);
     bool fill(Stream& stream);
     bool feedStreams();
@@ -126,6 +132,11 @@ private:
     void setPhase(double value) noexcept;
     void queueSnap(double phaseChange) noexcept;
     bool snap(Stream& stream, double error) noexcept;
+    void toggleLoop();
+    void resetLoop(LoopError error = noLoopError) noexcept;
+    double loopEndFor(int bars) const noexcept;
+    bool processLoop(double beat, double speed) noexcept;
+    bool wrapLoop(double target, double speed) noexcept;
     void work() noexcept;
     void rememberSong(double phase) noexcept;
     void commit(int index, double& phase, bool live = true) noexcept;
@@ -156,6 +167,11 @@ private:
     std::atomic<double> detectedBpm{0}, detectedOffset{0}, detectedConfidence{0};
     std::atomic<double> playbackSpeed{1}, beatPhaseError{0}, targetTempo{0};
     std::atomic<bool> clockReceived{false};
+    std::atomic<LoopState> loopState{loopOff};
+    std::atomic<LoopError> loopError{noLoopError};
+    std::atomic<int> loopBars{16}, activeLoopBars{0};
+    // Source-frame anchor, or -1 when the worker should not prepare a return head.
+    std::atomic<double> loopStart{-1};
     std::thread worker;
     // Render-thread-only state, initialized before the worker is started.
     int current = 0, pending = -1, seekTail = -1;
@@ -166,6 +182,7 @@ private:
     bool launchPending = false; // Explicit Play is armed until the source and clock phases match.
     bool snapPending = false;
     double phaseHold = 0, snapBeat = 0;
+    double loopEnd = 0, loopDownbeat = 0;
     int fadeRemaining = 0;
     double seekTailRatio = 0;
     float lastLeft = 0, lastRight = 0;

@@ -684,6 +684,20 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | `track 1 deck cue` | Recall cue and pause |
 | `get 1 phase_offset` / `set 1 phase_offset 0.125` | Read / set per-song phase correction in beats, -0.5..+0.5; positive advances the deck |
 | `track 1 deck phase reset` | Clear phase correction without pausing or changing shared BPM |
+| `track 1 deck loop` | Arm or exit a downbeat-aligned source loop |
+| `set 1 loop_bars 4` | Set the loop length to 1, 2, 4, 8, 16 or 32 bars (default 16) |
+
+A loop starts on the next shared downbeat, four beats per bar. The deck must
+be playing and have a reliable source beat grid and a shared clock. A loop
+cannot extend past the end of the song. Press the same button again before
+the start to cancel, or during the loop to play straight through the current
+loop end. `show <track>` reports the loop state and selected length.
+
+Changing `loop_bars` keeps the original start. A shrink that would leave the
+playhead at or past the new end takes effect on the next downbeat, when the
+playhead jumps back to the start. The latest size wins; queuing an exit cancels
+the pending resize. Pausing, seeking, or changing songs clears the loop.
+Loop size and active loops are not saved in sessions.
 
 On each MIDI Mix deck strip, the top knob selects **`index`** (the 1-based
 playlist entry), the middle knob controls **`seek`** (zero to song duration),
@@ -982,8 +996,10 @@ Other source types retain their usual MIDI behaviour.
 | Note 62 press | Set cue |
 | Note 63 press/release | Hold/release negative nudge |
 | Note 64 press/release | Hold/release positive nudge |
+| Note 65 press | Toggle the deck loop |
 | CC 20, value 0..127 | Pitch linearly -16..+16 percent |
 | CC 21, value 0..127 | Nearest playlist selection 1..N (7-bit resolution) |
+| CC 22, value 0..127 | Select 1, 2, 4, 8, 16 or 32 loop bars in six equal knob zones |
 
 Note-off and velocity-zero note-on both release; opposing nudge holds cancel.
 Closing the input, removing its channel route or replacing the deck clears held

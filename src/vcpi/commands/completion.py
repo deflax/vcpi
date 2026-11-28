@@ -323,12 +323,12 @@ def _complete_track(ctx):
             return empty
         if mode == "deck":
             if len(args) == 2:
-                return choices(("reanalyze", "seek", "cue", "phase"))
+                return choices(("reanalyze", "seek", "cue", "phase", "loop"))
             if args[2:] == ["cue"]:
                 return choices(("set",))
             if args[2:] == ["phase"]:
                 return choices(("reset",))
-            if len(args) >= 3 and args[2] not in ("reanalyze", "seek", "cue", "phase"):
+            if len(args) >= 3 and args[2] not in ("reanalyze", "seek", "cue", "phase", "loop"):
                 flags = ("--name", "--bpm-hint", "--no-sync-filter")
                 options, used, offset = args[3:], set(), 0
                 while offset < len(options):
@@ -408,7 +408,7 @@ def _complete_parameters(ctx):
                         return choices(str(index) for index in selectable_indexes(track.deck))
                 if parameter.kind == "bool":
                     return choices(("true", "false"))
-                if parameter.kind == "enum":
+                if parameter.valid_values:
                     return choices(parameter.valid_values)
         return empty
     return empty

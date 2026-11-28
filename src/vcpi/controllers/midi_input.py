@@ -22,9 +22,12 @@ logger = logging.getLogger(__name__)
 # Note-on velocity zero is a release, just like note-off.
 DECK_NOTE_BINDINGS = {
     60: "play_toggle", 61: "cue", 62: "cue_set", 63: "nudge_down", 64: "nudge_up",
+    65: "loop_toggle",
 }
 DECK_PITCH_CC = 20
 DECK_SELECT_CC = 21
+DECK_LOOP_BARS_CC = 22
+DECK_LOOP_SIZES = (1, 2, 4, 8, 16, 32)
 
 
 class MidiInputController:
@@ -117,6 +120,10 @@ class MidiInputController:
                     selection = indexes[(msg.value * (len(indexes) - 1) + 63) // 127]
                     self._engine.enqueue_param_change(
                         track_index, "index", selection, generation=generation)
+            elif msg.control == DECK_LOOP_BARS_CC:
+                bars = DECK_LOOP_SIZES[msg.value * len(DECK_LOOP_SIZES) // 128]
+                self._engine.enqueue_param_change(
+                    track_index, "loop_bars", bars, generation=generation)
 
     def on_midi(self, event, data=None):
         """rtmidi callback forwarding MIDI into routed tracks."""

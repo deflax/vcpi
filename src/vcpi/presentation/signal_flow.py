@@ -8,7 +8,9 @@ from textwrap import wrap
 
 from vcpi.controllers.akai_midimix import midimix_bindings
 from vcpi.controllers.beatstep_pro import PROFILE_NOTE, SEQUENCE_TRACKS
-from vcpi.controllers.midi_input import DECK_NOTE_BINDINGS, DECK_PITCH_CC, DECK_SELECT_CC
+from vcpi.controllers.midi_input import (
+    DECK_LOOP_BARS_CC, DECK_LOOP_SIZES, DECK_NOTE_BINDINGS, DECK_PITCH_CC, DECK_SELECT_CC,
+)
 from vcpi.models import NUM_TRACKS
 from vcpi.presentation.plugin_info import plugin_metadata_rows
 from vcpi.presentation.status import format_output_device
@@ -258,9 +260,12 @@ def _build_flow_snapshot(host, engine, details):
         midi_row(f"Sequencer bank {index + 1}", _target(tracks, target), state, token)
     if details:
         for note, action in DECK_NOTE_BINDINGS.items():
-            midi_row(f"Deck note {note}", action, "routed generic MIDI; note release ends nudge")
+            midi_row(f"Deck note {note}", action,
+                     "routed generic MIDI; note release ends nudge" if note in (63, 64)
+                     else "routed generic MIDI; press only")
         midi_row(f"Deck CC {DECK_PITCH_CC}", "pitch -16 .. +16%", "linear 0-127")
         midi_row(f"Deck CC {DECK_SELECT_CC}", "index 1 .. N", "scaled 0-127")
+        midi_row(f"Deck CC {DECK_LOOP_BARS_CC}", "loop_bars", " / ".join(map(str, DECK_LOOP_SIZES)))
         midi_row("Position", "confirmed" if sample.position_confirmed else "unconfirmed", "cached clock position")
     sections.append(_section("midi", "MIDI routing & sequencer", ["Source / route", "Destination", "State"],
                              midi_rows, states=midi_states))
@@ -325,6 +330,11 @@ def _build_flow_snapshot(host, engine, details):
                 track_row("Deck transport", "playing" if deck.get("play") else "paused",
                           f"{_value(deck.get('position', 0))} / {_value(deck.get('duration', 0))} s; "
                           f"{deck.get('state', 'not cached')}")
+                if "loop_state" in deck:
+                    bars = deck.get("loop_bars", 16)
+                    active = deck.get("active_loop_bars")
+                    length = f"{active} bars active; {bars} selected" if active and active != bars else f"{bars} bars"
+                    track_row("Deck loop", deck["loop_state"], length)
                 bpm = deck.get("bpm")
                 detected = (f"{_value(bpm)} BPM" if bpm is not None and bpm > 0 else
                             "analyzing" if deck.get("state") in {"loading", "analyzing"} else "unavailable")
@@ -339,7 +349,7 @@ def _build_flow_snapshot(host, engine, details):
                 speed = deck.get("playback_speed")
                 track_row("Effective pitch", f"{(speed - 1) * 100:+.2f}%" if speed is not None else "not cached",
                           "applied playback speed, including sync / nudge")
-                for field in ("error", "sync_error"):
+                for field in ("error", "sync_error", "loop_error"):
                     if deck.get(field):
                         track_row(f"Deck {field}", deck[field], state="error" if field == "error" else "warning")
                 song_bpms = deck.get("song_bpms", {})

@@ -102,7 +102,7 @@ def get(ctx, arg):
                         if speed is not None:
                             units += f" (manual; effective {(speed - 1) * 100:+.2f}%)"
                 details = ""
-                if parameter.kind == "enum" and parameter.valid_values:
+                if parameter.valid_values:
                     details = f"  (choices {', '.join(parameter.valid_values)})"
                 elif parameter.kind in ("float", "int") and len(parameter.range) >= 2:
                     low, high = parameter.range[:2]

@@ -255,7 +255,7 @@ std::vector<ParameterSnapshot> Plugin::parameters() {
         std::lock_guard<std::mutex> lock(deckMutex);
         return {deckParameter("index"), deckParameter("seek"), deckParameter("nudge"),
                 deckParameter("play"), deckParameter("pitch"), deckParameter("sync"),
-                deckParameter("phase_offset")};
+                deckParameter("phase_offset"), deckParameter("loop_bars")};
     }
     ControlOwnership lock(ownership);
     std::vector<ParameterSnapshot> result;
@@ -546,6 +546,13 @@ ParameterSnapshot Plugin::deckParameter(const std::string& key) const {
         result.low = -0.5;
         result.high = 0.5;
         result.units = "beats";
+    } else if (key == "loop_bars") {
+        result.kind = "int";
+        result.low = 1;
+        result.high = 32;
+        result.units = "bars";
+        result.discrete = true;
+        result.validValues = {"1", "2", "4", "8", "16", "32"};
     }
     result.rawValue = result.high > result.low ? (result.rawValue - result.low) / (result.high - result.low) : 0.0;
     return result;
