@@ -171,6 +171,22 @@ class AppliedKnobLoggingTests(unittest.TestCase):
         self.assertEqual([r.getMessage() for r in captured.records],
                          ["track 1 seek -> 2.5 (applied)"])
 
+    def test_deck_index_logs_the_committed_song_title(self):
+        runtime, worker = self.runtime()
+        loading = {"request_id": 1, "loading": True, "error": "",
+                   "index": 1, "track_title": "First Song"}
+        with self.assertLogs("vcpi.audio.owner", level="INFO") as captured:
+            worker.request.return_value = {"result": 1, "deck": loading}
+            runtime.track_request(0, "set_parameter", name="index", value=2)
+            runtime._flush_parameter_logs(force=True)
+            self.assertEqual(captured.records, [])
+
+            runtime._observe_deck_log(0, {
+                **loading, "loading": False, "index": 2, "track_title": "Second Song"})
+            runtime._flush_parameter_logs(force=True)
+        self.assertEqual([r.getMessage() for r in captured.records],
+                         ["track 1 index -> 2 (Second Song) (applied)"])
+
 
 
 if __name__ == "__main__":

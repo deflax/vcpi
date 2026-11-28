@@ -119,6 +119,7 @@ Applied mixer changes (gain, EQ, mute, and solo) and source/FX parameter
 changes still appear at INFO. Each control reports its latest applied value
 after about 300 ms of quiet, rather than logging every MIDI event. Deck seeks,
 cue recalls, and song selections report only after the deck confirms the change.
+Song selection logs include the committed playlist index and song title.
 
 ### Setting lifetime
 

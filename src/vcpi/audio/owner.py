@@ -303,8 +303,11 @@ class _OwnerRuntime:
             return
         del self._pending_deck_logs[index]
         if current_id == request_id and not status["error"]:
-            field = "position" if name == "seek" else name
-            self._queue_parameter_log(index, None, name, status[field])
+            if name == "index":
+                actual = f"{status['index']} ({status['track_title']})"
+            else:
+                actual = status["position"]
+            self._queue_parameter_log(index, None, name, actual)
 
     def _flush_parameter_logs(self, *, force=False):
         now = time.monotonic()

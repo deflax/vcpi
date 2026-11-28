@@ -348,16 +348,21 @@ class DeckSessionTests(unittest.TestCase):
     def test_synced_session_restores_selected_song_phase_offset(self):
         host = self.host()
         host.load_deck(0, str(self.root), sync_filter=False)
-        selected = host.engine.tracks[0].deck["tracks"][1]["id"]
+        entry = host.engine.tracks[0].deck["tracks"][1]
+        selected = entry["id"]
         # Restore the desired selection directly: stopped output cannot commit a queued switch.
-        host.restore_deck(0, {**host.engine.tracks[0].deck, "track_id": selected})
+        host.restore_deck(0, {**host.engine.tracks[0].deck, "track_id": selected},
+                          name=host.engine.tracks[0].name)
         host.engine.set_parameter(0, "phase_offset", 0.5)
         host.save_session()
         saved = json.loads(self.session.read_text())
         self.assertEqual(saved["tracks"][0]["deck"]["track_id"], selected)
         self.assertEqual(saved["tracks"][0]["deck"]["phase_offset"], 0.5)
         restored = self.host()
-        restored.restore_session(start_audio=False)
+        with self.assertLogs("vcpi.sessions.restore", level="INFO") as captured:
+            restored.restore_session(start_audio=False)
+        self.assertIn(f"[session] track 1: {entry['title']}",
+                      [record.getMessage() for record in captured.records])
         status = self.await_status(restored, 0, lambda state: state.get("state") == "ready")
         self.assertEqual(status["track_id"], selected)
         self.assertEqual(status["phase_offset"], 0.5)

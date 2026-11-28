@@ -376,7 +376,9 @@ class PluginHost:
             raise ValueError(f"Track {track_index + 1} is already empty")
 
         self.engine.tracks[track_index] = None
-        logger.info("[INST] removed track %d (%s)", track_index + 1, track.name)
+        title = (track.plugin.native.deck_status()["track_title"]
+                 if track.source_type == "deck" else track.name)
+        logger.info("[INST] removed track %d (%s)", track_index + 1, title)
         return track
 
     def load_effect(self, path: str, track_index: Optional[int] = None,
@@ -404,7 +406,9 @@ class PluginHost:
             ]
             self.engine.set_effects(effects, track_index)
         if track is not None:
-            logger.info("[FX] '%s' -> track %d (%s)", label, track_index + 1, track.name)
+            title = (track.plugin.native.deck_status()["track_title"]
+                     if track.source_type == "deck" else track.name)
+            logger.info("[FX] '%s' -> track %d (%s)", label, track_index + 1, title)
         else:
             logger.info("[FX] '%s' -> master bus", label)
 

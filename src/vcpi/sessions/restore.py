@@ -52,7 +52,8 @@ def _restore_tracks(host: VcpiCore, data: dict, errors: list[str]):
             )
             if track_kind != "deck":
                 _restore_plugin_state(host, idx, track_data)
-            logger.info("[session] track %d: %s", idx + 1, track.name)
+            title = track.deck.get("track_title") or track.name
+            logger.info("[session] track %d: %s", idx + 1, title)
 
             for fx_data in track_data.get("effects", []):
                 try:
