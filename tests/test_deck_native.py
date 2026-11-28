@@ -187,7 +187,8 @@ class NativeDeckTests(unittest.TestCase):
         paths = [self.tone("short", seconds=2), self.tone("long", seconds=5)]
         plugin, runner, _ = self.deck(paths, cue=0.5)
         self.assertEqual(list(plugin.parameters()),
-                         ["index", "seek", "nudge", "play", "pitch", "sync", "phase_offset", "loop_bars"])
+                         ["index", "seek", "nudge", "play", "pitch", "sync", "phase_offset",
+                          "loop", "loop_bars"])
         seek = plugin.parameter("seek")
         self.assertEqual((seek["kind"], seek["range"], seek["units"]), ("float", (0, 2), "s"))
         self.assertAlmostEqual(seek["raw_value"], 0.25)

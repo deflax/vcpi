@@ -30,6 +30,7 @@ def deck_track(generation=7):
         "pitch": ParameterSnapshot(range=(-16, 16), units="%"),
         "sync": ParameterSnapshot(kind="bool", is_boolean=True, range=(0, 1)),
         "phase_offset": ParameterSnapshot(range=(-0.5, 0.5), units="beats"),
+        "loop": ParameterSnapshot(kind="bool", is_boolean=True, range=(0, 1)),
         "loop_bars": ParameterSnapshot(kind="int", range=(1, 32), units="bars",
                                        valid_values=("1", "2", "4", "8", "16", "32")),
     }, values={"index": 1, "seek": 12.5, "play": False, "pitch": 0.0,
@@ -73,6 +74,18 @@ class DeckCLITests(unittest.TestCase):
         apply_deck_status(self.track, {"loop_bars": 4})
         self.cli.onecmd("get 1 loop_bars")
         self.assertIn("loop_bars = 4 bars", self.output.getvalue())
+
+    def test_loop_completes_and_reads_cached_request(self):
+        self.assertEqual(set(complete_line(self.cli, "set 1 loop ")["matches"]),
+                         {"true", "false"})
+        for state, requested in (("armed", True), ("looping", True), ("resize queued", True),
+                                 ("exit queued", False), ("off", False)):
+            with self.subTest(state=state):
+                self.output.seek(0)
+                self.output.truncate()
+                apply_deck_status(self.track, {"loop_state": state})
+                self.cli.onecmd("get 1 loop")
+                self.assertIn(f"loop = {requested}", self.output.getvalue())
 
     def test_malformed_analysis_hint_options_do_not_replace_loaded_deck(self):
         for suffix in ("--bpm-hint", "--bpm-hint nope",

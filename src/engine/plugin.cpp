@@ -255,7 +255,7 @@ std::vector<ParameterSnapshot> Plugin::parameters() {
         std::lock_guard<std::mutex> lock(deckMutex);
         return {deckParameter("index"), deckParameter("seek"), deckParameter("nudge"),
                 deckParameter("play"), deckParameter("pitch"), deckParameter("sync"),
-                deckParameter("phase_offset"), deckParameter("loop_bars")};
+                deckParameter("phase_offset"), deckParameter("loop"), deckParameter("loop_bars")};
     }
     ControlOwnership lock(ownership);
     std::vector<ParameterSnapshot> result;
@@ -284,7 +284,7 @@ Scalar Plugin::getParameter(const std::string& key) {
     if (deck) {
         std::lock_guard<std::mutex> lock(deckMutex);
         const auto value = deck->parameter(key);
-        return key == "play" || key == "sync" ? Scalar(value != 0) : Scalar(value);
+        return key == "play" || key == "sync" || key == "loop" ? Scalar(value != 0) : Scalar(value);
     }
     ControlOwnership lock(ownership);
     return parameterValue(parameter(key));
@@ -297,7 +297,7 @@ Scalar Plugin::setParameter(const std::string& key, const Scalar& value) {
         const auto* boolean = std::get_if<bool>(&value);
         if (!number && !boolean) throw std::invalid_argument("Deck parameters require numeric or boolean values");
         const auto result = deck->setParameter(key, number ? *number : (*boolean ? 1.0 : 0.0));
-        return key == "play" || key == "sync" ? Scalar(result != 0) : Scalar(result);
+        return key == "play" || key == "sync" || key == "loop" ? Scalar(result != 0) : Scalar(result);
     }
     ControlOwnership lock(ownership);
     auto& info = parameter(key);
@@ -530,7 +530,7 @@ ParameterSnapshot Plugin::deckParameter(const std::string& key) const {
     } else if (key == "seek") {
         result.high = seekStatus.duration;
         result.units = "s";
-    } else if (key == "play" || key == "sync") {
+    } else if (key == "play" || key == "sync" || key == "loop") {
         result.kind = "bool";
         result.boolean = result.discrete = true;
         result.value = result.rawValue != 0;

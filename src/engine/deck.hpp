@@ -136,7 +136,8 @@ private:
     void setPhase(double value) noexcept;
     void queueSnap(double phaseChange) noexcept;
     bool snap(Stream& stream, double error) noexcept;
-    void toggleLoop();
+    static bool loopRequested(LoopState state) noexcept;
+    void setLoop(LoopState state, bool enabled);
     void resetLoop(LoopError error = noLoopError) noexcept;
     double loopEndFor(int bars) const noexcept;
     bool processLoop(double beat, double speed) noexcept;

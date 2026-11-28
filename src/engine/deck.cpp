@@ -811,13 +811,19 @@ void Deck::resetLoop(LoopError error) noexcept {
     loopError.store(error, std::memory_order_relaxed);
     loopState.store(loopOff, std::memory_order_release);
 }
-void Deck::toggleLoop() {
-    switch (loopState.load(std::memory_order_relaxed)) {
-        case loopArmed: resetLoop(); return;
-        case looping:
-        case loopResizing: loopState.store(loopExiting, std::memory_order_release); return;
-        case loopExiting: loopState.store(looping, std::memory_order_release); return;
-        case loopOff: break;
+bool Deck::loopRequested(LoopState state) noexcept {
+    return state != loopOff && state != loopExiting;
+}
+void Deck::setLoop(LoopState state, bool enabled) {
+    if (enabled == loopRequested(state)) return;
+    if (!enabled) {
+        if (state == loopArmed) resetLoop();
+        else loopState.store(loopExiting, std::memory_order_release);
+        return;
+    }
+    if (state == loopExiting) {
+        loopState.store(looping, std::memory_order_release);
+        return;
     }
     if (!playing.load(std::memory_order_relaxed) || !clockReceived.load(std::memory_order_relaxed) ||
         streams[current].grid.bpm <= 0 || cancelled(finishedRequest.load(std::memory_order_relaxed)))
@@ -1090,6 +1096,7 @@ double Deck::parameter(const std::string& key) const {
     if (key == "nudge") return nudgeTarget.load(std::memory_order_acquire);
     if (key == "sync") return syncEnabled.load(std::memory_order_acquire) ? 1.0 : 0.0;
     if (key == "phase_offset") return phaseOffset.load(std::memory_order_acquire);
+    if (key == "loop") return loopRequested(loopState.load(std::memory_order_acquire)) ? 1.0 : 0.0;
     if (key == "loop_bars") return loopBars.load(std::memory_order_acquire);
     throw std::invalid_argument("Unknown deck parameter: " + key);
 }
@@ -1114,6 +1121,8 @@ double Deck::setParameter(const std::string& key, double value) {
         if (value < -0.5 || value > 0.5)
             throw std::invalid_argument("Deck phase_offset must be in [-0.5, 0.5]");
         setPhase(value);
+    } else if (key == "loop") {
+        setLoop(loopState.load(std::memory_order_relaxed), value != 0);
     } else if (key == "loop_bars") {
         if (!validLoopBars(value))
             throw std::invalid_argument("Deck loop_bars must be 1, 2, 4, 8, 16, or 32");
@@ -1166,7 +1175,8 @@ void Deck::command(const std::string& action, double value) {
         request(appliedTrack.load(std::memory_order_acquire),
                 positionSeconds.load(std::memory_order_acquire), reanalysis);
     } else if (action == "loop_toggle") {
-        toggleLoop();
+        const auto state = loopState.load(std::memory_order_relaxed);
+        setLoop(state, !loopRequested(state));
     } else if (action == "cue_set") cueSeconds.store(positionSeconds.load(std::memory_order_acquire), std::memory_order_release);
     else if (action == "play_toggle") {
         setPlaying(!playing.load(std::memory_order_relaxed));

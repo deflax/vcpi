@@ -181,7 +181,9 @@ def apply_deck_status(track, status):
     values = dict(status)
     if "position" in status:
         values["seek"] = status["position"]
-    for name in ("index", "seek", "nudge", "play", "pitch", "sync", "phase_offset", "loop_bars"):
+    if "loop_state" in status:
+        values["loop"] = status["loop_state"] in ("armed", "looping", "resize queued")
+    for name in ("index", "seek", "nudge", "play", "pitch", "sync", "phase_offset", "loop", "loop_bars"):
         if name not in values:
             continue
         value = values[name]
