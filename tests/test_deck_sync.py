@@ -159,9 +159,6 @@ class NativeDeckSyncTests(unittest.TestCase):
         plugin.deck_command("loop_toggle")
         self.assertEqual(plugin.deck_status()["loop_state"], "exit queued")
         self.assertIs(plugin.get_parameter("loop"), False)
-        self.assertIs(plugin.set_parameter("loop", True), True)
-        self.assertEqual(plugin.deck_status()["loop_state"], "looping")
-        self.assertIs(plugin.set_parameter("loop", False), False)
         self.assertIs(plugin.set_parameter("loop", False), False)
         self.assertEqual(plugin.deck_status()["loop_state"], "exit queued")
         exited = until(has_state("off"), 2)
@@ -169,6 +166,29 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertTrue(exited["play"])
         self.render([deck], 0.2)
         self.assertGreater(plugin.deck_status()["position"], exited["position"])
+
+    def test_rearming_before_exit_captures_a_fresh_loop_on_the_next_downbeat(self):
+        deck = self.deck([self.percussion("rearm-loop")], bpm_hint=120, sync=False,
+                         play=True, position=3.2, loop_state="looping", loop_bars=1,
+                         active_loop_bars=1, loop_start=1.25)
+        plugin, _ = deck
+        self.clock([deck], 120, beat=3.5)
+        plugin.deck_command("loop_toggle")
+        self.assertEqual(plugin.deck_status()["loop_state"], "exit queued")
+        self.assertIs(plugin.set_parameter("loop", True), True)
+
+        self.render([deck], 0.1)
+        status = plugin.deck_status()
+        self.assertEqual(status["loop_state"], "armed")
+        self.assertGreater(status["position"], 3.25)  # Played through the old end.
+
+        self.render([deck], 0.3)
+        status = plugin.deck_status()
+        self.assertEqual(status["loop_state"], "looping")
+        self.assertAlmostEqual(status["loop_start"], 3.45, delta=0.04)
+
+        self.render([deck], 2.1)
+        self.assertAlmostEqual(plugin.deck_status()["position"], 3.7, delta=0.06)
 
     def test_queued_shrink_waits_for_downbeat_even_past_old_loop_end(self):
         deck = self.deck([self.percussion("manual-loop")], bpm_hint=120, play=True, sync=False)

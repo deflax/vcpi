@@ -821,13 +821,13 @@ void Deck::setLoop(LoopState state, bool enabled) {
         else loopState.store(loopExiting, std::memory_order_release);
         return;
     }
-    if (state == loopExiting) {
-        loopState.store(looping, std::memory_order_release);
-        return;
-    }
     if (!playing.load(std::memory_order_relaxed) || !clockReceived.load(std::memory_order_relaxed) ||
         streams[current].grid.bpm <= 0 || cancelled(finishedRequest.load(std::memory_order_relaxed)))
         throw std::invalid_argument("Deck loop needs a playing deck with a beat grid and shared clock");
+    if (state == loopExiting) {
+        loopStart.store(-1, std::memory_order_release);
+        activeLoopBars.store(0, std::memory_order_relaxed);
+    }
     loopDownbeat = std::numeric_limits<double>::quiet_NaN();
     loopError.store(noLoopError, std::memory_order_relaxed);
     snapPending = false;

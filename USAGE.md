@@ -688,7 +688,7 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | `get 1 phase_offset` / `set 1 phase_offset 0.125` | Read / set per-song phase correction in beats, -0.5..+0.5; positive advances the deck |
 | `track 1 deck phase reset` | Clear phase correction without pausing or changing shared BPM |
 | `get 1 loop` | Read whether looping is requested (true while armed, looping, or resizing; false when off or exiting) |
-| `set 1 loop true` / `set 1 loop false` | Enable or disable looping without toggling; enabling also cancels a queued exit |
+| `set 1 loop true` / `set 1 loop false` | Arm or disarm without toggling an existing request |
 | `track 1 deck loop` | Arm or exit a downbeat-aligned source loop |
 | `set 1 loop_bars 4` | Set the loop length to 1, 2, 4, 8, 16 or 32 bars (default 16) |
 
@@ -697,7 +697,9 @@ be playing and have a reliable source beat grid and a shared clock. A loop
 cannot extend past the end of the song. Press the same button again before
 the start to cancel, or during the loop to play straight through the current
 loop end. `set <track> loop false` does the same without toggling back on if
-repeated. `show <track>` reports the actual loop state and selected length.
+repeated. Re-arming while an exit is queued also lets playback continue without
+wrapping and takes a fresh loop start at the next shared downbeat.
+`show <track>` reports the actual loop state and selected length.
 
 Changing `loop_bars` keeps the original start. A shrink that would leave the
 playhead at or past the new end takes effect on the next downbeat, when the
