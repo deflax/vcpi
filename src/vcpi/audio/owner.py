@@ -68,6 +68,7 @@ class _OwnerRuntime:
         self.devices = _discover_devices()
         self.pending_parameters = deque()
         self._pending_parameter_logs = {}
+        self._pending_deck_logs = {}
         self.master_snapshots = []
         self._last_track_health = 0.0
         self._last_output_realtime = None
@@ -219,16 +220,38 @@ class _OwnerRuntime:
         track.effects = worker.track.effects
         track.deck = worker.track.deck
         result = reply.get("result")
-        if operation == "set_parameter":
-            self._queue_parameter_log(
-                index, arguments.get("fx_index"), arguments["name"], result)
-        elif operation == "set_parameters":
-            for name, actual in result["values"].items():
-                self._queue_parameter_log(index, arguments.get("fx_index"), name, actual)
+        deck = reply.get("deck")
+        fx_index = arguments.get("fx_index")
+        pending_deck_name = None
+        if operation in ("set_parameter", "set_parameters"):
+            values = (result["values"].items() if operation == "set_parameters"
+                      else ((arguments["name"], result),))
+            for name, actual in values:
+                if deck is not None and fx_index is None and name in ("index", "seek"):
+                    pending_deck_name = name
+                else:
+                    self._queue_parameter_log(index, fx_index, name, actual)
+        elif operation == "deck_command" and deck is not None:
+            action = arguments["action"]
+            if action in ("seek", "cue"):
+                pending_deck_name = "seek"
+            elif action == "play_toggle":
+                self._queue_parameter_log(index, None, "play", deck["play"])
+            elif action == "loop_toggle":
+                loop = deck["loop_state"] in ("armed", "looping", "resize queued")
+                self._queue_parameter_log(index, None, "loop", loop)
+            elif action == "phase_reset":
+                self._queue_parameter_log(index, None, "phase_offset", deck["phase_offset"])
+            elif action == "cue_set":
+                self._queue_parameter_log(index, None, "cue", deck["cue"])
         self.engine._applied_updates.extend(reply.get("updates", ()))
-        if reply.get("deck") is not None:
+        if deck is not None:
+            if pending_deck_name is not None:
+                # Seek and selection acknowledge the request before the new audio commits.
+                self._pending_deck_logs[index] = (deck["request_id"], pending_deck_name)
+            self._observe_deck_log(index, deck)
             self.engine._applied_updates.append(
-                ("deck", index, self.generations[index], reply["deck"]))
+                ("deck", index, self.generations[index], deck))
         return result
 
     def apply_track_parameters(self):
@@ -270,6 +293,19 @@ class _OwnerRuntime:
         self._pending_parameter_logs[index, fx_index, name] = (
             generation, actual, time.monotonic() + self._parameter_log_quiet_seconds)
 
+    def _observe_deck_log(self, index, status):
+        pending = self._pending_deck_logs.get(index)
+        if pending is None:
+            return
+        request_id, name = pending
+        current_id = status["request_id"]
+        if current_id < request_id or (current_id == request_id and status["loading"]):
+            return
+        del self._pending_deck_logs[index]
+        if current_id == request_id and not status["error"]:
+            field = "position" if name == "seek" else name
+            self._queue_parameter_log(index, None, name, status[field])
+
     def _flush_parameter_logs(self, *, force=False):
         now = time.monotonic()
         for (index, fx_index, name), (generation, actual, deadline) in tuple(
@@ -303,6 +339,7 @@ class _OwnerRuntime:
             status = worker.poll_deck_status() if track.source_type == "deck" else None
             if status is not None:
                 apply_deck_status(track, status)
+                self._observe_deck_log(index, status)
                 self.engine._applied_updates.append(
                     ("deck", index, self.generations[index], status))
             fields = {"worker_pid": worker.pid, "worker_failure": worker.failure,
@@ -337,6 +374,7 @@ class _OwnerRuntime:
 
     def shutdown_tracks(self):
         self._flush_parameter_logs(force=True)
+        self.engine._flush_mixer_logs(force=True)
         for index, track in enumerate(self.engine.tracks):
             if track is not None and track.render_owner is not None:
                 try:
@@ -350,6 +388,7 @@ class _OwnerRuntime:
         for index, track in enumerate(self.engine.tracks):
             if track is not self.previous_tracks[index]:
                 self.generations[index] += 1
+                self._pending_deck_logs.pop(index, None)
                 if track is not None:
                     track.generation = self.generations[index]
                 self.previous_tracks[index] = track

@@ -302,7 +302,7 @@ class NativeAudioTests(unittest.TestCase):
 
     def test_gain_summaries_wait_for_quiet_without_delaying_applied_values(self):
         track = self.track(0)
-        quiet = self.engine._gain_log_quiet_seconds
+        quiet = self.engine._mixer_log_quiet_seconds
         with self.assertLogs("vcpi.audio.control", level="INFO") as captured:
             with patch("vcpi.audio.control.time.monotonic") as clock:
                 for step in range(20):
@@ -328,7 +328,7 @@ class NativeAudioTests(unittest.TestCase):
 
     def test_gain_summaries_are_independent_and_discard_retired_track_values(self):
         self.track(0)
-        quiet = self.engine._gain_log_quiet_seconds
+        quiet = self.engine._mixer_log_quiet_seconds
         with self.assertLogs("vcpi.audio.control", level="INFO") as captured:
             with patch("vcpi.audio.control.time.monotonic") as clock:
                 clock.return_value = 10
@@ -343,6 +343,28 @@ class NativeAudioTests(unittest.TestCase):
                 clock.return_value = 10 + quiet * 3
                 self.engine.apply_pending_controls()
                 self.assertEqual([record.args[-1] for record in captured.records], [0.25, 0.5])
+
+    def test_eq_and_mute_summaries_report_only_final_applied_values(self):
+        track = self.track(0)
+        with self.assertLogs("vcpi.audio.control", level="INFO") as captured:
+            with patch("vcpi.audio.control.time.monotonic") as clock:
+                clock.return_value = 10
+                self.engine.set_track_state(0, eq_low=-4, muted=True, solo=True)
+                clock.return_value = 10.2
+                self.engine.enqueue_track_change(0, eq_low=-8, muted=False)
+                self.engine.apply_pending_controls()
+                self.assertEqual((track.eq_low, track.muted, track.solo), (-8, False, True))
+                clock.return_value = 10.4
+                self.engine.apply_pending_controls()
+                self.assertEqual([r.getMessage() for r in captured.records],
+                                 ["track 1 solo -> on (applied)"])
+                clock.return_value = 10.6
+                self.engine.apply_pending_controls()
+        self.assertEqual([r.getMessage() for r in captured.records], [
+            "track 1 solo -> on (applied)",
+            "track 1 eq_low -> -8.00 dB (applied)",
+            "track 1 muted -> off (applied)",
+        ])
 
     def test_midi_overflow_is_explicit(self):
         transport = self.backend.Transport(str(self.root / "overflow.mmap"), 64, True)

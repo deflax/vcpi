@@ -115,6 +115,11 @@ created workers. It lasts until the daemon exits and does not edit service or
 shell configuration. Logs remain in the daemon terminal or service journal,
 not in the client response. Use `help debug` for command help.
 
+Applied mixer changes (gain, EQ, mute, and solo) and source/FX parameter
+changes still appear at INFO. Each control reports its latest applied value
+after about 300 ms of quiet, rather than logging every MIDI event. Deck seeks,
+cue recalls, and song selections report only after the deck confirms the change.
+
 ### Setting lifetime
 
 | Settings | Lifetime and source |

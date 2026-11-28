@@ -425,11 +425,9 @@ class MidiMixController:
         if note in MUTE_NOTES:
             strip = MUTE_NOTES.index(note)
             field = "muted"
-            enabled_label, disabled_label = "MUTED", "unmuted"
         elif note in SOLO_NOTES:
             strip = SOLO_NOTES.index(note)
             field = "solo"
-            enabled_label, disabled_label = "SOLO", "unsolo"
         elif note in REC_ARM_NOTES:
             self._track_focus.select(self._bank_offset + REC_ARM_NOTES.index(note))
             return
@@ -460,7 +458,3 @@ class MidiMixController:
             fields[field] = enabled
             self._optimistic_state[idx] = (track.generation, fields)
             self._set_track_leds(idx)
-            logger.info(
-                "[track %d] %s: %s",
-                idx + 1, track.name, enabled_label if enabled else disabled_label,
-            )

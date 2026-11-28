@@ -126,6 +126,51 @@ class AppliedKnobLoggingTests(unittest.TestCase):
                          [("track 1 fx 2", "mix", 0.25),
                           ("master fx 1", "mix", 0.75)])
 
+    def test_deck_toggle_and_direct_parameter_report_one_final_state(self):
+        runtime, worker = self.runtime()
+        with self.assertLogs("vcpi.audio.owner", level="INFO") as captured:
+            with patch("vcpi.audio.owner.time.monotonic") as clock:
+                clock.return_value = 10
+                worker.request.return_value = {"deck": {"play": True}}
+                runtime.track_request(0, "deck_command", action="play_toggle")
+                clock.return_value = 10.2
+                worker.request.return_value = {"result": False, "deck": {"play": False}}
+                runtime.track_request(0, "set_parameter", name="play", value=False)
+                clock.return_value = 10.4
+                runtime._flush_parameter_logs()
+                self.assertEqual(captured.records, [])
+                clock.return_value = 10.6
+                runtime._flush_parameter_logs()
+        self.assertEqual([r.getMessage() for r in captured.records],
+                         ["track 1 play -> False (applied)"])
+
+    def test_deck_seek_waits_for_commit_and_skips_failed_or_superseded_requests(self):
+        runtime, worker = self.runtime()
+        with self.assertLogs("vcpi.audio.owner", level="INFO") as captured:
+            with patch("vcpi.audio.owner.time.monotonic") as clock:
+                clock.return_value = 10
+                for request_id, position in ((1, 0.2), (2, 0.4), (3, 0.6)):
+                    worker.request.return_value = {
+                        "result": position,
+                        "deck": {"request_id": request_id, "loading": True},
+                    }
+                    runtime.track_request(0, "set_parameter", name="seek", value=position)
+                runtime._observe_deck_log(0, {
+                    "request_id": 2, "loading": False, "error": "", "position": 0.4})
+                runtime._observe_deck_log(0, {
+                    "request_id": 3, "loading": False, "error": "read failed"})
+                worker.request.return_value = {"deck": {"request_id": 4, "loading": True}}
+                runtime.track_request(0, "deck_command", action="seek", value=20)
+                clock.return_value = 11
+                runtime._flush_parameter_logs()
+                self.assertEqual(captured.records, [])
+                runtime._observe_deck_log(0, {
+                    "request_id": 4, "loading": False, "error": "", "position": 2.5})
+                clock.return_value = 12
+                runtime._flush_parameter_logs()
+        self.assertEqual([r.getMessage() for r in captured.records],
+                         ["track 1 seek -> 2.5 (applied)"])
+
 
 
 if __name__ == "__main__":
