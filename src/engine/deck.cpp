@@ -25,6 +25,9 @@ double monotonicSeconds() noexcept {
 double number(const juce::var& object, const char* key, double fallback) {
     return object.hasProperty(key) ? static_cast<double>(object[key]) : fallback;
 }
+bool validLoopBars(double bars) noexcept {
+    return bars == 1 || bars == 2 || bars == 4 || bars == 8 || bars == 16 || bars == 32;
+}
 DeckSongState songState(const juce::var& object) {
     DeckSongState state;
     state.cue = number(object, "cue", 0);
@@ -61,6 +64,32 @@ Deck::Catalog Deck::parseCatalog(const juce::var& parsed) {
         if (!parsed["sync_filter"].isBool())
             throw std::invalid_argument("Deck sync_filter must be a boolean");
         result.syncFilter = static_cast<bool>(parsed["sync_filter"]);
+    }
+    if (parsed.hasProperty("loop_bars")) {
+        const auto bars = parsed["loop_bars"];
+        if ((!bars.isInt() && !bars.isInt64() && !bars.isDouble()) ||
+            !validLoopBars(static_cast<double>(bars)))
+            throw std::invalid_argument("Invalid deck loop_bars");
+        result.loopBars = static_cast<int>(bars);
+    }
+    if (parsed.hasProperty("loop_state")) {
+        const auto state = parsed["loop_state"].toString();
+        if (state == "armed") result.loop = loopArmed;
+        else if (state == "looping") result.loop = looping;
+        else if (state == "resize queued") result.loop = loopResizing;
+        else if (state == "exit queued") result.loop = loopExiting;
+        else if (state != "off") throw std::invalid_argument("Invalid deck loop_state");
+    }
+    if (result.loop >= looping) {
+        const auto start = parsed["loop_start"];
+        const auto bars = parsed["active_loop_bars"];
+        if ((!start.isInt() && !start.isInt64() && !start.isDouble()) ||
+            !std::isfinite(static_cast<double>(start)) || static_cast<double>(start) < 0 ||
+            (!bars.isInt() && !bars.isInt64() && !bars.isDouble()) ||
+            !validLoopBars(static_cast<double>(bars)))
+            throw std::invalid_argument("Active deck loop requires loop_start and active_loop_bars");
+        result.loopStartSeconds = static_cast<double>(start);
+        result.activeLoopBars = static_cast<int>(bars);
     }
     const auto* entries = parsed["tracks"].getArray();
     if (result.bank.empty() || entries == nullptr || entries->isEmpty())
@@ -120,6 +149,7 @@ Deck::Deck(const std::string& catalog, double rate)
     locator = std::move(resolved.locator);
     tracks = std::move(resolved.tracks);
     syncFilter = resolved.syncFilter;
+    loopBars.store(resolved.loopBars, std::memory_order_relaxed);
     const auto initial = resolved.initialTrack;
     auto initialState = tracks[static_cast<std::size_t>(initial - 1)].memory->load();
     requested = {0, static_cast<int>(initial), initialState.position, restore, initialState};
@@ -147,6 +177,33 @@ Deck::Deck(const std::string& catalog, double rate)
     ended.store(cursor >= streams[0].length);
     if (ended.load()) playing.store(false);
     publishGrid(streams[0]);
+    if (resolved.loop != loopOff && requested.track == initial && initialState.play && streams[0].grid.bpm > 0) {
+        loopDownbeat = std::numeric_limits<double>::quiet_NaN();
+        if (resolved.loop == loopArmed) {
+            if (!ended.load(std::memory_order_relaxed)) loopState.store(loopArmed, std::memory_order_relaxed);
+        } else {
+            const auto anchor = resolved.loopStartSeconds * streams[0].rate;
+            loopStart.store(anchor, std::memory_order_relaxed);
+            loopEnd = loopEndFor(resolved.activeLoopBars);
+            if (loopEnd > streams[0].length ||
+                (resolved.loop == loopResizing && loopEndFor(resolved.loopBars) > streams[0].length)) {
+                resetLoop(loopTooLong);
+            } else {
+                // The grid may have been reanalyzed since the save, or the
+                // snapshot may have landed exactly on a wrap boundary.
+                if (resolved.loop == looping && (cursor < anchor || cursor >= loopEnd)) {
+                    prepareAudio(streams[0], anchor);
+                    cursor = anchor;
+                    positionSeconds.store(resolved.loopStartSeconds, std::memory_order_relaxed);
+                }
+                activeLoopBars.store(resolved.activeLoopBars, std::memory_order_relaxed);
+                loopState.store(resolved.loop, std::memory_order_relaxed);
+                ended.store(false, std::memory_order_relaxed);
+                playing.store(true, std::memory_order_relaxed);
+                if (resolved.loop != loopExiting) prepareLoop();
+            }
+        }
+    }
     worker = std::thread([this] { work(); });
 }
 Deck::~Deck() {
@@ -449,6 +506,7 @@ void Deck::unavailable(Track& track, std::uint64_t id) {
     track.analysis->force.store(false, std::memory_order_release);
 }
 void Deck::publishGrid(const Stream& stream) noexcept {
+    sourceRate.store(stream.rate, std::memory_order_relaxed);
     detectedBpm.store(stream.grid.bpm, std::memory_order_relaxed);
     detectedOffset.store(stream.grid.offset, std::memory_order_relaxed);
     detectedConfidence.store(stream.grid.confidence, std::memory_order_relaxed);
@@ -835,6 +893,7 @@ bool Deck::processLoop(double beat, double speed) noexcept {
         loopEnd = cursor + bars * 240.0 * stream.rate / stream.grid.bpm;
         if (loopEnd > stream.length) resetLoop(loopTooLong);
         else {
+            positionSeconds.store(cursor / stream.rate, std::memory_order_relaxed);
             loopStart.store(cursor, std::memory_order_release);
             activeLoopBars.store(bars, std::memory_order_relaxed);
             loopState.store(looping, std::memory_order_release);
@@ -851,6 +910,7 @@ bool Deck::processLoop(double beat, double speed) noexcept {
     const auto anchor = loopStart.load(std::memory_order_relaxed);
     if (!wrapLoop(anchor + (downbeat ? 0 : cursor - loopEnd), speed)) return true;
     if (downbeat && loopState.load(std::memory_order_relaxed) != loopOff) {
+        positionSeconds.store(cursor / streams[current].rate, std::memory_order_relaxed);
         const auto bars = loopBars.load(std::memory_order_relaxed);
         loopEnd = loopEndFor(bars);
         activeLoopBars.store(bars, std::memory_order_relaxed);
@@ -886,7 +946,8 @@ void Deck::render(float* left, float* right, int frames) noexcept {
     const auto beatStep = tempo / (60 * outputRate);
     // The clock can also advance by up to 0.5% of a block between callbacks.
     const auto blockStartWindow = beatStep * (1 + 0.005 * frames);
-    double globalBeat = clockAnchorBeat + (nextClockTime - clockAnchorTime) * tempo / 60;
+    double globalBeat = clockValid ? clockAnchorBeat + (nextClockTime - clockAnchorTime) * tempo / 60
+                                   : std::numeric_limits<double>::quiet_NaN();
     if (clockValid) nextClockTime += blockSeconds;
     bool activeSync = false;
     double speed = playbackSpeed.load(std::memory_order_relaxed), phaseError = 0;
@@ -1054,7 +1115,7 @@ double Deck::setParameter(const std::string& key, double value) {
             throw std::invalid_argument("Deck phase_offset must be in [-0.5, 0.5]");
         setPhase(value);
     } else if (key == "loop_bars") {
-        if (value != 1 && value != 2 && value != 4 && value != 8 && value != 16 && value != 32)
+        if (!validLoopBars(value))
             throw std::invalid_argument("Deck loop_bars must be 1, 2, 4, 8, 16, or 32");
         const auto bars = static_cast<int>(value);
         const auto state = loopState.load(std::memory_order_relaxed);
@@ -1143,7 +1204,6 @@ DeckStatus Deck::status() const {
         result.buffering = buffering.load(std::memory_order_acquire);
         result.ended = ended.load(std::memory_order_acquire);
         result.play = playing.load(std::memory_order_acquire);
-        result.position = positionSeconds.load(std::memory_order_acquire);
         result.duration = durationSeconds.load(std::memory_order_acquire);
         result.cue = cueSeconds.load(std::memory_order_acquire);
         result.pitch = pitchTarget.load(std::memory_order_acquire);
@@ -1152,10 +1212,20 @@ DeckStatus Deck::status() const {
         static constexpr const char* loopStates[] = {"off", "armed", "looping", "resize queued", "exit queued"};
         static constexpr const char* loopErrors[] = {"", "Loop would extend past the end of the song",
                                                      "Could not buffer the loop start"};
-        result.loopState = loopStates[loopState.load(std::memory_order_acquire)];
+        const auto state = loopState.load(std::memory_order_acquire);
+        result.loopState = loopStates[state];
         result.loopError = loopErrors[loopError.load(std::memory_order_relaxed)];
         result.loopBars = loopBars.load(std::memory_order_acquire);
-        result.activeLoopBars = activeLoopBars.load(std::memory_order_relaxed);
+        result.activeLoopBars = 0;
+        result.loopStartSeconds.reset();
+        if (state >= looping) {
+            const auto anchor = loopStart.load(std::memory_order_acquire);
+            result.activeLoopBars = activeLoopBars.load(std::memory_order_relaxed);
+            if (anchor < 0 || result.activeLoopBars == 0) continue;
+            result.loopStartSeconds = anchor / sourceRate.load(std::memory_order_relaxed);
+        }
+        result.position = positionSeconds.load(std::memory_order_acquire);
+        if (state != loopState.load(std::memory_order_acquire)) continue;
         result.bpm = detectedBpm.load(std::memory_order_acquire);
         result.beatOffset = detectedOffset.load(std::memory_order_acquire);
         result.beatConfidence = detectedConfidence.load(std::memory_order_acquire);

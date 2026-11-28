@@ -290,7 +290,10 @@ class VcpiCore:
                         play=deck["play"], song_states=deck["song_states"])
         catalog = make_catalog(deck["bank_id"], deck["tracks"],
                                bank_path=deck.get("bank_path"),
-                               sync_filter=deck.get("sync_filter", True), **settings)
+                               sync_filter=deck.get("sync_filter", True),
+                               **{key: deck[key] for key in
+                                  ("loop_bars", "loop_state", "active_loop_bars", "loop_start") if key in deck},
+                               **settings)
         self._clear_deck_holds(track_index=track_index)
         self.engine.request("load_deck", track_index=track_index, catalog=catalog, name=name)
         return self._loaded_track(track_index)

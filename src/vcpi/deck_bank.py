@@ -55,7 +55,8 @@ def _song_state(*, cue, pitch, sync, phase_offset, position=None, play=False):
 
 def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
                  cue=0, pitch=0, sync=True, phase_offset=0,
-                 position=None, play=False, song_states=None, sync_filter=True):
+                 position=None, play=False, song_states=None, sync_filter=True,
+                 loop_bars=16, loop_state="off", active_loop_bars=0, loop_start=None):
     """Encode a bounded playlist and durable song state."""
     if type(sync_filter) is not bool:
         raise ValueError("deck sync_filter must be a boolean")
@@ -104,7 +105,9 @@ def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
     catalog = {"version": 1, "id": identity,
                "bank_path": _text(bank_path or f"session:{identity}", "playlist locator"),
                "tracks": entries, "initial_track": initial, **initial_state,
-               "song_states": states, "sync_filter": sync_filter}
+               "song_states": states, "sync_filter": sync_filter,
+               "loop_bars": loop_bars, "loop_state": loop_state,
+               "active_loop_bars": active_loop_bars, "loop_start": loop_start}
     return validate_catalog(json.dumps(catalog, ensure_ascii=False, separators=(",", ":")))
 
 

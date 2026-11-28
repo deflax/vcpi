@@ -66,6 +66,10 @@ def _snapshot_cached(host: VcpiCore) -> dict:
                 "tracks": [dict(entry) for entry in status["tracks"]],
                 "track_id": status["track_id"],
                 "sync_filter": status.get("sync_filter", True),
+                "loop_bars": status.get("loop_bars", 16),
+                "loop_state": status.get("loop_state", "off"),
+                "active_loop_bars": status.get("active_loop_bars", 0),
+                "loop_start": status.get("loop_start"),
                 **active_state,
                 "song_states": song_states,
             }

@@ -216,6 +216,31 @@ class DeckSessionTests(unittest.TestCase):
         self.assertEqual(track.plugin.values["index"], 2)
         self.assertEqual(status["tracks"], entries)
 
+    def test_loop_sizes_and_states_roundtrip_through_session_file(self):
+        song = self.pulse_song()
+        host = self.host()
+        host.load_deck(0, str(song), bpm_hint=120)
+        original = snapshot(host)["tracks"][0]["deck"]
+        restored = self.host()
+        for state, bars, active, anchor in (
+            ("off", 32, 0, None), ("armed", 8, 0, None),
+            ("looping", 2, 2, 1.25), ("resize queued", 1, 4, 1.25),
+            ("exit queued", 16, 4, 1.25),
+        ):
+            with self.subTest(state=state):
+                saved_loop = dict(loop_state=state, loop_bars=bars,
+                                  active_loop_bars=active, loop_start=anchor)
+                host.restore_deck(0, {**original, **saved_loop, "position": 4,
+                                      "play": True, "song_states": {}})
+                host.save_session()
+                saved = json.loads(self.session.read_text())["tracks"][0]["deck"]
+                self.assertEqual({key: saved[key] for key in saved_loop}, saved_loop)
+                restored.restore_session(start_audio=False)
+                track = restored.engine.tracks[0]
+                self.assertEqual({key: track.deck[key] for key in saved_loop}, saved_loop)
+                self.assertEqual(track.deck["position"], 4)
+                self.assertEqual(track.plugin.values["loop_bars"], bars)
+
     def test_mixed_bpm_hints_roundtrip_in_format_three(self):
         host = self.host()
         host.load_deck(0, str(self.root), bpm_hint=174, sync_filter=False)

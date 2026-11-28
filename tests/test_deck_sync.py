@@ -175,6 +175,32 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertEqual(status["active_loop_bars"], 1)
         self.assertLess(status["position"], 1.1)
 
+    def test_restored_loop_wraps_or_exits_using_saved_source_anchor(self):
+        path = self.percussion("restored-loop")
+        for state in ("looping", "exit queued"):
+            with self.subTest(state=state):
+                deck = self.deck([path], bpm_hint=120, sync=False, play=True, position=3.2,
+                                 loop_state=state, loop_bars=1, active_loop_bars=1, loop_start=1.25)
+                self.render([deck], 0.2)
+                status = deck[0].deck_status()
+                if state == "looping":
+                    self.assertEqual(status["loop_state"], "looping")
+                    self.assertAlmostEqual(status["position"], 1.4, delta=0.03)
+                else:
+                    self.assertEqual(status["loop_state"], "off")
+                    self.assertAlmostEqual(status["position"], 3.4, delta=0.03)
+
+    def test_restored_armed_loop_waits_for_shared_clock(self):
+        deck = self.deck([self.percussion("restored-armed")], bpm_hint=120, sync=False,
+                         play=True, loop_bars=1, loop_state="armed")
+        self.render([deck], 0.2)
+        self.assertEqual(deck[0].deck_status()["loop_state"], "armed")
+        self.clock([deck], 120, beat=3.5)
+        self.render([deck], 0.4)
+        status = deck[0].deck_status()
+        self.assertEqual(status["loop_state"], "looping")
+        self.assertAlmostEqual(status["loop_start"], 0.45, delta=0.04)
+
     def test_filter_defaults_on_and_fallback_restores_state_without_autoplay(self):
         paths = [self.root / "missing.wav", self.percussion("silent", bpm=0),
                  self.percussion("ready")]

@@ -697,7 +697,10 @@ Changing `loop_bars` keeps the original start. A shrink that would leave the
 playhead at or past the new end takes effect on the next downbeat, when the
 playhead jumps back to the start. The latest size wins; queuing an exit cancels
 the pending resize. Pausing, seeking, or changing songs clears the loop.
-Loop size and active loops are not saved in sessions.
+Sessions save the selected loop size, the current loop and its source start,
+and any queued resize or exit. A restored armed loop or queued resize uses the
+next downbeat of the restored clock. If the saved song cannot be used or its
+loop no longer fits, the loop is cleared but the selected size is kept.
 
 On each MIDI Mix deck strip, the top knob selects **`index`** (the 1-based
 playlist entry), the middle knob controls **`seek`** (zero to song duration),

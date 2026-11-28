@@ -26,6 +26,7 @@ struct DeckStatus {
     int trackSelect = 1, requestedTrackSelect = 1;
     std::string loopState, loopError;
     int loopBars = 16, activeLoopBars = 0;
+    std::optional<double> loopStartSeconds;
     std::uint64_t requestId = 0;
     bool loading = false, ready = true, buffering = false, ended = false, play = false;
     double position = 0, duration = 0, cue = 0, pitch = 0, nudge = 0, phaseOffset = 0;
@@ -90,6 +91,9 @@ private:
         std::vector<Track> tracks;
         int initialTrack = 1;
         bool syncFilter = true;
+        LoopState loop = loopOff;
+        int loopBars = 16, activeLoopBars = 0;
+        double loopStartSeconds = 0;
     };
     static Catalog parseCatalog(const juce::var& catalog);
     struct Request {
@@ -165,6 +169,7 @@ private:
     std::atomic<double> phaseOffset{0};
     std::atomic<bool> syncEnabled{true}, syncActive{false};
     std::atomic<double> detectedBpm{0}, detectedOffset{0}, detectedConfidence{0};
+    std::atomic<double> sourceRate{0};
     std::atomic<double> playbackSpeed{1}, beatPhaseError{0}, targetTempo{0};
     std::atomic<bool> clockReceived{false};
     std::atomic<LoopState> loopState{loopOff};
