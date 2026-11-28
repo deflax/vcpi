@@ -552,6 +552,14 @@ set 1 play true
 set 2 play true
 ```
 
+When you press Play on a synced deck with a usable clock and beat grid, it
+waits up to one beat once the audio is ready, then starts at the matched tempo
+without speeding up or slowing down to catch the beat. An on-beat cue starts on
+the shared beat (adjusted by any saved phase offset); an off-beat cue or resume
+point waits for its matching phase without moving the playhead. Pause cancels
+a queued launch. With sync off or unavailable, Play does not wait for a beat.
+Tempo matching still changes pitch when the song and shared BPM differ.
+
 Each deck owns an ordered playlist saved inside the session; no separate JSON
 bank file is required. `track <n> deck <path>` replaces the entire playlist and
 resets its remembered song state, even when loading the same path again. It
@@ -667,7 +675,7 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | `track 1 deck <audio-file|directory> [--bpm-hint <bpm>] [--no-sync-filter] [--name <label>]` | Replace the playlist; default sync-ready selection, optional manual-audio opt-out and expected median tempo; retain mixer, routing and inserts |
 | `track 1 clear` | Remove the whole deck |
 | `set 1 seek 90` | Set position in source seconds, bounded to duration; retain play/pause state |
-| `set 1 play true` / `set 1 play false` | Play and loop the current song / pause at the current position |
+| `set 1 play true` / `set 1 play false` | Queue a phase-aligned start when synced, otherwise play immediately; pause at the current position or cancel a queued start |
 | `set 1 sync true` / `set 1 sync false` | Follow global/Link tempo and beat phase / use manual pitch and nudge |
 | `set 1 pitch -1.25` | Vinyl-style speed and pitch, -16 to +16 percent |
 | `set 1 nudge 1` / `set 1 nudge 0` | Move the phase target while synced; temporary ±2% speed when unsynced; release to zero |

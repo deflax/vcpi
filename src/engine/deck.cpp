@@ -625,6 +625,7 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
     snapPending = false;
     phaseHold = 0;
     if (stream.request.mode == selection) {
+        launchPending = false;
         const auto& song = stream.request.song;
         phase = song.phaseOffset;
         phaseOffset.store(phase, std::memory_order_release);
@@ -638,7 +639,7 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
         nudgeTarget.store(0, std::memory_order_release);
         nudge = 0;
     } else if (stream.request.mode == recall || stream.request.mode == restore) {
-        playing.store(false, std::memory_order_release);
+        // The command already paused playback. Preserve Play sent during read-ahead.
         if (stream.request.mode == restore) cueSeconds.store(cursor / stream.rate, std::memory_order_release);
         nudgeTarget.store(0, std::memory_order_release);
         nudge = 0;
@@ -650,7 +651,10 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
         stream.sourceZero += stream.length;
     }
     ended.store(cursor >= stream.length, std::memory_order_release);
-    if (cursor >= stream.length) playing.store(false, std::memory_order_release);
+    if (cursor >= stream.length) {
+        playing.store(false, std::memory_order_release);
+        launchPending = false;
+    }
     buffering.store(false, std::memory_order_release);
     appliedTrack.store(stream.request.track, std::memory_order_release);
     durationSeconds.store(static_cast<double>(stream.length) / stream.rate, std::memory_order_release);
@@ -661,8 +665,15 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
     lastLeft = lastRight = 0;
     commitSequence.fetch_add(1, std::memory_order_release);
 }
+void Deck::setPlaying(bool value) {
+    if (value == playing.load(std::memory_order_relaxed)) return;
+    if (value && ended.load(std::memory_order_relaxed))
+        request(appliedTrack.load(std::memory_order_relaxed), cueSeconds.load(std::memory_order_relaxed), restart);
+    launchPending = value;
+    playing.store(value, std::memory_order_release);
+}
 void Deck::queueSnap(double phaseChange) noexcept {
-    if (!phaseSnap || !clockReceived.load(std::memory_order_relaxed) ||
+    if (!phaseSnap || launchPending || !clockReceived.load(std::memory_order_relaxed) ||
         !syncEnabled.load(std::memory_order_relaxed) || !playing.load(std::memory_order_relaxed)) return;
     phaseHold = std::remainder(phaseHold - phaseChange, 1.0);
     snapPending = true;
@@ -720,6 +731,8 @@ void Deck::render(float* left, float* right, int frames) noexcept {
     }
     const auto tempo = targetTempo.load(std::memory_order_relaxed);
     const auto beatStep = tempo / (60 * outputRate);
+    // The clock can also advance by up to 0.5% of a block between callbacks.
+    const auto blockStartWindow = beatStep * (1 + 0.005 * frames);
     double globalBeat = clockAnchorBeat + (nextClockTime - clockAnchorTime) * tempo / 60;
     if (clockValid) nextClockTime += blockSeconds;
     bool activeSync = false;
@@ -731,7 +744,8 @@ void Deck::render(float* left, float* right, int frames) noexcept {
         if (pending >= 0 && (cancelled(streams[pending].request.id) ||
                              streams[pending].failed.load(std::memory_order_acquire))) retirePending();
         const bool playingSeek = pending >= 0 && streams[pending].request.mode == seek &&
-                                 playing.load(std::memory_order_relaxed) && cursor < streams[current].length;
+                                 !launchPending && playing.load(std::memory_order_relaxed) &&
+                                 cursor < streams[current].length;
         if (pending >= 0 && (gain <= 0 || (playingSeek && fadeRemaining == 0))) commit(pending, phase);
         const bool requestedSync = syncEnabled.load(std::memory_order_relaxed);
         auto& stream = streams[current];
@@ -742,12 +756,12 @@ void Deck::render(float* left, float* right, int frames) noexcept {
         const auto baseSpeed = stream.grid.bpm > 0 ? tempo / stream.grid.bpm : 0;
         activeSync = requestedSync && clockValid && stream.grid.bpm > 0 &&
                      baseSpeed >= minimumSyncSpeed && baseSpeed <= maximumSyncSpeed;
-        const bool wantsAudio = playing.load(std::memory_order_relaxed) && cursor < stream.length;
-        if (!activeSync || !wantsAudio || pending >= 0) {
+        const bool runRequested = playing.load(std::memory_order_relaxed) && cursor < stream.length;
+        if (!activeSync || !runRequested || launchPending || pending >= 0) {
             snapPending = false;
             phaseHold = 0;
         }
-        if (fadeRemaining > 0 && !wantsAudio) {
+        if (fadeRemaining > 0 && !runRequested) {
             fadeRemaining = 0;
             retireSeekTail();
         }
@@ -768,8 +782,11 @@ void Deck::render(float* left, float* right, int frames) noexcept {
             // Close large gaps faster without seeking; taper back to the clock
             // tempo as the deck approaches lock.
             const auto trackingError = snapPending ? std::remainder(phaseError + phaseHold, 1.0) : phaseError;
-            const auto corrected = baseSpeed * (1 + std::clamp(trackingError * 3.0, -0.16, 0.16));
-            syncSpeed += (corrected - syncSpeed) * pitchStep;
+            if (launchPending) syncSpeed = baseSpeed;
+            else {
+                const auto corrected = baseSpeed * (1 + std::clamp(trackingError * 3.0, -0.16, 0.16));
+                syncSpeed += (corrected - syncSpeed) * pitchStep;
+            }
             speed = syncSpeed;
         } else syncSpeed = speed;
         const auto ratio = stream.rate / outputRate * speed;
@@ -780,8 +797,15 @@ void Deck::render(float* left, float* right, int frames) noexcept {
         // exact next input consumption without mutating history on starvation.
         const auto needed = static_cast<std::uint64_t>(std::ceil(ratio) + 1);
         const bool hasData = available >= needed;
-        const bool audible = wantsAudio && hasData;
-        buffering.store(wantsAudio && !hasData, std::memory_order_relaxed);
+        if (launchPending && runRequested && hasData &&
+            (!activeSync || (phaseError >= 0 && phaseError <= (frame == 0 ? blockStartWindow : beatStep))) &&
+            latestRequest.load(std::memory_order_relaxed) == finishedRequest.load(std::memory_order_acquire)) {
+            // Leave the cursor untouched (including off-beat cues). Use the
+            // first sample at or after the matching shared beat phase.
+            launchPending = false;
+        }
+        const bool audible = runRequested && !launchPending && hasData;
+        buffering.store(runRequested && !hasData, std::memory_order_relaxed);
         const double targetGain = audible && (pending < 0 || playingSeek) ? 1.0 : 0.0;
         gain += std::clamp(targetGain - gain, -rampStep, rampStep);
         if (audible) {
@@ -857,9 +881,7 @@ double Deck::setParameter(const std::string& key, double value) {
         value = std::clamp(value, 0.0, durationSeconds.load(std::memory_order_acquire));
         command("seek", value);
     } else if (key == "play") {
-        if (value != 0 && ended.load(std::memory_order_acquire))
-            request(appliedTrack.load(std::memory_order_acquire), cueSeconds.load(std::memory_order_acquire), restart);
-        playing.store(value != 0, std::memory_order_release);
+        setPlaying(value != 0);
     } else if (key == "pitch") {
         if (value < -16 || value > 16) throw std::invalid_argument("Deck pitch must be in [-16, 16]");
         pitchTarget.store(value, std::memory_order_release);
@@ -898,21 +920,16 @@ void Deck::command(const std::string& action, double value) {
     if (action == "phase_reset") {
         setPhase(0);
     } else if (action == "reanalyze") {
-        playing.store(false, std::memory_order_release);
+        setPlaying(false);
         request(appliedTrack.load(std::memory_order_acquire),
                 positionSeconds.load(std::memory_order_acquire), reanalysis);
     } else if (action == "cue_set") cueSeconds.store(positionSeconds.load(std::memory_order_acquire), std::memory_order_release);
     else if (action == "play_toggle") {
-        // Controls are serialized by the native owner; CAS also makes rapid
-        // direct callers lossless without a cached play-state round trip.
-        auto previous = playing.load(std::memory_order_acquire);
-        while (!playing.compare_exchange_weak(previous, !previous, std::memory_order_acq_rel)) {}
-        if (!previous && ended.load(std::memory_order_acquire))
-            request(appliedTrack.load(std::memory_order_acquire), cueSeconds.load(std::memory_order_acquire), restart);
+        setPlaying(!playing.load(std::memory_order_relaxed));
     } else if (action == "seek" || action == "cue" || action == "restore") {
         const auto seconds = action == "cue" ? cueSeconds.load(std::memory_order_acquire) : value;
         const auto bounded = std::clamp(seconds, 0.0, durationSeconds.load(std::memory_order_acquire));
-        if (action != "seek") playing.store(false, std::memory_order_release);
+        if (action != "seek") setPlaying(false);
         if (action == "restore") { cueSeconds.store(bounded); nudgeTarget.store(0); }
         request(appliedTrack.load(std::memory_order_acquire), bounded,
                 action == "seek" ? seek : action == "cue" ? recall : restore);

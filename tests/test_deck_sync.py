@@ -563,6 +563,47 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertFalse(status["sync_active"])
         self.assertIn("No reliable beat grid", status["sync_error"])
 
+    def test_synced_play_waits_for_cue_phase_and_starts_at_matched_speed(self):
+        path = self.percussion("quantized-launch", bpm=100)
+        for fraction, phase_offset in ((0, 0), (0.375, 0.125)):
+            with self.subTest(fraction=fraction):
+                deck = self.deck([path], phase_offset=phase_offset)
+                plugin, runner = deck
+                status = plugin.deck_status()
+                tempo = 125
+                speed = tempo / status["bpm"]
+                position = status["beat_offset"] + (2 + fraction) * 60 / status["bpm"]
+                plugin.deck_command("seek", position)
+                frozen = self.settle_request(deck)["position"]
+                self.assertAlmostEqual(frozen, position)
+                position = frozen
+
+                def arm():
+                    self.clock([deck], tempo, beat=2 + fraction - phase_offset - 0.5)
+                    if fraction:
+                        plugin.deck_command("play_toggle")
+                    else:
+                        plugin.set_parameter("play", True)
+
+                arm()
+                for _ in range(6):
+                    np.testing.assert_array_equal(runner.render_once(), 0)
+                    self.assertEqual(plugin.deck_status()["position"], position)
+                if fraction:
+                    plugin.deck_command("play_toggle")
+                    np.testing.assert_array_equal(self.render([deck], 0.6)[0], 0)
+                    self.assertEqual(plugin.deck_status()["position"], position)
+                    arm()
+                for _ in range(26):
+                    runner.render_once()
+                    status = plugin.deck_status()
+                    if status["position"] > position:
+                        break
+                self.assertGreater(status["position"], position)
+                self.assertLessEqual(status["position"] - position, speed * self.frames / self.rate + 1e-5)
+                self.assertAlmostEqual(status["playback_speed"], speed, delta=0.002)
+                self.assertLess(abs(status["beat_phase_error"]), 0.001)
+
     def test_two_different_tempos_converge_in_audio_and_follow_tempo_change(self):
         decks = [self.deck([self.percussion("slow", 90, 0.281)]),
                  self.deck([self.percussion("fast", 150, 0.071)])]
@@ -754,10 +795,11 @@ class NativeDeckSyncTests(unittest.TestCase):
         for (plugin, _), direction in zip(decks, (1, -1)):
             self.assertEqual(plugin.deck_status()["phase_offset"], direction * 0.499)
             plugin.set_parameter("play", True)
-        self.render(decks, 0.4)
+        self.render(decks, 0.9)
         for (plugin, _), direction in zip(decks, (1, -1)):
-            self.assertAlmostEqual(plugin.deck_status()["phase_offset"],
-                                   math.remainder(direction * 0.515, 1), places=8)
+            wrapped = direction * plugin.deck_status()["phase_offset"]
+            self.assertGreater(wrapped, -0.5)
+            self.assertLess(wrapped, -0.46)
             plugin.set_parameter("play", False)
             plugin.set_parameter("sync", False)
         frozen = [plugin.deck_status()["phase_offset"] for plugin, _ in decks]

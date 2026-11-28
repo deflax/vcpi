@@ -122,6 +122,7 @@ private:
     bool analyze(Track& track, juce::AudioFormatReader& reader, std::uint64_t id, BeatAnalysis& grid);
     void unavailable(Track& track, std::uint64_t id);
     void publishGrid(const Stream& stream) noexcept;
+    void setPlaying(bool value);
     void setPhase(double value) noexcept;
     void queueSnap(double phaseChange) noexcept;
     bool snap(Stream& stream, double error) noexcept;
@@ -162,6 +163,7 @@ private:
     // Commands share Plugin's render ownership, never the reader-worker mutex.
     double clockAnchorBeat = 0, clockAnchorTime = 0, nextClockTime = 0, syncSpeed = 1;
     bool clockUpdated = false;
+    bool launchPending = false; // Explicit Play is armed until the source and clock phases match.
     bool snapPending = false;
     double phaseHold = 0, snapBeat = 0;
     int fadeRemaining = 0;
