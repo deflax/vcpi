@@ -223,6 +223,7 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
                         for effect in track.effects],
             "midi_channels": set(track.midi_channels),
             "gain": float(track.gain),
+            "trim_db": track.trim_db,
             "muted": bool(track.muted),
             "solo": bool(track.solo),
             "eq_low": track.eq_low,

@@ -19,6 +19,7 @@ from threading import RLock
 from vcpi.deck_bank import selectable_indexes
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.midi import MidiInPort
+from vcpi.models import MIXER_TRIM_MAX_DB
 from vcpi.controllers.bindings import (
     ControlBinding, DECK_LOOP_SIZES, cached_value, deck_loop_bars_from_cc,
     input_availability, parameter_range, parameter_value, supported_parameter,
@@ -32,6 +33,11 @@ PAD_ACTIONS = (
     "play_toggle", "cue", "cue_set", "sync", "nudge_down", "nudge_up",
     "phase_reset", "loop_toggle",
 )
+
+# Zero-based physical rotary indexes.
+GAIN, TRIM, PHASE, PITCH, COARSE, FINE, LOOP, SELECT = range(8)
+FIRST_FX = SELECT + 1
+SOURCE_BANK_SIZE = 13
 
 
 @dataclass(frozen=True)
@@ -118,6 +124,7 @@ class BeatStepProController:
         self._sustain = {}  # channel -> (index, generation)
         self._pending = {}  # (index, generation, field) -> (observed, requested)
         self._last_rotary = {}  # (index, generation, rotary) -> absolute value
+        self._trim_pickup = None  # (track index, generation, last CC, engaged)
         self._last_transport = None
 
     @property
@@ -133,17 +140,17 @@ class BeatStepProController:
         generation, bank = self._banks.get(index, (track.generation, 0))
         if generation != track.generation:
             bank = 0
-        last = max(0, (len(parameters) - 1) // 14)
+        last = max(0, (len(parameters) - 1) // SOURCE_BANK_SIZE)
         bank = min(bank, last)
         self._banks[index] = (track.generation, bank)
         return parameters, bank, last
 
     def _binding(self, index, track, rotary):
         if track.source_type == "deck":
-            return _effect_binding(track, rotary - 9) if rotary >= 9 else None
+            return _effect_binding(track, rotary - FIRST_FX) if rotary >= FIRST_FX else None
         parameters, bank, _ = self._source_bank(index, track)
-        ordinal = rotary - 1 if rotary < 8 else rotary - 2
-        ordinal += bank * 14
+        ordinal = rotary - (2 if rotary < SELECT else 3)
+        ordinal += bank * SOURCE_BANK_SIZE
         if 0 <= ordinal < len(parameters):
             name, parameter = parameters[ordinal]
             return None, track.plugin, name, parameter
@@ -153,6 +160,7 @@ class BeatStepProController:
         index, revision = self._track_focus.snapshot()
         if revision != self._focus_revision:
             self._last_rotary.clear()
+            self._trim_pickup = None
             self._focus_revision = revision
         return index
 
@@ -195,9 +203,13 @@ class BeatStepProController:
             mode = self.profile.rotary_modes[rotary]
             if track is not None:
                 deck = track.source_type == "deck"
-                if rotary == 0:
+                if rotary == GAIN:
                     target, value, bounds = "gain", cached_value(track.gain), "0 .. 1"
-                elif rotary == 8:
+                elif rotary == TRIM:
+                    target, value, bounds = "trim", f"{track.trim_db:+.2f} dB", f"0 .. +{MIXER_TRIM_MAX_DB:g} dB"
+                    if mode == "absolute":
+                        mode = "absolute; pickup"
+                elif rotary == SELECT:
                     if deck:
                         target = "index"
                         value = cached_value(track.plugin.values.get("index", 1))
@@ -205,15 +217,15 @@ class BeatStepProController:
                     else:
                         _, bank, last = self._source_bank(index, track)
                         target, value, bounds = "parameter bank", str(bank + 1), f"1 .. {last + 1}"
-                elif deck and rotary in (1, 2, 3, 4):
-                    target = ("pitch", "coarse seek", "fine seek", "phase_offset")[rotary - 1]
-                    field = "position" if rotary in (2, 3) else target
+                elif deck and PHASE <= rotary <= FINE:
+                    target = ("phase_offset", "pitch", "coarse seek", "fine seek")[rotary - PHASE]
+                    field = "position" if rotary in (COARSE, FINE) else target
                     value = cached_value(track.deck.get(field, 0))
-                    bounds = ("-16 .. 16" if rotary == 1 else "-0.5 .. 0.5"
-                              if rotary == 4 else f"0 .. {track.deck.get('duration', 0)} s")
-                    if rotary == 4 and mode == "absolute":
+                    bounds = ("-16 .. 16" if rotary == PITCH else "-0.5 .. 0.5"
+                              if rotary == PHASE else f"0 .. {track.deck.get('duration', 0)} s")
+                    if rotary == PHASE and mode == "absolute":
                         mode = "absolute; CC 63-64 = zero"
-                elif deck and rotary == 7:
+                elif deck and rotary == LOOP:
                     target = "loop_bars"
                     value = f"{cached_value(track.deck.get(target, 16))} bars"
                     bounds = " / ".join(map(str, DECK_LOOP_SIZES))
@@ -288,6 +300,8 @@ class BeatStepProController:
                     ch = self.profile.control_channel
                     if matches(ch, index):
                         mapping.pop(key)
+            if self._trim_pickup is not None and matches(self.profile.control_channel, self._trim_pickup[0]):
+                self._trim_pickup = None
 
     def on_midi(self, event, data=None):
         del data
@@ -478,6 +492,26 @@ class BeatStepProController:
         self._last_rotary[key] = value
         return None if previous is None else value - previous
 
+    def _trim(self, index, track, value, delta):
+        observed = track.trim_db
+        current = self._current(index, track, "trim_db", observed)
+        if delta is None:
+            key = (index, track.generation)
+            pickup = self._trim_pickup
+            previous, engaged = pickup[2:] if pickup is not None and pickup[:2] == key else (value, False)
+            if not engaged:
+                target = round(current * 127 / MIXER_TRIM_MAX_DB)
+                engaged = min(previous, value) <= target <= max(previous, value)
+            self._trim_pickup = (*key, value, engaged)
+            if not engaged:
+                return
+            trim = value * MIXER_TRIM_MAX_DB / 127
+        else:
+            trim = max(0.0, min(MIXER_TRIM_MAX_DB, current + delta * MIXER_TRIM_MAX_DB / 127))
+        if trim != current:
+            self._pending[(index, track.generation, "trim_db")] = (observed, trim)
+            self._engine.enqueue_track_change(index, trim_db=trim, generation=track.generation)
+
     def _rotary(self, rotary, value):
         index = self._focused_index()
         track = self._track(index)
@@ -485,7 +519,7 @@ class BeatStepProController:
             return
         mode = self.profile.rotary_modes[rotary]
         delta = self._delta(mode, value) if mode != "absolute" else None
-        if rotary == 8:
+        if rotary == SELECT:
             if delta is None:
                 delta = self._absolute_delta(index, track, rotary, value)
             if not delta:
@@ -511,28 +545,30 @@ class BeatStepProController:
                     if mode == "absolute":
                         self._last_rotary[(index, track.generation, rotary)] = value
             return
-        if rotary == 0:
+        if rotary == GAIN:
             observed = track.gain
             current = self._current(index, track, "gain", observed)
             gain = value / 127.0 if delta is None else max(0.0, min(1.0, current + delta / 127.0))
             self._pending[(index, track.generation, "gain")] = (observed, gain)
             self._engine.enqueue_track_change(index, gain=gain, generation=track.generation)
-        elif track.source_type != "deck" or rotary >= 9:
+        elif rotary == TRIM:
+            self._trim(index, track, value, delta)
+        elif track.source_type != "deck" or rotary >= FIRST_FX:
             self._parameter(index, track, rotary, value, delta)
-        elif rotary in (1, 4):
-            field = "pitch" if rotary == 1 else "phase_offset"
-            low, high = (-16.0, 16.0) if rotary == 1 else (-0.5, 0.5)
+        elif rotary in (PHASE, PITCH):
+            field = "pitch" if rotary == PITCH else "phase_offset"
+            low, high = (-16.0, 16.0) if rotary == PITCH else (-0.5, 0.5)
             observed = float(track.deck.get(field, 0))
             current = self._current(index, track, field, observed)
             if delta is not None:
                 target = max(low, min(high, current + delta * (high - low) / 127.0))
-            elif rotary == 4:
+            elif rotary == PHASE:
                 # Both midpoint codes are neutral on an absolute encoder.
                 target = low * (63 - value) / 63 if value < 63 else high * max(0, value - 64) / 63
             else:
                 target = low + (high - low) * value / 127.0
             self._set(index, track, field, target, observed)
-        elif rotary == 7:
+        elif rotary == LOOP:
             observed = track.deck.get("loop_bars", 16)
             if delta is None:
                 self._set(index, track, "loop_bars", deck_loop_bars_from_cc(value), observed)
@@ -542,18 +578,18 @@ class BeatStepProController:
                 target = DECK_LOOP_SIZES[max(0, min(len(DECK_LOOP_SIZES) - 1, step + delta))]
                 if target != current:
                     self._set(index, track, "loop_bars", target, observed)
-        elif rotary in (2, 3):
+        elif rotary in (COARSE, FINE):
             observed = float(track.deck.get("position", 0))
             current = self._current(index, track, "seek", observed)
             duration = float(track.deck.get("duration", 0))
-            if rotary == 2 and delta is None:
+            if rotary == COARSE and delta is None:
                 target = duration * value / 127.0
             else:
                 if delta is None:
                     delta = self._absolute_delta(index, track, rotary, value)
                     if delta is None:
                         return
-                step = self.profile.fine_seek_seconds if rotary == 3 else self.profile.coarse_seek_seconds
+                step = self.profile.fine_seek_seconds if rotary == FINE else self.profile.coarse_seek_seconds
                 target = max(0.0, min(duration, current + delta * step))
             self._set(index, track, "seek", target, observed)
 

@@ -64,7 +64,7 @@ class NativeAudioTests(unittest.TestCase):
         object.__setattr__(plugin, "_vcpi_path", "session:test-deck")
         return plugin
 
-    def track(self, index):
+    def track(self, index, *, trim_db=0):
         plugin = self.plugin()
         transport = self.backend.Transport(str(self.root / f"track-{index}.mmap"), 64, True)
         runner = self.backend.TrackRunner(transport, plugin.native, 44100, 64)
@@ -72,7 +72,7 @@ class NativeAudioTests(unittest.TestCase):
         # Settle the deck's click-prevention ramp before testing mixer values.
         for _ in range(16):
             runner.render_once()
-        track = InstrumentTrack("deck", "session:test-deck", plugin, gain=1.0,
+        track = InstrumentTrack("deck", "session:test-deck", plugin, gain=1.0, trim_db=trim_db,
                                 source_type="deck",
                                 render_owner=SimpleNamespace(transport=transport))
         self.engine.publish_track(index, track)
@@ -111,6 +111,22 @@ class NativeAudioTests(unittest.TestCase):
         self.engine.set_master_gain(8)
         np.testing.assert_allclose(self.block(), 1, atol=1e-6)
         self.assertAlmostEqual(self.engine.stats()["output_peak"], 1.0)
+
+    def test_trim_boosts_audio_independently_of_fader_and_other_tracks(self):
+        track = self.track(0, trim_db=6.0)
+        self.track(1)
+        boost = 10 ** (6 / 20)
+        self.block()
+        np.testing.assert_allclose(self.block(), self.level * (1 + boost), atol=1e-6)
+        self.engine.set_track_state(0, gain=0)
+        np.testing.assert_allclose(self.block(), self.level, atol=1e-6)
+        self.engine.enqueue_track_change(0, gain=0.5)
+        self.engine.enqueue_track_change(0, trim_db=3)
+        np.testing.assert_allclose(self.block(), self.level * (1 + 0.5 * 10 ** (3 / 20)), atol=1e-6)
+        self.assertEqual((track.gain, track.trim_db), (0.5, 3))
+        with self.assertRaisesRegex(ValueError, "Trim"):
+            self.engine.set_track_state(0, trim_db=6.1)
+        np.testing.assert_allclose(self.block(), self.level * (1 + 0.5 * 10 ** (3 / 20)), atol=1e-6)
 
     def test_deck_eq_changes_only_the_selected_frequency_band(self):
         rate = 44100

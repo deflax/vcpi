@@ -41,6 +41,7 @@ def _restore_tracks(host: VcpiCore, data: dict, errors: list[str]):
             track = host.engine.set_track_state(
                 idx,
                 gain=track_data.get("gain", 0.8),
+                trim_db=track_data.get("trim_db", 0.0),
                 enabled=track_data.get("enabled", True),
                 muted=track_data.get("muted", False),
                 solo=track_data.get("solo", False),

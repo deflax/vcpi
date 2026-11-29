@@ -12,11 +12,17 @@ from contextlib import contextmanager
 from vcpi.audio_deps import require_native
 from vcpi.audio_state import plain_value
 from vcpi.models import (
-    MIXER_EQ_BANDS, MIXER_EQ_MAX_DB, MIXER_EQ_MIN_DB, InstrumentTrack, NUM_TRACKS,
+    MIXER_EQ_BANDS, MIXER_EQ_MAX_DB, MIXER_EQ_MIN_DB, MIXER_TRIM_MAX_DB,
+    InstrumentTrack, NUM_TRACKS,
 )
 
 
 logger = logging.getLogger(__name__)
+
+
+def _trimmed_gain(gain, trim_db):
+    # Both stages are linear; combine them off the audio thread.
+    return gain * 10 ** (trim_db / 20) if trim_db else gain
 
 
 class _Control:
@@ -35,9 +41,9 @@ class AudioEngine:
 
     _track_fields = frozenset((
         "gain", "muted", "solo", "enabled", "source_type", "vcv_patch_path", "pd_patch_path",
-        *MIXER_EQ_BANDS,
+        "trim_db", *MIXER_EQ_BANDS,
     ))
-    _mixer_log_fields = ("gain", "muted", "solo", *MIXER_EQ_BANDS)
+    _mixer_log_fields = ("gain", "muted", "solo", "trim_db", *MIXER_EQ_BANDS)
     _mixer_log_quiet_seconds = 0.3
 
     def __init__(self, sample_rate=44100, buffer_size=512, output_channels=2,
@@ -188,7 +194,8 @@ class AudioEngine:
                 if track is None:
                     self._native.attach(index, None)
                 else:
-                    self._native.attach(index, transport, track.gain, track.muted, track.solo,
+                    self._native.attach(index, transport, _trimmed_gain(track.gain, track.trim_db),
+                                        track.muted, track.solo,
                                         (track.eq_low, track.eq_mid, track.eq_high))
             with self._control_lock:
                 retired = self.tracks[index]
@@ -266,7 +273,8 @@ class AudioEngine:
 
     def _apply_mixer_controls(self, controls):
         """Publish adjacent mixer edits with one callback acknowledgment."""
-        states = [(track.gain, track.muted, track.solo, (track.eq_low, track.eq_mid, track.eq_high))
+        states = [(_trimmed_gain(track.gain, track.trim_db), track.muted, track.solo,
+                   (track.eq_low, track.eq_mid, track.eq_high))
                   if track is not None else (1.0, False, False, (0.0, 0.0, 0.0))
                   for track in self.tracks]
         master = self.master_gain
@@ -285,21 +293,32 @@ class AudioEngine:
                 raise ValueError(f"EQ must be between {MIXER_EQ_MIN_DB:g} and {MIXER_EQ_MAX_DB:g} dB")
             return value
 
+        def trim_db(value):
+            value = float(value)
+            if not 0 <= value <= MIXER_TRIM_MAX_DB:
+                raise ValueError(f"Trim must be between 0 and {MIXER_TRIM_MAX_DB:g} dB")
+            return value
+
         for control in controls:
             try:
                 if control.operation == "track":
                     index, fields = control.arguments
-                    self._control_track(index)
+                    track = self._control_track(index)
                     unknown = fields.keys() - self._track_fields
                     if unknown:
                         raise TypeError(f"unsupported track fields: {', '.join(sorted(unknown))}")
                     applied = {name: (gain(value) if name == "gain" else eq_db(value)
-                               if name in MIXER_EQ_BANDS else bool(value)
+                               if name in MIXER_EQ_BANDS else trim_db(value)
+                               if name == "trim_db" else bool(value)
                                if name in ("muted", "solo", "enabled") else str(value))
                                for name, value in fields.items()}
-                    old_gain, muted, solo, eq = states[index]
-                    states[index] = (applied.get("gain", old_gain), applied.get("muted", muted),
-                                     applied.get("solo", solo),
+                    effective_gain, muted, solo, eq = states[index]
+                    if "gain" in applied or "trim_db" in applied:
+                        previous = updates.get(index, {})
+                        fader = applied.get("gain", previous.get("gain", track.gain))
+                        trim = applied.get("trim_db", previous.get("trim_db", track.trim_db))
+                        effective_gain = gain(_trimmed_gain(fader, trim))
+                    states[index] = (effective_gain, applied.get("muted", muted), applied.get("solo", solo),
                                      tuple(applied.get(band, db) for band, db in zip(MIXER_EQ_BANDS, eq)))
                     updates.setdefault(index, {}).update(applied)
                 else:
@@ -335,7 +354,7 @@ class AudioEngine:
             target = "master" if index is None else f"track {index + 1}"
             if name == "gain":
                 logger.info("%s gain -> %.2f (applied)", target, value)
-            elif name in MIXER_EQ_BANDS:
+            elif name == "trim_db" or name in MIXER_EQ_BANDS:
                 logger.info("%s %s -> %.2f dB (applied)", target, name, value)
             else:
                 logger.info("%s %s -> %s (applied)", target, name, "on" if value else "off")

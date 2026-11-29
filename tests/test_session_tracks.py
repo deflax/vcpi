@@ -33,7 +33,8 @@ class TrackSessionTests(unittest.TestCase):
             host = VcpiCore(session_path=str(path))
             try:
                 host.load_deck(1, str(sample), "Bass", sync_filter=False)
-                host.engine.set_track_state(1, gain=0.35, muted=True, solo=True)
+                track = host.engine.set_track_state(1, gain=0.35, muted=True, solo=True)
+                host.engine.enqueue_track_change(1, generation=track.generation, trim_db=4.25)
                 host.route(3, 1)
                 host.sequencer.set_bank(0, ["C4", "E4"], velocity=73)
                 host.sequencer.link(0, 1)
@@ -49,6 +50,7 @@ class TrackSessionTests(unittest.TestCase):
                 self.assertEqual(track.name, "Bass")
                 self.assertEqual(track.source_type, "deck")
                 self.assertAlmostEqual(track.gain, 0.35)
+                self.assertEqual(track.trim_db, 4.25)
                 self.assertTrue(track.muted)
                 self.assertTrue(track.solo)
                 self.assertEqual(restored.channel_map, {3: 1})

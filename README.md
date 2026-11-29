@@ -439,6 +439,8 @@ Do not open the same port as a generic MIDI input.
 - CONTROL buttons 1–16 select the focused track. Rotaries follow focus on any
   track, including the exposed source controls on tracks 1–3. Performance
   pads act on any focused deck, regardless of track number.
+- Rotary 1 controls level (unity at the top); rotary 2 adds up to +6 dB of
+  session-saved track trim, with pickup after switching focus.
 - The CONTROL profile matches a captured BeatStep Pro template. vcpi never
   rewrites hardware templates or requires per-session MIDI learn.
 

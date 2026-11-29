@@ -10,6 +10,7 @@ NUM_TRACKS = 16
 MIXER_EQ_BANDS = ("eq_low", "eq_mid", "eq_high")
 MIXER_EQ_MIN_DB = -24.0
 MIXER_EQ_MAX_DB = 6.0
+MIXER_TRIM_MAX_DB = 6.0
 
 
 class TrackFocus:
@@ -74,6 +75,7 @@ class InstrumentTrack:
     eq_low: float = 0.0  # mixer EQ, in dB
     eq_mid: float = 0.0
     eq_high: float = 0.0
+    trim_db: float = 0.0  # independent of the track fader
 
     @property
     def display_label(self) -> str:

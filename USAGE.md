@@ -525,7 +525,8 @@ to each controller profile, not the shared parameter inventory.
 The MIDI Mix profile skips plugdata's global `volume`: its fader controls vcpi's
 track gain. The separate plugdata volume remains accessible through `get`/`set`.
 The focused BeatStep Pro profile also skips plugdata's global `volume` when
-mapping source-plugin and insert-effect controls; rotary 1 controls track gain.
+mapping source-plugin and insert-effect controls; rotary 1 controls track gain
+and rotary 2 controls track trim.
 
 ### Track Focus
 
@@ -713,8 +714,8 @@ next downbeat of the restored clock. If the saved song cannot be used or its
 loop no longer fits, the loop is cleared but the selected size is kept.
 
 On the Arturia BeatStep Pro in CONTROL mode, focus a deck with its step button
-or the MIDI Mix strip's Rec Arm. Rotary **9** steps through playlist entries;
-**3** seeks through the song, **4** makes fine seek adjustments, and **5** sets
+or the MIDI Mix strip's Rec Arm. Rotary **8** steps through playlist entries;
+**5** seeks through the song, **6** makes fine seek adjustments, and **3** sets
 phase correction (−0.5 to +0.5 beats; absolute CC 63 and 64 both set zero).
 With sync active, the deck settles at the selected phase instead of drifting.
 
@@ -1606,25 +1607,24 @@ but their rotaries and performance pads make no changes.
 | Rotary | Focused deck | Focused non-deck source |
 |---|---|---|
 | 1 | Track gain | Track gain |
-| 2 | Pitch, −16% to +16% | Bank control 1 |
-| 3 | Coarse seek; absolute mode spans the song | Bank control 2 |
-| 4 | Fine seek; 0.1 seconds per increment | Bank control 3 |
-| 5 | Phase offset, −0.5 to +0.5 beats; absolute center is flat | Bank control 4 |
-| 6 | Unassigned | Bank control 5 |
-| 7 | Unassigned | Bank control 6 |
-| 8 | Loop length: 1, 2, 4, 8, 16 or 32 bars | Bank control 7 |
-| 9 | Immediate stepped `index` | Previous/next source-control bank |
-| 10 | Insert-effect control 1 | Bank control 8 |
-| 11 | Insert-effect control 2 | Bank control 9 |
-| 12 | Insert-effect control 3 | Bank control 10 |
-| 13 | Insert-effect control 4 | Bank control 11 |
-| 14 | Insert-effect control 5 | Bank control 12 |
-| 15 | Insert-effect control 6 | Bank control 13 |
-| 16 | Insert-effect control 7 | Bank control 14 |
+| 2 | Track trim, 0 to +6 dB | Track trim, 0 to +6 dB |
+| 3 | Phase offset, −0.5 to +0.5 beats; absolute center is flat | Bank control 1 |
+| 4 | Manual pitch, −16% to +16%; audible when sync is inactive | Bank control 2 |
+| 5 | Coarse seek; absolute mode spans the song | Bank control 3 |
+| 6 | Fine seek; 0.1 seconds per increment | Bank control 4 |
+| 7 | Loop length: 1, 2, 4, 8, 16 or 32 bars | Bank control 5 |
+| 8 | Immediate stepped `index` | Previous/next source-control bank |
+| 9–16 | Insert-effect controls 1–8 | Bank controls 6–13 |
 
-Deck insert controls are the first seven exposed controls in chain order.
-Non-deck banks contain fourteen exposed **source-plugin** controls, assigned in
-order to rotaries 2–8 and 10–16; they do not target inserts. Both mappings skip
+Trim defaults to 0 dB, applies after the track's inserts and EQ, and is saved
+per track, not per song. Rotary 1 and the MIDI Mix fader still top out at unity;
+trim adds boost separately and can clip the mix if there's not enough headroom.
+In absolute mode, sweep rotary 2 across the focused track's current trim to
+pick it up. In relative mode, changes start from the current trim immediately.
+
+Deck insert controls are the first eight exposed controls in chain order.
+Non-deck banks contain thirteen exposed **source-plugin** controls, assigned in
+order to rotaries 3–7 and 9–16; they do not target inserts. Both mappings skip
 settings, MIDI helpers, unused slots and plugdata's global `volume`. Unsupported
 controls retain their ordinals rather than shifting later controls into their
 slots. Numeric controls without a finite, ordered range remain inactive; vcpi
@@ -1632,16 +1632,16 @@ does not invent bounds or send NaN values. Bank selection is remembered per
 track generation, resets for a replacement source, and clamps to available banks
 when control metadata changes.
 
-All rotaries default to `"absolute"`. Rotary 9 (CC 114) uses its first sample
+All rotaries default to `"absolute"`. Rotary 8 (CC 75) uses its first sample
 to set a baseline; later value changes step through songs or banks. Absolute
 fine seek also uses changes rather than a position. Focus changes clear both
-baselines. Bank changes clear other baselines but retain rotary 9's sample.
+baselines. Bank changes clear other baselines but retain rotary 8's sample.
 At a hardware endpoint (0 or 127), the encoder cannot step farther in that
 direction. Custom profiles can use relative `"twos_complement"` (1/+1, 127/−1),
 `"offset"` (65/+1, 63/−1), or `"sign_magnitude"` (1/+1, 65/−1). These are MIDI
 wire encodings, not Arturia mode numbers; the hardware must match the profile.
 
-Song selection is immediate, without a confirmation button: rotary 9 requests
+Song selection is immediate, without a confirmation button: rotary 8 requests
 the selected playlist entry asynchronously. Accepted requests do not immediately
 pause playback; a successful commit restores the chosen song's remembered state. A failed
 load leaves the current song playing, and the newest selection wins.
@@ -1658,7 +1658,7 @@ load leaves the current song playing, and the newest selection wins.
 | User | 51 | `loop_toggle`: arm or exit the deck loop |
 
 The bottom row (notes 36–43) is unassigned. Pad aftertouch does not trigger actions.
-Rotary 8 (CC 75) selects one of six loop lengths in equal zones in absolute mode,
+Rotary 7 (CC 73) selects one of six loop lengths in equal zones in absolute mode,
 or steps through them in a relative mode. On a focused deck, `show controls beatstep`
 shows the selected length and the User pad's loop state.
 

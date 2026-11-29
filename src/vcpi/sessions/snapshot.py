@@ -42,6 +42,7 @@ def _snapshot_cached(host: VcpiCore) -> dict:
             "path": track.path,
             "name": track.name,
             "gain": track.gain,
+            "trim_db": track.trim_db,
             "enabled": track.enabled,
             "muted": track.muted,
             "solo": track.solo,
