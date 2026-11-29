@@ -1,7 +1,7 @@
-# vcpi Usage Reference
+# vcpi Documentation
 
-This reference covers command-line startup flags and interactive `vcpi>`
-commands.
+For installation and your first session, start with the [project README](../README.md).
+Use these guides for startup options, interactive commands, and development.
 
 - [Startup and configuration](startup.md): launchers, startup flags, socket paths, history, and logging.
 - [Interactive CLI](cli.md): conventions, help, completion, track focus, mixer, visualization, status, and shutdown.
@@ -11,6 +11,7 @@ commands.
 - [MIDI and timing](midi-and-timing.md): port routing, controllers, sequencing, Ableton Link, and transport.
 - [Sessions](sessions.md): save/load commands, persisted state, and restoration.
 - [Raspberry Pi deployment](../rpi-build/README.md): image setup and service configuration.
+- [Development](development.md): runtime architecture, source layout, and native build cache.
 
 Source of truth:
 

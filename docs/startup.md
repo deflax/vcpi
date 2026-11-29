@@ -20,7 +20,8 @@ checkout. Successful installs are recorded in `$VENV_DIR/.vcpi-requirements.txt`
 and `$VENV_DIR/.vcpi-pyproject.toml` (`VENV_DIR` defaults to the repo `.venv`).
 Unchanged metadata and a matching import location skip installation; failed
 installs stop startup and are retried on the next launch. Direct Python startup
-requires `.venv/bin/python -m pip install -e .` first; it does not install anything.
+requires the [manual setup](#manual-setup) below. `./vcpid` builds the native
+extension incrementally before starting the daemon.
 
 Default socket path (server and client):
 
@@ -29,6 +30,46 @@ $XDG_RUNTIME_DIR/vcpi/vcpi.sock
 # fallback: /tmp/vcpi-<uid>/vcpi.sock
 # root fallback: /run/vcpi/vcpi.sock
 ```
+
+To connect from another machine, SSH into the host and run `./vcpi` there.
+
+## Manual setup
+
+Direct Python startup does not install dependencies or build the extension.
+Install the [platform prerequisites](../README.md#setup), then run these
+commands from the repo root:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+python build_native.py
+
+# Terminal 1
+.venv/bin/python -m vcpi serve
+
+# Terminal 2
+.venv/bin/python -m vcpi cli
+```
+
+Build on each target machine using its own virtual environment. Linux uses
+PortAudio's ALSA backend; macOS uses CoreAudio. VST3 bundles must match the target
+OS and CPU architecture. Do not copy `.venv`, `build/`, or compiled extensions
+between platforms. Set `CMAKE_BUILD_PARALLEL_LEVEL=1` on memory-constrained systems.
+
+### macOS SDK troubleshooting
+
+The native build resolves the macOS SDK before initializing the compilers. A
+CMake `CMAKE_OSX_SYSROOT` with the required headers takes precedence, followed by
+`SDKROOT`, then SDK discovery through `xcrun`. SDK names supplied via
+`CMAKE_OSX_SYSROOT` are also resolved through `xcrun`.
+
+If headers such as `TargetConditionals.h` or `assert.h` are missing, run
+`xcrun --sdk macosx --show-sdk-path` and check that the reported SDK exists.
+After an Xcode or command-line tools update, repair the active developer
+directory with `xcode-select` if needed and unset any obsolete `SDKROOT`.
+Rerun `./vcpid`; stale cached SDK paths refresh automatically, and you do not
+need to delete downloaded dependencies.
 
 ## Command history
 
@@ -89,6 +130,13 @@ The PID file is stored at `~/.config/vcpi/vcpi.pid`.
 | `serve` | `--socket <path>` | auto (see above) | Unix socket to bind |
 | `cli` | `--socket <path>` | auto (see above) | Unix socket to connect to |
 
+For a custom socket, pass the same path to both launchers:
+
+```bash
+./vcpid --socket /tmp/my-vcpi.sock
+./vcpi --socket /tmp/my-vcpi.sock
+```
+
 ## Setting lifetime
 
 | Settings | Lifetime and source |
@@ -139,19 +187,7 @@ LOG_LEVEL=INFO ./vcpid
 LOG_LEVEL=WARNING python -m vcpi serve
 ```
 
-## Example Workflows
-
-Headless server + client shell:
-
-```bash
-# Terminal 1
-./vcpid
-
-# Terminal 2
-./vcpi
-```
-
-Server logs now include:
+### Logged events
 
 - CLI command execution (`[CLI] ...`)
 - MIDI input events at `DEBUG`

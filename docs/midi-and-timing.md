@@ -48,6 +48,47 @@ per-device routing instead.
 Important: `midi link <ch> <track>` only maps MIDI channels internally. It does
 not open hardware ports; `midi input` and `midimix input` do.
 
+### Example: route instruments from a keyboard
+
+Install [plugdata](plugins.md#plugdatapure-data-helpers) and load the bundled
+patches. Run `midi ports input` first and replace the example input index with
+your keyboard's. Switch its transmit channel to select the track.
+
+```text
+track 1 pd classic-subtractive-synth --name Lead
+track 2 pd sine --name Bass
+track 3 pd poly-pad --name Pad
+midi input 1
+midi link 1 1
+midi link 2 2
+midi link 3 3
+audio start
+show
+```
+
+Connect a mixer with `midimix input <port>`, add a [VST3 effect](plugins.md#plugin-commands),
+or enable Link with `ableton link 120`.
+
+## Akai MIDI Mix
+
+Use `midimix input <port>` for the dedicated control input and optionally
+`midimix output <port>` for LED feedback. The eight strips target tracks 1–8
+or 9–16 depending on the selected bank. For banking, fader pickup, and LEDs, see
+the [controller views](cli.md#visualization-commands). Run
+`show controls midimix --details` to inspect the configured bindings.
+
+| Factory control | MIDI message (strip order where applicable) |
+|---|---|
+| Strip faders | CC 19, 23, 27, 31, 49, 53, 57, 61 |
+| Master fader | CC 62 |
+| Top knobs (high EQ) | CC 16, 20, 24, 28, 46, 50, 54, 58 |
+| Middle knobs (mid EQ) | CC 17, 21, 25, 29, 47, 51, 55, 59 |
+| Bottom knobs (low EQ) | CC 18, 22, 26, 30, 48, 52, 56, 60 |
+| Mute | Notes 1, 4, 7, 10, 13, 16, 19, 22 |
+| Solo + Mute | Notes 2, 5, 8, 11, 14, 17, 20, 23 |
+| Rec Arm (track focus) | Notes 3, 6, 9, 12, 15, 18, 21, 24 |
+| Bank Left / Right | Notes 25 / 26 |
+
 ## BeatStep Pro Controller
 
 The dedicated controller is automatically discovered after startup when exactly
