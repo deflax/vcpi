@@ -242,6 +242,41 @@ class DeckSessionTests(unittest.TestCase):
                 self.assertEqual({key: track.deck[key] for key in saved_loop}, saved_loop)
                 self.assertEqual(track.deck["position"], 4)
                 self.assertEqual(track.plugin.values["loop_bars"], bars)
+                self.assertIs(track.plugin.values["loop"], state not in ("off", "exit queued"))
+
+    def test_daemon_shutdown_checkpoint_restores_active_loop(self):
+        host = self.host()
+        song = self.pulse_song()
+        host.load_deck(0, str(song), bpm_hint=120)
+        deck = snapshot(host)["tracks"][0]["deck"]
+        first = deck["tracks"][0]["id"]
+        second = {**deck["tracks"][0], "id": "other-song"}
+        inactive = {"position": 11, "cue": 0, "pitch": 0, "phase_offset": 0,
+                    "sync": True, "play": False,
+                    "loop": {"loop_state": "looping", "loop_bars": 2,
+                             "active_loop_bars": 2, "loop_start": 10}}
+        host.restore_deck(0, {**deck, "tracks": [*deck["tracks"], second], "position": 32,
+                              "play": True, "song_states": {},
+                              "loop_state": "looping", "loop_bars": 4,
+                              "active_loop_bars": 4, "loop_start": 31})
+        host.engine.deck_command(0, "transport_pause")
+        stopped = host.engine.tracks[0].deck
+        self.assertFalse(stopped["play"])
+        self.assertEqual(stopped["loop_state"], "looping")
+        current = snapshot(host)["tracks"][0]["deck"]
+        host.restore_deck(0, {**current, "song_states": {**current["song_states"], second["id"]: inactive}})
+        host.shutdown()
+
+        restored = self.host()
+        restored.restore_session(start_audio=False)
+        track = restored.engine.tracks[0]
+        self.assertIs(track.plugin.values["loop"], True)
+        self.assertEqual(track.deck["loop_state"], "looping")
+        self.assertEqual(track.deck["loop_start"], 31)
+        self.assertEqual(track.deck["active_loop_bars"], 4)
+        self.assertFalse(track.deck["play"])
+        self.assertEqual(track.deck["song_states"][second["id"]], inactive)
+        self.assertEqual(track.deck["song_states"][first]["loop"]["loop_start"], 31)
 
     def test_mixed_bpm_hints_roundtrip_in_format_three(self):
         host = self.host()

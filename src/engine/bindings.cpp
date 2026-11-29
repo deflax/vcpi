@@ -101,6 +101,15 @@ py::dict deckDict(const DeckStatus& info) {
         song["sync"] = state.sync;
         song["phase_offset"] = state.phaseOffset;
         song["play"] = state.play;
+        const auto& loop = state.loop;
+        if (loop.state != loopOff || loop.bars != 16) {
+            py::dict settings;
+            settings["loop_state"] = loopStates[loop.state];
+            settings["loop_bars"] = loop.bars;
+            settings["active_loop_bars"] = loop.activeBars;
+            settings["loop_start"] = loop.state >= looping ? py::cast(loop.start) : py::none();
+            song["loop"] = std::move(settings);
+        }
         songs[py::str(entry.first)] = std::move(song);
     }
     result["song_states"] = std::move(songs);

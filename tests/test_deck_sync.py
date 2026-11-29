@@ -1,6 +1,7 @@
 """Beat-grid and phase-lock regressions through real native deck audio rendering."""
 import json
 import math
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -227,6 +228,85 @@ class NativeDeckSyncTests(unittest.TestCase):
                 else:
                     self.assertEqual(status["loop_state"], "off")
                     self.assertAlmostEqual(status["position"], 3.4, delta=0.03)
+
+    def test_paused_loop_retains_its_anchor_across_seek_and_song_switch(self):
+        path = self.percussion("remember-loop")
+        deck = self.deck([path, path], bpm_hint=120, sync=False, play=True, position=3.2,
+                         loop_state="looping", loop_bars=1, active_loop_bars=1, loop_start=1.25)
+        plugin, _ = deck
+        self.clock([deck], 120)
+        plugin.set_parameter("play", False)
+        self.render([deck], 0.25)
+        self.assertEqual(plugin.deck_status()["position"], 3.2)
+        self.assertEqual(plugin.deck_status()["armed_loop_wraps"], 0)
+        plugin.deck_command("seek", 8)
+        self.assertAlmostEqual(self.settle_request(deck)["position"], 1.25)
+        plugin.set_parameter("index", 2)
+        self.assertEqual(self.settle_request(deck)["loop_state"], "off")
+        plugin.set_parameter("loop_bars", 2)
+        plugin.set_parameter("loop", True)
+        self.render([deck], 0.15)
+        self.assertEqual(plugin.deck_status()["loop_state"], "armed")
+        plugin.set_parameter("index", 1)
+        restored = self.settle_request(deck)
+        self.assertEqual((restored["loop_state"], restored["loop_bars"], restored["loop_start"]),
+                         ("looping", 1, 1.25))
+        self.assertFalse(restored["play"])
+        plugin.set_parameter("play", True)
+        self.render([deck], 2.2)
+        self.assertEqual(plugin.deck_status()["armed_loop_wraps"], 1)
+        plugin.set_parameter("index", 2)
+        restored = self.settle_request(deck)
+        self.assertEqual((restored["loop_state"], restored["loop_bars"]), ("armed", 2))
+        self.assertFalse(restored["play"])
+
+    def test_synced_loop_trace_captures_both_sides_of_wrap(self):
+        deck = self.deck([self.percussion("traced-loop")], bpm_hint=120, sync=True,
+                         play=True, position=3.2, loop_state="looping", loop_bars=1,
+                         active_loop_bars=1, loop_start=1.25)
+        plugin, _ = deck
+        status = plugin.deck_status()
+        bpm = status["bpm"]
+        self.clock([deck], bpm, beat=(status["position"] - status["beat_offset"]) * bpm / 60)
+        with tempfile.TemporaryFile() as capture:
+            saved = os.dup(2)
+            try:
+                os.dup2(capture.fileno(), 2)
+                self.render([deck], 0.125)
+                current = plugin.deck_status()
+                self.assertEqual(current["armed_loop_wraps"], 1)
+                source_beat = (current["position"] - current["beat_offset"]) * bpm / 60
+                # Step the shared clock after the wrap, not at the source jump.
+                self.clock([deck], bpm, beat=source_beat - 0.35)
+                self.render([deck], 0.4)
+                deadline = time.monotonic() + 1
+                while True:
+                    text = os.pread(capture.fileno(), 8192, 0).decode()
+                    line = next((line for line in text.splitlines(keepends=True)
+                                 if line.startswith("deck-loop-wrap ") and line.endswith("\n")), None)
+                    if line is not None:
+                        break
+                    self.assertLess(time.monotonic(), deadline, text)
+                    time.sleep(0.001)
+            finally:
+                os.dup2(saved, 2)
+                os.close(saved)
+        fields = dict(field.split("=") for field in line.split()[1:])
+        self.assertEqual((fields["wrap"], fields["wait_frames"], fields["sync"]), ("1", "0", "1"))
+        values = {name: float(value) for name, value in fields.items()}
+        self.assertAlmostEqual(values["source_beat_before"] - values["source_beat_after"], 4, places=7)
+        self.assertAlmostEqual(values["clock_beat_after"] - values["clock_beat_before"],
+                               bpm / (60 * self.rate), places=7)
+        self.assertAlmostEqual(values["phase_error_after"],
+                               math.remainder(values["clock_beat_after"] - values["source_beat_after"], 1),
+                               places=7)
+        self.assertAlmostEqual(values["speed_after"], values["speed_before"], places=4)
+        self.assertEqual(values["after_frames"], round(0.35 * self.rate))
+        self.assertEqual(values["after_buffer_frames"], 0)
+        self.assertGreater(abs(values["after_peak_clock_step_error"]), 0.1)
+        self.assertGreater(abs(values["after_peak_phase_error"]), 0.1)
+        self.assertGreater(values["after_peak_phase_ms"], 0)
+        self.assertLess(values["after_min_speed"], values["speed_after"] - 0.02)
 
     def test_restored_armed_loop_waits_for_shared_clock(self):
         deck = self.deck([self.percussion("restored-armed")], bpm_hint=120, sync=False,

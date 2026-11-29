@@ -6,7 +6,7 @@ Saved state includes:
   - Master effects: paths, names, and opaque native VST3 state
   - Decks: inline playlist with optional per-entry BPM hints, stable active ID,
     position/play, sync-ready filtering and durable per-song cue, pitch, sync
-    and phase correction, plus selected loop size and current loop state;
+    and phase correction, plus per-song loop state, start and length;
     no derived analysis, transient nudge or VST chunk
   - Shared track focus (one-based)
   - Master gain

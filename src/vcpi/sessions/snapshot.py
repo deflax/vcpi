@@ -63,7 +63,7 @@ def _snapshot_cached(host: VcpiCore) -> dict:
             }
             song_states = {identity: dict(state)
                            for identity, state in status.get("song_states", {}).items()}
-            song_states[status["track_id"]] = dict(active_state)
+            song_states.setdefault(status["track_id"], {}).update(active_state)
             track_entry["deck"] = {
                 "bank_path": status["bank_path"],
                 "bank_id": status["bank_id"],

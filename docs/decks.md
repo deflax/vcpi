@@ -154,9 +154,9 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | `track 1 deck loop` | Arm or exit a downbeat-aligned source loop |
 | `set 1 loop_bars 4` | Set the loop length to 1, 2, 4, 8, 16 or 32 bars (default 16) |
 
-A loop starts on the next shared downbeat, four beats per bar. The deck must
-be playing and have a reliable source beat grid and a shared clock. If a controller's
-loop request is rejected, the daemon logs the reason and the deck remains usable.
+A loop starts on the next shared downbeat while the deck is playing, four
+beats per bar. You can arm it while paused. The deck needs a reliable source
+beat grid and shared clock; rejected requests are logged.
 A loop cannot extend past the end of the song. Press the same button again before
 the start to cancel, or during the loop to play straight through the current
 loop end. `set <track> loop false` does the same without toggling back on if
@@ -165,15 +165,31 @@ wrapping and takes a fresh loop start at the next shared downbeat.
 `show <track>` reports the actual loop state and selected length.
 The daemon logs at INFO when a deck wraps to the start of the song or back to
 the start of an armed loop. Fast repeats between updates are counted together.
+For a pitch wobble at the seam, run `debug on` in the client and look for
+`[track N] deck-loop-wrap` in the **vcpid terminal**. The trace shows the
+shared and source beats, phase error, and speed at the seam. `wait_frames`
+counts output frames spent waiting for the loop-start buffer. The `after_*`
+fields summarize the first 350 ms after the wrap: buffer waits, peak signed
+phase error and its timing, speed range, and the largest unexpected shared
+clock step (in beats). Use `debug off` when done.
 
 Changing `loop_bars` keeps the original start. A shrink that would leave the
 playhead at or past the new end takes effect on the next downbeat, when the
 playhead jumps back to the start. The latest size wins; queuing an exit cancels
-the pending resize. Pausing, seeking, or changing songs clears the loop.
-Sessions save the selected loop size, the current loop and its source start,
-and any queued resize or exit. A restored armed loop or queued resize uses the
-next downbeat of the restored clock. If the saved song cannot be used or its
-loop no longer fits, the loop is cleared but the selected size is kept.
+the pending resize. Pausing a deck or pressing Stop on the BeatStep Pro
+keeps its loop and playhead. Seeking outside an active loop returns to its
+start; disarm first to seek elsewhere.
+
+Each song remembers its own loop state, length, and source start. Switching
+songs applies the incoming song's loop to the deck. Sessions save these
+settings even for paused and inactive songs. A restored armed loop or queued
+resize waits for playback and the next shared downbeat. If a saved active
+loop no longer fits the song, it stays armed rather than turning off.
+
+A clean daemon shutdown saves the current loop to the startup session; a
+named session only changes when explicitly saved. If startup drops a saved
+loop, start with `LOG_LEVEL=DEBUG ./vcpid` and check `deck-loop-restore` for
+the saved and restored states and any loop error.
 
 On the Arturia BeatStep Pro in CONTROL mode, focus a deck with its step button
 or the MIDI Mix strip's Rec Arm. Rotary **8** steps through playlist entries;

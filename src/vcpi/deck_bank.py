@@ -95,13 +95,16 @@ def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
         for song_id, state in song_states.items():
             if song_id not in seen:
                 raise ValueError(f"deck song state track ID not found: {song_id}")
-            if not isinstance(state, dict) or set(state) != set(initial_state):
+            if not isinstance(state, dict) or state.keys() - {"loop"} != initial_state.keys():
                 raise ValueError("deck song state must contain position, cue, pitch, sync, phase_offset and play")
             if state["position"] is None:
                 raise ValueError("deck position must be finite and nonnegative")
-            states[song_id] = _song_state(**state)
+            states[song_id] = _song_state(**{key: state[key] for key in initial_state})
+            if "loop" in state:
+                states[song_id]["loop"] = state["loop"]
     selected_id = entries[initial - 1]["id"]
     initial_state = states.get(selected_id, initial_state)
+    initial_state = {key: value for key, value in initial_state.items() if key != "loop"}
     catalog = {"version": 1, "id": identity,
                "bank_path": _text(bank_path or f"session:{identity}", "playlist locator"),
                "tracks": entries, "initial_track": initial, **initial_state,

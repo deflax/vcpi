@@ -31,6 +31,13 @@ def _restore_tracks(host: VcpiCore, data: dict, errors: list[str]):
                     if not isinstance(deck, dict):
                         raise ValueError("deck payload is required")
                     track = host.restore_deck(idx, deck, track_data.get("name"))
+                    logger.debug(
+                        "track %d deck-loop-restore saved=%s restored=%s saved_play=%s "
+                        "restored_play=%s saved_track=%s restored_track=%s error=%s",
+                        idx + 1, deck.get("loop_state", "off"), track.deck.get("loop_state"),
+                        deck.get("play"), track.deck.get("play"), deck["track_id"],
+                        track.deck.get("track_id"), track.deck.get("loop_error") or "none",
+                    )
                 case "vcv" | "pd":
                     if not plugin_path:
                         raise ValueError("patch backend path is required")

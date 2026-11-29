@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -17,9 +18,17 @@
 namespace vcpi {
 static_assert(std::atomic<double>::is_always_lock_free && std::atomic<std::uint64_t>::is_always_lock_free,
               "Deck rendering requires lock-free scalar snapshots");
+enum LoopState { loopOff, loopArmed, looping, loopResizing, loopExiting };
+inline constexpr const char* loopStates[] = {"off", "armed", "looping", "resize queued", "exit queued"};
+struct DeckLoopState {
+    LoopState state = loopOff;
+    int bars = 16, activeBars = 0;
+    double start = 0; // Source seconds.
+};
 struct DeckSongState {
     double position = 0, cue = 0, pitch = 0, phaseOffset = 0;
     bool sync = true, play = false;
+    DeckLoopState loop;
 };
 struct DeckStatus {
     std::string bankId, trackId, trackTitle, requestedTrackId, state, error, syncError;
@@ -63,14 +72,17 @@ private:
     static constexpr std::size_t capacity = 262144, mirror = 512;
     static constexpr int decodeFrames = 4096, history = StereoSinc::history;
     enum State { free, preparing, ready, held, active, retired, loopReady };
-    enum LoopState { loopOff, loopArmed, looping, loopResizing, loopExiting };
     enum LoopError { noLoopError, loopTooLong, loopReadFailed };
+    enum LoopStep { loopUnchanged, loopWaiting, loopWrapped };
     enum Mode { selection, seek, restart, recall, restore, reanalysis };
     // Atomic scalars keep concurrent status snapshots race-free. Only the
     // render owner writes remembered state, at successful selection commits.
     struct SongMemory {
         std::atomic<double> position{0}, cue{0}, pitch{0}, phaseOffset{0};
         std::atomic<bool> sync{true}, play{false};
+        std::atomic<LoopState> loop{loopOff};
+        std::atomic<int> loopBars{16}, activeLoopBars{0};
+        std::atomic<double> loopStart{0};
         DeckSongState load() const noexcept;
         void store(const DeckSongState& state) noexcept;
     };
@@ -92,9 +104,6 @@ private:
         std::vector<Track> tracks;
         int initialTrack = 1;
         bool syncFilter = true;
-        LoopState loop = loopOff;
-        int loopBars = 16, activeLoopBars = 0;
-        double loopStartSeconds = 0;
     };
     static Catalog parseCatalog(const juce::var& catalog);
     struct Request {
@@ -118,8 +127,19 @@ private:
         int head = 0;
         double rate = 0, target = 0;
         BeatAnalysis grid;
+        double beatAt(double frame) const noexcept {
+            return (frame / rate - grid.offset) * grid.bpm / 60;
+        }
         juce::int64 length = 0, nextSource = 0;
         std::atomic<bool> failed{false};
+    };
+    struct LoopTrace {
+        std::uint64_t wrap, waitFrames;
+        double clockBefore, clockAfter, sourceBefore, sourceAfter;
+        double phaseBefore, phaseAfter, speedBefore, speedAfter;
+        bool synced;
+        int afterFrames, afterBufferFrames, peakPhaseFrame;
+        double peakPhaseError, minSpeed, maxSpeed, peakClockStepError;
     };
     void request(int track, double seconds, Mode mode);
     bool prepare(Stream& stream, const Request& request, Track& track, bool requireGrid = false);
@@ -140,9 +160,12 @@ private:
     static bool loopRequested(LoopState state) noexcept;
     void setLoop(LoopState state, bool enabled);
     void resetLoop(LoopError error = noLoopError) noexcept;
+    DeckLoopState savedLoop() const noexcept;
+    void restoreLoop(const DeckLoopState& loop) noexcept;
     double loopEndFor(int bars) const noexcept;
-    bool processLoop(double beat, double speed) noexcept;
-    bool wrapLoop(double target, double speed) noexcept;
+    LoopStep processLoop(double beat, double speed, double& sourceBefore) noexcept;
+    LoopStep wrapLoop(double target, double speed, double& sourceBefore) noexcept;
+    void logLoopTrace() noexcept;
     void work() noexcept;
     void rememberSong(double phase) noexcept;
     void commit(int index, double& phase, bool live = true) noexcept;
@@ -180,6 +203,9 @@ private:
     std::atomic<std::uint64_t> songWraps{0}, armedLoopWraps{0};
     // Source-frame anchor, or -1 when the worker should not prepare a return head.
     std::atomic<double> loopStart{-1};
+    // Single-slot handoff to the reader worker. Rendering never waits for logging.
+    LoopTrace loopTrace{};
+    std::atomic<bool> loopTraceReady{false};
     std::thread worker;
     // Render-thread-only state, initialized before the worker is started.
     int current = 0, pending = -1, seekTail = -1;
@@ -191,6 +217,10 @@ private:
     bool snapPending = false;
     double phaseHold = 0, snapBeat = 0;
     double loopEnd = 0, loopDownbeat = 0;
+    double lastClockBeat = std::numeric_limits<double>::quiet_NaN();
+    std::uint64_t loopWaitFrames = 0;
+    LoopTrace wrapTrace{};
+    int wrapTraceFrames = 0;
     int fadeRemaining = 0;
     double seekTailRatio = 0;
     float lastLeft = 0, lastRight = 0;
