@@ -175,11 +175,21 @@ phase error and its timing, speed range, and the largest unexpected shared
 clock step (in beats). Use `debug off` when done.
 
 Changing `loop_bars` keeps the original start. A shrink that would leave the
-playhead at or past the new end takes effect on the next downbeat, when the
-playhead jumps back to the start. The latest size wins; queuing an exit cancels
-the pending resize. Pausing a deck or pressing Stop on the BeatStep Pro
+playhead at or past the new end takes effect on the next downbeat. On a
+synced deck, the jump lands at the matching phase inside the resized loop;
+otherwise it lands at the start. The latest size wins; queuing an exit
+cancels the pending resize. Pausing a deck or pressing Stop on the BeatStep Pro
 keeps its loop and playhead. Seeking outside an active loop returns to its
 start; disarm first to seek elsewhere.
+
+Normal wraps happen at the loop end without waiting for the shared clock.
+Half-beat loops follow the shared half-beat grid and return to whole-beat
+alignment when disarmed. If the continuation isn't buffered at the seam, the
+deck can repeat the half-beat loop once more rather than bend pitch.
+
+A live cue jump with sync active keeps playing until the cue is buffered and
+the shared clock reaches its matching beat phase. Paused or unsynced cue jumps
+don't wait for the clock. Neither cue jumps nor loop wraps change `phase_offset`.
 
 Each song remembers its own loop state, length, and source start. Switching
 songs applies the incoming song's loop to the deck. Sessions save these

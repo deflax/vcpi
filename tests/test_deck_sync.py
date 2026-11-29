@@ -284,6 +284,72 @@ class NativeDeckSyncTests(unittest.TestCase):
                 self.assertTrue(status["sync_active"])
                 self.assertAlmostEqual(status["playback_speed"], 1, delta=0.02)
 
+    def test_half_beat_loop_exits_on_its_next_seam_at_whole_beat_phase(self):
+        start = 1.25
+        deck = self.deck([self.percussion("half-beat-exit")], bpm_hint=120, sync=True,
+                         play=True, position=start, loop_state="looping",
+                         loop_bars=0.125, active_loop_bars=0.125, loop_start=start)
+        plugin, _ = deck
+        status = plugin.deck_status()
+        bpm = status["bpm"]
+        self.clock([deck], bpm, beat=(start - status["beat_offset"]) * bpm / 60)
+        self.render([deck], 0.35)
+        self.assertEqual(plugin.deck_status()["armed_loop_wraps"], 1)
+        plugin.set_parameter("loop", False)
+        self.render([deck], 0.23)
+        status = plugin.deck_status()
+        self.assertEqual(status["loop_state"], "off")
+        self.assertEqual(status["armed_loop_wraps"], 1)
+        self.assertAlmostEqual(status["beat_phase_error"], 0, delta=0.003)
+        self.assertAlmostEqual(status["playback_speed"], 1, delta=0.005)
+
+    def test_synced_resize_preserves_speed_at_an_off_phase_loop_start(self):
+        start = 1.25
+        deck = self.deck([self.percussion("off-phase-resize")], bpm_hint=120, sync=True,
+                         play=True, position=3.7, loop_state="resize queued",
+                         loop_bars=1, active_loop_bars=2, loop_start=start)
+        plugin, _ = deck
+        status = plugin.deck_status()
+        bpm = status["bpm"]
+        self.clock([deck], bpm, beat=(status["position"] - status["beat_offset"]) * bpm / 60)
+        self.render([deck], 0.55)
+        status = plugin.deck_status()
+        self.assertEqual(status["armed_loop_wraps"], 1)
+        self.assertEqual(status["active_loop_bars"], 1)
+        self.assertAlmostEqual(status["playback_speed"], 1, delta=0.005)
+        self.assertAlmostEqual(status["beat_phase_error"], 0, delta=0.003)
+        self.assertEqual(status["phase_offset"], 0)
+        self.assertGreater(status["position"], start + 0.4)
+        self.assertLess(status["position"], start + 2)
+
+    def test_repeated_off_phase_cue_jumps_do_not_pull_sync_speed(self):
+        cue = 1.25
+        deck = self.deck([self.percussion("cue-stabs")], bpm_hint=120, sync=True,
+                         play=True, position=3.7, cue=cue, phase_offset=0.125)
+        plugin, _ = deck
+        status = plugin.deck_status()
+        bpm = status["bpm"]
+        source_beat = (status["position"] - status["beat_offset"]) * bpm / 60
+        self.clock([deck], bpm * 1.05, beat=source_beat - status["phase_offset"])
+        self.render([deck], 0.15)
+        for delay in (0.11, 0.18, 0.09):
+            self.render([deck], delay)
+            plugin.deck_command("cue_jump")
+            if delay == 0.11:
+                before = plugin.deck_status()["position"]
+                self.render([deck], 0.05)
+                waiting = plugin.deck_status()
+                self.assertTrue(waiting["loading"])
+                self.assertGreater(waiting["position"], before)
+            status = self.settle_request(deck)
+            self.assertTrue(status["play"])
+            self.assertAlmostEqual(status["position"], cue, delta=0.03)
+            self.render([deck], 0.032)
+            status = plugin.deck_status()
+            self.assertAlmostEqual(status["playback_speed"], 1.05, delta=0.005)
+            self.assertAlmostEqual(status["beat_phase_error"], 0, delta=0.003)
+            self.assertEqual(status["phase_offset"], 0.125)
+
     def test_synced_loop_trace_captures_both_sides_of_wrap(self):
         deck = self.deck([self.percussion("traced-loop")], bpm_hint=120, sync=True,
                          play=True, position=3.2, loop_state="looping", loop_bars=1,

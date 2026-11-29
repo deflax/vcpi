@@ -74,7 +74,8 @@ private:
     enum State { free, preparing, ready, held, active, retired, loopReady };
     enum LoopError { noLoopError, loopTooLong, loopReadFailed };
     enum LoopStep { loopUnchanged, loopWaiting, loopWrapped };
-    enum Mode { selection, seek, restart, recall, restore, reanalysis };
+    enum Mode { selection, seek, cueJump, restart, recall, restore, reanalysis };
+    static bool liveSeek(Mode mode) noexcept { return mode == seek || mode == cueJump; }
     // Atomic scalars keep concurrent status snapshots race-free. Only the
     // render owner writes remembered state, at successful selection commits.
     struct SongMemory {
@@ -143,7 +144,7 @@ private:
     };
     void request(int track, double seconds, Mode mode);
     bool prepare(Stream& stream, const Request& request, Track& track, bool requireGrid = false);
-    bool prepareAudio(Stream& stream, double target);
+    bool prepareAudio(Stream& stream, double target, bool loopReturn = false);
     bool prepareLoop();
     void prepareCatalog(Stream& stream, Request request, std::vector<Track>& entries, bool filter);
     bool fill(Stream& stream);
@@ -163,7 +164,7 @@ private:
     DeckLoopState savedLoop() const noexcept;
     void restoreLoop(const DeckLoopState& loop) noexcept;
     double loopEndFor(double bars) const noexcept;
-    LoopStep processLoop(double beat, double speed, double& sourceBefore) noexcept;
+    LoopStep processLoop(double beat, double phase, double tempo, double speed, double& sourceBefore) noexcept;
     LoopStep wrapLoop(double target, double speed, double& sourceBefore) noexcept;
     void logLoopTrace() noexcept;
     void work() noexcept;
