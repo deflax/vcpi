@@ -21,9 +21,10 @@ from vcpi.deps import HAS_MIDO, mido
 from vcpi.midi import MidiInPort
 from vcpi.models import MIXER_TRIM_MAX_DB
 from vcpi.controllers.bindings import (
-    ControlBinding, DECK_LOOP_SIZES, cached_value, deck_loop_bars_from_cc,
+    ControlBinding, cached_value, deck_loop_bars_from_cc,
     input_availability, parameter_range, parameter_value, supported_parameter,
 )
+from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, DECK_LOOP_SIZES, deck_loop_bars_label
 
 
 logger = logging.getLogger(__name__)
@@ -228,8 +229,8 @@ class BeatStepProController:
                         mode = "absolute; CC 63-64 = zero"
                 elif deck and rotary == LOOP:
                     target = "loop_bars"
-                    value = f"{cached_value(track.deck.get(target, 16))} bars"
-                    bounds = " / ".join(map(str, DECK_LOOP_SIZES))
+                    value = f"{deck_loop_bars_label(track.deck.get(target, 16))} bars"
+                    bounds = " / ".join(DECK_LOOP_BARS_BY_LABEL)
                 else:
                     binding = self._binding(index, track, rotary)
                     if binding is None:

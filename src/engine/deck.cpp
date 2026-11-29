@@ -28,7 +28,8 @@ double number(const juce::var& object, const char* key, double fallback) {
     return object.hasProperty(key) ? static_cast<double>(object[key]) : fallback;
 }
 bool validLoopBars(double bars) noexcept {
-    return bars == 1 || bars == 2 || bars == 4 || bars == 8 || bars == 16 || bars == 32;
+    return bars == 0.125 || bars == 0.25 || bars == 0.5 ||
+           bars == 1 || bars == 2 || bars == 4 || bars == 8 || bars == 16 || bars == 32;
 }
 DeckLoopState parseLoop(const juce::var& object) {
     DeckLoopState loop;
@@ -37,7 +38,7 @@ DeckLoopState parseLoop(const juce::var& object) {
         const auto bars = object["loop_bars"];
         if (!numeric(bars) || !validLoopBars(static_cast<double>(bars)))
             throw std::invalid_argument("Invalid deck loop_bars");
-        loop.bars = static_cast<int>(bars);
+        loop.bars = static_cast<double>(bars);
     }
     if (object.hasProperty("loop_state")) {
         const auto state = object["loop_state"].toString();
@@ -51,7 +52,7 @@ DeckLoopState parseLoop(const juce::var& object) {
             !std::isfinite(static_cast<double>(start)) || static_cast<double>(start) < 0)
             throw std::invalid_argument("Active deck loop requires loop_start and active_loop_bars");
         loop.start = static_cast<double>(start);
-        loop.activeBars = static_cast<int>(active);
+        loop.activeBars = static_cast<double>(active);
     }
     return loop;
 }
@@ -897,7 +898,7 @@ void Deck::setLoop(LoopState state, bool enabled) {
     phaseHold = 0;
     loopState.store(loopArmed, std::memory_order_release);
 }
-double Deck::loopEndFor(int bars) const noexcept {
+double Deck::loopEndFor(double bars) const noexcept {
     const auto& stream = streams[current];
     return loopStart.load(std::memory_order_relaxed) + bars * 240.0 * stream.rate / stream.grid.bpm;
 }
@@ -1072,7 +1073,10 @@ void Deck::render(float* left, float* right, int frames) noexcept {
         }
         phaseError = 0;
         if (activeSync) {
-            phaseError = std::remainder(globalBeat + phase - stream.beatAt(cursor), 1.0);
+            // A half-beat wrap changes the source's whole-beat phase by 0.5.
+            // Track the half-beat grid during that loop so sync doesn't chase the wrap.
+            const double phasePeriod = activeLoopBars.load(std::memory_order_relaxed) == 0.125 ? 0.5 : 1.0;
+            phaseError = std::remainder(globalBeat + phase - stream.beatAt(cursor), phasePeriod);
             if (snapPending) {
                 if (std::isnan(snapBeat)) snapBeat = std::ceil(globalBeat);
                 if (globalBeat >= snapBeat && fadeRemaining == 0) {
@@ -1233,11 +1237,10 @@ double Deck::setParameter(const std::string& key, double value) {
         setLoop(loopState.load(std::memory_order_relaxed), value != 0);
     } else if (key == "loop_bars") {
         if (!validLoopBars(value))
-            throw std::invalid_argument("Deck loop_bars must be 1, 2, 4, 8, 16, or 32");
-        const auto bars = static_cast<int>(value);
+            throw std::invalid_argument("Deck loop_bars must be 1/8, 1/4, 1/2, 1, 2, 4, 8, 16, or 32");
         const auto state = loopState.load(std::memory_order_relaxed);
         if (state == looping || state == loopResizing) {
-            const auto end = loopEndFor(bars);
+            const auto end = loopEndFor(value);
             if (end > streams[current].length)
                 throw std::invalid_argument("Deck loop would extend past the end of the song");
             if (cursor >= end) {
@@ -1245,11 +1248,11 @@ double Deck::setParameter(const std::string& key, double value) {
                 loopState.store(loopResizing, std::memory_order_release);
             } else {
                 loopEnd = end;
-                activeLoopBars.store(bars, std::memory_order_relaxed);
+                activeLoopBars.store(value, std::memory_order_relaxed);
                 loopState.store(looping, std::memory_order_release);
             }
         }
-        loopBars.store(bars, std::memory_order_release);
+        loopBars.store(value, std::memory_order_release);
     } else if (key == "sync") {
         syncEnabled.store(value != 0, std::memory_order_release);
         if (value == 0) syncActive.store(false, std::memory_order_release);

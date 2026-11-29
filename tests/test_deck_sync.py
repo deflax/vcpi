@@ -260,6 +260,30 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertEqual((restored["loop_state"], restored["loop_bars"]), ("armed", 2))
         self.assertFalse(restored["play"])
 
+    def test_fractional_loop_wraps_at_source_length_without_bending_sync_pitch(self):
+        song = self.percussion("short-loop")
+        start = 1.25
+        for bars in (0.125, 0.25, 0.5):
+            with self.subTest(bars=bars):
+                deck = self.deck([song], bpm_hint=120, sync=True, play=True, position=start,
+                                 loop_state="looping", loop_bars=1, active_loop_bars=1,
+                                 loop_start=start)
+                plugin, _ = deck
+                self.assertEqual(plugin.set_parameter("loop_bars", bars), bars)
+                status = plugin.deck_status()
+                bpm = status["bpm"]
+                duration = 240 * bars / bpm
+                self.clock([deck], bpm, beat=(start - status["beat_offset"]) * bpm / 60)
+                self.render([deck], duration * 0.8)
+                self.assertEqual(plugin.deck_status()["armed_loop_wraps"], 0)
+                self.render([deck], duration * 0.6)
+                status = plugin.deck_status()
+                self.assertEqual(status["active_loop_bars"], bars)
+                self.assertEqual(status["armed_loop_wraps"], 1)
+                self.assertAlmostEqual(status["position"], start + duration * 0.4, delta=0.035)
+                self.assertTrue(status["sync_active"])
+                self.assertAlmostEqual(status["playback_speed"], 1, delta=0.02)
+
     def test_synced_loop_trace_captures_both_sides_of_wrap(self):
         deck = self.deck([self.percussion("traced-loop")], bpm_hint=120, sync=True,
                          play=True, position=3.2, loop_state="looping", loop_bars=1,

@@ -147,7 +147,7 @@ but their rotaries and performance pads make no changes.
 | 4 | Manual pitch, −16% to +16%; audible when sync is inactive | Bank control 2 |
 | 5 | Coarse seek; absolute mode spans the song | Bank control 3 |
 | 6 | Fine seek; 0.1 seconds per increment | Bank control 4 |
-| 7 | Loop length: 1, 2, 4, 8, 16 or 32 bars | Bank control 5 |
+| 7 | Loop length: 1/8, 1/4, 1/2, 1, 2, 4, 8, 16 or 32 bars | Bank control 5 |
 | 8 | Immediate stepped `index` | Previous/next source-control bank |
 | 9–16 | Insert-effect controls 1–8 | Bank controls 6–13 |
 

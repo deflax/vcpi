@@ -22,7 +22,7 @@ enum LoopState { loopOff, loopArmed, looping, loopResizing, loopExiting };
 inline constexpr const char* loopStates[] = {"off", "armed", "looping", "resize queued", "exit queued"};
 struct DeckLoopState {
     LoopState state = loopOff;
-    int bars = 16, activeBars = 0;
+    double bars = 16, activeBars = 0;
     double start = 0; // Source seconds.
 };
 struct DeckSongState {
@@ -34,7 +34,7 @@ struct DeckStatus {
     std::string bankId, trackId, trackTitle, requestedTrackId, state, error, syncError;
     int trackSelect = 1, requestedTrackSelect = 1;
     std::string loopState, loopError;
-    int loopBars = 16, activeLoopBars = 0;
+    double loopBars = 16, activeLoopBars = 0;
     std::optional<double> loopStartSeconds;
     std::uint64_t requestId = 0;
     std::uint64_t songWraps = 0, armedLoopWraps = 0;
@@ -81,7 +81,7 @@ private:
         std::atomic<double> position{0}, cue{0}, pitch{0}, phaseOffset{0};
         std::atomic<bool> sync{true}, play{false};
         std::atomic<LoopState> loop{loopOff};
-        std::atomic<int> loopBars{16}, activeLoopBars{0};
+        std::atomic<double> loopBars{16}, activeLoopBars{0};
         std::atomic<double> loopStart{0};
         DeckSongState load() const noexcept;
         void store(const DeckSongState& state) noexcept;
@@ -162,7 +162,7 @@ private:
     void resetLoop(LoopError error = noLoopError) noexcept;
     DeckLoopState savedLoop() const noexcept;
     void restoreLoop(const DeckLoopState& loop) noexcept;
-    double loopEndFor(int bars) const noexcept;
+    double loopEndFor(double bars) const noexcept;
     LoopStep processLoop(double beat, double speed, double& sourceBefore) noexcept;
     LoopStep wrapLoop(double target, double speed, double& sourceBefore) noexcept;
     void logLoopTrace() noexcept;
@@ -199,7 +199,7 @@ private:
     std::atomic<bool> clockReceived{false};
     std::atomic<LoopState> loopState{loopOff};
     std::atomic<LoopError> loopError{noLoopError};
-    std::atomic<int> loopBars{16}, activeLoopBars{0};
+    std::atomic<double> loopBars{16}, activeLoopBars{0};
     std::atomic<std::uint64_t> songWraps{0}, armedLoopWraps{0};
     // Source-frame anchor, or -1 when the worker should not prepare a return head.
     std::atomic<double> loopStart{-1};

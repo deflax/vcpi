@@ -225,8 +225,8 @@ class DeckSessionTests(unittest.TestCase):
         original = snapshot(host)["tracks"][0]["deck"]
         restored = self.host()
         for state, bars, active, anchor in (
-            ("off", 32, 0, None), ("armed", 8, 0, None),
-            ("looping", 2, 2, 1.25), ("resize queued", 1, 4, 1.25),
+            ("off", 32, 0, None), ("armed", 0.25, 0, None),
+            ("looping", 0.5, 0.5, 3.25), ("resize queued", 0.125, 0.5, 3.25),
             ("exit queued", 16, 4, 1.25),
         ):
             with self.subTest(state=state):

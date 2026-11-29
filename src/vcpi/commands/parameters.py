@@ -1,6 +1,9 @@
 """Parameters command handlers."""
 
 import shlex
+
+from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, deck_loop_bars_label
+
 from .context import track_index
 
 
@@ -95,10 +98,11 @@ def get(ctx, arg):
                 found = True
                 value = plugin.values.get(name, parameter.string_value or "???")
                 units = f" {parameter.units}" if parameter.units else ""
-                if name == "pitch" and idx is not None and fx_idx is None:
-                    track = ctx.host.engine.tracks[idx]
-                    if track.source_type == "deck":
-                        speed = track.deck.get("playback_speed")
+                if idx is not None and fx_idx is None and ctx.host.engine.tracks[idx].source_type == "deck":
+                    if name == "loop_bars" and isinstance(value, (int, float)):
+                        value = deck_loop_bars_label(value)
+                    elif name == "pitch":
+                        speed = ctx.host.engine.tracks[idx].deck.get("playback_speed")
                         if speed is not None:
                             units += f" (manual; effective {(speed - 1) * 100:+.2f}%)"
                 details = ""
@@ -141,7 +145,11 @@ def set(ctx, arg):
             raise ValueError(f"unknown parameter '{pname}'")
         if plugin.parameter_group(pname) == "unused":
             raise ValueError(f"parameter '{pname}' is an unused plugin slot and cannot be set")
-        if parameter.kind != "enum":
+        is_deck = (idx is not None and fx_idx is None
+                   and ctx.host.engine.tracks[idx].source_type == "deck")
+        if is_deck and pname == "loop_bars" and pval in DECK_LOOP_BARS_BY_LABEL:
+            pval = DECK_LOOP_BARS_BY_LABEL[pval]
+        elif parameter.kind != "enum":
             try:
                 pval = float(pval)
             except ValueError:
@@ -153,10 +161,11 @@ def set(ctx, arg):
         return
     try:
         actual = ctx.host.engine.set_parameter(idx, pname, pval, fx_index=fx_idx)
-        if (idx is not None and fx_idx is None and pname == "index"
-                and ctx.host.engine.tracks[idx].source_type == "deck"):
+        if is_deck and pname == "index":
             ctx.emit(f"  index request accepted = {actual}; "
                      f"use show {idx + 1} for applied selection")
+        elif is_deck and pname == "loop_bars":
+            ctx.emit(f"  {pname} = {deck_loop_bars_label(actual)}")
         else:
             ctx.emit(f"  {pname} = {actual}")
     except Exception as error:

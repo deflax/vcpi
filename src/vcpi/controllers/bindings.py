@@ -6,10 +6,10 @@ from dataclasses import dataclass
 import math
 from typing import Literal
 
-DECK_LOOP_SIZES = (1, 2, 4, 8, 16, 32)
+from vcpi.deck_bank import DECK_LOOP_SIZES
 
 
-def deck_loop_bars_from_cc(value: int) -> int:
+def deck_loop_bars_from_cc(value: int) -> float:
     return DECK_LOOP_SIZES[value * len(DECK_LOOP_SIZES) // 128]
 
 

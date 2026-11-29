@@ -15,6 +15,14 @@ from vcpi.state_transport import receive_frame, send_frame
 CATALOG_LIMIT = 512 * 1024
 TEXT_LIMIT = 1024
 AUDIO_SUFFIXES = frozenset({".wav", ".wave", ".aif", ".aiff", ".aifc", ".mp3", ".flac"})
+DECK_LOOP_BARS_BY_LABEL = {"1/8": 0.125, "1/4": 0.25, "1/2": 0.5,
+                           "1": 1, "2": 2, "4": 4, "8": 8, "16": 16, "32": 32}
+DECK_LOOP_SIZES = tuple(DECK_LOOP_BARS_BY_LABEL.values())
+_LOOP_LABEL_BY_BARS = {bars: label for label, bars in DECK_LOOP_BARS_BY_LABEL.items()}
+
+
+def deck_loop_bars_label(bars: float) -> str:
+    return _LOOP_LABEL_BY_BARS[bars]
 
 
 def _text(value, label):

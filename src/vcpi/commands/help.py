@@ -36,7 +36,7 @@ HELP_TOPICS = {
                                "track: 1-based loaded deck track. No additional arguments.",
                                "Sets phase_offset to zero without pausing or changing BPM. A playing, synced deck normally snaps back to its detected grid on the next beat with a short crossfade."),
     "track deck loop": ("Control a downbeat-aligned deck loop",
-                        "get <1-16> loop\nset <1-16> loop <true|false>\ntrack <1-16> deck loop\nset <1-16> loop_bars <1|2|4|8|16|32>",
+                        "get <1-16> loop\nset <1-16> loop <true|false>\ntrack <1-16> deck loop\nset <1-16> loop_bars <1/8|1/4|1/2|1|2|4|8|16|32>",
                         "Requires a playing deck, a reliable source beat grid, and a shared clock. The default is 16 bars.",
                         "True arms a fresh loop for the next shared downbeat. False cancels arming or queues an exit at the current loop end. Re-arming before that end plays straight through until the new loop starts. Changing loop_bars during an active loop keeps its start. The deck command toggles the loop request. See show <track> for the actual loop state."),
     "track vcv": ("Load a VCV patch", "track <1-16> vcv <patch[.vcv]> [--name <label>]",
