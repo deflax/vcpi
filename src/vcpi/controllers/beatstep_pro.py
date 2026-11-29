@@ -55,7 +55,7 @@ class BeatStepProProfile:
     sequence_channels: tuple[int, int, int] = (0, 1, 9)
     button_numbers: tuple[int, ...] = (*range(20, 32), *range(52, 56))
     button_type: str = "cc"
-    pad_numbers: tuple[int, ...] = (36, 44, 45, 47, 51, 43, 48, 50)  # PAD_ACTIONS order
+    pad_numbers: tuple[int, ...] = (36, 44, 45, 47, 51, 43, 46, 50)  # PAD_ACTIONS order
     pad_type: str = "note"
     rotary_ccs: tuple[int, ...] = (10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72)
     rotary_modes: tuple[str, ...] = ("absolute",) * 16

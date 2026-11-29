@@ -343,8 +343,8 @@ class BeatStepProTests(unittest.TestCase):
             self.send(0x8F, note, 64)
         self.assertEqual(self.engine.commands, [
             (3, "play_toggle", 0, None, 7), (3, "cue_jump", 0, None, 7),
-            (3, "cue_set", 0, None, 7), (3, "sync", True, None, 7),
-            (3, "sync", False, None, 7), (3, "phase_reset", 0, None, 7)])
+            (3, "cue_set", 0, None, 7), (3, "phase_reset", 0, None, 7),
+            (3, "sync", True, None, 7), (3, "sync", False, None, 7)])
 
     def test_blues_pad_toggles_once_per_press_on_focused_deck(self):
         self.press(3)

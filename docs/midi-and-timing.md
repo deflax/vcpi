@@ -186,13 +186,13 @@ load leaves the current song playing, and the newest selection wins.
 | C/Forward | 36 | `play_toggle`: play/pause |
 | C#/Chromatic | 44 | `cue_jump`: return to cue without changing play/pause |
 | D#/Major | 45 | `cue_set`: set cue |
+| Minor | 46 | `phase_reset`: reset phase correction |
 | F# | 47 | `sync`: toggle sync |
-| G#/Mixolydian | 48 | `phase_reset`: reset phase correction |
 | Oct−/Blues | 50 | `loop_toggle`: arm or exit the deck loop |
 | Oct+/User | 51 | `nudge_down`: slower while held |
 | C/1/32 | 43 | `nudge_up`: faster while held |
 
-The other bottom-row pads (notes 37–42), Minor (note 46) and A# (note 49) are unassigned.
+The other bottom-row pads (notes 37–42), G#/Mixolydian (note 48) and A# (note 49) are unassigned.
 Pad aftertouch does not trigger actions.
 Rotary 7 (CC 73) selects one of six loop lengths in equal zones in absolute mode,
 or steps through them in a relative mode. On a focused deck, `show controls beatstep`
