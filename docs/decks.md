@@ -421,6 +421,8 @@ delays it. At full nudge the target moves by 0.02 beats per shared beat (about
 the smooth speed correction settles back to the locked target tempo. Shared
 BPM and other decks are unchanged. Paused, ended or starved playback does not
 accumulate phase correction.
+The daemon logs the retained `phase_offset` in beats at INFO when nudge
+returns from a nonzero value to zero.
 
 ```text
 set 1 nudge 1

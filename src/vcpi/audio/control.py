@@ -226,6 +226,8 @@ class AudioEngine:
                 plugin = effects[fx_index]
             else:
                 plugin = track.plugin
+            nudge_release = (name == "nudge" and value == 0 and fx_index is None
+                             and track.source_type == "deck" and plugin.nudge != 0)
             setattr(plugin, name, value)
             actual = plain_value(getattr(plugin, name))
             self.parameter_values.setdefault(id(plugin), {})[name] = actual
@@ -238,6 +240,9 @@ class AudioEngine:
             finally:
                 self._applied_updates.append(
                     ("parameter", index, fx_index, name, actual, raw, display))
+            if nudge_release:
+                logger.info("track %d phase_offset -> %+.6f beats (after nudge)",
+                            index + 1, plugin.phase_offset)
             return actual
         if operation == "deck":
             index, action, value, generation = arguments
