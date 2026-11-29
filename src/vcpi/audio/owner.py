@@ -243,7 +243,8 @@ class _OwnerRuntime:
             action = arguments["action"]
             if action in ("seek", "cue"):
                 pending_deck_name = "seek"
-            elif action == "play_toggle":
+            elif action == "play_toggle" or (
+                    action in ("transport_pause", "transport_resume") and result):
                 self._queue_parameter_log(index, None, "play", deck["play"])
             elif action == "loop_toggle":
                 loop = deck["loop_state"] in ("armed", "looping", "resize queued")

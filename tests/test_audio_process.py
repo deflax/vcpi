@@ -85,6 +85,29 @@ class AudioProcessTests(unittest.TestCase):
         self.assertIsNone(engine.tracks[4].worker_failure)
         self.assertEqual(engine.tracks[4].worker_pid, track.worker_pid)
 
+    def test_beatstep_resumes_only_decks_paused_by_stop(self):
+        self.load_track(0, "playing")
+        self.load_track(1, "paused")
+        self.load_track(2, "about to be replaced")
+        engine = self.host.engine
+        beatstep = self.host.beatstep
+
+        # No snapshot barrier between the play commands and MIDI Stop.
+        engine.enqueue_deck_command(0, "play_toggle")
+        engine.enqueue_deck_command(2, "play_toggle")
+        beatstep.on_midi(([0xFC], 0))
+        engine.sync_state()
+        self.assertFalse(engine.tracks[0].deck["play"])
+        self.assertFalse(engine.tracks[2].deck["play"])
+
+        beatstep.on_midi(([0xFC], 0))  # Stop again must not forget the first pause.
+        self.load_track(2, "replacement")
+        beatstep.on_midi(([0xFB], 0))
+        engine.sync_state()
+        self.assertTrue(engine.tracks[0].deck["play"])
+        self.assertFalse(engine.tracks[1].deck["play"])
+        self.assertFalse(engine.tracks[2].deck["play"])
+
     def test_applied_async_controls_and_routing_survive_session_round_trip(self):
         host = self.host
         self.load_track(15, "original")

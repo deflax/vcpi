@@ -216,6 +216,11 @@ Clock/Start/Continue/Stop/SPP and MMC Play/Stop/Pause feed the selected timeline
 authority. Transport output depends on the existing device settings; MMC Play
 alone carries no bar position. See [shared timing](#shared-clock-and-transport).
 
+Independently of clock source, the BeatStep Pro's MIDI Stop or MMC Stop/Pause
+pauses all playing decks without rewinding them. The next MIDI Start/Continue
+or MMC Play resumes only the decks that Stop paused. Decks that were already
+paused and decks loaded afterward stay as they are.
+
 
 ## Sequencer Commands
 
