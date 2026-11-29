@@ -1,6 +1,7 @@
 """Real spawned-owner regressions without opening audio or MIDI hardware."""
 
 import base64
+import io
 import json
 import math
 import multiprocessing
@@ -20,6 +21,7 @@ import numpy as np
 
 from vcpi.audio_deps import require_native
 from vcpi.audio.protocol import AudioProcessError
+from vcpi.commands.cli import HostCLI
 from vcpi.deck_bank import make_catalog
 from vcpi.host import VcpiCore
 from vcpi.plugin_host import NativePlugin
@@ -67,6 +69,21 @@ class AudioProcessTests(unittest.TestCase):
         # Exercise replacement of the worker, not an in-place playlist edit.
         self.host.engine.request("load_deck", track_index=index, catalog=catalog, name=name)
         return self.host.engine.tracks[index]
+
+    def test_rejected_queued_loop_does_not_block_cli_play(self):
+        track = self.load_track(4, "paused")
+        engine = self.host.engine
+        self.assertFalse(track.deck["play"])
+        engine.enqueue_deck_command(4, "loop_toggle")
+        engine.enqueue_deck_clock(4, 120, 0, 0)
+
+        output = io.StringIO()
+        HostCLI(self.host, stdout=output, owns_host=False).onecmd("set 5 play 1")
+
+        self.assertEqual(output.getvalue().strip(), "play = True")
+        self.assertTrue(engine.tracks[4].deck["play"])
+        self.assertIsNone(engine.tracks[4].worker_failure)
+        self.assertEqual(engine.tracks[4].worker_pid, track.worker_pid)
 
     def test_applied_async_controls_and_routing_survive_session_round_trip(self):
         host = self.host
@@ -327,6 +344,11 @@ class AudioProcessTests(unittest.TestCase):
             )
         self.assertTrue(reported)
         self.assertIsNone(host.engine.failure)
+        failure = host.engine.tracks[1].worker_failure
+        for _ in range(3):
+            host.engine.enqueue_deck_clock(1, 120, 0, 0)
+        failed = host.engine.request("diagnose")["tracks"][1]
+        self.assertEqual(failed["worker_failure"], failure)
         host.engine.set_track_state(0, gain=0.375)
         self.assertEqual(host.engine.tracks[0].worker_pid, first.worker_pid)
         self.assertEqual(host.engine.tracks[0].gain, 0.375)

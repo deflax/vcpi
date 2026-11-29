@@ -30,6 +30,14 @@ class _OwnerCancelled(BaseException):
     """Unwind native ownership on deliberate control-process interruption."""
 
 
+def _worker_failure_summary(message):
+    # Failure text is an ordinary update, not a multipart deck snapshot.
+    # Keep both the context and the underlying error when diagnostics are long.
+    if message is not None and len(message) > 1024:
+        return f"{message[:500]} … [truncated] … {message[-500:]}"
+    return message
+
+
 def _discover_devices():
     from vcpi import audio_deps
 
@@ -262,13 +270,14 @@ class _OwnerRuntime:
             index, generation, name, value, kind, fx_index, fx_token = self.pending_parameters.popleft()
             if generation != self.generations[index]:
                 continue
+            track = self.engine.tracks[index]
+            if track is None or track.render_owner.failure is not None:
+                continue
             if fx_token is not None:
                 # A lifecycle request can receive inputs in service_wait before
                 # refreshing the chain. Check identity here, after that refresh,
                 # not when the input first arrives or against a stale index.
-                track = self.engine.tracks[index]
-                if (track is None or not isinstance(fx_index, int)
-                        or not 0 <= fx_index < len(track.effects)
+                if (not isinstance(fx_index, int) or not 0 <= fx_index < len(track.effects)
                         or track.effects[fx_index].token != fx_token):
                     continue
             try:
@@ -283,8 +292,9 @@ class _OwnerRuntime:
                 self.track_request(index, "set_parameter", name=name, value=value,
                                    fx_index=fx_index)
             except Exception as error:
-                worker = self._track_worker(index)
-                worker.failure = f"parameter update failed: {error}"
+                # The worker records terminal RPC failures itself. A rejected
+                # control (e.g. arming a loop while paused) isn't a worker failure.
+                logger.warning("track %d %s control failed: %s", index + 1, name or kind, error)
         self.send_updates()
         self._flush_parameter_logs()
 
@@ -345,7 +355,8 @@ class _OwnerRuntime:
                 self._observe_deck_log(index, status)
                 self.engine._applied_updates.append(
                     ("deck", index, self.generations[index], status))
-            fields = {"worker_pid": worker.pid, "worker_failure": worker.failure,
+            fields = {"worker_pid": worker.pid,
+                      "worker_failure": _worker_failure_summary(worker.failure),
                       "worker_misses": worker.misses,
                       "worker_realtime": worker.realtime,
                       "buffering_samples": self.engine.buffer_size}
@@ -427,7 +438,7 @@ class _OwnerRuntime:
                 "gain": float(track.gain),
                 "muted": bool(track.muted),
                 "solo": bool(track.solo),
-                "worker_failure": worker.failure,
+                "worker_failure": _worker_failure_summary(worker.failure),
                 "generation": self.generations[index],
                 "transport_path": worker.transport_path,
                 "worker_pid": worker.pid,

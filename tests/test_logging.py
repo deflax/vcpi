@@ -4,13 +4,15 @@ from collections import deque
 import io
 import logging
 import os
+import pickle
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from vcpi.audio.owner import _OwnerRuntime
-
+from vcpi.audio.protocol import UPDATE_LIMIT
 from vcpi.logging_setup import set_log_level
+from vcpi.models import InstrumentTrack
 
 
 class RuntimeLoggingTests(unittest.TestCase):
@@ -57,6 +59,34 @@ class RuntimeLoggingTests(unittest.TestCase):
         self.assertEqual(os.environ.get("LOG_LEVEL"), previous_environment)
 
 
+class WorkerDiagnosticTests(unittest.TestCase):
+    def test_oversized_worker_failure_does_not_block_mixer_updates(self):
+        prefix = "parameter update failed: "
+        cause = "Deck loop needs a playing deck with a beat grid and shared clock"
+        worker = Mock(pid=123, misses=0, realtime={},
+                      failure=prefix * (UPDATE_LIMIT // len(prefix) + 1) + cause)
+        track = InstrumentTrack("Lead", "", None, source_type="vcv", render_owner=worker)
+        engine = SimpleNamespace(tracks=[track], _applied_updates=deque(),
+                                 refresh_health=Mock(), output_realtime={},
+                                 control_error=None, buffer_size=64)
+        updates = Mock()
+        with patch("vcpi.audio.owner._discover_devices", return_value=[]):
+            runtime = _OwnerRuntime(SimpleNamespace(engine=engine), None, None, updates,
+                                    SimpleNamespace(value=False))
+        with patch("vcpi.audio.owner.time.monotonic", return_value=10):
+            runtime.publish_track_health()
+        engine._applied_updates.append(("master_gain", 0.5))
+        runtime.send_updates()
+
+        messages = [pickle.loads(call.args[0]) for call in updates.send_bytes.call_args_list]
+        payload = [update for _, _, _, batch in messages for update in batch]
+        failure, = [update[2]["worker_failure"] for update in payload if update[0] == "track"]
+        self.assertTrue(failure.startswith(prefix))
+        self.assertTrue(failure.endswith(cause))
+        self.assertIn("[truncated]", failure)
+        self.assertIn(("master_gain", 0.5), payload)
+
+
 class AppliedKnobLoggingTests(unittest.TestCase):
     def runtime(self):
         track = SimpleNamespace(plugin=None, effects=[], deck={})
@@ -73,12 +103,12 @@ class AppliedKnobLoggingTests(unittest.TestCase):
 
     def test_failed_and_retired_knob_changes_never_report_success(self):
         runtime, worker = self.runtime()
-        with self.assertNoLogs("vcpi.audio.owner", level="INFO"):
+        with self.assertLogs("vcpi.audio.owner", level="INFO") as captured:
             with patch("vcpi.audio.owner.time.monotonic", return_value=10):
                 worker.request.side_effect = ValueError("rejected")
                 runtime.pending_parameters.append((0, 1, "cutoff", 100, "parameter", None, None))
                 runtime.apply_track_parameters()
-                self.assertIn("rejected", worker.failure)
+                self.assertIsNone(worker.failure)
                 worker.request.side_effect = None
                 runtime.pending_parameters.append((0, 1, "cutoff", 100, "parameter", None, None))
                 runtime.apply_track_parameters()
@@ -86,6 +116,8 @@ class AppliedKnobLoggingTests(unittest.TestCase):
                 runtime.pending_parameters.append((0, 1, "attack", 800, "parameter", None, None))
                 runtime.apply_track_parameters()
                 runtime._flush_parameter_logs(force=True)
+        self.assertEqual(captured.output, [
+            "WARNING:vcpi.audio.owner:track 1 cutoff control failed: rejected"])
 
     def test_manual_and_automatic_changes_share_a_quiet_period(self):
         runtime, worker = self.runtime()

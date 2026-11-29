@@ -694,8 +694,9 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | `set 1 loop_bars 4` | Set the loop length to 1, 2, 4, 8, 16 or 32 bars (default 16) |
 
 A loop starts on the next shared downbeat, four beats per bar. The deck must
-be playing and have a reliable source beat grid and a shared clock. A loop
-cannot extend past the end of the song. Press the same button again before
+be playing and have a reliable source beat grid and a shared clock. If a controller's
+loop request is rejected, the daemon logs the reason and the deck remains usable.
+A loop cannot extend past the end of the song. Press the same button again before
 the start to cancel, or during the loop to play straight through the current
 loop end. `set <track> loop false` does the same without toggling back on if
 repeated. Re-arming while an exit is queued also lets playback continue without
@@ -1104,6 +1105,9 @@ state, worker failure, missing blocks, and:
 - **Output peak:** highest absolute final sample submitted to the output
   callback's device buffer, after mixing, master FX/gain, clipping, and failure
   silencing. This does not measure what the physical speakers play.
+
+Long worker errors are shortened in status and diagnostics, preserving both
+the opening context and the final cause.
 
 Peaks are **cumulative high-water marks**, not current meters: the output peak
 is retained since audio-owner creation, and each track peak since that track's
