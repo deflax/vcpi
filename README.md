@@ -118,24 +118,24 @@ that its live policy is continuously verified; the kernel can later demote it.
 By default, track workers check for work and sleep for 100 microseconds when idle;
 one-block buffering is unchanged. `VCPI_TRACK_WAKEUP=notify` instead blocks on
 shared futexes on Linux or Mach semaphores on macOS. Both modes use the same
-optimized renderer; see [wakeup comparisons](USAGE.md#comparing-polling-and-notifications).
+optimized renderer; see [wakeup comparisons](docs/audio.md#comparing-polling-and-notifications).
 Dropout-free audio is
 not guaranteed. Under desktop CPU contention, late track
 blocks can be replaced by silence even with no callback underruns: inspect
 missing track blocks as well as output timing and underruns. See
-[selective realtime scheduling](USAGE.md#selective-realtime-scheduling) for
+[selective realtime scheduling](docs/audio.md#selective-realtime-scheduling) for
 platform-specific states and Linux permissions.
 
 To measure a running session before changing audio scheduling, use
 `python -m vcpi.benchmark --output baseline.json` from the installed Python
 environment. It samples CPU and audio-counter deltas and temporarily enables
 native request-to-render/render-duration measurements without pausing playback.
-See [audio benchmarking](USAGE.md#audio-benchmarking) for repeatable comparisons.
+See [audio benchmarking](docs/audio.md#audio-benchmarking) for repeatable comparisons.
 
 Sessions save native VST3 state chunks for instruments, track inserts, and master
 effects. Sessions save track focus, while decks embed
 their playlists and each song's position, play/pause, cue, pitch, sync and phase
-correction. Playing decks resume when audio starts. See [session commands](USAGE.md#session-commands)
+correction. Playing decks resume when audio starts. See [session commands](docs/sessions.md)
 for save/restore behavior.
 
 Native decks stream mono/stereo AIFF, WAV, MP3 and FLAC tracks from session-owned
@@ -170,7 +170,7 @@ in beats, or clear it with `track 1 deck phase reset`. Unsynced nudge retains
 its temporary ±2% speed behavior. The MIDI Mix knobs select the song, seek,
 and set a fixed phase offset, respectively.
 Use `set 1 sync false` for manual beatmatching. See
-[deck commands and MIDI bindings](USAGE.md#deck-commands) for playlist editing,
+[deck commands and MIDI bindings](docs/decks.md) for playlist editing,
 analysis limits and controls. There is no key lock, looping or crossfader.
 
 Beat analysis is cached across loads and daemon restarts. On Linux the default
@@ -179,7 +179,7 @@ macOS defaults to `~/Library/Caches/vcpi/analysis/`. File identity and analyzer
 version changes invalidate cached results. Use `track 1 deck reanalyze` to
 discard the selected song's cached beats and detect again, paused at its current
 position. The cache contains analysis metadata, not audio or session playlists;
-see [deck commands](USAGE.md#deck-commands).
+see [deck commands](docs/decks.md).
 
 ## Repository Layout
 
@@ -214,7 +214,7 @@ see [deck commands](USAGE.md#deck-commands).
   main.py               # Direct-script entrypoint (after package installation)
   vcpi                  # Client launcher
   vcpid                 # Daemon launcher
-  USAGE.md              # Command and flag reference
+  docs/                 # Startup, commands, and operational reference
   rpi-build/            # Raspberry Pi image build/provisioning tools
 ```
 
@@ -282,7 +282,7 @@ activity messages, warnings, and errors remain visible. For startup diagnostics,
 `LOG_LEVEL=DEBUG ./vcpid`. Native build progress and diagnostics always stream
 with `[build]` prefixes, regardless of `LOG_LEVEL`, including on the first launch.
 
-Full CLI and startup flag reference: [USAGE.md](USAGE.md).
+See the [documentation index](docs/README.md) for startup flags and the full command reference.
 
 Inside `./vcpi`, press `Tab` for command and argument suggestions. Completion
 comes from the daemon: audio/MIDI subcommands, routing channels and tracks,
@@ -370,7 +370,7 @@ be set; unused slots are rejected before mutation.
 `get` and `show` read cached metadata rather than calling live plugin getters;
 plugin-side changes can remain stale until a full capture. `set` waits for
 the owning process and reports the actual applied value, including clamping.
-See [USAGE.md](USAGE.md#plugin-commands) for capture details and parameter examples.
+See [plugin commands](docs/plugins.md#plugin-commands) for capture details and parameter examples.
 
 `show <track>` summarizes the chain, routing, mixer state and relevant controller
 bindings, plus deck transport, detected BPM, requested/active sync and errors.
@@ -446,7 +446,7 @@ Do not open the same port as a generic MIDI input.
 
 The profile uses CONTROL (USER) on channel 16 to keep it separate from SEQ1.
 The sequencers keep Arturia's default channels: SEQ1 on 1, SEQ2 on 2, and DRUM
-on 10. See [BeatStep Pro setup](USAGE.md#beatstep-pro-controller) for the control map.
+on 10. See [BeatStep Pro setup](docs/midi-and-timing.md#beatstep-pro-controller) for the control map.
 
 ### Shared clock and transport
 
@@ -524,7 +524,7 @@ and `VCPI_PATCHES_DIR` setting with Cardinal. Names can contain spaces and neste
 paths; Tab completion quotes them as needed. Import supports plugdata's 0.9.3
 state layout and rejects other layouts. Sessions embed the main patch, but its
 relative abstractions, samples, and custom external dependencies must remain
-available. See [plugdata usage](USAGE.md#host-startup-flags) for installation,
+available. See [plugdata usage](docs/plugins.md#plugdatapure-data-helpers) for installation,
 limits, and patch conventions.
 
 Install VST3 effects for your OS and CPU architecture in a standard user/system

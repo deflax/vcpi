@@ -1,0 +1,20 @@
+# vcpi Usage Reference
+
+This reference covers command-line startup flags and interactive `vcpi>`
+commands.
+
+- [Startup and configuration](startup.md): launchers, startup flags, socket paths, history, and logging.
+- [Interactive CLI](cli.md): conventions, help, completion, track focus, mixer, visualization, status, and shutdown.
+- [Plugins and patches](plugins.md): VST3 discovery, Cardinal and plugdata setup, and plugin commands.
+- [Decks](decks.md): playback, playlists, beat analysis, sync, and MIDI bindings.
+- [Audio](audio.md): device commands, diagnostics, benchmarking, and realtime scheduling.
+- [MIDI and timing](midi-and-timing.md): port routing, controllers, sequencing, Ableton Link, and transport.
+- [Sessions](sessions.md): save/load commands, persisted state, and restoration.
+- [Raspberry Pi deployment](../rpi-build/README.md): image setup and service configuration.
+
+Source of truth:
+
+- [`src/vcpi/main.py`](../src/vcpi/main.py)
+- [`src/vcpi/commands/cli.py`](../src/vcpi/commands/cli.py) and the command-domain handlers beside it
+- [`src/vcpi/commands/help.py`](../src/vcpi/commands/help.py) (help topics)
+- [`src/vcpi/commands/completion.py`](../src/vcpi/commands/completion.py) (shared interactive/socket completion)

@@ -1,0 +1,271 @@
+# MIDI and Timing
+
+[Documentation index](README.md)
+
+## MIDI Commands
+
+Generic discovery/routing uses `midi`; supported controllers have dedicated commands:
+
+| Command | Description |
+|---|---|
+| `midi ports input` | List MIDI input ports |
+| `midi ports output` | List MIDI output ports |
+| `midi input <port>` | Open a MIDI input by 0-based hardware index or quoted name |
+| `midi input close <active-input-number>` | Close an opened input by its 1-based position in the active list, not hardware index |
+| `midi link <ch> <track>` | Route MIDI channel to track |
+| `midi cut <ch>` | Remove MIDI channel route |
+| `midimix input <port>` | Open Akai MIDI Mix input by index or quoted name |
+| `midimix output <port>` | Open Akai MIDI Mix output by index or quoted name (LED feedback) |
+| `beatstep` | Show the dedicated controller input |
+| `beatstep input [port]` | Open a BeatStep Pro input, or discover one unambiguous device |
+| `beatstep close` | Close and disable automatic reconnection |
+| `note <track> <note> [--velocity <value>] [--duration-ms <value>]` | Send a test MIDI note (0–127); velocity defaults to 100, duration to 300 ms |
+
+Index discovery:
+
+```text
+vcpi> midi ports input
+  [0] Arturia BeatStep Pro MIDI 1
+  [1] Novation 25 LE
+  [2] MIDI Mix MIDI 1
+
+vcpi> midi ports output
+  [0] MIDI Mix MIDI 1
+```
+
+Use the numeric value in `[]` from `midi ports input` with `midi input`,
+`midimix input`, or `beatstep input`. Use output indexes with `midimix output`.
+Indexes may change after reboot or replug.
+Quoted full port names are accepted too, for example `midi input "Keyboard MIDI"`.
+`midi input close 1` closes the first active input shown by `show midi`, not
+hardware port 1. Active-input numbers shift when an input is closed.
+Note velocity must be 0–127 and duration must be positive and finite.
+
+You can open multiple generic MIDI inputs simultaneously. Generic inputs share
+the channel routing table (`midi link <ch> <track>`); BeatStep Pro uses fixed
+per-device routing instead.
+
+Important: `midi link <ch> <track>` only maps MIDI channels internally. It does
+not open hardware ports; `midi input` and `midimix input` do.
+
+## BeatStep Pro Controller
+
+The dedicated controller is automatically discovered after startup when exactly
+one matching input is present. `--beatstep-input` or `beatstep input <port>`
+selects a specific input; `beatstep input` discovers it explicitly. Saved targets
+reconnect by name after replug, not by unstable hardware index. `beatstep close`
+releases held notes/nudges and disables reconnection until explicitly opened.
+Do not open the same port as generic MIDI input.
+
+The profile in `src/vcpi/controllers/beatstep_pro.py` matches a captured
+BeatStep Pro CONTROL template. No MIDI learn, template upload or hardware
+rewriting occurs. Other hardware templates may send different messages.
+
+| Section | Expected MIDI channel / messages | Destination |
+|---|---|---|
+| SEQUENCER 1 | Channel 1 | Track 1 |
+| SEQUENCER 2 | Channel 2 | Track 2 |
+| DRUM | Channel 10 | Track 3 |
+| CONTROL step buttons 1–16 | USER (channel 16), Gate CCs 20–31 then 52–55, in button order | Select focused track 1–16 only |
+| CONTROL rotaries 1–16 | USER (channel 16), CCs `10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72` in rotary order | Focused track; all absolute 0–127 |
+| CONTROL performance pads | USER (channel 16), Gate notes 44–51 (see pad labels below) | Focused deck on any track |
+
+SEQ1, SEQ2, and DRUM keep [Arturia's default channels](https://support.arturia.com/hc/en-us/article_attachments/4428077505938/QuickStart_Using-your-Beatstep-Pro-with-Ableton.pdf#page=3).
+The [Arturia manual (§2.2)](https://dl.arturia.net/products/beatstep-pro/manual/beatstep-pro_Manual_2_0_EN.pdf#page=23)
+defaults CONTROL's USER channel to 1, which overlaps SEQ1. For vcpi, enter
+CONTROL mode, hold CHAN, and press step 16 to set USER to channel 16.
+
+If your template differs, use MIDI Control Center to match these assignments.
+Set the mapped controls to USER, step buttons to Gate CC rather than Scene
+recall, and performance pads to Gate MIDI Note. Custom `BeatStepProProfile`
+mappings can use notes or CCs for buttons and pads, but CONTROL must stay on
+a channel unused by the sequencers.
+
+To check what the hardware actually sends, run `beatstep` to confirm the
+input is open, then run `debug on` and move one control at a time. Look in the
+daemon terminal or service journal (not the client) for
+`vcpi.controllers.beatstep_pro` lines such as `MIDI ch 16 CC 20 value=127`.
+The log shows incoming channels and values even when they don't match the
+profile. Clock ticks are omitted. Compare the messages with the table above
+or `show controls beatstep`, then run `debug off`.
+
+All rotaries follow the application's shared focused track, initially track 1.
+Tracks 1–3 can still be focused to adjust gain and exposed source parameters
+without changing the BeatStep sequencer routing.
+The `focus [1-16]` command and CONTROL step buttons read or select the same
+application-owned state; focus is saved with sessions, not owned by a controller.
+Step buttons select focus only: they never change MIDI routing,
+playback, song selection or global transport. Empty tracks are selectable,
+but their rotaries and performance pads make no changes.
+
+| Rotary | Focused deck | Focused non-deck source |
+|---|---|---|
+| 1 | Track gain | Track gain |
+| 2 | Track trim, 0 to +6 dB | Track trim, 0 to +6 dB |
+| 3 | Phase offset, −0.5 to +0.5 beats; absolute center is flat | Bank control 1 |
+| 4 | Manual pitch, −16% to +16%; audible when sync is inactive | Bank control 2 |
+| 5 | Coarse seek; absolute mode spans the song | Bank control 3 |
+| 6 | Fine seek; 0.1 seconds per increment | Bank control 4 |
+| 7 | Loop length: 1, 2, 4, 8, 16 or 32 bars | Bank control 5 |
+| 8 | Immediate stepped `index` | Previous/next source-control bank |
+| 9–16 | Insert-effect controls 1–8 | Bank controls 6–13 |
+
+Trim defaults to 0 dB, applies after the track's inserts and EQ, and is saved
+per track, not per song. Rotary 1 and the MIDI Mix fader still top out at unity;
+trim adds boost separately and can clip the mix if there's not enough headroom.
+In absolute mode, sweep rotary 2 across the focused track's current trim to
+pick it up. In relative mode, changes start from the current trim immediately.
+
+Deck insert controls are the first eight exposed controls in chain order.
+Non-deck banks contain thirteen exposed **source-plugin** controls, assigned in
+order to rotaries 3–7 and 9–16; they do not target inserts. Both mappings skip
+settings, MIDI helpers, unused slots and plugdata's global `volume`. Unsupported
+controls retain their ordinals rather than shifting later controls into their
+slots. Numeric controls without a finite, ordered range remain inactive; vcpi
+does not invent bounds or send NaN values. Bank selection is remembered per
+track generation, resets for a replacement source, and clamps to available banks
+when control metadata changes.
+
+All rotaries default to `"absolute"`. Rotary 8 (CC 75) uses its first sample
+to set a baseline; later value changes step through songs or banks. Absolute
+fine seek also uses changes rather than a position. Focus changes clear both
+baselines. Bank changes clear other baselines but retain rotary 8's sample.
+At a hardware endpoint (0 or 127), the encoder cannot step farther in that
+direction. Custom profiles can use relative `"twos_complement"` (1/+1, 127/−1),
+`"offset"` (65/+1, 63/−1), or `"sign_magnitude"` (1/+1, 65/−1). These are MIDI
+wire encodings, not Arturia mode numbers; the hardware must match the profile.
+
+Song selection is immediate, without a confirmation button: rotary 8 requests
+the selected playlist entry asynchronously. Accepted requests do not immediately
+pause playback; a successful commit restores the chosen song's remembered state. A failed
+load leaves the current song playing, and the newest selection wins.
+
+| Performance pad | Default note | Focused deck action |
+|---|---|---|
+| C# | 44 | `play_toggle`: play/pause |
+| D# | 45 | `cue`: return to cue, paused |
+| Minor | 46 | `cue_set`: set cue |
+| F# | 47 | `sync`: toggle sync |
+| G# | 48 | `nudge_down`: slower while held |
+| A# | 49 | `nudge_up`: faster while held |
+| Blues | 50 | `phase_reset`: reset phase correction |
+| User | 51 | `loop_toggle`: arm or exit the deck loop |
+
+The bottom row (notes 36–43) is unassigned. Pad aftertouch does not trigger actions.
+Rotary 7 (CC 73) selects one of six loop lengths in equal zones in absolute mode,
+or steps through them in a relative mode. On a focused deck, `show controls beatstep`
+shows the selected length and the User pad's loop state.
+
+Performance pads do nothing on non-decks. A deck on tracks 1–3 responds to
+CONTROL pads but still ignores sequencer notes. A held nudge belongs to the
+original track generation: changing focus does not redirect its release to
+another deck or a replacement source. Disconnect, close and lifecycle clearing
+release held notes/nudges. While disconnected, mappings remain configured
+expectations, not active hardware input.
+
+`show controls` summarizes connections and expected profiles;
+`show controls beatstep` displays usable mappings for the current focus.
+Add `--details` for unassigned, unsupported, empty and disconnected slots, ranges,
+modes and unavailable reasons. Hardware sequencers retain their fixed routing,
+independently of focus and generic `midi link` routes, and do not control vcpi
+sequence banks.
+
+Use the BeatStep Pro's INT sync mode to supply its own clock. Received MIDI
+Clock/Start/Continue/Stop/SPP and MMC Play/Stop/Pause feed the selected timeline
+authority. Transport output depends on the existing device settings; MMC Play
+alone carries no bar position. See [shared timing](#shared-clock-and-transport).
+
+
+## Sequencer Commands
+
+vcpi has a built-in step sequencer with up to 16 sequence banks. Notes in
+a bank loop over one bar at the current tempo. Notes are evenly spaced:
+1 note plays once per bar, 4 notes play as quarter notes, etc.
+Playback follows the shared musical timeline and transport, with or without
+Link. Mixed pattern lengths share the same bar grid. Late wake-ups skip expired
+positions instead of retriggering notes or emitting a catch-up burst.
+
+| Command | Description |
+|---|---|
+| `seq` | Show all sequence banks |
+| `seq <bank>` | Show a single bank |
+| `seq <bank> <note> [note ...]` | Set notes in a bank (e.g. `seq 1 d c b a`) |
+| `seq clear <bank>` | Clear a bank |
+| `seq link <bank> <track>` | Attach a bank; first step launches on the next shared bar while transport runs |
+| `seq cut <track>` | Remove all sequence links from a track |
+
+Note names are case-insensitive. Sharps (`C#`), flats (`Bb`), and octave
+suffixes (`C5`, `F#3`) are supported. Default octave is 4 (middle C).
+
+Examples:
+
+```text
+vcpi> seq 1 d c b a        # bank 1: D4 C4 B4 A4, plays as 4 quarter notes
+vcpi> seq 2 c              # bank 2: just C4, plays once per bar
+vcpi> seq 3 C#5 Bb4 G4     # bank 3: 3 notes per bar
+vcpi> seq link 1 5          # play bank 1 through track 5
+vcpi> seq link 2 3          # play bank 2 through track 3
+vcpi> seq cut 5             # stop sequence on track 5
+vcpi> seq clear 1           # remove bank 1
+```
+
+Linking a bank does not start a stopped transport. All banks obey `transport`:
+Stop releases held notes, Continue resumes without replaying a played step,
+and Start resets to beat one. A Start after linking launches linked banks from
+their first step. Source handover does not turn pending launches into mid-bar
+starts. There is no separate sequencer freewheel clock.
+
+## Ableton Link Commands
+
+All Ableton Link operations are subcommands of `ableton`:
+
+| Command | Description |
+|---|---|
+| `ableton link [bpm]` | Enable Ableton Link (optionally set BPM) |
+| `ableton cut` | Disable Ableton Link |
+| `tempo [bpm]` | Get or set current BPM |
+
+Tempo must be positive and finite for startup, `tempo`, and `ableton link`.
+Omitting BPM reads the current tempo with `tempo`, or preserves it when enabling
+Link with `ableton link`.
+
+## Shared Clock and Transport
+
+| Command | Meaning |
+|---|---|
+| `clock` | Show selected/active authority, BPM, sync status and position confidence |
+| `clock source auto|internal|link|beatstep` | Select timing authority |
+| `transport` | Show running/stopped state and musical beat position |
+| `transport start` | Reset shared position to beat one and run |
+| `transport stop` | Freeze built-in sequence position and release held notes |
+| `transport continue` | Resume from the stopped sequence position |
+| `transport align` | Declare the current instant beat one without changing running/stopped state |
+
+The shared timeline defines a four-quarter-note bar. It runs internally on a
+fresh startup. Source choice and tempo are saved; live position and transport
+state are not restored. Deck play/pause remains independent, and their phase
+clock continues while sequence transport is stopped.
+
+Auto prioritizes stable BeatStep Pro MIDI clock, then enabled Link with peers,
+then internal timing. Explicit Link selection also works without peers.
+External acquisition waits for a bar boundary when running. Clock loss holds
+over at the last tempo and position; an explicit Stop stays stopped even if the
+device disconnects. Merely connecting USB never resets or starts transport.
+
+MIDI Clock supplies 24 pulses per quarter note, not a downbeat. Connecting to
+an already-playing device can acquire tempo with **position unconfirmed**.
+Received MIDI Start resets to beat one; Continue resumes; Song Position Pointer
+sets location in sixteenth-note units. `transport align` supplies a manual
+downbeat when no position message is available. MMC Play/Deferred Play resumes
+without claiming a known downbeat; MMC Stop/Pause stops the shared transport.
+
+Once BeatStep clock is locked, vcpi smooths the tempo estimate and filters
+short-term MIDI tick arrival jitter before it reaches decks and sequencers.
+Sustained tempo changes still pass through; MIDI Start and Song Position
+Pointer still apply immediately.
+
+Link is a collaborative tempo/phase session, not a hardware master/slave bus.
+With Link selected, vcpi follows peer phase and shared transport changes. With
+BeatStep Pro selected and Link enabled, vcpi publishes received tempo, phase and
+transport to Link. `tempo` changes the timeline, but an external authority may
+subsequently replace that tempo; select `internal` for independent tempo control.

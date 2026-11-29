@@ -9,7 +9,7 @@ Read this file first in new sessions. It is a durable map of the repo, not a ful
 ## Source of truth
 
 - `README.md` — top-level repo map, quick start, and typical workflows
-- `USAGE.md` — startup flags, CLI command reference, and important runtime conventions
+- `docs/README.md` — documentation index for startup, commands, and runtime conventions
 - `requirements.txt` — Python dependency set
 - `pyproject.toml` — Python package metadata and `src` package discovery
 - `rpi-build/README.md` — Raspberry Pi image build and first-boot provisioning
@@ -29,7 +29,7 @@ Read this file first in new sessions. It is a durable map of the repo, not a ful
 ├── vcpid          Server launcher
 ├── vcpi           Client launcher
 ├── README.md      Project overview
-└── USAGE.md       Command and flag reference
+└── docs/          Startup, commands, and operational reference
 ```
 
 Hidden directories present in the workspace:
@@ -43,7 +43,7 @@ Hidden directories present in the workspace:
 | Need | Start here |
 |---|---|
 | Startup flow and repo overview | `README.md` |
-| CLI flags and command syntax | `USAGE.md` |
+| CLI flags and command syntax | `docs/startup.md`, `docs/cli.md` |
 | Main orchestration | `src/vcpi/host.py` |
 | Real-time audio engine | `src/engine/runtime.cpp`, `src/engine/track_runner.cpp` |
 | Python audio control | `src/vcpi/audio/control.py` |
@@ -55,7 +55,7 @@ Hidden directories present in the workspace:
 | Generic MIDI input | `src/vcpi/controllers/midi_input.py` |
 | Akai MIDI Mix mapping | `src/vcpi/controllers/akai_midimix.py` |
 | Signal/status/terminal rendering | `src/vcpi/presentation/` |
-| Plugin installation and discovery | `USAGE.md`, `src/vcpi/commands/assets.py`, `src/vcpi/plugin_host.py` |
+| Plugin installation and discovery | `docs/plugins.md`, `src/vcpi/commands/assets.py`, `src/vcpi/plugin_host.py` |
 | Raspberry Pi deployment | `rpi-build/README.md`, `rpi-build/services/` |
 
 ## Runtime model
@@ -64,7 +64,7 @@ Hidden directories present in the workspace:
 - `cli` connects to an already-running server.
 - Server mode automatically reopens a saved audio output; `--output` overrides it and starts that device. Without a saved or explicit output, use `audio start [device]`. `--no-restore` skips saved connections.
 - Only one server instance per user is allowed.
-- Default socket path is `$XDG_RUNTIME_DIR/vcpi/vcpi.sock` with fallbacks documented in `USAGE.md`.
+- Default socket path is `$XDG_RUNTIME_DIR/vcpi/vcpi.sock` with fallbacks documented in `docs/startup.md`.
 
 ## Core repo conventions
 
@@ -124,7 +124,7 @@ python -m vcpi cli
 
 1. This file
 2. `README.md`
-3. `USAGE.md`
+3. `docs/README.md`
 4. The specific module you plan to change under `src/vcpi/`, `src/engine/`, or `rpi-build/`
 
 ## Recent findings / current priorities

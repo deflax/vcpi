@@ -1,0 +1,344 @@
+# Interactive CLI
+
+[Documentation index](README.md)
+
+## Conventions
+
+- Tracks are **1-16**.
+- MIDI channels are **1-16**.
+- `fx_index` values are **1-based** in CLI commands.
+- `master` means the global master effects bus.
+- MIDI Mix has eight physical strips; Bank Left controls tracks **1–8** and Bank Right controls **9–16**.
+- Hardware audio/MIDI port indexes are **0-based**; use the indexes printed by discovery.
+- Closing a MIDI input uses its **1-based active-input number**, not its hardware port index.
+- Main targets and values are positional; optional labels and modifiers use `--flags`.
+- Quote paths, session names, labels, and device names containing spaces.
+- Fixed-arity commands reject unexpected arguments. Options cannot be silently ignored.
+
+## Interactive Commands
+
+Type `help` for commands grouped by purpose. System-related groups come first:
+save & load sessions; status, signal & logging; and help, exit & shutdown.
+A horizontal separator follows these groups. The overview command, `show`,
+appears next, immediately before instruments & effects; then Mixer;
+audio devices & output; MIDI ports & routing; and sequencing, tempo & Link.
+The separator appears in both plain and interactive output.
+Commands follow an explicit order within each group: `save`, `load`; `status`,
+`ps`, `deps`, `debug`; `help`, `about`, `quit`, `shutdown`; `show`; `track`, `get`,
+`set`; `gain`, `solo`, `mute`, `focus`; `audio`; `midi`, `midimix`, `beatstep`, `note`; and
+`tempo`, `clock`, `transport`, `ableton`, `seq`. The `exit` alias appears in the description of `quit`, not as a
+separate row; it remains available as a command and completion.
+Use `help <command>` for detailed syntax, defaults, and usage. Nested topics
+such as `help track deck`, `help audio start`, and `help midi input close`
+focus on one operation; Tab completes valid topics. Unknown topics are errors.
+The interactive overview uses one compact table, with a different colour for each
+category's heading and command names; descriptions remain neutral. Descriptions
+wrap to the terminal width; detailed help remains readable plain text.
+
+The interactive client uses `prompt_toolkit` for the `vcpi>` command line
+and Rich for terminal presentation. `help`, `get`, `status`, and
+`show` use tables. Bare `show` prints a compact overview at the prompt.
+Piped output remains plain text.
+Other responses, including `help <command>`, retain their text.
+
+- Up/Down recall commands from the current client session.
+- `Ctrl-C` cancels the current input without disconnecting.
+- `Ctrl-D` on an empty prompt disconnects; `quit` and `exit` also disconnect.
+- Redirected input or output uses the plain-text client, without Rich formatting.
+- For direct Python startup, install the package with `.venv/bin/python -m pip install -e .`.
+
+When connected with `./vcpi` (or `python -m vcpi cli`), press `Tab` after a
+command or partial argument to show matching choices. Suggestions come from the
+daemon's shared command grammar and cached state, not a separate client-side
+command list. Tab does not execute commands, start audio, or read live plugin
+parameters.
+
+| Context | Suggestions |
+|---|---|
+| Command name / `help` | Available commands and help topics |
+| `focus` | Track numbers 1–16 (not master) |
+| `audio` / `audio start` | Subcommands and cached output-device indexes |
+| `midi` / `midimix` / `beatstep` | Subcommands, port directions, current hardware indexes, and opened-input close indexes |
+| `midi link` / `midi cut` | MIDI channels and routing tracks |
+| `seq` | Actions, sequence banks, and target tracks |
+| `ableton` / `debug` | Link actions and debug on/off |
+| `clock` / `transport` | Timing authority and transport actions |
+| `gain` / `mute` / `solo` / `note` | Track targets, mixer states, and note option flags; `gain` also offers `master` |
+| `track` | Track types, installed plugins, patch names, sample packs/samples, and loaded effect indexes for `fx clear` |
+| `show` / `get` / `set` | View or plugin targets and actual loaded effect indexes |
+| `get` parameter names | Cached musical controls and `--controls`, `--settings`, `--midi`, `--unused`, `--all` |
+| `get <target> <listing flag>` | No further arguments |
+| `set` parameter names | Cached controls and plugin settings; no MIDI or unused slots |
+| `set` value | Boolean literals and enum choices, quoted when necessary |
+| `save` / `load` | Saved session names from the daemon's sessions directory |
+| `ps` | `--all`, `--cpu`, and `--mem`; conflicting/used options are not offered |
+
+Incomplete quotes and multiword plugin/enum names are completed as a whole,
+without duplicating words already typed. Session names containing spaces are
+quoted on insertion. Arbitrary gain, tempo, note, velocity, and duration values are not
+guessed. Commands without arguments have no additional suggestions; unavailable
+hardware or empty plugin/effect lists may also yield no choices.
+
+## Track Focus
+
+| Command | Description |
+|---|---|
+| `focus` | Report the current selection as `Focused track: N` |
+| `focus <1-16>` | Select a track and report the resulting focus |
+
+Focus belongs to the application and is shared by the CLI and controllers.
+It starts at track 1, accepts empty tracks, and does not change MIDI routing,
+playback, song selection or transport. Invalid or excess arguments leave focus
+unchanged. Focus is saved and restored with sessions; older sessions default to track 1.
+
+## Mixer Commands
+
+| Command | Description |
+|---|---|
+| `gain <track\|master> [value]` | Read or set linear gain (0.0–1.0) |
+| `mute <track> [on\|off\|toggle]` | Set mute explicitly; omitted state toggles |
+| `solo <track> [on\|off\|toggle]` | Set solo explicitly; omitted state toggles |
+| `show [all\|midi\|controls\|audio\|1-16\|master] [--details]` | Print a compact cached view at the prompt |
+
+`gain 1` reads without changing state. `mute 1 on` and `solo 1 off` are
+idempotent; bare `mute 1` and `solo 1` are convenient toggle shortcuts.
+
+## Visualization Commands
+
+The `show` command uses cached control-side
+metadata from the native JUCE VST3 host. Parameter inspection uses `get`,
+described under [Plugin Commands](plugins.md#plugin-commands). Numeric parameters retain
+display values and unit-qualified names (kHz displays use Hz values).
+Text choices and boolean switches are inferred at load even when a plugin
+omits VST3 step counts. `raw_value` remains normalized.
+
+**`show`** prints a compact operational overview in both interactive and piped
+clients. It includes all sixteen tracks, routes, source/FX summaries, master/output,
+connected controllers and problems. It does not enter a full-screen interface.
+Inspection is read-only; parameters belong to `get`, not another parameter dump.
+
+| Command | View |
+|---|---|
+| `show` | Compact whole-system overview |
+| `show midi` | Connected generic inputs, configured channel/bank routes, unused-channel count and cached clock |
+| `show controls` | Controller connections, configured profiles, bound/inactive counts |
+| `show controls midimix` | MIDI Mix mapped controls, targets and cached values |
+| `show controls beatstep` | BeatStep Pro focus selectors, focused rotaries and performance pads |
+| `show audio` | Output device/backend, stream format, master path and audio problems |
+| `show 1` … `show 16` | Chain, MIDI/sequencer routes, mixer state, relevant controller bindings |
+| `show <track> fx <index>` | Selected track-effect summary |
+| `show master` | Master chain, gain, control and output |
+| `show master fx <index>` | Selected master-effect summary |
+| `show all` | Every compact view, including controller mappings and loaded effects |
+| Any of the above with `--details` | Expanded metadata, paths, diagnostics, ranges, feedback and inactive slots |
+
+Effect selectors require an explicit 1-based index; `show master` never implicitly
+selects an effect. `--details` may precede or follow the target. Quoted arguments
+use the same shell parsing in interactive and plain clients.
+
+Controller views describe **configured expectations**, not mappings read from the
+hardware. The physical controller template must match vcpi's map; vcpi does not
+verify or upload it. MIDI Mix uses a fixed CC/note map and accepts all channels;
+BeatStep uses its configured application profile.
+
+Each binding separates Control, Message, Target, Cached value and State.
+Detailed views add range, input mode, LED feedback and an unavailable reason.
+`mapped`, `disconnected`, `unbound`, `unsupported` and `unavailable` describe
+different conditions. A track being muted or audio being stopped does not disable
+its controller bindings. Unbound, unsupported and unavailable slots are hidden
+from compact binding lists and included with `--details`.
+
+The overview keeps one row per stage; focused views retain full values through
+wrapping. Colours come from explicit state: green for healthy/mapped,
+yellow for warnings/unavailable conditions, red for errors and dim for neutral
+entries—not words found inside plugin names or descriptions.
+
+Generic MIDI inputs share the channel map; sequencer banks target tracks directly.
+On every loaded strip (VCV, Pd or deck), the MIDI Mix knobs control high, mid
+and low track EQ from top to bottom. Each band spans −24 to +6 dB, with MIDI
+values 63 and 64 at 0 dB. EQ settings are saved with the session. Use
+`set <track> <parameter> <value>` to adjust instrument sound controls instead.
+Muting, solo exclusion, disabled tracks, zero gains, paused decks and
+worker/owner failures are output blockers, not binding states.
+
+MIDI Mix faders adjust track gains and the master gain. Adjacent queued mixer
+edits are combined into one snapshot at an audio callback boundary, keeping
+the latest value for each field without waiting one audio block per CC event.
+Applied-state views and LED reconciliation update after that boundary.
+Track replacements and explicit control barriers retain FIFO ordering;
+mixer batches do not cross them.
+
+On the MIDI Mix, **Mute** toggles the strip's mute. Hold **Solo** and press
+**Mute** to toggle that strip's solo without changing its mute. The factory
+template sends distinct notes: Mute uses 1, 4, …, 22; Solo + Mute uses
+2, 5, …, 23. The amber buttons show mute normally and solo while Solo is held.
+
+**Rec Arm** (notes 3, 6, …, 24) focuses the track on that strip without arming
+recording or changing playback. The red LED follows focus from either controller
+or `focus <track>`; all eight are off when the focused track is in the other bank.
+
+**Bank Left** (note 25) selects tracks 1–8; **Bank Right** (note 26) selects
+tracks 9–16. The mixer starts on Bank Left. Switching banks preserves focus
+and mixer values, and updates the bank and strip LEDs. After switching, each
+strip fader waits until it reaches or crosses the new track's current gain.
+Knobs remain direct and the master fader is global. LED feedback requires
+`midimix output`.
+
+These views perform no hardware discovery, native-owner requests, or routing
+changes. They show cached applied values and routing eligibility, **not live
+meters or proof of audible sound**. Link tempo is the cached configured tempo,
+not a fresh peer-tempo reading. There is no external audio-input path.
+
+`show` deliberately reads cached owner health; `status` may detect a newly exited
+owner before a `show` snapshot does. Missing cached values are marked as such.
+`show <track> --details` adds the source path, worker diagnostics, and instrument
+vendor, version, category, type, ID, latency, description and parameter counts.
+Effect details expose the same full cached plugin metadata:
+
+```text
+show 1 --details
+show 1 fx 1 --details
+show master fx 1 --details
+```
+
+Metadata inspection is part of `show`; there is no `info` command or alias.
+
+To inspect the corresponding parameters, use `get`:
+
+```text
+get 1             # track 1 instrument
+get 1 fx 2        # track 1, second effect
+get master        # first master bus effect (index defaults to 1)
+```
+
+For example, numeric parameters with range metadata print as:
+
+```text
+  cutoff_hz = 880.0 Hz  (range 20 .. 2e+04)
+  resonance = 0.3  (range 0 .. 1)
+  attack_ms = 50.0 ms  (range 0 .. 5000)
+```
+
+Choice parameters list available choices instead of a numeric range:
+
+```text
+  mode = Hall  (choices Room, Hall, Plate)
+```
+
+## Status and Exit
+
+| Command | Description |
+|---|---|
+| `about` | Print the vcpi logo and basic project info |
+| `status` | Print combined system status |
+| `ps [--all] [--cpu\|--mem]` | Show daemon/child processes and threads; optionally sort by descending CPU or resident memory |
+| `deps` | Check optional dependency availability |
+| `debug [on\|off]` | Show current logging level; enable DEBUG or return to INFO |
+| `shutdown` | Shut down the vcpi daemon process |
+| `quit` / `exit` / `Ctrl-D` | Disconnect this client session |
+
+On a clean shutdown, the daemon drains inputs already queued for the audio owner
+before tearing down audio.
+
+`shutdown` acknowledges the request before saving and closing audio and MIDI
+resources. The client can exit while teardown is still running; wait for
+`[Host] Shutdown complete` in the daemon log before restarting.
+
+The interactive startup banner and `about` logo use a diagonal yellow
+(`#FFE037`) → green (`#00C600`) → purple (`#8404D9`) gradient, with broad yellow
+and purple regions and a narrow green centre. Truecolour terminals display the
+exact colours; other colour terminals approximate them. Non-interactive output
+remains plain text.
+
+`ps` samples the daemon and its descendants (audio owner, loaded track workers,
+and helper processes) over approximately **200 ms**. It excludes the separate
+CLI client and unrelated system processes. PID/TID and process roles identify
+each row; process rows show state, total CPU, RSS in MiB, and thread count.
+Thread rows show native thread IDs, names where available, and CPU usage.
+**100% CPU means one fully occupied core**; process CPU includes its threads
+and can exceed 100%. Thread memory is shared with the process, so it is not
+repeated or summed. RSS across processes can also include shared pages.
+A dash indicates a non-applicable field or a newly observed thread without
+a CPU baseline. Tasks that exit during collection are omitted; inaccessible
+details are reported explicitly. Run `ps` again to refresh.
+
+`ps --cpu` sorts processes by descending sampled CPU and sorts threads within
+each process by CPU (threads without a baseline come last). `ps --mem` sorts
+processes by descending RSS; thread rows stay in TID order because they share
+their process's memory. Threads remain grouped under their parent process.
+Without either flag, the daemon comes first, followed by children in PID order,
+with threads in TID order. Use only one sort flag; either can be combined with
+`--all`, for example `ps --all --cpu` or `ps --mem --all`.
+
+Collection uses `psutil` on the control side, without audio/plugin RPCs or
+render-callback changes. Other control commands wait during the short sample;
+native audio rendering continues independently. Linux thread names come from
+`/proc`, with Python names for daemon threads; other platforms may show generic
+thread names.
+
+By default, `ps` hides idle threads with generic names such as `python` when
+their sampled CPU rounds to 0.0%. Process main threads, named threads, and
+known output/track render threads remain visible. `ps --all` shows every thread.
+The footer reports how many rows were hidden; process CPU, RSS, and thread
+counts always include hidden threads. This is only a display filter: NumPy,
+BLAS, plugin pools, and audio/control thread behavior are unchanged. Generic
+names do not reliably identify BLAS workers, so other idle unnamed helpers
+are filtered too.
+
+`status` reads shared output-callback health and cached metadata; it does not
+contact native owners or query PortAudio while rendering. `Audio owner`
+identifies the output/mixer PID; `Audio failure` takes precedence over stale
+running flags. `Render` distinguishes maximum track-process capacity from the
+eligible track count in the last callback. `Track buffering` states added latency.
+Each `Track N worker` row shows its PID, failure, and cumulative missing blocks;
+these cached worker-health fields refresh approximately every 100 ms.
+
+`Preferred output` shows the selected index/name that a bare `audio start` will
+use, or `(system default)`. This is distinct from the actual last-opened output
+device; selecting a preference does not open an audio stream.
+
+`Output realtime` and each `Track N realtime` row report the selective scheduling
+state and, for live threads, actual versus requested priority, policy, TID, and
+any errno. These are cached control-side observations, not a status-time RPC.
+An `active` scheduling row is not a guarantee of meeting the audio deadline.
+
+`Callback time` shows mixer/master callback last/peak execution time and the
+block deadline, **not native instrument/insert rendering time**. A fast mixer
+with missing track blocks is still audible trouble. `Deadline misses` counts
+output callbacks exceeding that deadline, not every OS scheduling delay.
+`Underruns` counts backend-reported output underflows; zero does not imply zero
+track dropouts. `Render errors` counts output processing errors. Output counters
+are cumulative across stream restarts; a replacement track starts new worker
+counters. The control tick copies native callback counters into shared health
+fields; the audio callback does not log or call Python.
+
+If a running output callback stops completing for two seconds (or eight block
+periods, whichever is longer), supervision stops the output owner. Native output
+control acknowledgments have a five-second deadline. A timeout permanently
+fails/silences the owner; queued work cannot later produce an audible success.
+
+A track render stalled for two seconds is terminated locally. Track initialization
+and insert lifecycle waits are bounded at 90 seconds; setters/native snapshot
+requests at five seconds. Lifecycle work is exempt from the render-stall timer.
+The output callback never waits for those deadlines. Track failure leaves other
+tracks playing; reload that track to recover. No automatic restart hides lost
+plugin state. Children exit when their owning output process dies.
+
+Output-owner death/channel failure produces explicit stopped/error state while
+cached diagnostics and client disconnect remain usable. Restart the daemon
+after a terminal output-owner failure.
+
+`shutdown` saves before teardown, stops MIDI/sequencing and joins pending
+note-off timers, disables Link, then shuts down the output owner and track children.
+If the output owner has terminally failed, shutdown warns that it cannot capture
+native state and preserves the existing session file instead of overwriting it
+with cached state. Changes since the last successful save are not persisted.
+Explicit `save` commands still fail when the owner is unavailable; unrelated
+save errors and cleanup failures remain errors.
+Aborted startup uses the Python API `host.shutdown(save=False)` instead, avoiding
+a session capture/write while still releasing resources. Plugin references and
+cyclic parameter caches are released on their native owner's main thread.
+Cleanup still runs after save failure. Deliberately interrupted RPCs request
+cooperative output-owner cleanup with a bounded ten-second grace period;
+unresponsive children are then terminated/killed with bounded waits. Signal
+handlers unwind pending RPCs instead of re-entering their locks.

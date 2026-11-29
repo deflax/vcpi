@@ -187,7 +187,7 @@ actual policy/priority, requested priority, native thread ID, and any errno.
 `active` means the live thread actually has the requested FIFO priority.
 `denied`, for example `SCHED_OTHER priority 0`, `errno=1 (Operation not permitted)`,
 means promotion failed; audio remains usable without realtime scheduling.
-See [USAGE.md](../USAGE.md#selective-realtime-scheduling) for all diagnostic states.
+See [selective realtime scheduling](../docs/audio.md#selective-realtime-scheduling) for all diagnostic states.
 
 The systemd allowance applies to the service, not to an SSH/login shell:
 starting `./vcpid` manually may still report `denied`. `ulimit -r` shows the

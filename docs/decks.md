@@ -1,0 +1,492 @@
+# Deck Commands
+
+[Documentation index](README.md)
+
+Decks play continuous tracks. They detect a beat grid automatically and follow
+the global tempo and beat phase by default,
+using the selected timing authority (internal, BeatStep Pro MIDI, or Ableton Link).
+Play/pause is still controlled per deck, independently of global transport
+start/stop. Create up to sixteen ordinary mixer tracks:
+
+```text
+track 1 deck "/music/Live Set" --name Deck-A
+track 2 deck /music/other.mp3 --name Deck-B
+tempo 120
+audio start
+set 1 play true
+set 2 play true
+```
+
+When you press Play on a synced deck with a usable clock and beat grid, it
+waits up to one beat once the audio is ready, then starts at the matched tempo
+without speeding up or slowing down to catch the beat. An on-beat cue starts on
+the shared beat (adjusted by any saved phase offset); an off-beat cue or resume
+point waits for its matching phase without moving the playhead. Pause cancels
+a queued launch. With sync off or unavailable, Play does not wait for a beat.
+Tempo matching still changes pitch when the song and shared BPM differ.
+
+Each deck owns an ordered playlist saved inside the session; no separate JSON
+bank file is required. `track <n> deck <path>` replaces the entire playlist and
+resets its remembered song state, even when loading the same path again. It
+retains the track's mixer settings, routing, inserts and existing name unless
+`--name` is supplied. A new list starts paused at zero on its first sync-ready
+entry by default, or its first entry with `--no-sync-filter`.
+
+Use `track 1 deck "/music/Live Set"` to load a directory's supported WAV, AIFF,
+MP3 and FLAC files in filename order. Subdirectories and unsupported files are
+ignored; a directory with no supported audio files reports an error. Symlinks
+resolving to the same file produce only one entry within the new list.
+
+**Sync-ready filtering is enabled by default.** Loading scans from the initial
+entry for a readable file with a reliable detected beat grid. Unreadable files
+and rejected grids are skipped; if none qualify, loading reports an error and
+retains any existing source. Entries are never removed or renumbered.
+
+```text
+track 1 deck "/music/DnB" --bpm-hint 174
+track 2 deck "/music/Loops" --no-sync-filter
+```
+
+Use `--no-sync-filter` for short loops, ambient audio, or manual beatmatching.
+It disables selection filtering, not the separate playback `sync` control.
+The filter choice is saved with the deck and restored with the session;
+omitting the setting means filtering is on.
+
+With filtering enabled, BeatStep Pro, generic MIDI selection and index
+completion offer only entries whose analysis has completed successfully.
+Pending entries become selectable as background analysis finishes. Explicit
+`set <track> index <n>` may prioritize analysis of a pending entry, but an
+unreliable result is rejected before switching and the current audio continues.
+`show <track>` displays the filter mode and marks unavailable entries excluded.
+Filtering does not change play/pause, seek, cue, or reanalysis behavior for the
+already-loaded entry. In particular, reanalysis still pauses immediately and
+can publish an unavailable grid without automatically changing selection.
+
+If you know the collection's approximate median tempo, supply an optional hint:
+
+```text
+track 1 deck "/music/DnB" --bpm-hint 174 --name Deck-A
+track 2 deck "/music/downtempo.flac" --bpm-hint 83
+```
+
+`--bpm-hint` accepts a finite number from 60 to 200 and applies to every song
+loaded from that path. It is an expected tempo, not a median calculated from
+the directory and not a fixed BPM override. It guides the tempo tracker and
+prefers the half/double-time interpretation proportionally closest to the hint,
+within the supported 60–200 BPM range. A song near 166 can therefore remain
+166 with a hint of 174, rather than being forced to 174 or reported as 83.
+The hint does not change the shared playback tempo. Omit it for automatic
+analysis. `--name`, `--bpm-hint` and `--no-sync-filter` may appear in any order.
+
+Hints are retained per song in session playlists and reused for reanalysis.
+Hinted and unhinted cache entries are separate, so loading the same audio with
+a different hint does not reuse another interpretation. Loading the path again
+without the option removes the hint from the replacement playlist and resets
+song memory as usual; it does not erase other cached interpretations.
+
+Each song independently remembers position, play/pause, cue, pitch, sync and
+phase correction. Switching away captures its state; switching back resumes
+that remembered state. Unvisited songs start paused at zero with default
+settings. Beat detection uses the source-validated analysis cache, so returning
+to a song retains its detected BPM/grid without sharing another song's phase
+correction. Momentary nudge is reset, not remembered.
+
+```text
+show 1 --details
+set 1 index 2
+save live-set
+```
+
+`show 1` lists playlist titles, 1-based indexes and detected BPMs, marking the
+current entry and any different requested selection. `show 1 --details` adds paths.
+To change the songs, replace the whole playlist with `track 1 deck <path>`.
+Use `track 1 clear` to remove the whole deck.
+
+Audio paths are expanded and saved as absolute paths. Stable song IDs preserve
+the selected identity independently of playlist indexes. Session files contain
+the playlist metadata, not copies of audio files; the audio must remain available.
+Catalogs have a 512 KiB transfer budget with 1024-byte text fields and no
+128-song limit. Large catalogs use bounded multipart IPC, not larger frames.
+
+Supported audio is mono (duplicated to stereo) or stereo AIFF (`.aif`, `.aiff`,
+`.aifc`, supported encodings), WAV (`.wav`, `.wave`, supported PCM/float encodings),
+MP3 and FLAC, at source rates from 8 kHz to 768 kHz. Other formats and multichannel
+layouts are rejected. Decoding uses native JUCE readers; FFmpeg is not a runtime
+dependency. Audio is streamed through bounded read-ahead storage and retained
+sinc interpolation, not loaded in full for playback.
+
+The stereo renderer shares coefficients derived from JUCE's existing 200-sample
+sinc kernel, prepared once per process off the render thread. Contiguous retained
+histories allow SIMD-friendly convolution without reducing the filter length or
+changing sample-by-sample pitch, nudge and sync updates. Floating-point summation
+differs slightly from the former independent-channel renderer; output is not
+bit-identical. Playback performs no coefficient-table allocation or initialization.
+
+Decks do not apply an
+additional fixed low-pass prefilter: playback prioritizes preserving source
+bandwidth rather than cutting treble for the maximum possible speed. Speeding
+up audio or converting to a lower output sample rate can therefore introduce
+aliasing; the sinc interpolator is not a ratio-adaptive anti-alias filter.
+For original-speed playback, use `set <track> sync false`, `set <track> pitch 0`
+and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
+
+| Command | Behaviour |
+|---|---|
+| `get 1` | Deck control values, units and ranges, including seek position |
+| `show 1` | Cached deck transport, current entry, ordered playlist with detected BPMs, requested/active sync and errors |
+| `show 1 --details` | Full cached deck diagnostics, requested versus applied selection, detected grid and playlist paths |
+| `track 1 deck reanalyze` | Pause at the current position, discard this song's cached grid and run detection again |
+| `set 1 index 2` | Request playlist entry 2 on mixer track 1; acknowledgement means accepted, not loaded |
+| `track 1 deck <audio-file|directory> [--bpm-hint <bpm>] [--no-sync-filter] [--name <label>]` | Replace the playlist; default sync-ready selection, optional manual-audio opt-out and expected median tempo; retain mixer, routing and inserts |
+| `track 1 clear` | Remove the whole deck |
+| `set 1 seek 90` | Set position in source seconds, bounded to duration; retain play/pause state |
+| `set 1 play true` / `set 1 play false` | Queue a phase-aligned start when synced, otherwise play immediately; pause at the current position or cancel a queued start |
+| `set 1 sync true` / `set 1 sync false` | Follow global/Link tempo and beat phase / use manual pitch and nudge |
+| `set 1 pitch -1.25` | Vinyl-style speed and pitch, -16 to +16 percent |
+| `set 1 nudge 1` / `set 1 nudge 0` | Move the phase target while synced; temporary ±2% speed when unsynced; release to zero |
+| `track 1 deck seek 90` | Seek in original-track seconds, bounded to track duration; retain play state |
+| `track 1 deck cue set` | Store current source position without moving |
+| `track 1 deck cue` | Recall cue and pause |
+| `get 1 phase_offset` / `set 1 phase_offset 0.125` | Read / set per-song phase correction in beats, -0.5..+0.5; positive advances the deck |
+| `track 1 deck phase reset` | Clear phase correction without pausing or changing shared BPM |
+| `get 1 loop` | Read whether looping is requested (true while armed, looping, or resizing; false when off or exiting) |
+| `set 1 loop true` / `set 1 loop false` | Arm or disarm without toggling an existing request |
+| `track 1 deck loop` | Arm or exit a downbeat-aligned source loop |
+| `set 1 loop_bars 4` | Set the loop length to 1, 2, 4, 8, 16 or 32 bars (default 16) |
+
+A loop starts on the next shared downbeat, four beats per bar. The deck must
+be playing and have a reliable source beat grid and a shared clock. If a controller's
+loop request is rejected, the daemon logs the reason and the deck remains usable.
+A loop cannot extend past the end of the song. Press the same button again before
+the start to cancel, or during the loop to play straight through the current
+loop end. `set <track> loop false` does the same without toggling back on if
+repeated. Re-arming while an exit is queued also lets playback continue without
+wrapping and takes a fresh loop start at the next shared downbeat.
+`show <track>` reports the actual loop state and selected length.
+
+Changing `loop_bars` keeps the original start. A shrink that would leave the
+playhead at or past the new end takes effect on the next downbeat, when the
+playhead jumps back to the start. The latest size wins; queuing an exit cancels
+the pending resize. Pausing, seeking, or changing songs clears the loop.
+Sessions save the selected loop size, the current loop and its source start,
+and any queued resize or exit. A restored armed loop or queued resize uses the
+next downbeat of the restored clock. If the saved song cannot be used or its
+loop no longer fits, the loop is cleared but the selected size is kept.
+
+On the Arturia BeatStep Pro in CONTROL mode, focus a deck with its step button
+or the MIDI Mix strip's Rec Arm. Rotary **8** steps through playlist entries;
+**5** seeks through the song, **6** makes fine seek adjustments, and **3** sets
+phase correction (−0.5 to +0.5 beats; absolute CC 63 and 64 both set zero).
+With sync active, the deck settles at the selected phase instead of drifting.
+
+The MIDI Mix deck strip's rotaries are for mixing: **high** (top), **mid**
+(middle), and **low** (bottom). Each band cuts to −24 dB or boosts to +6 dB,
+with both center MIDI values (63 and 64) flat. The EQ runs after track inserts
+and before track gain and the master bus. EQ belongs to the deck strip, not
+the song, and is saved with the session.
+
+While a synced deck is playing, direct phase changes, phase reset, and large
+shared-clock phase jumps (such as a BeatStep restart) realign on the next beat
+with a 5 ms crossfade. A snap can skip or repeat up to half a source beat, but
+doesn't bend pitch to close the phase gap. If the target crosses a song loop
+boundary or isn't buffered yet, the deck retries on the following beat.
+Set `VCPI_DECK_PHASE_SNAP=0` in the daemon environment before startup to use
+continuous speed correction instead of snaps.
+
+Ordinary drift and synced nudge still use gradual speed correction. The host
+sends material tempo changes on its next timing tick rather than waiting for
+the regular clock refresh. A real tempo change still changes pitch.
+Routine clock refreshes keep the deck's sample timing continuous so worker
+wake-up jitter doesn't trigger a new pitch correction on every refresh.
+
+`nudge` remains a momentary control available via `set` and routed MIDI notes.
+With active sync, it moves the phase target only while audio is advancing.
+Without sync, it temporarily changes speed by up to ±2%.
+
+`get <track>` lists the deck's exposed controls, just like other sources;
+`get <track> <parameter>` reads one value. The `pitch` row keeps the manual
+setting and adds effective pitch as a percentage derived from cached playback
+speed, including sync and nudge; the listed range applies to the manual control.
+`get 1 seek` reads position and `set 1 seek <seconds>` moves it while preserving play/pause.
+`track 1 deck seek <seconds>` is equivalent. MIDI seek mappings are unchanged.
+While playing, a seek keeps the old position audible until the newest target
+is ready, then blends into it over 5 ms without waiting for a beat. Seeking
+while paused stays silent.
+Use `show <track>` for operational info: title, transport, detected BPM, manual
+and effective pitch, requested versus active sync and any load, analysis or sync
+errors. Decks also show the whole ordered playlist with per-entry detected BPMs.
+`(current)` marks the applied entry, even while another entry is `(requested)`.
+Playlist entries show `pending analysis`, `analyzing` or `unavailable` until a
+reliable BPM is known; unreadable or beatless entries never display 0 BPM.
+Detected BPM is the source tempo, distinct from shared/global playback tempo.
+Add `--details` for full transport/grid diagnostics (including confidence and
+offsets), requested versus applied selection and playlist paths. Both views
+read cached state without waiting for analysis or reading files. Empty `error`
+or `sync_error` fields are normal when no error is present.
+
+Queen Mary DSP analyzes the entire selected file off the render thread, using
+complex-domain spectral onset detection and tempo tracking. vcpi fits a constant
+tempo and phase from supported stable beat regions; the old energy-envelope
+detectors are no longer used. Analysis normalizes its private input to 22.05 kHz
+with a 512-frame FFT and 256-frame hop; this never resamples or filters the
+playback signal. Source audio is decoded in chunks, not retained in full.
+
+After preparing the selected entry, the deck analyzes the remaining playlist
+entries in the background, reusing source- and BPM-hint-validated cache results.
+Selection, seek and reanalysis take priority; background analysis does not
+change selection, position or play/pause. A failed background entry is marked
+unavailable without stopping another entry's playback. BPMs update in the
+published status as analysis finishes; `show` itself never starts analysis.
+Analysis remains derived cache data, not saved session song state.
+
+An uncached load waits for analysis and read-ahead preparation before becoming
+ready. During selection, existing audio remains usable while the new file is
+analyzed. The fitted range is 60–200 BPM and requires at least 16 supported
+stable beats. A beatless intro can be followed by a usable region later in the
+file. Variable tempo, short clips or ambiguous rhythms may still lack a reliable
+constant grid; half/double-tempo ambiguity is not universally resolvable.
+
+Without an explicit BPM hint, stable 70–100 BPM candidates receive a separate
+two-step rhythm check that can select 140–200 BPM instead (for example, 83 → 166).
+It looks for recurring alternating straight/displaced accents between backbeats,
+not just busy hi-hats. At least
+eight four-beat patterns and 60% of the inspected patterns in tempo-compatible
+stable regions must support that interpretation. Ordinary uniform eighth- or
+sixteenth-note subdivisions do not trigger it. This is an onset-accent heuristic,
+not instrument or genre recognition: atypical breaks may remain half-time, and
+an identically accented slower groove can still be ambiguous. The selected grid
+keeps its original phase anchor, reduced modulo the new beat duration.
+
+Same-tempo stable regions may follow opposite rhythmic phases (for example,
+kicks versus offbeat accents). The fitter allows either the anchor phase or a
+half-beat alternative, choosing one interpretation per region and applying the
+same 25 ms residual and tempo-compatibility checks. Half-beat alternatives
+contribute half-integer beat coordinates; they do not double BPM or average
+the output into an unsupported quarter-beat phase. Other phase disagreements
+still reduce coverage. The longest stable region anchors the output phase;
+this does not guarantee that it represents the kick. Use `phase_offset` or
+synced nudge to correct musical phase if needed. The analyzer version change
+invalidates older cached results automatically.
+
+Status reports `bpm`, `beat_offset` (source seconds modulo a beat),
+`phase_offset` (per-song correction in beats), `beat_confidence` (0–1), `sync`,
+`sync_active`, `sync_error`, `playback_speed` and `beat_phase_error` (signed beats,
+wrapped to ±0.5, measured against the corrected phase target).
+Confidence measures coverage and timing regularity among accepted stable-region
+beats, allowing the selected half-beat interpretation. It is not a probability,
+the fraction of the entire song with beats, or certainty that the chosen phase
+or tempo octave is the musical beat. Two-step selection retains the base pulse's
+confidence; it does not claim that every full-time beat has an onset.
+Unreliable analysis reports `No reliable beat grid` and
+leaves playback manual.
+
+To diagnose a rejected grid, enable `debug on`, then run
+`track 1 deck reanalyze` (replace `1` with the mixer track). Reanalysis bypasses
+the selected song's cache and pauses it at its current position. Each fresh
+analysis emits a `beat-analysis` summary to the **vcpid terminal**, prefixed
+with its worker (for example `[track 1]`); it is not printed in the client.
+Use `LOG_LEVEL=DEBUG ./vcpid` to include initial-load analysis. Cached loads
+do not rerun analysis or emit a summary. Output follows the existing native
+debug routing, so `debug off` discards it; vcpi does not create a log file.
+When running under systemd, inspect the service's journal.
+
+The summary includes the source path, `reason`, tracker-window counts,
+`predicted_beats`, beats discarded at window boundaries (`boundary_beats`),
+beats rejected by transient support (`weak_beats`), `supported_beats`, and
+`stable_regions`. `gap_candidates` and `unstable_candidates` count rejected
+16-beat candidate starts, not individual beats. Windows overlap, so aggregate
+beat counts are not unique song beats. When fitting reaches the relevant stage,
+it also includes `candidate_bpm`, `matched_beats`, `region_beats`, `coverage`,
+`rms_error_ms`, and `confidence`; unavailable fit metrics are omitted rather
+than reported as a measured zero. Coverage refers to accepted-region beats,
+not the whole song.
+`matched_beats` includes both `aligned_beats` and `half_beat_matches`; coverage
+and RMS residual use each region's selected interpretation. Half-beat matches
+support the shared tempo/subdivision without claiming direct output-phase
+alignment.
+`two_step_double_time=true` identifies the two-step octave preference; in that
+case `selected_bpm` is the full-time tempo shown by deck status. `candidate_bpm`,
+region comparisons, beat counts and confidence continue to describe the fitted
+base pulse before that preference.
+Explicit BPM hints also select an octave after the base fit, without changing
+those base-fit metrics; deck status shows the selected tempo. If a hinted
+tracker pass cannot produce a reliable grid, analysis makes one ordinary-prior
+pass over the same decoded onset data, then applies the same hint preference.
+That recovery emits a second summary, not a second audio decode. A hint cannot
+turn beatless or unstable audio into a reliable grid.
+
+When analysis completes grid refinement, a `beat-analysis-region` line precedes
+the summary for each stable region, even if the final grid is rejected. These
+use the same worker prefix and source path. Regions are numbered from 1;
+`start_seconds` and `end_seconds` locate their first/last supported beats in the
+source file. `bpm` and `beats` describe the local region; `candidate_bpm`
+identifies the final candidate grid used for comparison.
+
+`period_delta_ms` is local minus candidate beat duration;
+`allowed_period_delta_ms` is the existing tempo-compatibility limit for that
+region. `tempo_compatible` reports whether it passes. `phase_start_ms` and
+`phase_end_ms` compare the fitted local grid at its first/last beat with the
+candidate grid, signed and wrapped to half a candidate beat. Positive means the
+local beat is later than the nearest candidate beat; values can wrap between
+positive and negative near the half-beat boundary.
+
+`phase_rejected_beats` counts supported region beats more than 25 ms from the
+unshifted candidate grid, independently of tempo compatibility. `phase_group`
+is `aligned` or `half-beat`, indicating the interpretation selected for the
+whole region. `matched_beats` counts tempo-compatible beats within 25 ms after
+that interpretation and sums to the summary's count; it is split into
+`aligned_beats` and `half_beat_matches`.
+
+`disagreement` still compares against the unshifted grid: `none`, `phase`,
+`tempo`, or `both`. Thus `disagreement=phase` can coexist with accepted
+`half_beat_matches`; it identifies an alternative phase, not necessarily
+unsupported evidence. Tempo disagreement means the entire region fails tempo
+compatibility. `both` does not establish two independent causes: a tempo
+mismatch can itself produce phase drift. Early exits before refinement finishes
+emit only the summary.
+
+`reason=accepted` indicates success. Rejections distinguish `no-stable-regions`,
+`insufficient-fit-beats`, `insufficient-matched-beats`, `coverage-below-0.60`,
+`invalid-period`, `tempo-outside-60-200`, and `confidence-below-0.65`.
+`cancelled` identifies interrupted analysis and `read-error` a decoding failure.
+For `no-stable-regions`, use the window, weak-beat, gap and unstable-candidate
+counts to identify where evidence was lost. Detection thresholds are unchanged:
+confidence must be at least 0.65, with 25 ms region tolerance and at least
+16 supported stable beats.
+
+Shared clock refreshes carry tempo, beat and the original monotonic sample time
+as one snapshot through the audio and track workers. Each deck extrapolates from
+that sample time, rather than treating a delayed beat value as current on receipt.
+Different queue/IPC delays therefore do not become different beat-phase targets.
+This applies on Linux and macOS; it does not prevent late audio blocks or
+read-ahead starvation when the system cannot keep up.
+
+Analysis is cached persistently as small per-file JSON records:
+
+| Platform / setting | Cache directory |
+|---|---|
+| Absolute `XDG_CACHE_HOME` set | `$XDG_CACHE_HOME/vcpi/analysis/` |
+| Linux default | `~/.cache/vcpi/analysis/` |
+| macOS default | `~/Library/Caches/vcpi/analysis/` |
+
+The same audio file with the same BPM hint (or no hint) shares its result across
+decks, playlists, session restores and daemon restarts. Identity includes the
+canonical path, file size, device and inode, high-resolution modification/change
+times, analyzer/grid version and BPM hint. Different hints have separate cache
+records. Changed files or analyzer versions invalidate the entry; moving a file
+to a new canonical path requires fresh analysis. No-grid results are cached too.
+
+The cache is separate from sessions and music folders. Missing, malformed or
+stale records are recomputed; unavailable/unwritable storage does not prevent
+loading. Writes are atomic across concurrent deck processes.
+
+To force fresh detection for the selected song:
+
+```text
+track 1 deck reanalyze
+show 1
+```
+
+`reanalyze` pauses the selected deck, removes that song's persisted cache entry,
+invalidates this deck's in-memory grid, and runs analysis asynchronously off the
+render thread. It retains position, cue, pitch, nudge, sync, `phase_offset`,
+playlist and effects; it does not resume playback automatically. Once status is `ready`, use
+`set 1 play true` to resume. Like a seek or selection, activating the prepared
+result requires an audio render block; if audio output is stopped, start it to
+complete activation. Cache-removal or analysis errors appear in compact `show 1`
+output; use `show 1 --details` for full diagnostics.
+
+Other decks and other songs' cache entries are not cleared. An already-loaded
+deck retains its own in-memory result until reloaded or reanalyzed. No music,
+file timestamps, or playlist data are changed, and no daemon restart is needed.
+A fresh analysis can still return “No reliable beat grid”; that result is cached
+again. Set `XDG_CACHE_HOME` before daemon startup to choose a different cache root;
+relative values are ignored.
+
+Set the target with `tempo 128`; enable Link normally to follow its shared
+timeline instead. Local tempo changes preserve beat continuity. Sync matches
+tempo and gradually corrects beat phase, rather than jumping the source cursor;
+allow a few seconds to settle after starting, seeking or changing tempo.
+Supported target/source tempo ratios are 0.5–2.0, with up to ±8% temporary phase
+correction. Unsupported ratios report an error and leave playback manual.
+This aligns beats, not automatically detected bar/downbeat or musical phrases.
+
+Sync uses vinyl-style speed/pitch changes, **not key lock or time stretching**.
+While sync is active it owns playback speed and ignores stored manual pitch.
+Nudge instead moves that deck's phase target: positive advances it, negative
+delays it. At full nudge the target moves by 0.02 beats per shared beat (about
+20 ms per second at any steady tempo). Release to zero to retain the correction;
+the smooth speed correction settles back to the locked target tempo. Shared
+BPM and other decks are unchanged. Paused, ended or starved playback does not
+accumulate phase correction.
+
+```text
+set 1 nudge 1
+set 1 nudge 0
+get 1 phase_offset
+set 1 phase_offset 0.125
+track 1 deck phase reset
+```
+
+`phase_offset` is separate from the analyzer's `beat_offset`; it never edits the
+shared analysis cache. Its range is -0.5..+0.5 beats, and continued nudging wraps
+at half a beat. This adjusts beat phase, not bar/downbeat position. Direct
+setting or resetting snaps on the next beat while a synced deck is playing,
+unless phase snaps are disabled.
+The correction survives pause, seek, cue recall, reanalysis, sync/tempo changes,
+song switching and session save/restore. Each song has its own correction;
+replacing the whole playlist resets it.
+
+When sync is off or unavailable, pitch and temporary ±2% speed nudge work as
+before; the stored phase correction is retained but ignored. For manual beatmatching:
+
+```text
+set 1 sync false
+set 1 pitch -1.25
+set 1 nudge 1
+set 1 nudge 0
+```
+
+Manual pitch and nudge are smoothed; pitch changes pitch as well as speed.
+Selections/seek prepare outside rendering; the old track remains usable until an
+audio-side commit. Successful selection fades out and restores the selected
+song's remembered position, play state, cue, pitch, sync and phase correction;
+momentary nudge is cleared. Mixer, routing and inserts are retained. Newest
+selection wins; selecting the active entry cancels a pending
+selection. A failed load keeps current playback and reports the requested identity and error.
+
+Mute continues transport. Stopping output freezes position without changing the
+deck play flag; pending prepared changes commit when rendering resumes. While
+playing, reaching the end loops the current song back to its beginning without
+changing the cue or selecting another song. Seeking to the exact end (including
+turning the position knob fully clockwise) also wraps while playing. While
+paused, an end seek parks at the end; Play from there restarts at cue. Temporary
+shortages fade to silence and hold position until matching data arrives.
+Status progress is capped at 10 Hz. There is no key lock/time stretching,
+scratching, reverse, loop-point editing, waveform UI or crossfader.
+
+Routed generic MIDI input uses the following local deck mapping. Route the device
+channel explicitly with `midi link <channel> <track>`, then open its input port.
+Other source types retain their usual MIDI behaviour.
+
+| MIDI message | Deck action |
+|---|---|
+| Note 60 press | Toggle play/pause |
+| Note 61 press | Recall cue and pause |
+| Note 62 press | Set cue |
+| Note 63 press/release | Hold/release negative nudge |
+| Note 64 press/release | Hold/release positive nudge |
+| Note 65 press | Toggle the deck loop |
+| CC 20, value 0..127 | Pitch linearly -16..+16 percent |
+| CC 21, value 0..127 | Nearest playlist selection 1..N (7-bit resolution) |
+| CC 22, value 0..127 | Select 1, 2, 4, 8, 16 or 32 loop bars in six equal knob zones |
+
+Note-off and velocity-zero note-on both release; opposing nudge holds cancel.
+Closing the input, removing its channel route or replacing the deck clears held
+nudge. MIDI Mix buttons are not nudge bindings.
+Use CLI integer selection to address every entry in playlists larger than MIDI's
+7-bit selection resolution.
+
+Physical listening/manual-beatmatching acceptance on Linux and macOS and
+read-ahead/deadline measurements on the intended Pi hardware remain unverified;
+hardware-free rendering does not establish live hardware suitability.

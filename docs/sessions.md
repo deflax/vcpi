@@ -1,0 +1,93 @@
+# Session Commands
+
+[Documentation index](README.md)
+
+| Command | Description |
+|---|---|
+| `save [name]` | Save to `sessions/<name>.json`, or to the active loaded session when name is omitted |
+| `load <name>` | Load session from `sessions/<name>.json` |
+
+Named sessions are saved in the working directory's `sessions/` directory if
+present, otherwise the repository's `sessions/` directory. Tab completion lists
+available session names; quote names containing spaces.
+Loading a session replaces the current master-effects chain rather than
+appending another copy of the saved effects.
+
+Bare `save` requires a previously loaded named session; otherwise supply a name.
+The automatic session defaults to `~/.config/vcpi/session.json` (overridden by
+`--session`). Shutdown writes the automatic session. `load` also updates it so
+that shutdown preserves the loaded state; named session files are written only
+by explicit `save`.
+
+Saved/restored session state includes:
+
+- Per-track instruments, native VST3 state, effects, gain, mute/solo
+- Shared track focus (1–16)
+- Native master-effect state and master gain
+- MIDI channel routing
+- BPM, timing-source selection and Ableton Link enabled state (not live position/transport)
+- Sequencer banks and links
+- Audio output and MIDI connections, including BeatStep Pro target or explicit disabled state
+
+Sessions use only format **3**: each Cardinal/VCV or plugdata/Pd instrument, track
+insert, and master effect stores a base64-encoded native state chunk. This preserves plugin-owned
+settings, including settings not exposed as parameters, without replaying MIDI
+helpers or action controls.
+Only `vcv`, `pd`, and `deck` track sources can be restored. Saved generic VST
+instrument (`plugin`) entries report per-track restore errors; other tracks continue.
+The former WAV sampler track type and bundled sample packs are no longer
+supported. Saved sampler tracks report restore errors; other tracks continue
+restoring. WAV audio files remain supported by decks.
+Pure Data/plugdata tracks also use native chunks, embedding the main patch while
+retaining its original location for resolving external files. Abstractions and
+sample files must remain installed separately.
+Decks instead store an explicit `deck` payload containing the full ordered
+`tracks` list (stable ID, absolute audio path and title), playlist identity,
+committed stable `track_id`, and `song_states` keyed by song ID. Every song's
+state contains position and cue in source seconds, play/pause, pitch, sync and
+phase correction in beats. Active-song fields are also recorded at the top level.
+They do not store a VST3 chunk for the source; insert chunks are preserved normally.
+Restore prepares the selected song at its saved position and restores its play
+flag: saved playing decks become audible when audio output starts. Nudge resets
+to zero; derived BPM/grid data uses the source-validated analysis cache.
+Deck sessions require an embedded playlist; external bank manifests are not
+restored. Missing audio or song IDs are reported per track; unaffected tracks
+continue restoring. A pending selection is never persisted in place of the committed track.
+
+
+Format 3 stores mixer instruments under `tracks` and sequencer destinations
+under `sequences[].linked_track`. Older, unknown, missing, or non-integer session
+versions are rejected before changing live state. Session formats have no
+backward-compatibility guarantee: future format changes may require recreating
+sessions rather than migrating them.
+
+Saving waits for prior controls/MIDI and captures each track between render jobs.
+Pending VST3 parameter edits require one MIDI-free processing block before
+serialization; ordinary captures without pending edits do not advance DSP.
+Capture can delay the inspected track.
+Without master effects, saving leaves the output stream running. With master
+effects, it also pauses the output stream for native master-state capture.
+Read-only diagnostics never capture chunks; ordinary updates do not carry them.
+
+Restoration stays paused until plugin/control changes are complete. Native state
+is validated before loading; deferred plugin loads are prerolled without MIDI
+before metadata refresh and subsequent notes. Plugin entries require native
+state chunks; parameter dictionaries are not restored. Invalid or missing
+chunks are reported, not silently replaced by parameter replay. State transfers retain the ordinary
+metadata limits and allow at most 128 MiB per chunk and 512 MiB per transfer,
+with finite control-operation deadlines.
+
+JSON is written in the control process. A failed native owner or state capture
+makes saving fail rather than overwrite the last good session.
+
+Startup restores saved MIDI connections and reopens the saved audio output.
+Explicit startup device flags override saved connections; `--no-restore` skips
+saved connections, while an explicit `--output` still starts audio.
+Interactive `load` also reconnects/starts the saved audio output after restoration.
+
+An interrupted startup retires native owners without saving partially restored
+state; the original session file remains unchanged. Native owners ignore
+foreground Ctrl-C, leaving the control process to cancel pending work and
+perform teardown. Canceled control channels cannot accept a late reply as a
+subsequent operation. Track-parent supervision waits for confirmed parent death
+before unlinking orphaned shared semaphore resources.
