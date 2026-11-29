@@ -241,7 +241,7 @@ class _OwnerRuntime:
                     self._queue_parameter_log(index, fx_index, name, actual)
         elif operation == "deck_command" and deck is not None:
             action = arguments["action"]
-            if action in ("seek", "cue"):
+            if action in ("seek", "cue", "cue_jump"):
                 pending_deck_name = "seek"
             elif action == "play_toggle":
                 self._queue_parameter_log(index, None, "play", deck["play"])

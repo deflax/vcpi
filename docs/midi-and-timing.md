@@ -109,7 +109,7 @@ rewriting occurs. Other hardware templates may send different messages.
 | DRUM | Channel 10 | Track 3 |
 | CONTROL step buttons 1–16 | USER (channel 16), Gate CCs 20–31 then 52–55, in button order | Select focused track 1–16 only |
 | CONTROL rotaries 1–16 | USER (channel 16), CCs `10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72` in rotary order | Focused track; all absolute 0–127 |
-| CONTROL performance pads | USER (channel 16), Gate notes 44–51 (see pad labels below) | Focused deck on any track |
+| CONTROL performance pads | USER (channel 16), Gate notes 36, 43–45, 47–48 and 50–51 (see pad labels below) | Focused deck on any track |
 
 SEQ1, SEQ2, and DRUM keep [Arturia's default channels](https://support.arturia.com/hc/en-us/article_attachments/4428077505938/QuickStart_Using-your-Beatstep-Pro-with-Ableton.pdf#page=3).
 The [Arturia manual (§2.2)](https://dl.arturia.net/products/beatstep-pro/manual/beatstep-pro_Manual_2_0_EN.pdf#page=23)
@@ -183,19 +183,20 @@ load leaves the current song playing, and the newest selection wins.
 
 | Performance pad | Default note | Focused deck action |
 |---|---|---|
-| C# | 44 | `play_toggle`: play/pause |
-| D# | 45 | `cue`: return to cue, paused |
-| Minor | 46 | `cue_set`: set cue |
+| C/Forward | 36 | `play_toggle`: play/pause |
+| C#/Chromatic | 44 | `cue_jump`: return to cue without changing play/pause |
+| D#/Major | 45 | `cue_set`: set cue |
 | F# | 47 | `sync`: toggle sync |
-| G# | 48 | `nudge_down`: slower while held |
-| A# | 49 | `nudge_up`: faster while held |
-| Blues | 50 | `phase_reset`: reset phase correction |
-| User | 51 | `loop_toggle`: arm or exit the deck loop |
+| G#/Mixolydian | 48 | `phase_reset`: reset phase correction |
+| Oct−/Blues | 50 | `loop_toggle`: arm or exit the deck loop |
+| Oct+/User | 51 | `nudge_down`: slower while held |
+| C/1/32 | 43 | `nudge_up`: faster while held |
 
-The bottom row (notes 36–43) is unassigned. Pad aftertouch does not trigger actions.
+The other bottom-row pads (notes 37–42), Minor (note 46) and A# (note 49) are unassigned.
+Pad aftertouch does not trigger actions.
 Rotary 7 (CC 73) selects one of six loop lengths in equal zones in absolute mode,
 or steps through them in a relative mode. On a focused deck, `show controls beatstep`
-shows the selected length and the User pad's loop state.
+shows the selected length and the Oct−/Blues pad's loop state.
 
 Performance pads do nothing on non-decks. A deck on tracks 1–3 responds to
 CONTROL pads but still ignores sequencer notes. A held nudge belongs to the

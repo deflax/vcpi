@@ -1291,13 +1291,14 @@ void Deck::command(const std::string& action, double value) {
     } else if (action == "cue_set") cueSeconds.store(positionSeconds.load(std::memory_order_acquire), std::memory_order_release);
     else if (action == "play_toggle") {
         setPlaying(!playing.load(std::memory_order_relaxed));
-    } else if (action == "seek" || action == "cue" || action == "restore") {
-        const auto seconds = action == "cue" ? cueSeconds.load(std::memory_order_acquire) : value;
+    } else if (action == "seek" || action == "cue_jump" || action == "cue" || action == "restore") {
+        const auto mode = action == "cue" ? recall : action == "restore" ? restore : seek;
+        const auto seconds = mode == recall || action == "cue_jump"
+            ? cueSeconds.load(std::memory_order_acquire) : value;
         const auto bounded = std::clamp(seconds, 0.0, durationSeconds.load(std::memory_order_acquire));
-        if (action != "seek") setPlaying(false);
-        if (action == "restore") { cueSeconds.store(bounded); nudgeTarget.store(0); }
-        request(appliedTrack.load(std::memory_order_acquire), bounded,
-                action == "seek" ? seek : action == "cue" ? recall : restore);
+        if (mode != seek) setPlaying(false);
+        if (mode == restore) { cueSeconds.store(bounded); nudgeTarget.store(0); }
+        request(appliedTrack.load(std::memory_order_acquire), bounded, mode);
     } else throw std::invalid_argument("Unknown deck command: " + action);
 }
 DeckStatus Deck::status() const {

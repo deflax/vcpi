@@ -545,6 +545,26 @@ class NativeDeckTests(unittest.TestCase):
         np.testing.assert_allclose(rendered, start + weights * (finish - start), atol=1e-4)
         self.assertGreater(plugin.deck_status()["position"], 4.5)
 
+    def test_cue_jump_preserves_playing_and_paused_states(self):
+        plugin, runner, _ = self.deck([self.tone(seconds=2)], cue=0.25, sync=False)
+        for playing in (False, True):
+            with self.subTest(playing=playing):
+                plugin.set_parameter("play", playing)
+                plugin.deck_command("seek", 1.0)
+                self.await_state(plugin, runner, lambda s: not s["loading"] and s["position"] >= 1.0)
+
+                plugin.deck_command("cue_jump")
+                status = self.await_state(plugin, runner, lambda s: not s["loading"])
+                self.assertEqual(status["play"], playing)
+                self.assertEqual(status["cue"], 0.25)
+                self.assertAlmostEqual(status["position"], 0.25, delta=512 / 48000 + 1e-8)
+                runner.render_once()
+                position = plugin.deck_status()["position"]
+                if playing:
+                    self.assertGreater(position, status["position"])
+                else:
+                    self.assertEqual(position, 0.25)
+
     def test_seek_cue_and_playback_wrap_to_start_not_cue(self):
         plugin, runner, _ = self.deck([self.tone(seconds=2)], phase_offset=0.2)
         plugin.deck_command("seek", 0.75)

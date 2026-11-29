@@ -203,12 +203,12 @@ class BeatStepProTests(unittest.TestCase):
         self.send(0xAF, 44, 70)
         self.send(0x80, 44, 0)
         self.send(0x8F, 44, 64)
-        for unassigned in range(36, 44):
+        for unassigned in range(37, 43):
             self.send(0x9F, unassigned, 100)
             self.send(0x8F, unassigned, 64)
         self.assertEqual(self.engine.commands, [
             (3, "mixer", {"gain": 1.0}, None, 7),
-            (3, "play_toggle", 0, None, 7)])
+            (3, "cue_jump", 0, None, 7)])
         self.assertEqual([(index, message.type, message.note)
                           for index, message, _ in self.engine.midi],
                          [(0, "note_on", 44), (0, "note_off", 44)])
@@ -269,7 +269,7 @@ class BeatStepProTests(unittest.TestCase):
         self.tap_pad(1)
         self.assertEqual(self.engine.commands, [
             (4, "mixer", {"gain": 1.0}, None, 8), (4, "play_toggle", 0, None, 8),
-            (3, "pitch", -16, None, 7), (3, "cue", 0, None, 7)])
+            (3, "pitch", -16, None, 7), (3, "cue_jump", 0, None, 7)])
 
     def test_midi_focus_is_visible_to_cli_query_without_mutation(self):
         for index in (0, 1, 15):
@@ -296,7 +296,7 @@ class BeatStepProTests(unittest.TestCase):
             (15, "mixer", {"gain": 1.0}, None, 80),
             (15, "play_toggle", 0, None, 80),
             (0, "mixer", {"gain": 0.0}, None, 7),
-            (0, "cue", 0, None, 7)])
+            (0, "cue_jump", 0, None, 7)])
 
     def test_cli_can_focus_empty_track_without_changing_transport_or_routing(self):
         self.load_sequence_sources()
@@ -335,24 +335,24 @@ class BeatStepProTests(unittest.TestCase):
 
     def test_pad_edges_actions_and_rapid_sync_toggle(self):
         self.press(3)
-        self.send(0x9F, 44, 100)
-        self.send(0x9F, 44, 100)
-        self.send(0x8F, 44, 64)
-        for note in (45, 46, 47, 47, 50):
+        self.send(0x9F, 36, 100)
+        self.send(0x9F, 36, 100)
+        self.send(0x8F, 36, 64)
+        for note in (44, 45, 46, 47, 47, 48, 49):
             self.send(0x9F, note, 100)
             self.send(0x8F, note, 64)
         self.assertEqual(self.engine.commands, [
-            (3, "play_toggle", 0, None, 7), (3, "cue", 0, None, 7),
+            (3, "play_toggle", 0, None, 7), (3, "cue_jump", 0, None, 7),
             (3, "cue_set", 0, None, 7), (3, "sync", True, None, 7),
             (3, "sync", False, None, 7), (3, "phase_reset", 0, None, 7)])
 
-    def test_user_pad_toggles_once_per_press_on_focused_deck(self):
+    def test_blues_pad_toggles_once_per_press_on_focused_deck(self):
         self.press(3)
-        self.send(0x9F, 51, 100)
-        self.send(0x9F, 51, 110)
+        self.send(0x9F, 50, 100)
+        self.send(0x9F, 50, 110)
         self.press(4)
-        self.send(0x8F, 51, 0)
-        self.send(0x9F, 51, 100)
+        self.send(0x8F, 50, 0)
+        self.send(0x9F, 50, 100)
         self.assertEqual(self.engine.commands, [
             (3, "loop_toggle", 0, None, 7), (4, "loop_toggle", 0, None, 8)])
         self.engine.tracks[4].deck["loop_state"] = "exit queued"
@@ -361,11 +361,11 @@ class BeatStepProTests(unittest.TestCase):
 
     def test_opposed_nudges_release_original_track_after_focus_change(self):
         self.press(3)
-        self.pad(4)
-        self.pad(5)
+        self.send(0x9F, 51, 127)  # Oct+/User: nudge down
+        self.send(0x9F, 43, 127)  # C/1/32: nudge up
         self.press(2)  # Releases must still reach the deck while a sequencer track is focused.
-        self.pad(4, 0)
-        self.pad(5, 0, note_off=True)
+        self.send(0x9F, 51, 0)
+        self.send(0x8F, 43, 0)
         self.assertEqual(self.engine.commands, [
             (3, "nudge", -1, None, 7), (3, "nudge", 0, None, 7),
             (3, "nudge", 1, None, 7), (3, "nudge", 0, None, 7)])
