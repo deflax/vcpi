@@ -201,6 +201,7 @@ Deck::Deck(const std::string& catalog, double rate)
     publishGrid(streams[0]);
     restoreLoop(initialState.loop);
     if (initialState.loop.state != loopExiting) prepareLoop();
+    updateSliceLoop();
     worker = std::thread([this] { work(); });
 }
 Deck::~Deck() {
@@ -658,6 +659,161 @@ bool Deck::prepareLoop() {
     slot->state.store(loopReady, std::memory_order_release);
     return true;
 }
+bool Deck::prepareSlices() {
+    const auto revision = sliceRevision.load(std::memory_order_acquire);
+    if (revision == preparedSliceRevision || revision % 2 != 0) return false;
+    const double start = sliceStart.load(std::memory_order_relaxed);
+    const double end = sliceEnd.load(std::memory_order_relaxed);
+    const double bpm = sliceBpm.load(std::memory_order_relaxed);
+    const int track = sliceTrack.load(std::memory_order_relaxed);
+    if (revision != sliceRevision.load(std::memory_order_acquire)) return false;
+    if (start < 0) {
+        preparedSliceRevision = revision;
+        return false;
+    }
+    SliceBank* bank = nullptr;
+    for (auto& candidate : sliceBanks) {
+        int state = candidate.state.load(std::memory_order_acquire);
+        if (state == ready && candidate.revision == revision) return false;
+        if ((state == free || state == ready) &&
+            candidate.state.compare_exchange_strong(state, preparing, std::memory_order_acq_rel)) {
+            bank = &candidate;
+            break;
+        }
+    }
+    if (!bank) return false;
+    const auto request = latestRequest.load(std::memory_order_acquire);
+    const auto checkpoint = [&] {
+        if (cancelled(request) || revision != sliceRevision.load(std::memory_order_acquire)) return false;
+        feedStreams();
+        return true;
+    };
+    try {
+        auto reader = openReader(tracks[static_cast<std::size_t>(track - 1)]);
+        const auto first = static_cast<std::int64_t>(std::floor(start));
+        const auto stop = std::min<std::int64_t>(reader->lengthInSamples, static_cast<std::int64_t>(std::ceil(end)));
+        const auto cuts = analyzeLoopSlices(*reader, first, stop, bpm, checkpoint);
+        const auto beatFrames = static_cast<std::int64_t>(std::ceil(60 * reader->sampleRate / bpm));
+        bank->count = 0;
+        for (int i = 0; i < deckSliceCount && cuts[i] >= 0 && checkpoint(); ++i) {
+            auto& slice = bank->slices[i];
+            const auto next = i + 1 < deckSliceCount && cuts[i + 1] >= 0 ? cuts[i + 1] : stop;
+            slice.length = std::min(next - cuts[i], beatFrames);
+            if (slice.length <= 0) break;
+            const auto size = static_cast<int>(slice.length + history + mirror);
+            for (auto& pcm : slice.pcm) pcm.resize(static_cast<std::size_t>(size));
+            float* channels[]{slice.pcm[0].data(), slice.pcm[1].data()};
+            juce::AudioBuffer<float> audio(channels, 2, size);
+            const auto pre = cuts[i] - history / 2;
+            const auto pad = static_cast<int>(std::max<std::int64_t>(0, -pre));
+            if (pad) audio.clear(0, pad);
+            const auto readStart = std::max<std::int64_t>(0, pre);
+            const int count = static_cast<int>(std::min<std::int64_t>(size - pad, reader->lengthInSamples - readStart));
+            if (!reader->read(&audio, pad, count, readStart, true, true))
+                throw std::runtime_error("Failed reading deck slice");
+            if (pad + count < size) audio.clear(pad + count, size - pad - count);
+            if (reader->numChannels == 1) audio.copyFrom(1, 0, audio, 0, 0, size);
+            ++bank->count;
+        }
+        if (checkpoint()) {
+            bank->revision = preparedSliceRevision = revision;
+            for (int i = 0; i < bank->count; ++i)
+                std::fprintf(stderr, "deck-slice pad=%d track_index=%d loop_start=%.6f offset=%.6f "
+                                     "source=%.6f length=%.6f\n",
+                             i + 1, track, start / reader->sampleRate,
+                             (cuts[i] - start) / reader->sampleRate, cuts[i] / reader->sampleRate,
+                             bank->slices[i].length / reader->sampleRate);
+            bank->state.store(ready, std::memory_order_release);
+            return true;
+        }
+    } catch (const std::exception& error) {
+        preparedSliceRevision = revision;
+        std::fprintf(stderr, "deck-slice error=%s\n", error.what());
+    }
+    bank->state.store(free, std::memory_order_release);
+    return true;
+}
+
+void Deck::updateSliceLoop(bool replaced) noexcept {
+    const auto state = loopState.load(std::memory_order_relaxed);
+    const double start = state == looping || state == loopResizing ? loopStart.load(std::memory_order_relaxed) : -1;
+    const int track = appliedTrack.load(std::memory_order_relaxed);
+    const double bpm = streams[current].grid.bpm;
+    if (replaced || start != sliceStart.load(std::memory_order_relaxed) ||
+        track != sliceTrack.load(std::memory_order_relaxed) ||
+        (start >= 0 && (loopEnd != sliceEnd.load(std::memory_order_relaxed) ||
+                        bpm != sliceBpm.load(std::memory_order_relaxed)))) {
+        sliceRevision.fetch_add(1, std::memory_order_acq_rel);
+        sliceStart.store(start, std::memory_order_relaxed);
+        sliceEnd.store(loopEnd, std::memory_order_relaxed);
+        sliceTrack.store(track, std::memory_order_relaxed);
+        sliceBpm.store(bpm, std::memory_order_relaxed);
+        sliceRevision.fetch_add(1, std::memory_order_release);
+        if (sliceBank >= 0) sliceBanks[sliceBank].state.store(free, std::memory_order_release);
+        sliceBank = slicePad = -1;
+        sliceHeld = false;
+        availableSlices.store(0, std::memory_order_release);
+    }
+    if (start < 0 || sliceBank >= 0) return;
+    const auto revision = sliceRevision.load(std::memory_order_relaxed);
+    for (int i = 0; i < static_cast<int>(sliceBanks.size()); ++i) {
+        auto& bank = sliceBanks[i];
+        int expected = ready;
+        if (!bank.state.compare_exchange_strong(expected, held, std::memory_order_acq_rel)) continue;
+        if (bank.revision != revision) {
+            bank.state.store(free, std::memory_order_release);
+            continue;
+        }
+        sliceBank = i;
+        availableSlices.store(bank.count, std::memory_order_release);
+        break;
+    }
+}
+
+void Deck::setSlice(int pad, bool pressed) noexcept {
+    updateSliceLoop();
+    if (!pressed) {
+        if (pad == slicePad) sliceHeld = false;
+        return;
+    }
+    if (sliceBank < 0 || pad >= sliceBanks[sliceBank].count || launchPending ||
+        !playing.load(std::memory_order_relaxed)) return;
+    const auto& slice = sliceBanks[sliceBank].slices[pad];
+    if (sliceMix > 0) {
+        sliceTailLeft = sliceLeft;
+        sliceTailRight = sliceRight;
+        sliceRetrigger = fadeFrames;
+    } else sliceRetrigger = 0;
+    sliceSinc.reset(slice.pcm[0].data(), slice.pcm[1].data(), 0);
+    slicePad = pad;
+    sliceRead = history;
+    sliceCursor = 0;
+    sliceHeld = true;
+}
+
+void Deck::mixSlice(double ratio, float& left, float& right) noexcept {
+    float target = 0;
+    if (slicePad >= 0) {
+        const auto& slice = sliceBanks[sliceBank].slices[slicePad];
+        if (sliceCursor < slice.length) {
+            sliceRead += sliceSinc.process(ratio, slice.pcm[0].data() + sliceRead,
+                                          slice.pcm[1].data() + sliceRead, sliceLeft, sliceRight);
+            sliceCursor += ratio;
+            if (sliceRetrigger > 0) {
+                const float tail = static_cast<float>(sliceRetrigger--) * fadeStep;
+                sliceLeft += (sliceTailLeft - sliceLeft) * tail;
+                sliceRight += (sliceTailRight - sliceRight) * tail;
+            }
+            if (sliceHeld) target = static_cast<float>(
+                std::clamp((slice.length - sliceCursor) / (ratio * fadeFrames), 0.0, 1.0));
+        }
+    }
+    sliceMix += std::clamp(target - sliceMix, -fadeStep, fadeStep);
+    left += (sliceLeft - left) * sliceMix;
+    right += (sliceRight - right) * sliceMix;
+    if (target == 0 && sliceMix == 0) slicePad = -1;
+}
+
 void Deck::work() noexcept {
     std::uint64_t handled = 0;
     std::size_t background = 0;
@@ -704,6 +860,8 @@ void Deck::work() noexcept {
             }
         }
         didWork = feedStreams() || didWork;
+        if (latestRequest.load(std::memory_order_acquire) == handled)
+            didWork = prepareSlices() || didWork;
         // First top up playback and prepare the newest selection/seek. A new
         // request cancels background QM at its existing bounded checkpoints.
         if (!didWork && latestRequest.load(std::memory_order_acquire) == handled) {
@@ -807,11 +965,13 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
     publishGrid(stream);
     finishedRequest.store(stream.request.id, std::memory_order_release);
     stream.state.store(active, std::memory_order_release);
+    if (mode == selection) updateSliceLoop(true);
     lastLeft = lastRight = 0;
     commitSequence.fetch_add(1, std::memory_order_release);
 }
 void Deck::setPlaying(bool value) {
     if (value == playing.load(std::memory_order_relaxed)) return;
+    if (!value) { slicePad = -1; sliceHeld = false; sliceMix = 0; }
     if (!value) loopDownbeat = std::numeric_limits<double>::quiet_NaN();
     if (value && ended.load(std::memory_order_relaxed))
         request(appliedTrack.load(std::memory_order_relaxed), cueSeconds.load(std::memory_order_relaxed), restart);
@@ -1095,6 +1255,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
         double sourceBefore = 0;
         const auto loopStep = processLoop(globalBeat, phase, tempo, speed, sourceBefore);
         const bool loopWaiting = loopStep == Deck::loopWaiting;
+        if (loopStep == loopWrapped || (loopStep == loopUnchanged && frame == 0)) updateSliceLoop();
         const double phaseBefore = phaseError, speedBefore = speed;
         const bool requestedSync = syncEnabled.load(std::memory_order_relaxed);
         auto& stream = streams[current];
@@ -1232,9 +1393,12 @@ void Deck::render(float* left, float* right, int frames) noexcept {
         }
         left[frame] = lastLeft * static_cast<float>(gain);
         right[frame] = lastRight * static_cast<float>(gain);
+        if (slicePad >= 0 || sliceMix > 0)
+            mixSlice(activeSync ? stream.rate / outputRate * baseSpeed : ratio, left[frame], right[frame]);
         globalBeat += beatStep;
     }
     if (frames > 0) lastClockBeat = globalBeat - beatStep;
+    updateSliceLoop();
     auto& stream = streams[current];
     auto oldest = stream.read[stream.head];
     if (fadeRemaining > 0 && seekTail < 0) oldest = std::min(oldest, stream.read[stream.head ^ 1]);
@@ -1329,7 +1493,11 @@ void Deck::setClock(double bpm, double beat, double sampledAtSeconds) {
 }
 void Deck::command(const std::string& action, double value) {
     if (!std::isfinite(value)) throw std::invalid_argument("Deck command value must be finite");
-    if (action == "phase_reset") {
+    if (action == "slice_press" || action == "slice_release") {
+        if (value < 1 || value > deckSliceCount || value != std::floor(value))
+            throw std::invalid_argument("Deck slice must be 1-6");
+        setSlice(static_cast<int>(value) - 1, action == "slice_press");
+    } else if (action == "phase_reset") {
         setPhase(0);
     } else if (action == "reanalyze") {
         setPlaying(false);
@@ -1354,6 +1522,7 @@ void Deck::command(const std::string& action, double value) {
 }
 DeckStatus Deck::status() const {
     DeckStatus result;
+    result.sliceCount = availableSlices.load(std::memory_order_acquire);
     result.bankId = bank;
     result.syncFilter = syncFilter;
     result.songStates.reserve(tracks.size());

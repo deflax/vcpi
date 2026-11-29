@@ -1,5 +1,8 @@
 #pragma once
 #include <atomic>
+#include <array>
+#include <cstdint>
+#include <functional>
 #include <optional>
 namespace juce { class AudioFormatReader; }
 
@@ -11,4 +14,11 @@ inline constexpr const char* beatAnalyzerVersion = "qm-dsp-e34a3cc188332ed7c33cd
 // and between bounded Queen Mary tracker windows; an interrupted result is unused.
 BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<bool>& cancel,
                           std::optional<double> bpmHint = std::nullopt);
+
+inline constexpr int deckSliceCount = 6;
+// Sorted source-frame cuts; unused entries are -1. The callback returns
+// false when the phrase is no longer current.
+std::array<std::int64_t, deckSliceCount> analyzeLoopSlices(
+    juce::AudioFormatReader& reader, std::int64_t first, std::int64_t end,
+    double bpm, const std::function<bool()>& checkpoint);
 } // namespace vcpi

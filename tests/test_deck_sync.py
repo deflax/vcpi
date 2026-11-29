@@ -99,6 +99,33 @@ class NativeDeckSyncTests(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, status)
             time.sleep(0.001)
 
+    def test_active_loop_slices_retrigger_without_moving_the_slip_playhead(self):
+        path = self.percussion("auto-chops")
+        initial = dict(sync=False, play=True, position=0.29, loop_state="looping",
+                       loop_bars=2, active_loop_bars=2, loop_start=0.13)
+        deck = self.deck([path], bpm_hint=120, **initial)
+        reference = self.deck([path], bpm_hint=120, **initial)
+        plugin, runner = deck
+        deadline = time.monotonic() + 1
+        while plugin.deck_status()["slice_count"] < 6:
+            self.assertLess(time.monotonic(), deadline, plugin.deck_status())
+            runner.render_once()
+            reference[1].render_once()
+            time.sleep(0.001)
+
+        for pad in (1, 2, 1):
+            plugin.deck_command("slice_press", pad)
+            chops, main = self.render([deck, reference], 0.045)
+            self.assertGreater(np.max(np.abs(chops - main)), 0.15)
+            self.assertEqual(plugin.deck_status()["position"], reference[0].deck_status()["position"])
+            plugin.deck_command("slice_release", pad)
+            restored, main = self.render([deck, reference], 0.032)
+            np.testing.assert_allclose(restored[self.frames:], main[self.frames:], atol=1e-6)
+
+        plugin.set_parameter("loop", False)
+        runner.render_once()
+        self.assertEqual(plugin.deck_status()["slice_count"], 0)
+
     def test_loop_arms_on_downbeat_wraps_resizes_and_exits_at_source_end(self):
         deck = self.deck([self.percussion("loop")], bpm_hint=120, play=True, sync=False)
         plugin, runner = deck

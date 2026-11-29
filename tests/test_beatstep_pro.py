@@ -203,15 +203,25 @@ class BeatStepProTests(unittest.TestCase):
         self.send(0xAF, 44, 70)
         self.send(0x80, 44, 0)
         self.send(0x8F, 44, 64)
-        for unassigned in range(37, 43):
-            self.send(0x9F, unassigned, 100)
-            self.send(0x8F, unassigned, 64)
         self.assertEqual(self.engine.commands, [
             (3, "mixer", {"gain": 1.0}, None, 7),
             (3, "cue_jump", 0, None, 7)])
         self.assertEqual([(index, message.type, message.note)
                           for index, message, _ in self.engine.midi],
                          [(0, "note_on", 44), (0, "note_off", 44)])
+
+    def test_slice_edges_follow_the_original_deck_and_ignore_duplicate_edges(self):
+        self.press(3)
+        self.send(0x9F, 37, 100)
+        self.send(0x9F, 37, 110)
+        self.press(4)
+        self.send(0x9F, 42, 100)
+        self.send(0x8F, 37, 0)
+        self.send(0x8F, 37, 0)
+        self.controller.clear_deck_holds()
+        self.assertEqual(self.engine.commands, [
+            (3, "slice_press", 1, None, 7), (4, "slice_press", 6, None, 8),
+            (3, "slice_release", 1, None, 7), (4, "slice_release", 6, None, 8)])
 
     def test_generation_safe_note_releases_and_close_sustain_cleanup(self):
         self.load_sequence_sources()

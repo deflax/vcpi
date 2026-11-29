@@ -36,6 +36,7 @@ struct DeckStatus {
     std::string loopState, loopError;
     double loopBars = 16, activeLoopBars = 0;
     std::optional<double> loopStartSeconds;
+    int sliceCount = 0;
     std::uint64_t requestId = 0;
     std::uint64_t songWraps = 0, armedLoopWraps = 0;
     bool loading = false, ready = true, buffering = false, ended = false, play = false;
@@ -142,6 +143,20 @@ private:
         int afterFrames, afterBufferFrames, peakPhaseFrame;
         double peakPhaseError, minSpeed, maxSpeed, peakClockStepError;
     };
+    struct Slice {
+        std::array<std::vector<float>, 2> pcm;
+        std::int64_t length = 0;
+    };
+    struct SliceBank {
+        std::atomic<int> state{free};
+        std::uint64_t revision = 0;
+        int count = 0;
+        std::array<Slice, deckSliceCount> slices;
+    };
+    bool prepareSlices();
+    void updateSliceLoop(bool replaced = false) noexcept;
+    void setSlice(int pad, bool pressed) noexcept;
+    void mixSlice(double ratio, float& left, float& right) noexcept;
     void request(int track, double seconds, Mode mode);
     bool prepare(Stream& stream, const Request& request, Track& track, bool requireGrid = false);
     bool prepareAudio(Stream& stream, double target, bool loopReturn = false);
@@ -207,6 +222,13 @@ private:
     // Single-slot handoff to the reader worker. Rendering never waits for logging.
     LoopTrace loopTrace{};
     std::atomic<bool> loopTraceReady{false};
+    // The render owner publishes phrase bounds under an even revision. The
+    // reader fills an unclaimed bank; the render owner only reads held banks.
+    std::array<SliceBank, 2> sliceBanks;
+    std::atomic<std::uint64_t> sliceRevision{0};
+    std::atomic<double> sliceStart{-1}, sliceEnd{0}, sliceBpm{0};
+    std::atomic<int> sliceTrack{0}, availableSlices{0};
+    std::uint64_t preparedSliceRevision = 0; // Reader worker only.
     std::thread worker;
     // Render-thread-only state, initialized before the worker is started.
     int current = 0, pending = -1, seekTail = -1;
@@ -224,6 +246,14 @@ private:
     int wrapTraceFrames = 0;
     int fadeRemaining = 0;
     double seekTailRatio = 0;
+    int sliceBank = -1, slicePad = -1;
+    bool sliceHeld = false;
+    StereoSinc sliceSinc;
+    std::size_t sliceRead = 0;
+    double sliceCursor = 0;
+    float sliceMix = 0, sliceLeft = 0, sliceRight = 0;
+    float sliceTailLeft = 0, sliceTailRight = 0;
+    int sliceRetrigger = 0;
     float lastLeft = 0, lastRight = 0;
 };
 } // namespace vcpi

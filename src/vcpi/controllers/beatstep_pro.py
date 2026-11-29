@@ -30,9 +30,11 @@ from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, DECK_LOOP_SIZES, deck_loop_b
 logger = logging.getLogger(__name__)
 PROFILE_NOTE = "Expected vcpi profile; device template not verified."
 SEQUENCE_TRACKS = (0, 1, 2)
+FIRST_SLICE_PAD = 8
 PAD_ACTIONS = (
     "play_toggle", "cue_jump", "cue_set", "sync", "nudge_down", "nudge_up",
     "phase_reset", "loop_toggle",
+    *(("slice",) * 6),
 )
 
 # Zero-based physical rotary indexes.
@@ -55,7 +57,7 @@ class BeatStepProProfile:
     sequence_channels: tuple[int, int, int] = (0, 1, 9)
     button_numbers: tuple[int, ...] = (*range(20, 32), *range(52, 56))
     button_type: str = "cc"
-    pad_numbers: tuple[int, ...] = (36, 44, 45, 47, 51, 43, 46, 50)  # PAD_ACTIONS order
+    pad_numbers: tuple[int, ...] = (36, 44, 45, 47, 51, 43, 46, 50, *range(37, 43))  # PAD_ACTIONS order
     pad_type: str = "note"
     rotary_ccs: tuple[int, ...] = (10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72)
     rotary_modes: tuple[str, ...] = ("absolute",) * 16
@@ -75,10 +77,10 @@ class BeatStepProProfile:
             raise ValueError("button_type must be cc or note")
         if self.button_type == "cc" and set(self.button_numbers) & set(self.rotary_ccs):
             raise ValueError("button and rotary CC numbers must not overlap")
-        if (self.pad_type not in ("cc", "note") or len(self.pad_numbers) != len(PAD_ACTIONS)
+        if (self.pad_type not in ("cc", "note") or len(self.pad_numbers) not in (FIRST_SLICE_PAD, len(PAD_ACTIONS))
                 or len(set(self.pad_numbers)) != len(self.pad_numbers)
                 or any(not 0 <= number <= 127 for number in self.pad_numbers)):
-            raise ValueError(f"supply {len(PAD_ACTIONS)} distinct Gate pad messages")
+            raise ValueError("supply 8 performance pads, optionally followed by 6 slice pads")
         if self.pad_type == self.button_type and set(self.pad_numbers) & set(self.button_numbers):
             raise ValueError("pad and step messages must not overlap")
         if self.pad_type == "cc" and set(self.pad_numbers) & set(self.rotary_ccs):
@@ -186,17 +188,22 @@ class BeatStepProController:
             ))
         for pad, number in enumerate(self.profile.pad_numbers):
             action = PAD_ACTIONS[pad]
+            slice_number = pad - FIRST_SLICE_PAD + 1
+            if action == "slice":
+                action = f"Slice {slice_number}"
             value = ""
             state = base
             if track is not None and track.source_type != "deck":
                 state = ("unsupported", "deck-only performance control")
             elif track is not None and action == "loop_toggle":
                 value = track.deck.get("loop_state", "off")
+            elif track is not None and pad >= FIRST_SLICE_PAD:
+                value = "ready" if slice_number <= track.deck.get("slice_count", 0) else "empty"
             bindings.append(ControlBinding(
                 "beatstep", f"Pad {pad + 1}",
                 f"ch {channel} {self.profile.pad_type.upper()} {number}",
                 f"Track {index + 1}: {action}", value, *state,
-                index + 1, mode="Gate: press/release" if pad in (4, 5) else "Gate: press",
+                index + 1, mode="Gate: press/release" if pad in (4, 5) or pad >= FIRST_SLICE_PAD else "Gate: press",
             ))
         for rotary, number in enumerate(self.profile.rotary_ccs):
             state, value, bounds = base, "", ""
@@ -278,9 +285,12 @@ class BeatStepProController:
                     held = self._holds.pop(key)
                     if held & {4, 5}:
                         self._engine.enqueue_param_change(index, "nudge", 0.0, generation=generation)
-            for pad, (index, _) in list(self._pad_targets.items()):
+            for pad, (index, generation) in list(self._pad_targets.items()):
                 if matches(self.profile.control_channel, index):
                     self._pad_targets.pop(pad)
+                    if pad >= FIRST_SLICE_PAD:
+                        self._engine.enqueue_deck_command(
+                            index, "slice_release", pad - FIRST_SLICE_PAD + 1, generation=generation)
             for index in list(self._banks):
                 if matches(self.profile.control_channel, index):
                     self._banks.pop(index)
@@ -456,6 +466,11 @@ class BeatStepProController:
             if original is None:
                 return
             index, generation = self._pad_targets.pop(pad)
+        if pad >= FIRST_SLICE_PAD:
+            self._engine.enqueue_deck_command(
+                index, "slice_press" if pressed else "slice_release",
+                pad - FIRST_SLICE_PAD + 1, generation=generation)
+            return
         key = (self.profile.control_channel, index, generation)
         held = self._holds.setdefault(key, set())
         if pressed:

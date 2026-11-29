@@ -184,6 +184,7 @@ load leaves the current song playing, and the newest selection wins.
 | Performance pad | Default note | Focused deck action |
 |---|---|---|
 | C/Forward | 36 | `play_toggle`: play/pause |
+| Bottom row, pads 2–7 | 37–42 | Hold to play automatic loop slices 1–6; release to return to the deck |
 | C#/Chromatic | 44 | `cue_jump`: return to cue without changing play/pause |
 | D#/Major | 45 | `cue_set`: set cue |
 | Minor | 46 | `phase_reset`: reset phase correction |
@@ -192,11 +193,12 @@ load leaves the current song playing, and the newest selection wins.
 | Oct+/User | 51 | `nudge_down`: slower while held |
 | C/1/32 | 43 | `nudge_up`: faster while held |
 
-The other bottom-row pads (notes 37–42), G#/Mixolydian (note 48) and A# (note 49) are unassigned.
+G#/Mixolydian (note 48) and A# (note 49) are unassigned.
 Pad aftertouch does not trigger actions.
 Rotary 7 (CC 73) selects one of six loop lengths in equal zones in absolute mode,
 or steps through them in a relative mode. On a focused deck, `show controls beatstep`
 shows the selected length and the Oct−/Blues pad's loop state.
+With an active loop, `show controls beatstep` also shows which slice pads are ready.
 
 Performance pads do nothing on non-decks. A deck on tracks 1–3 responds to
 CONTROL pads but still ignores sequencer notes. A held nudge belongs to the

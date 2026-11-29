@@ -369,20 +369,18 @@ BeatAnalysis fitGrid(const std::vector<double>& novelty, const std::atomic<bool>
     diagnostic.reason = "accepted";
     return {60 / period, std::fmod(std::fmod(offset, period) + period, period), confidence};
 }
-} // namespace
-
-BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<bool>& cancel,
-                          std::optional<double> bpmHint) {
-    Diagnostics diagnostic;
+template<class Checkpoint>
+bool scanNovelty(juce::AudioFormatReader& reader, juce::int64 first, juce::int64 end,
+                 Checkpoint checkpoint, std::vector<double>& novelty, std::vector<double>* colour) {
     DFConfig config{hop, window, DF_COMPLEXSD, 3, false, -1, -1};
     DetectionFunction detector(config);
     juce::AudioBuffer<float> audio(2, decodeSize);
     std::array<double, window> samples{};
     int buffered = 0, zeroWindows = 0;
     std::size_t frameIndex = 0;
-    std::vector<double> novelty;
-    const double expected = std::ceil(static_cast<double>(reader.lengthInSamples) / reader.sampleRate / step);
+    const auto expected = std::ceil((end - first) / reader.sampleRate / step);
     if (expected < static_cast<double>(novelty.max_size())) novelty.reserve(static_cast<std::size_t>(expected));
+    if (colour) colour->reserve(novelty.capacity());
     auto appendSample = [&](double sample) {
         samples[static_cast<std::size_t>(buffered++)] = sample;
         if (buffered != window) return;
@@ -391,7 +389,18 @@ BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<boo
         // Two zero windows flush complex-spectrum history. Thereafter an exact
         // zero DF is equivalent to running the FFT, important for sparse WAVs.
         const double value = zeroWindows <= 2 ? detector.processTimeDomain(samples.data()) : 0;
-        if (frameIndex++ >= 2) novelty.push_back(value);
+        if (frameIndex++ >= 2) {
+            novelty.push_back(value);
+            if (colour) {
+                double energy = 0, high = 0;
+                for (int i = hop; i < window; ++i) {
+                    const double sample = samples[i], diff = sample - samples[i - 1];
+                    energy += sample * sample;
+                    high += diff * diff;
+                }
+                colour->push_back(std::sqrt(high / std::max(energy, 1e-12)));
+            }
+        }
         std::copy(samples.begin() + hop, samples.end(), samples.begin());
         buffered = window - hop;
     };
@@ -400,15 +409,11 @@ BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<boo
     // suppresses high-rate aliasing without touching the playback reader/ring.
     const double ratio = reader.sampleRate / analysisRate;
     double remaining = ratio, accumulator = 0;
-    for (juce::int64 start = 0; start < reader.lengthInSamples; start += decodeSize) {
-        if (cancel.load(std::memory_order_relaxed)) { diagnostic.log(reader); return {}; }
-        const int count = static_cast<int>(std::min<juce::int64>(decodeSize, reader.lengthInSamples - start));
-        audio.clear();
-        if (!reader.read(&audio, 0, count, start, true, true)) {
-            diagnostic.reason = "read-error";
-            diagnostic.log(reader);
-            throw std::runtime_error("Failed reading deck beat analysis");
-        }
+    for (auto start = first; start < end; start += decodeSize) {
+        if (!checkpoint()) return false;
+        const int count = static_cast<int>(std::min<juce::int64>(decodeSize, end - start));
+        if (!reader.read(&audio, 0, count, start, true, true))
+            throw std::runtime_error("Failed reading deck onset analysis");
         const float* left = audio.getReadPointer(0);
         const float* right = reader.numChannels > 1 ? audio.getReadPointer(1) : left;
         for (int i = 0; i < count; ++i) {
@@ -431,6 +436,25 @@ BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<boo
         const int padding = window - buffered;
         for (int i = 0; i < padding; ++i) appendSample(0);
     }
+    return true;
+}
+} // namespace
+
+BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<bool>& cancel,
+                          std::optional<double> bpmHint) {
+    Diagnostics diagnostic;
+    std::vector<double> novelty;
+    try {
+        if (!scanNovelty(reader, 0, reader.lengthInSamples,
+                         [&] { return !cancel.load(std::memory_order_relaxed); }, novelty, nullptr)) {
+            diagnostic.log(reader);
+            return {};
+        }
+    } catch (...) {
+        diagnostic.reason = "read-error";
+        diagnostic.log(reader);
+        throw;
+    }
     auto result = fitGrid(novelty, cancel, diagnostic, reader, bpmHint, bpmHint.value_or(120.0));
     if (bpmHint && *bpmHint != 120 && result.bpm == 0 && !cancel.load(std::memory_order_relaxed)) {
         // A fast prior can predict unsupported subdivisions of a sparse pulse.
@@ -442,5 +466,57 @@ BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<boo
     }
     diagnostic.log(reader);
     return result;
+}
+std::array<std::int64_t, deckSliceCount> analyzeLoopSlices(
+    juce::AudioFormatReader& reader, std::int64_t first, std::int64_t end,
+    double bpm, const std::function<bool()>& checkpoint) {
+    std::array<std::int64_t, deckSliceCount> cuts;
+    cuts.fill(-1);
+    if (first >= end) return cuts;
+    cuts[0] = first;
+    // Give the detector history before the loop so its start isn't treated
+    // as a second attack. Ignore all detected attacks outside the phrase.
+    const auto scanStart = std::max<std::int64_t>(0, first - static_cast<std::int64_t>(0.05 * reader.sampleRate));
+    std::vector<double> novelty, colour;
+    if (!scanNovelty(reader, scanStart, end, checkpoint, novelty, &colour) || novelty.size() < 3)
+        return cuts;
+    struct Attack { std::int64_t frame; double strength, colour; };
+    std::vector<Attack> attacks;
+    const auto minGap = static_cast<std::int64_t>(reader.sampleRate * std::clamp(60 / bpm / 8, 0.025, 0.075));
+    const auto peak = *std::max_element(novelty.begin(), novelty.end());
+    for (std::size_t i = 1; i + 1 < novelty.size(); ++i) {
+        const auto value = novelty[i];
+        if (value <= 0 || value < peak * 0.06 || value <= novelty[i - 1] || value < novelty[i + 1]) continue;
+        auto rise = i;
+        while (rise > 0 && i - rise < 2 && novelty[rise - 1] > value * 0.12 &&
+               novelty[rise - 1] < novelty[rise]) --rise;
+        // Start at the leading edge of the onset analysis window.
+        const auto frame = scanStart + static_cast<std::int64_t>((rise + 2) * step * reader.sampleRate);
+        if (frame - first < minGap || end - frame < minGap) continue;
+        attacks.push_back({frame, std::sqrt(value / peak), colour[i]});
+    }
+    std::array<double, deckSliceCount> chosenColours{};
+    int count = 1;
+    while (count < deckSliceCount) {
+        const Attack* best = nullptr;
+        double bestScore = 0;
+        for (const auto& attack : attacks) {
+            auto distance = attack.frame - first;
+            double contrast = 1;
+            for (int i = 1; i < count; ++i) {
+                distance = std::min(distance, static_cast<std::int64_t>(std::abs(attack.frame - cuts[i])));
+                contrast = std::min(contrast, std::abs(attack.colour - chosenColours[i]));
+            }
+            if (distance < minGap) continue;
+            const auto spread = std::min(1.0, distance / std::max(1.0, (end - first) / 6.0));
+            const auto score = attack.strength * (0.5 + 0.5 * spread) * (1 + 0.4 * contrast);
+            if (score > bestScore) { bestScore = score; best = &attack; }
+        }
+        if (!best) break;
+        cuts[count] = best->frame;
+        chosenColours[count++] = best->colour;
+    }
+    std::sort(cuts.begin(), cuts.begin() + count);
+    return cuts;
 }
 } // namespace vcpi

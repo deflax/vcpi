@@ -191,6 +191,23 @@ A live cue jump with sync active keeps playing until the cue is buffered and
 the shared clock reaches its matching beat phase. Paused or unsynced cue jumps
 don't wait for the clock. Neither cue jumps nor loop wraps change `phase_offset`.
 
+#### Live break slicing
+
+On the BeatStep Pro, CONTROL notes **37–42** play up to six chops from the
+focused deck's active loop. The first pad starts at the loop anchor; the
+others follow detected attacks in phrase order. The deck favors spaced,
+distinct attacks and may leave some pads empty. The layout is prepared off
+the audio thread and stays fixed until the loop bounds or song change.
+
+Press a ready pad to play its chop immediately, without waiting for sync.
+Each chop plays at the matched tempo when synced and ends at the next cut
+or after one source beat, whichever comes first. Release early to return
+to the still-running loop; pressing another pad cuts to that chop.
+
+Use `show controls beatstep` to see which pads are ready. With `debug on`,
+the daemon logs `deck-slice` with the pad slot, cut offset from the loop start,
+absolute source time, and length in seconds.
+
 Each song remembers its own loop state, length, and source start. Switching
 songs applies the incoming song's loop to the deck. Sessions save these
 settings even for paused and inactive songs. A restored armed loop or queued

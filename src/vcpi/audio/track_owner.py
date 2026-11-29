@@ -167,7 +167,10 @@ def _execute(owner, index, operation, arguments):
     owner.engine._applied_updates.clear()
     reply = {"ok": True, "result": result, "updates": updates}
     track = owner.engine.tracks[index]
-    if track.source_type == "deck" and operation in {"set_parameter", "set_parameters", "deck_command"}:
+    # Performance gates do not change transport or session state.
+    slice_gate = operation == "deck_command" and arguments.get("action") in ("slice_press", "slice_release")
+    if (not slice_gate and track.source_type == "deck"
+            and operation in {"set_parameter", "set_parameters", "deck_command"}):
         reply["deck"] = dict(track.plugin.native.deck_status())
         reply["deck"]["status_time"] = time.monotonic()
     if operation not in {"set_parameter", "set_parameters", "deck_command", "set_deck_clock"}:
