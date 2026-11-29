@@ -28,6 +28,7 @@ struct DeckStatus {
     int loopBars = 16, activeLoopBars = 0;
     std::optional<double> loopStartSeconds;
     std::uint64_t requestId = 0;
+    std::uint64_t songWraps = 0, armedLoopWraps = 0;
     bool loading = false, ready = true, buffering = false, ended = false, play = false;
     double position = 0, duration = 0, cue = 0, pitch = 0, nudge = 0, phaseOffset = 0;
     bool sync = true, syncActive = false, syncFilter = true;
@@ -176,6 +177,7 @@ private:
     std::atomic<LoopState> loopState{loopOff};
     std::atomic<LoopError> loopError{noLoopError};
     std::atomic<int> loopBars{16}, activeLoopBars{0};
+    std::atomic<std::uint64_t> songWraps{0}, armedLoopWraps{0};
     // Source-frame anchor, or -1 when the worker should not prepare a return head.
     std::atomic<double> loopStart{-1};
     std::thread worker;

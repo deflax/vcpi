@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import multiprocessing as mp
 import os
 import queue
@@ -21,6 +22,10 @@ from vcpi.state_transport import (
 from .track_protocol import (
     CONTROL_LIMIT, PARAMETER_BATCH_LIMIT, STATE_LIMIT, TrackProcessError, _encode,
 )
+
+logger = logging.getLogger(__name__)
+
+_DECK_WRAP_FIELDS = (("song_wraps", "song start"), ("armed_loop_wraps", "armed loop start"))
 
 
 def _capture_native_plugin(plugin, values, readers, *, capture_native_state=False):
@@ -219,6 +224,7 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
         last_status = 0.0
         deck_metadata_key = None
         deck_parameters = None
+        reported_wraps = dict.fromkeys((key for key, _ in _DECK_WRAP_FIELDS), 0)
         while True:
             now = time.monotonic()
             track = owner.engine.tracks[index]
@@ -235,6 +241,12 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
                 finally:
                     # A request may have arrived while metadata owned the plugin.
                     owner.engine.runner.wake()
+                for key, destination in _DECK_WRAP_FIELDS:
+                    count = current[key] - reported_wraps[key]
+                    if count:
+                        logger.info("track %d looped to %s (%d wrap%s)", index + 1,
+                                    destination, count, "" if count == 1 else "s")
+                        reported_wraps[key] = current[key]
                 current["parameters"] = deck_parameters
                 track.deck.update((key, value) for key, value in current.items()
                                   if key != "parameters")

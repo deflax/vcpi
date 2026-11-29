@@ -877,6 +877,7 @@ bool Deck::wrapLoop(double target, double speed) noexcept {
         current = index;
         cursor = target;
         next.state.store(active, std::memory_order_release);
+        armedLoopWraps.fetch_add(1, std::memory_order_relaxed);
         return true;
     }
     return false;
@@ -960,6 +961,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
     // Controls share render ownership. Accumulate locally, publishing once per
     // block; raw nudge release freezes the retained target without a smoothing tail.
     auto phase = phaseOffset.load(std::memory_order_relaxed);
+    std::uint64_t wraps = 0;
     for (int frame = 0; frame < frames; ++frame) {
         if (pending >= 0 && (cancelled(streams[pending].request.id) ||
                              streams[pending].failed.load(std::memory_order_acquire))) retirePending();
@@ -975,6 +977,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
             const auto loops = static_cast<std::int64_t>(cursor / stream.length);
             cursor -= static_cast<double>(loops * stream.length);
             stream.sourceZero += loops * stream.length;
+            wraps += loops;
         }
         pitch += (pitchTarget.load(std::memory_order_relaxed) - pitch) * pitchStep;
         const auto targetNudge = nudgeTarget.load(std::memory_order_relaxed);
@@ -1068,6 +1071,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
                 const auto loops = static_cast<std::int64_t>(cursor / stream.length);
                 cursor -= static_cast<double>(loops * stream.length);
                 stream.sourceZero += loops * stream.length;
+                wraps += loops;
             }
         }
         left[frame] = lastLeft * static_cast<float>(gain);
@@ -1084,6 +1088,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
     }
     phaseOffset.store(phase, std::memory_order_release);
     positionSeconds.store(cursor / streams[current].rate, std::memory_order_release);
+    if (wraps != 0) songWraps.fetch_add(wraps, std::memory_order_relaxed);
     syncActive.store(activeSync, std::memory_order_release);
     playbackSpeed.store(speed, std::memory_order_release);
     beatPhaseError.store(phaseError, std::memory_order_release);
@@ -1234,6 +1239,8 @@ DeckStatus Deck::status() const {
             if (anchor < 0 || result.activeLoopBars == 0) continue;
             result.loopStartSeconds = anchor / sourceRate.load(std::memory_order_relaxed);
         }
+        result.songWraps = songWraps.load(std::memory_order_relaxed);
+        result.armedLoopWraps = armedLoopWraps.load(std::memory_order_relaxed);
         result.position = positionSeconds.load(std::memory_order_acquire);
         if (state != loopState.load(std::memory_order_acquire)) continue;
         result.bpm = detectedBpm.load(std::memory_order_acquire);

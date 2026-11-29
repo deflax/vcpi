@@ -163,6 +163,8 @@ loop end. `set <track> loop false` does the same without toggling back on if
 repeated. Re-arming while an exit is queued also lets playback continue without
 wrapping and takes a fresh loop start at the next shared downbeat.
 `show <track>` reports the actual loop state and selected length.
+The daemon logs at INFO when a deck wraps to the start of the song or back to
+the start of an armed loop. Fast repeats between updates are counted together.
 
 Changing `loop_bars` keeps the original start. A shrink that would leave the
 playhead at or past the new end takes effect on the next downbeat, when the

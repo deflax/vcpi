@@ -77,6 +77,8 @@ py::dict deckDict(const DeckStatus& info) {
     result["loop_state"] = info.loopState;
     result["loop_start"] = py::cast(info.loopStartSeconds);
     result["loop_error"] = info.loopError;
+    result["song_wraps"] = info.songWraps;
+    result["armed_loop_wraps"] = info.armedLoopWraps;
     result["bpm"] = info.bpm;
     result["beat_offset"] = info.beatOffset;
     result["beat_confidence"] = info.beatConfidence;

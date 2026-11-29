@@ -134,6 +134,7 @@ class NativeDeckSyncTests(unittest.TestCase):
 
         start = until(has_state("looping"), 0.4)["position"]
         self.assertAlmostEqual(start, 0.25, delta=0.04)
+        self.assertEqual(plugin.deck_status()["armed_loop_wraps"], 0)
         self.render([deck], 4.5)
         before = plugin.deck_status()["position"]
         plugin.set_parameter("loop_bars", 2)
@@ -146,10 +147,13 @@ class NativeDeckSyncTests(unittest.TestCase):
         status = until(has_state("looping"), 2)
         self.assertEqual(status["active_loop_bars"], 1)
         self.assertAlmostEqual(status["position"], start, delta=0.03)
+        self.assertEqual(status["armed_loop_wraps"], 1)
 
         self.render([deck], 1.1)
         wrapped = until(lambda status: status["position"] < start + 0.1, 1.2)
         self.assertEqual(wrapped["loop_state"], "looping")
+        self.assertEqual(wrapped["armed_loop_wraps"], 2)
+        self.assertEqual(wrapped["song_wraps"], 0)
         plugin.set_parameter("loop_bars", 2)  # Extending never relocates the head.
         self.assertEqual(plugin.deck_status()["position"], wrapped["position"])
         audio, = self.render([deck], 2.4)
@@ -164,6 +168,7 @@ class NativeDeckSyncTests(unittest.TestCase):
         exited = until(has_state("off"), 2)
         self.assertAlmostEqual(exited["position"], start + 480 / exited["bpm"], delta=0.04)
         self.assertTrue(exited["play"])
+        self.assertEqual(exited["armed_loop_wraps"], 2)
         self.render([deck], 0.2)
         self.assertGreater(plugin.deck_status()["position"], exited["position"])
 

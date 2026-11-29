@@ -555,6 +555,7 @@ class NativeDeckTests(unittest.TestCase):
         plugin.deck_command("cue")
         status = self.await_state(plugin, runner, lambda s: not s["loading"] and not s["play"])
         self.assertAlmostEqual(status["cue"], 0.75)
+        self.assertEqual(status["song_wraps"], 0)
         self.assertAlmostEqual(status["position"], 0.75)
         plugin.set_parameter("play", True)
         plugin.deck_command("seek", 1.95)
@@ -563,6 +564,8 @@ class NativeDeckTests(unittest.TestCase):
         self.assertTrue(status["play"])
         self.assertFalse(status["ended"])
         self.assertEqual(status["cue"], 0.75)
+        self.assertEqual(status["song_wraps"], 1)
+        self.assertEqual(status["armed_loop_wraps"], 0)
         audio = self.render(runner, 4)
         self.assertGreater(np.sqrt(np.mean(audio[:, 0] ** 2)), 0.15)
         self.assertLess(plugin.deck_status()["position"], 0.1)
@@ -593,6 +596,7 @@ class NativeDeckTests(unittest.TestCase):
         self.assertTrue(status["play"])
         self.assertFalse(status["buffering"])
         self.assertAlmostEqual(status["position"], (6 * 512 * 1.08 % length) / 48000)
+        self.assertEqual(status["song_wraps"], int(6 * 512 * 1.08 // length))
 
     def test_restore_and_play_from_cue_at_duration_stay_ended(self):
         plugin, runner, _ = self.deck([self.tone(seconds=2)], cue=2)
