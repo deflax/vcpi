@@ -49,14 +49,6 @@ def supported_parameter(parameter) -> bool:
             and math.isfinite(bounds[1] - bounds[0]))
 
 
-def parameter_bounds(parameter) -> tuple[float, float]:
-    if parameter.kind == "bool":
-        return (0.0, 1.0)
-    if parameter.kind == "enum":
-        return (0.0, float(max(0, len(parameter.valid_values) - 1)))
-    return (float(parameter.range[0]), float(parameter.range[1]))
-
-
 def parameter_value(plugin, name, parameter) -> str:
     value = cached_value(plugin.values[name]) if name in plugin.values else "(not cached)"
     if parameter.string_value and parameter.string_value != value:

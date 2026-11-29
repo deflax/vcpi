@@ -218,8 +218,6 @@ class VcpiCore:
         track = self.engine.tracks[track_index]
         if track is None:
             raise RuntimeError(f"Audio child did not publish track {track_index + 1}")
-        self.midimix.invalidate_param_cache(track_index)
-        self.midimix._build_param_cache(track_index)
         return track
 
     def restore_patch(self, track_index: int, path: str, source_type: Literal["vcv", "pd"],
@@ -307,19 +305,14 @@ class VcpiCore:
             raise ValueError(f"Track {track_index + 1} is already empty")
         self._clear_deck_holds(track_index=track_index)
         self.engine.request("remove_instrument", track_index=track_index)
-        self.midimix.invalidate_param_cache(track_index)
         return track
 
     def load_effect(self, path: str, track_index: Optional[int] = None,
                     name: Optional[str] = None):
         self.engine.request("load_effect", path=path, track_index=track_index, name=name)
-        if track_index is not None:
-            self.midimix.invalidate_param_cache(track_index)
 
     def remove_effect(self, track_index: Optional[int], effect_index: int):
         self.engine.request("remove_effect", track_index=track_index, effect_index=effect_index)
-        if track_index is not None:
-            self.midimix.invalidate_param_cache(track_index)
 
     def load_vcv(self, track_index: int, vcv_path: str,
                  cardinal_path: Optional[str] = None,

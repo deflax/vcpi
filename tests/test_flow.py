@@ -257,15 +257,14 @@ class FlowTests(unittest.TestCase):
     def test_mapping_targets_survive_muting_and_controller_disconnect(self):
         self.track.muted = True
         connected = self.rows("controlsmidimix")
-        cutoff = next(row for row in connected if row[0] == "Track 1 knob 1")
-        self.assertEqual(cutoff[2], "Track 1 instrument: cutoff")
-        self.assertEqual(cutoff[-1], "mapped")
+        knob = next(row for row in connected if row[0] == "Track 1 knob 1")
+        self.assertEqual(knob[2], "Track 1 high EQ")
+        self.assertEqual(knob[-1], "mapped")
         self.host.midimix.input_port_name = None
         disconnected = self.rows("controlsmidimix")
-        cutoff = next(row for row in disconnected if row[0] == "Track 1 knob 1")
-        self.assertEqual(cutoff[2], "Track 1 instrument: cutoff")
-        self.assertEqual(cutoff[-1], "disconnected")
-        self.assertFalse(any("effect_mix" in row[2] for row in disconnected))
+        knob = next(row for row in disconnected if row[0] == "Track 1 knob 1")
+        self.assertEqual(knob[2], "Track 1 high EQ")
+        self.assertEqual(knob[-1], "disconnected")
 
     def test_track_contains_relevant_bindings_from_both_controllers(self):
         self.track.source_type = "deck"

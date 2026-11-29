@@ -217,7 +217,7 @@ class AudioProcessTests(unittest.TestCase):
             self.assertEqual(retained.worker_pid, worker_pid)
             self.assertEqual(retained.source_type, "pd")
             self.assertEqual(retained.pd_patch_path, str(main.resolve()))
-            host.engine.set_track_state(0, gain=0.375)
+            host.engine.set_track_state(0, gain=0.375, eq_low=-12, eq_mid=3, eq_high=-6)
             host.save_session()
             saved = json.loads(host.session_path.read_text())
             entry = saved["tracks"][0]
@@ -236,6 +236,7 @@ class AudioProcessTests(unittest.TestCase):
             self.assertEqual(track.name, "relative voice")
             self.assertEqual(track.path, str(bundle))
             self.assertEqual(track.gain, 0.375)
+            self.assertEqual((track.eq_low, track.eq_mid, track.eq_high), (-12, 3, -6))
             restored.save_session()
             restored_entry = json.loads(restored.session_path.read_text())["tracks"][0]
             restored.engine.shutdown()

@@ -1920,13 +1920,12 @@ yellow for warnings/unavailable conditions, red for errors and dim for neutral
 entries—not words found inside plugin names or descriptions.
 
 Generic MIDI inputs share the channel map; sequencer banks target tracks directly.
-On non-deck strips, MIDI Mix knobs map to the first three **instrument sound
-controls** in insertion order, skipping plugin settings, MIDI parameters,
-unused slots and plugdata's global volume—not insert or master-effect
-parameters. Zero and non-automatable sound controls remain eligible. On deck
-strips the knobs control high, mid and low EQ instead. Muting, solo exclusion,
-disabled tracks, zero gains, paused decks and worker/owner failures are output
-blockers, not binding states.
+On every loaded strip (VCV, Pd or deck), the MIDI Mix knobs control high, mid
+and low track EQ from top to bottom. Each band spans −24 to +6 dB, with MIDI
+values 63 and 64 at 0 dB. EQ settings are saved with the session. Use
+`set <track> <parameter> <value>` to adjust instrument sound controls instead.
+Muting, solo exclusion, disabled tracks, zero gains, paused decks and
+worker/owner failures are output blockers, not binding states.
 
 MIDI Mix faders adjust track gains and the master gain. Adjacent queued mixer
 edits are combined into one snapshot at an audio callback boundary, keeping

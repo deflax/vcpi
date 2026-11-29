@@ -9,10 +9,7 @@ from typing import Optional
 
 from vcpi.models import MIXER_EQ_BANDS, MIXER_EQ_MAX_DB, MIXER_EQ_MIN_DB
 from vcpi.midi import MidiInPort, MidiOutPort
-from vcpi.controllers.bindings import (
-    ControlBinding, cached_value, input_availability, parameter_bounds,
-    parameter_range, parameter_value,
-)
+from vcpi.controllers.bindings import ControlBinding, cached_value, input_availability
 
 
 logger = logging.getLogger(__name__)
@@ -39,6 +36,7 @@ SOLO_NOTES = [2, 5, 8, 11, 14, 17, 20, 23]
 REC_ARM_NOTES = [3, 6, 9, 12, 15, 18, 21, 24]
 BANK_NOTES = (25, 26)
 STRIPS_PER_BANK = len(FADER_CCS)
+KNOB_EQ_BANDS = MIXER_EQ_BANDS[::-1]  # Physical order: high, mid, low.
 
 MASTER_FADER_CC = 62
 
@@ -52,25 +50,6 @@ def build_cc_lookups() -> tuple[dict[int, int], dict[int, tuple[int, int]]]:
         for knob_idx, cc in enumerate(KNOB_CCS[track_idx]):
             cc_to_knob[cc] = (track_idx, knob_idx)
     return cc_to_fader, cc_to_knob
-
-
-def _knob_parameters(track):
-    """Resolve the same three cached destinations for dispatch and display."""
-    if track is None or track.plugin is None:
-        return []
-    plugin = track.plugin
-    if track.source_type == "deck":
-        return []
-    # This profile uses the fader for track gain, not a knob for plugdata volume.
-    skip_volume = (
-        plugin.manufacturer_name.casefold() == "plugdata"
-        and plugin.name.casefold().replace(" ", "") in {"plugdata", "plugdata-fx"}
-    )
-    candidates = (
-        (name, parameter) for name, parameter in plugin.parameter_items("controls")
-        if not (skip_volume and name == "volume")
-    )
-    return list(islice(candidates, 3))
 
 
 def midimix_bindings(engine, input_name, output_name, focused_index, bank_offset) -> list[ControlBinding]:
@@ -87,34 +66,18 @@ def midimix_bindings(engine, input_name, output_name, focused_index, bank_offset
             f"{label} gain", cached_value(track.gain) if track is not None else "-",
             availability, reason, index + 1, "0 .. 1", "absolute; pickup after bank change",
         ))
-        parameters = _knob_parameters(track)
         for knob, cc in enumerate(KNOB_CCS[strip]):
-            state, why = availability, reason
-            value, bounds = "-", ""
-            mode = "absolute"
-            entry = parameters[knob] if knob < len(parameters) else None
-            if track is not None and track.source_type == "deck":
-                field = MIXER_EQ_BANDS[2 - knob]
+            if track is not None:
+                field = KNOB_EQ_BANDS[knob]
                 target = f"{label} {field[3:]} EQ"
                 value = f"{getattr(track, field):+.1f} dB"
                 bounds = f"{MIXER_EQ_MIN_DB:g} .. +{MIXER_EQ_MAX_DB:g} dB"
                 mode = "absolute; CC 63-64 = 0 dB"
-            elif entry is not None:
-                name, parameter = entry
-                target = f"{label} instrument: {name}"
-                value = parameter_value(track.plugin, name, parameter)
-                bounds = parameter_range(parameter)
-                if parameter.kind == "bool":
-                    mode = "absolute; CC 0-63 / 64-127"
-                if parameter.kind == "enum" and not parameter.valid_values:
-                    state, why = "unsupported", "no enum values"
             else:
-                target = f"{label}: (unbound)"
-                if track is not None:
-                    state, why = "unbound", "no exposed instrument parameter"
+                target, value, bounds, mode = f"{label}: (unbound)", "-", "", "absolute"
             bindings.append(ControlBinding(
                 "midimix", f"{label} knob {knob + 1}", f"CC {cc}",
-                target, value, state, why, index + 1, bounds, mode,
+                target, value, availability, reason, index + 1, bounds, mode,
             ))
         for control, field, notes, enabled in (
                 ("Mute", "mute", MUTE_NOTES, bool(track is not None and track.muted)),
@@ -168,42 +131,11 @@ class MidiMixController:
         self._bank_offset = 0
         self._fader_values: list[Optional[int]] = [None] * STRIPS_PER_BANK
         self._pickup_pending: set[int] = set()
-        # Keep empty slots so a missing parameter doesn't shift the other knobs.
-        self._param_cache: dict[int, list[Optional[tuple[str, tuple[float, float]]]]] = {}
-        self._param_generations: dict[int, int] = {}
-        # Full metadata refreshes replace this mapping even within a generation;
-        # ordinary value updates only change raw_value/string_value in place.
-        self._param_metadata: dict[int, object] = {}
         self._led_lock = RLock()
         self._sent_leds: dict[int, bool] = {}
         # Optimism is controller-local; engine snapshots only contain applied state.
         self._optimistic_state: dict[int, tuple[int, dict[str, bool]]] = {}
         self._track_focus.add_listener(self._refresh_focus_leds)
-
-    def invalidate_param_cache(self, track_index: Optional[int] = None):
-        """Clear cached parameter names/ranges and their metadata references."""
-        if track_index is not None:
-            self._param_cache.pop(track_index, None)
-            self._param_generations.pop(track_index, None)
-            self._param_metadata.pop(track_index, None)
-        else:
-            self._param_cache.clear()
-            self._param_generations.clear()
-            self._param_metadata.clear()
-
-    def _build_param_cache(self, track_index: int, track=None):
-        """Cache knob destinations and ranges from one metadata snapshot."""
-        if track is None:
-            track = self._engine.tracks[track_index]
-        if track is None or track.plugin is None:
-            self.invalidate_param_cache(track_index)
-            return []
-        entries = [None if entry is None else (entry[0], parameter_bounds(entry[1]))
-                   for entry in _knob_parameters(track)]
-        self._param_cache[track_index] = entries
-        self._param_generations[track_index] = track.generation
-        self._param_metadata[track_index] = track.plugin.parameters
-        return entries
 
     def control_bindings(self) -> list[ControlBinding]:
         """Return expected mappings and cached values, never hardware state."""
@@ -378,48 +310,11 @@ class MidiMixController:
         if track is None:
             logger.debug("knob on track %d ignored (empty track)", track_idx + 1)
             return
-        if track.source_type == "deck":
-            field = MIXER_EQ_BANDS[2 - knob_idx]
-            db = (MIXER_EQ_MIN_DB * (63 - value) / 63 if value < 63
-                  else MIXER_EQ_MAX_DB * max(0, value - 64) / 63)
-            self._engine.enqueue_track_change(track_idx, generation=track.generation, **{field: db})
-            logger.debug("track %d %s -> %.2f dB", track_idx + 1, field, db)
-            return
-
-        # Metadata is plain cached state, safe to read on the rtmidi thread.
-        params = self._param_cache.get(track_idx)
-        metadata = track.plugin.parameters if track.plugin is not None else None
-        if (params is None
-                or self._param_generations.get(track_idx) != track.generation
-                or self._param_metadata.get(track_idx) is not metadata):
-            params = self._build_param_cache(track_idx, track)
-        if not params:
-            logger.debug("track %d knob ignored (no mapped params)", track_idx + 1)
-            return
-        entry = params[knob_idx] if knob_idx < len(params) else None
-        if entry is None:
-            logger.debug(
-                "track %d knob %d ignored (no mapped param)",
-                track_idx + 1,
-                knob_idx + 1,
-            )
-            return
-
-        param_name, (lo, hi) = entry
-        parameter = track.plugin.parameters[param_name]
-        if parameter.kind == "bool":
-            mapped = value >= 64
-        elif parameter.kind == "enum":
-            if not parameter.valid_values:
-                return
-            mapped = parameter.valid_values[round(value / 127.0 * hi)]
-        elif parameter.kind == "int":
-            mapped = round(lo + (value / 127.0) * (hi - lo))
-        else:
-            mapped = lo + (value / 127.0) * (hi - lo)
-        self._engine.enqueue_param_change(
-            track_idx, param_name, mapped, generation=track.generation)
-        logger.debug("track %d %s -> %s", track_idx + 1, param_name, mapped)
+        field = KNOB_EQ_BANDS[knob_idx]
+        db = (MIXER_EQ_MIN_DB * (63 - value) / 63 if value < 63
+              else MIXER_EQ_MAX_DB * max(0, value - 64) / 63)
+        self._engine.enqueue_track_change(track_idx, generation=track.generation, **{field: db})
+        logger.debug("track %d %s -> %.2f dB", track_idx + 1, field, db)
 
     def _handle_note(self, note: int):
         if note in MUTE_NOTES:

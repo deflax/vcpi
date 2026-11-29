@@ -88,7 +88,7 @@ class CardinalPatchTests(unittest.TestCase):
                 track, _, _ = host.load_vcv(
                     0, str(patch_path), cardinal_path=str(bundle), name="Saved oscillator")
                 self.assertEqual(track.source_type, "vcv")
-                host.engine.set_track_state(0, gain=0.375)
+                host.engine.set_track_state(0, gain=0.375, eq_low=-12, eq_mid=3, eq_high=-6)
                 host.save_session()
             finally:
                 host.shutdown(save=False)
@@ -102,6 +102,7 @@ class CardinalPatchTests(unittest.TestCase):
                 self.assertEqual(track.vcv_patch_path, str(patch_path))
                 self.assertEqual(track.name, "Saved oscillator")
                 self.assertEqual(track.gain, 0.375)
+                self.assertEqual((track.eq_low, track.eq_mid, track.eq_high), (-12, 3, -6))
                 restored.save_session()
             finally:
                 restored.shutdown(save=False)

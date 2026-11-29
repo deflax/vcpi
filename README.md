@@ -468,8 +468,7 @@ Deck beat detection still does not identify the recording's musical downbeat.
 - Factory mapping is used by default:
   - Channel faders 1-8 -> track gain
   - Master fader -> master gain
-  - 3 knobs per strip -> first 3 musical controls of that track's instrument plugin,
-    skipping plugin settings, MIDI helpers, unused slots, and plugdata's global volume
+  - 3 knobs per strip -> high, mid, and low track EQ (VCV, Pd, and deck)
   - MUTE buttons -> mute toggle
   - REC ARM buttons -> solo toggle
 

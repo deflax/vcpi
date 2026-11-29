@@ -5,15 +5,18 @@ import struct
 import tempfile
 import unittest
 import wave
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from vcpi.audio_state import PluginSnapshot
 from vcpi.host import VcpiCore
-from vcpi.models import NUM_TRACKS, TrackFocus
+from vcpi.models import InstrumentTrack, NUM_TRACKS, TrackFocus
 from vcpi.plugin_host import PluginHost
 from vcpi.sessions.persistence import restore
 from vcpi.sessions.restore import _restore_tracks
+from vcpi.sessions.snapshot import snapshot
 
 
 class TrackSessionTests(unittest.TestCase):
@@ -54,6 +57,29 @@ class TrackSessionTests(unittest.TestCase):
                 self.assertEqual(restored.track_focus.snapshot()[0], 8)
             finally:
                 restored.shutdown(save=False)
+
+    def test_patch_eq_survives_session_snapshot_and_restore(self):
+        host = Mock()
+        host.channel_map = {}
+        host.engine.state_lock = nullcontext()
+        host.engine.master_effects = []
+        host.track_focus = TrackFocus()
+        for kind in ("vcv", "pd"):
+            with self.subTest(kind=kind):
+                track = InstrumentTrack(
+                    kind, "/saved/backend.vst3", PluginSnapshot(1, native_state=b"state"),
+                    source_type=kind, eq_low=-12.0, eq_mid=3.0, eq_high=-6.0,
+                )
+                host.engine.tracks = [track]
+                data = snapshot(host)
+                restored = Mock()
+                restored.engine.set_track_state.return_value = track
+                errors = []
+                _restore_tracks(restored, data, errors)
+                self.assertEqual(errors, [])
+                fields = restored.engine.set_track_state.call_args.kwargs
+                self.assertEqual((fields["eq_low"], fields["eq_mid"], fields["eq_high"]),
+                                 (-12.0, 3.0, -6.0))
 
     def test_unsupported_versions_reject_before_touching_host_or_file(self):
         with tempfile.TemporaryDirectory(prefix="vcpi-session-version-") as directory:
