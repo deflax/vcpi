@@ -127,7 +127,6 @@ class BeatStepProController:
         self._last_rotary = {}  # (index, generation, rotary) -> absolute value
         self._trim_pickup = None  # (track index, generation, last CC, engaged)
         self._last_transport = None
-        self._deck_resume_pending = False
 
     @property
     def input_port_name(self):
@@ -359,20 +358,8 @@ class BeatStepProController:
         # Real MIDI Start is an explicit restart, even if Start was the last
         # transport message. Only the redundant MMC Play is filtered above.
         with self._lock:
-            status = raw[0]
-            self._last_transport = status
+            self._last_transport = raw[0]
             self._timeline.midi_message(raw)
-            if status == 0xFC:
-                self._deck_resume_pending = True
-                action = "transport_pause"
-            elif self._deck_resume_pending:
-                self._deck_resume_pending = False
-                action = "transport_resume"
-            else:
-                return
-            for index, track in enumerate(self._engine.tracks):
-                if track is not None and track.source_type == "deck":
-                    self._engine.enqueue_deck_command(index, action, generation=track.generation)
 
     def _sequence(self, message):
         index = self._routes.get(message.channel)

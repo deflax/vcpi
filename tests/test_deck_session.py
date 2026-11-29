@@ -259,7 +259,7 @@ class DeckSessionTests(unittest.TestCase):
                               "play": True, "song_states": {},
                               "loop_state": "looping", "loop_bars": 4,
                               "active_loop_bars": 4, "loop_start": 31})
-        host.engine.deck_command(0, "transport_pause")
+        host.engine.deck_command(0, "play_toggle")
         stopped = host.engine.tracks[0].deck
         self.assertFalse(stopped["play"])
         self.assertEqual(stopped["loop_state"], "looping")

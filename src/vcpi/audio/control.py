@@ -254,20 +254,6 @@ class AudioEngine:
             if track.render_owner is not None:
                 return track.render_owner.request(
                     "deck_command", action=action, value=value).get("result")
-            # Read playback here, in order with earlier deck inputs. The
-            # controller's cached status can lag a pad press or end of stream.
-            if action == "transport_pause":
-                if not track.plugin.play:
-                    return False
-                track.plugin.play = False
-                track._resume_on_transport = True
-                return True
-            if action == "transport_resume":
-                if not track._resume_on_transport:
-                    return False
-                track.plugin.play = True
-                track._resume_on_transport = False
-                return True
             return track.plugin.native.deck_command(action, value)
         if operation == "deck_clock":
             index, bpm, beat, sampled_at, generation = arguments

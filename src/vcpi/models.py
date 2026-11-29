@@ -65,7 +65,6 @@ class InstrumentTrack:
     vcv_patch_path: str = ""     # .vcv patch file (when source_type == "vcv")
     pd_patch_path: str = ""      # .pd patch file (when source_type == "pd")
     deck: dict = field(default_factory=dict)  # control-side transport/catalog cache
-    _resume_on_transport: bool = field(default=False, init=False, repr=False, compare=False)
     generation: int = 0  # protects queued inputs from instrument replacement
     render_owner: object = field(default=None, repr=False, compare=False)
     worker_pid: int | None = None

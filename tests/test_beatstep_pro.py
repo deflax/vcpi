@@ -145,12 +145,17 @@ class BeatStepProTests(unittest.TestCase):
         self.assertTrue(self.timeline.running)
         self.assertFalse(self.timeline.position_confirmed)
         self.assertAlmostEqual(self.timeline.snapshot().beat, stopped.beat)
-        deck_targets = [(0, 7), (1, 8), (3, 7), (4, 8)]
-        self.assertEqual(self.engine.commands, [
-            (index, action, 0, None, generation)
-            for action in ("transport_pause", "transport_resume")
-            for index, generation in deck_targets
-        ])
+        self.assertEqual(self.engine.commands, [])
+
+    def test_realtime_transport_leaves_decks_alone(self):
+        self.send(0xFC)
+        self.assertFalse(self.timeline.running)
+        self.send(0xFB)
+        self.assertTrue(self.timeline.running)
+        self.send(0xFC)
+        self.send(0xFA)
+        self.assertTrue(self.timeline.running)
+        self.assertEqual(self.engine.commands, [])
 
     def test_repeated_realtime_start_restarts_even_without_intervening_stop(self):
         self.send(0xFA)
