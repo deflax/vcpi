@@ -266,7 +266,8 @@ class RemoteAudioEngine:
 
     def _send_inputs(self):
         try:
-            while not self._closing:
+            # The shutdown RPC still waits for all accepted input.
+            while not self._closed:
                 try:
                     message = self._events.get(timeout=0.1)
                 except queue.Empty:
@@ -298,8 +299,8 @@ class RemoteAudioEngine:
             self._fail(f"audio owner exited (code {self._process.exitcode})")
 
     def _enqueue(self, kind, index, payload, generation=None):
-        self._check_owner()
         with self._input_lock:
+            self._check_owner()
             timing = kind == "deck_clock"
             # Clock refreshes are replaceable. Reserve input capacity for MIDI
             # and user commands instead of failing the owner on timing backlog.
@@ -517,9 +518,10 @@ class RemoteAudioEngine:
         self.request("sync_state")
 
     def shutdown(self):
-        if self._closed:
-            return
-        self._closing = True
+        with self._input_lock:
+            if self._closed:
+                return
+            self._closing = True
         try:
             if self._ready and self._failure is None and self._process.is_alive():
                 try:

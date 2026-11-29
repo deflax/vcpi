@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from vcpi import deps
+from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.audio.control import AudioEngine
 from vcpi.client import _read_response_lines
@@ -265,6 +266,36 @@ class HostShutdownTests(unittest.TestCase):
 
 
 class ShutdownLifecycleTests(unittest.TestCase):
+    def test_audio_owner_applies_queued_input_before_shutdown(self):
+        engine = RemoteAudioEngine()
+        self.addCleanup(engine.shutdown)
+        first_send, release = threading.Event(), threading.Event()
+        send_input = engine._input_writer.send_bytes
+        send_control = engine._control.send_bytes
+
+        def hold_first_input(data):
+            first_send.set()
+            release.wait(3)
+            send_input(data)
+
+        def send_shutdown(data):
+            send_control(data)
+            release.set()
+
+        with patch.object(engine._input_writer, "send_bytes", new=hold_first_input), \
+                patch.object(engine._control, "send_bytes", new=send_shutdown):
+            try:
+                engine.enqueue_master_gain(0.5)
+                self.assertTrue(first_send.wait(1))
+                engine.enqueue_master_gain(0.25)
+                engine.shutdown()
+            finally:
+                release.set()
+
+        self.assertEqual(engine.master_gain, 0.25)
+        self.assertIsNone(engine.failure)
+        self.assertEqual(engine._process.exitcode, 0)
+
     def test_client_gets_shutdown_reply_before_cleanup_and_socket_removal(self):
         entered, release, listening = (threading.Event() for _ in range(3))
         cleanup_threads = []

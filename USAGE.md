@@ -2004,6 +2004,9 @@ Choice parameters list available choices instead of a numeric range:
 | `shutdown` | Shut down the vcpi daemon process |
 | `quit` / `exit` / `Ctrl-D` | Disconnect this client session |
 
+On a clean shutdown, the daemon drains inputs already queued for the audio owner
+before tearing down audio.
+
 `shutdown` acknowledges the request before saving and closing audio and MIDI
 resources. The client can exit while teardown is still running; wait for
 `[Host] Shutdown complete` in the daemon log before restarting.
