@@ -197,10 +197,11 @@ with tempfile.TemporaryDirectory(prefix="vcpi-image-smoke-") as directory:
         sample.writeframes(struct.pack("<h", 4096) * 4096)
 
     transport = native.Transport(str(root / "audio.mmap"), 64, True)
+    # This constant WAV has no beat grid; test playback, not sync eligibility.
     catalog = json.dumps({
         "version": 1, "id": "image-smoke", "bank_path": "session:image-smoke",
         "tracks": [{"id": "audio", "path": str(sample_path), "title": "Audio"}],
-        "play": True, "sync": False,
+        "play": True, "sync": False, "sync_filter": False,
     })
     plugin = native.Plugin(catalog, 44100, 64, "deck")
     engine = native.Engine(44100, 64)
@@ -208,15 +209,18 @@ with tempfile.TemporaryDirectory(prefix="vcpi-image-smoke-") as directory:
     try:
         runner = native.TrackRunner(transport, plugin, 44100, 64)
         # Settle the deck's click-prevention ramp before checking mixer gain.
-        for _ in range(16):
+        for _ in range(15):
             runner.render_once()
+        deck_audio = runner.render_once()
+        # The sinc resampler need not reproduce the PCM level bit-for-bit.
+        np.testing.assert_allclose(deck_audio, 0.125, rtol=0.02, atol=0)
         engine.attach(0, transport, 0.5, False, False)
         transport.send_midi(bytes(mido.Message("note_on", note=60, velocity=127).bytes()))
         # Fixed one-block pipeline: the first call requests, the next consumes.
         np.testing.assert_array_equal(engine.render_block(), np.zeros((64, 2), dtype=np.float32))
         runner.barrier()
         rendered = engine.render_block()
-        np.testing.assert_array_equal(rendered, np.full((64, 2), 0.0625, dtype=np.float32))
+        np.testing.assert_array_equal(rendered, deck_audio * 0.5)
         if engine.stats()["render_errors"] or transport.stats()["failure"]:
             raise RuntimeError("Native image smoke reported a render failure")
         print("Target dependency imports and native offline deck rendering passed")
