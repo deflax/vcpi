@@ -18,7 +18,7 @@ import tempfile
 import time
 
 
-DEFAULT_REPO = "ssh://git@git.deflax.net/deflax/vcpi.git"
+DEFAULT_REPO = "https://git.deflax.net/deflax/vcpi.git"
 ASSET_DIRS = ("patches", "samples", "sessions")
 SOCKET = "/run/vcpi/vcpi.sock"
 

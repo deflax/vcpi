@@ -243,15 +243,16 @@ chmod +x ~/vcpi-update
 ```bash
 # On the Pi (replace <tag-or-commit> with a tag name or full commit SHA):
 ~/vcpi-update <tag-or-commit>
-# Use a trusted mirror instead of the default git.deflax.net SSH remote:
+# Use a trusted mirror instead of the default git.deflax.net HTTPS remote:
 ~/vcpi-update --repo https://github.com/<owner>/vcpi.git <tag-or-commit>
 # Restore the previous installation and its pre-update automatic session:
 ~/vcpi-update --rollback
 ```
 
-The Pi needs access to the Git remote (including SSH credentials if needed),
-Python packages and native build dependencies. The updater builds a fresh
-environment as `pi` under `~/.vcpi-updates` while the old daemon keeps running.
+The Pi needs access to the Git remote, Python packages, and native build
+dependencies. The default HTTPS remote needs no SSH key; a private repository
+still requires HTTPS credentials. The updater builds a fresh environment as
+`pi` under `~/.vcpi-updates` while the old daemon keeps running.
 Once the build succeeds it asks for sudo to stop and start `payload.service`.
 After stopping, it backs up `~/.config/vcpi`, switches `/home/pi/vcpi` to the new
 release, and waits for a `status` response on the service socket. A failed
