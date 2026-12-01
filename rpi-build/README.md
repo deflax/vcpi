@@ -48,8 +48,8 @@ From repository root:
 cp rpi-build/wpa_supplicant.conf.dist rpi-build/wpa_supplicant.conf
 cp rpi-build/userconf.txt.dist rpi-build/userconf.txt
 
-# Replace password hash with your own SHA-512 hash
-HASH=$(openssl passwd -6 'your-strong-password')
+# Recommended: replace the template password before building
+HASH=$(openssl passwd -6)
 printf 'pi:%s\n' "$HASH" > rpi-build/userconf.txt
 
 sudo ./rpi-build/prepare-image.sh <raspios-image-url>
@@ -134,6 +134,11 @@ The builder sets the `pi` password from `userconf.txt` and completes Raspberry P
 OS account setup before publishing the image. No keyboard or monitor is required.
 There is no wait for Internet connectivity or time synchronization. Wi-Fi and SSH
 are enabled for local access. The builder does not configure a firewall.
+
+Connect with `ssh pi@<pi-ip>`. If you copied `userconf.txt.dist` to `userconf.txt`
+without changing it, the password is `vcpi`. If you set a custom password at
+build time, use that instead. If you used the template password, change it
+with `passwd` after your first login.
 
 `payload.service` runs as `pi`, sets `LOG_LEVEL=INFO`, and starts:
 
