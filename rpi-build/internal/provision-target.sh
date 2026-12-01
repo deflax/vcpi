@@ -126,7 +126,8 @@ done
 if ! id pi >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash pi
 fi
-usermod -aG audio,plugdev,sudo pi
+# Raspberry Pi OS can ship an existing pi account with a disabled login shell.
+usermod --shell /bin/bash -aG audio,plugdev,sudo pi
 printf '%s\n' "$VCPI_USERCONF" | chpasswd --encrypted
 unset VCPI_USERCONF
 

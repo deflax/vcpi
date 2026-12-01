@@ -252,3 +252,19 @@ journalctl -u payload -f
 
 On a connected display, service logs are also mirrored to the root console
 on `tty1` during startup.
+
+If SSH accepts the password but immediately prints `This account is currently
+not available`, check the login shell for `pi`. Older vcpi images could leave an
+existing `pi` account with a disabled shell. Rebuild with the current builder,
+or run `sudo usermod --shell /bin/bash pi` from another admin login. If no login
+works, power the Pi off, mount the card's Linux root partition on another Linux
+machine, and run (replace `/mnt/pi-root` with the mount point):
+
+```bash
+sudo usermod --prefix /mnt/pi-root --shell /bin/bash pi
+```
+
+Unmount the card before booting the Pi again. If HDMI still goes black, try
+`Ctrl+Alt+F2` for a second text console. Once SSH works, check the first console
+and display driver separately with `systemctl status getty@tty1.service` and
+`sudo journalctl -b -k -g 'drm|vc4|HDMI'`.
