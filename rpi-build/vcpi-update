@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Stage and switch vcpi releases on a provisioned Raspberry Pi."""
+
+import argparse
+import fcntl
+import filecmp
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+
+DEFAULT_REPO = "ssh://git@git.deflax.net/deflax/vcpi.git"
+ASSET_DIRS = ("patches", "samples", "sessions")
+SOCKET = "/run/vcpi/vcpi.sock"
+
+
+def run(*args, cwd=None):
+    subprocess.run(args, cwd=cwd, check=True)
+
+
+def service(action):
+    run("sudo", "systemctl", action, "payload.service")
+
+
+def stage(release, repo, revision):
+    run("git", "init", "--quiet", cwd=release)
+    ref = revision if re.fullmatch(r"[0-9a-fA-F]{40}", revision) else f"refs/tags/{revision}"
+    run("git", "fetch", "--depth=1", "--", repo, ref, cwd=release)
+    run("git", "checkout", "--quiet", "--detach", "FETCH_HEAD", cwd=release)
+    run("python3", "-m", "venv", ".venv", cwd=release)
+    python = release / ".venv/bin/python"
+    run(python, "-m", "pip", "install", "-e", ".", cwd=release)
+    for name in ("requirements.txt", "pyproject.toml"):
+        shutil.copyfile(release / name, release / ".venv" / f".vcpi-{name}")
+    run(python, "build_native.py", cwd=release)
+
+
+def custom_assets(source):
+    if (source / ".git").exists():
+        # Include ignored files: named sessions and samples often aren't tracked.
+        paths = set()
+        for args in (("diff", "--name-only", "-z", "HEAD"), ("ls-files", "--others", "-z")):
+            data = subprocess.check_output(("git", *args, "--", *ASSET_DIRS), cwd=source)
+            paths.update(Path(os.fsdecode(name)) for name in data.split(b"\0") if name)
+        yield from sorted(paths)
+    else:
+        # The original image is a snapshot with no index to distinguish stock assets.
+        for name in ASSET_DIRS:
+            root = source / name
+            if root.is_symlink():
+                yield Path(name)
+                continue
+            for directory, dirs, files in os.walk(root):
+                for entry in dirs[:]:
+                    if (Path(directory) / entry).is_symlink():
+                        dirs.remove(entry)
+                        files.append(entry)
+                for entry in files:
+                    yield (Path(directory) / entry).relative_to(source)
+
+
+def preserve_assets(source, release):
+    for path in custom_assets(source):
+        old, new = source / path, release / path
+        if not old.exists() and not old.is_symlink():
+            continue  # A deleted stock asset doesn't hide the updated copy.
+        if any((release / parent).is_symlink() for parent in path.parents):
+            raise RuntimeError(f"Asset conflict: {path} (destination parent is a symlink)")
+        if new.exists() or new.is_symlink():
+            if old.is_symlink() and new.is_symlink() and os.readlink(old) == os.readlink(new):
+                continue
+            if (not old.is_symlink() and not new.is_symlink() and old.is_file()
+                    and new.is_file() and filecmp.cmp(old, new, shallow=False)):
+                continue
+            raise RuntimeError(f"Asset conflict: {path}; back up or rename your copy before updating")
+        new.parent.mkdir(parents=True, exist_ok=True)
+        if old.is_symlink() or old.is_file():
+            shutil.copy2(old, new, follow_symlinks=False)
+        else:
+            raise RuntimeError(f"Cannot preserve non-file asset: {path}")
+
+
+def wait_for_status(timeout=30):
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            with socket.socket(socket.AF_UNIX) as conn:
+                conn.settimeout(min(remaining, 1))
+                conn.connect(SOCKET)
+                with conn.makefile("rb") as stream:
+                    for line in stream:  # Initial banner, then the status response.
+                        if line == b"\x00\n":
+                            break
+                    else:
+                        raise OSError("vcpi closed before sending its banner")
+                    conn.sendall(b"status\n")
+                    lines = []
+                    for line in stream:
+                        if line == b"\x00\n":
+                            if lines and not lines[0].lstrip().startswith(b"Error:"):
+                                return
+                            break
+                        if line.strip():
+                            lines.append(line)
+        except OSError:
+            pass
+        time.sleep(min(0.25, max(0, deadline - time.monotonic())))
+    raise RuntimeError(f"vcpi did not answer 'status' on {SOCKET}; see journalctl -u payload")
+
+
+class Deployment:
+    def __init__(self, home):
+        self.live = home / "vcpi"
+        self.store = home / ".vcpi-updates"
+        self.original = self.store / "original"
+        self.config = home / ".config/vcpi"
+        self.record = self.store / "previous.json"
+
+    def point_at(self, target, work):
+        if target == self.original:
+            if self.original.exists():
+                self.live.unlink(missing_ok=True)
+                self.original.rename(self.live)
+            elif self.live.is_symlink() or not self.live.is_dir():
+                raise RuntimeError(f"Original installation is missing at {self.original}")
+            return
+        if not self.live.is_symlink() and self.live.exists():
+            if self.original.exists():
+                raise RuntimeError(f"Original installation already exists at {self.original}")
+            self.live.rename(self.original)
+        link = work / "link"
+        link.unlink(missing_ok=True)
+        link.symlink_to(target, target_is_directory=True)
+        link.replace(self.live)
+
+    def restore_session(self, backup):
+        session = self.config / "session.json"
+        saved = backup / session.name
+        if saved.exists():
+            self.config.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=self.config) as tmp:
+                copy = Path(tmp) / session.name
+                shutil.copy2(saved, copy)
+                copy.replace(session)
+        else:
+            session.unlink(missing_ok=True)
+
+    def switch(self, work, target, rollback_backup=None):
+        current = self.live.resolve(strict=True) if self.live.is_symlink() else self.original
+        source = self.live.resolve(strict=True)
+        backup = work / "config"
+        if not source.is_dir() or not (target / ".venv/bin/python").is_file():
+            raise RuntimeError("Both the current and target installations must exist")
+        run("sudo", "-v")
+        starting = False
+        backed_up = False
+        try:
+            service("stop")
+            if self.config.exists():
+                shutil.copytree(self.config, backup, symlinks=True)
+            else:
+                backup.mkdir()
+            backed_up = True
+            if rollback_backup is None:
+                preserve_assets(source, target)
+            self.point_at(target, work)
+            if rollback_backup is not None:
+                self.restore_session(rollback_backup)
+            starting = True
+            service("start")
+            wait_for_status()
+            if rollback_backup is None:
+                pending = work / "previous.json"
+                pending.write_text(json.dumps({"target": str(current), "backup": str(backup)}) + "\n")
+                pending.replace(self.record)
+            else:
+                self.record.unlink()
+        except BaseException as exc:
+            print("Switch failed; restarting the previous installation.", file=sys.stderr)
+            try:
+                if starting:
+                    service("stop")
+                self.point_at(current, work)
+                if backed_up:
+                    self.restore_session(backup)
+                service("start")
+                wait_for_status()
+            except Exception as recovery_error:
+                raise RuntimeError(f"Switch failed ({exc}); recovery also failed: {recovery_error}") from recovery_error
+            raise
+
+    def update(self, repo, revision):
+        if not self.live.is_dir():
+            raise RuntimeError(f"No installed vcpi directory at {self.live}")
+        work = Path(tempfile.mkdtemp(prefix="update-", dir=self.store))
+        release = work / "release"
+        release.mkdir()
+        try:
+            stage(release, repo, revision)
+        except BaseException:
+            shutil.rmtree(work)
+            raise
+        self.switch(work, release)
+        print(f"vcpi now runs from {release}")
+
+    def rollback(self):
+        if not self.record.is_file():
+            raise RuntimeError("No previous installation is available for rollback")
+        previous = json.loads(self.record.read_text())
+        backup = Path(previous["backup"])
+        if not backup.is_dir():
+            raise RuntimeError(f"Rollback session backup is missing: {backup}")
+        work = Path(tempfile.mkdtemp(prefix="rollback-", dir=self.store))
+        self.switch(work, Path(previous["target"]), backup)
+        print(f"Rolled back vcpi. The replaced version's config backup is at {work / 'config'}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("revision", nargs="?", help="Git tag or commit to deploy")
+    parser.add_argument("--repo", default=DEFAULT_REPO, help="Git remote (default: %(default)s)")
+    parser.add_argument("--rollback", action="store_true", help="restore the previous installation")
+    args = parser.parse_args()
+    if args.rollback == bool(args.revision):
+        parser.error("specify either a tag or commit, or --rollback")
+    if pwd.getpwuid(os.geteuid()).pw_name != "pi":
+        parser.error("run as pi, not with sudo")
+
+    def interrupt(_signum, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, interrupt)
+    deployment = Deployment(Path("/home/pi"))
+    try:
+        deployment.store.mkdir(mode=0o700, exist_ok=True)
+        with (deployment.store / "lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError("Another vcpi update is already running") from None
+            if args.rollback:
+                deployment.rollback()
+            else:
+                deployment.update(args.repo, args.revision)
+    except (OSError, RuntimeError, subprocess.CalledProcessError, KeyboardInterrupt) as exc:
+        print(f"vcpi-update: {exc or 'interrupted'}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

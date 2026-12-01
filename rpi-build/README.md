@@ -9,16 +9,17 @@ at first boot or during normal use. SSH and Ableton Link use the local network.
 - `prepare-image.sh` - image download, mount, provisioning, and packing
 - `internal/provision-target.sh` - internal, non-executable target provisioner;
   called only by `prepare-image.sh` inside the mounted image
+- `vcpi-update` - stages updates and rolls them back on an installed Pi
 - `services/wifi-unblock.service` - unblocks rfkill and enables Wi-Fi at startup
 - `services/payload.service` - starts vcpi daemon on boot
 - `services/journald-console.conf` - mirrors journal logs to root console (tty1)
 - `userconf.txt.dist` - template for Raspberry Pi credentials
 - `wpa_supplicant.conf.dist` - template Wi-Fi config
 
-Run only `prepare-image.sh`. The internal provisioner has no executable bit and
-rejects explicit `bash` invocation unless the builder supplies both its build
-flag and a marker inside the target root. This prevents accidental host execution;
-it is not a security sandbox.
+To build an image, run `prepare-image.sh`. The internal provisioner has no
+executable bit and rejects explicit `bash` invocation unless the builder
+supplies both its build flag and a marker inside the target root. This prevents
+accidental host execution; it is not a security sandbox.
 
 
 ## Quick Build
@@ -104,6 +105,8 @@ sudo PLUGDATA_URL=https://mirror.example/plugdata-Debian-aarch64.tar.xz \
 - A `pi` account is created using `userconf.txt`, with audio/plugdev/sudo access.
 - Python venv is created at `/home/pi/vcpi/.venv`, including the launcher dependency
   stamp so `./vcpi` does not run pip on first use.
+- The standalone updater is installed at `/home/pi/vcpi-update`, outside the
+  application directory so it remains available if an update fails.
 - Cardinal 26.01 ARM64 VST3 is installed at `/usr/local/lib/vst3/Cardinal.vst3`.
 - plugdata v0.9.3-2 Debian ARM64 instrument VST3 is installed at
   `/usr/local/lib/vst3/plugdata.vst3`, alongside Cardinal. Its architecture and
@@ -226,20 +229,50 @@ the unpaced null sink is not evidence of latency or audio quality.
 
 ## Updating
 
-Rebuild and flash a new image from the updated local checkout. The deployed
-application is a source snapshot, not a Git clone, so `git pull` is not available
-inside `/home/pi/vcpi`. Back up your sessions and custom assets before reflashing.
-
-If manually transferring source changes to a running Pi, dependency changes
-require internet (or a separately prepared package cache). Native-only changes
-can use the retained build tree:
+To update the application without reflashing, SSH in as `pi` and run the
+standalone updater. Images built before it was bundled need a one-time copy
+from your local checkout:
 
 ```bash
-cd /home/pi/vcpi
-sudo systemctl stop payload
-.venv/bin/python build_native.py
-sudo systemctl start payload
+# On your workstation, from the repository root:
+scp rpi-build/vcpi-update pi@<pi-ip>:vcpi-update
+# On the Pi, as pi:
+chmod +x ~/vcpi-update
 ```
+
+```bash
+# On the Pi (replace <tag-or-commit> with a tag name or full commit SHA):
+~/vcpi-update <tag-or-commit>
+# Use a trusted mirror instead of the default git.deflax.net SSH remote:
+~/vcpi-update --repo https://github.com/<owner>/vcpi.git <tag-or-commit>
+# Restore the previous installation and its pre-update automatic session:
+~/vcpi-update --rollback
+```
+
+The Pi needs access to the Git remote (including SSH credentials if needed),
+Python packages and native build dependencies. The updater builds a fresh
+environment as `pi` under `~/.vcpi-updates` while the old daemon keeps running.
+Once the build succeeds it asks for sudo to stop and start `payload.service`.
+After stopping, it backs up `~/.config/vcpi`, switches `/home/pi/vcpi` to the new
+release, and waits for a `status` response on the service socket. A failed
+switch rolls back automatically. On the first successful update, the
+image's original directory is retained for rollback in `~/.vcpi-updates/original`.
+The `status` check confirms the daemon is serving requests, not that it
+restored your set or opened audio. After updating, check `status` and
+`journalctl -u payload` before relying on the new version live.
+
+Custom files in `patches/`, `samples/`, and `sessions/` are copied forward
+without overwriting files shipped by the new revision. For the original image
+snapshot (which lacks Git metadata), even a changed bundled file with the same
+name is treated as a conflict. Back up or rename the old copy before retrying.
+Files stored elsewhere stay where they are. Rollback restores the backed-up
+automatic session, not changes made to the set after the update. Keep enough
+free disk space for the new build and retained releases; saved sets may still
+refer to paths in an older release.
+
+The updater replaces vcpi application code, not Raspberry Pi OS, system
+services, or system-installed plugins. Rebuild and flash a new image if you
+need changes to those parts of the deployment.
 
 ## Debugging
 

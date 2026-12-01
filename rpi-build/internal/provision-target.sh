@@ -136,6 +136,7 @@ unset VCPI_USERCONF
 /usr/bin/cancel-rename pi
 
 install -d -o pi -g pi /home/pi
+install -m 0755 -o pi -g pi "$PROJECT_DIR/rpi-build/vcpi-update" /home/pi/vcpi-update
 printf '%s\n' '/usr/bin/jackd -P75 -p16 -dalsa -dhw:0 -p1024 -n3' > /home/pi/.jackdrc
 chown pi:pi /home/pi/.jackdrc
 
