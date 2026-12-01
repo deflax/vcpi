@@ -170,6 +170,13 @@ PY
 
 chown -R pi:pi "$PROJECT_DIR"
 
+# Keep the command on PATH while the updater switches the checkout at /home/pi/vcpi.
+install -d -m 0755 /usr/local/bin
+install -m 0755 /dev/stdin /usr/local/bin/vcpi <<'EOF'
+#!/bin/sh
+exec /home/pi/vcpi/vcpi --socket /run/vcpi/vcpi.sock "$@"
+EOF
+
 # Run as the eventual service user, without needing a device, display or network.
 # Exercise the installed native extension, MIDI, mmap handoff and engine mixer.
 runuser -u pi -- env -u DISPLAY -u WAYLAND_DISPLAY "$PYTHON" - <<'PY'

@@ -107,6 +107,8 @@ sudo PLUGDATA_URL=https://mirror.example/plugdata-Debian-aarch64.tar.xz \
 - A `pi` account is created using `userconf.txt`, with audio/plugdev/sudo access.
 - Python venv is created at `/home/pi/vcpi/.venv`, including the launcher dependency
   stamp so `./vcpi` does not run pip on first use.
+- The `vcpi` client command is installed in `/usr/local/bin` and uses the
+  checkout's launcher and virtualenv.
 - The standalone updater is installed at `/home/pi/vcpi-update`, outside the
   application directory so it remains available if an update fails.
 - Cardinal 26.01 ARM64 VST3 is installed at `/usr/local/lib/vst3/Cardinal.vst3`.
@@ -151,7 +153,10 @@ with `passwd` after your first login.
 /home/pi/vcpi/.venv/bin/python -m vcpi serve --socket /run/vcpi/vcpi.sock
 ```
 
-Connect with `/home/pi/vcpi/vcpi`. Audio is still started explicitly from the CLI:
+Run `vcpi` as `pi` from any directory. The installed command connects to
+`/run/vcpi/vcpi.sock` by default, matching `payload.service` regardless of your
+login shell's `XDG_RUNTIME_DIR`. Pass `vcpi --socket <path>` to connect to a
+different socket. Audio is still started explicitly from the CLI:
 
 ```text
 track 1 vcv default
