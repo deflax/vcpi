@@ -263,8 +263,11 @@ still requires HTTPS credentials. The updater builds a fresh environment as
 Once the build succeeds it asks for sudo to stop and start `payload.service`.
 After stopping, it backs up `~/.config/vcpi`, switches `/home/pi/vcpi` to the new
 release, and waits for a `status` response on the service socket. A failed
-switch rolls back automatically. On the first successful update, the
-image's original directory is retained for rollback in `~/.vcpi-updates/original`.
+switch rolls back automatically. After a successful switch, `vcpiadm` keeps the
+active release and at most two inactive release trees. The original image
+directory at `~/.vcpi-updates/original` counts toward that limit. The current
+rollback target is always kept, and session/config backups are not pruned.
+`--rollback` still restores only the release active before the last update.
 The `status` check confirms the daemon is serving requests, not that it
 restored your set or opened audio. After updating, check `status` and
 `journalctl -u payload` before relying on the new version live.
@@ -277,8 +280,9 @@ snapshot (which lacks Git metadata), even a changed bundled file with the same
 name is treated as a conflict. Back up or rename the old copy before retrying.
 Files stored elsewhere stay where they are. Rollback restores the backed-up
 automatic session, not changes made to the set after the update. Keep enough
-free disk space for the new build and retained releases; saved sets may still
-refer to paths in an older release.
+free disk space for the staged build and retained releases. Move any files you
+need out of old release directories before updating: saved sets may still refer
+to paths that pruning removes.
 
 The updater replaces vcpi application code, not Raspberry Pi OS, system
 services, or system-installed plugins. Rebuild and flash a new image if you

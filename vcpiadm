@@ -154,6 +154,27 @@ class Deployment:
         else:
             session.unlink(missing_ok=True)
 
+    def prune_releases(self, active, rollback_target):
+        releases = []
+        for work in self.store.glob("update-*"):
+            release = work / "release"
+            if not work.is_symlink() and not release.is_symlink() and release.is_dir():
+                releases.append(release)
+        releases.sort(key=lambda release: release.parent.stat().st_mtime_ns, reverse=True)
+        if not self.original.is_symlink() and self.original.is_dir():
+            releases.append(self.original)
+
+        # Always reserve a slot for the recorded rollback target, even if a newer
+        # staged release was left behind by a failed switch.
+        keep = 2 - (rollback_target in releases)
+        for release in releases:
+            if release == active or release == rollback_target:
+                continue
+            if keep:
+                keep -= 1
+            else:
+                shutil.rmtree(release)
+
     def switch(self, work, target, rollback_backup=None):
         current = self.live.resolve(strict=True) if self.live.is_symlink() else self.original
         source = self.live.resolve(strict=True)
@@ -197,6 +218,13 @@ class Deployment:
             except Exception as recovery_error:
                 raise RuntimeError(f"Switch failed ({exc}); recovery also failed: {recovery_error}") from recovery_error
             raise
+
+        # Cleanup isn't part of cutover: never delete a recovery target or
+        # attempt to undo a healthy deployment because cleanup failed.
+        try:
+            self.prune_releases(target, current if rollback_backup is None else None)
+        except OSError as exc:
+            raise RuntimeError(f"Release switch succeeded, but old releases could not be pruned: {exc}") from exc
 
     def update(self, repo, revision):
         if not self.live.is_dir():

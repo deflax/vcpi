@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import os
 import runpy
 import shutil
 import socket
@@ -40,7 +41,7 @@ class PiUpdaterTests(unittest.TestCase):
         (path / "version").write_text(version)
 
     def release(self, version: str) -> tuple[Path, Path]:
-        work = Path(tempfile.mkdtemp(dir=self.install.store))
+        work = Path(tempfile.mkdtemp(prefix="update-", dir=self.install.store))
         target = work / "release"
         self.make_release(target, version)
         return work, target
@@ -72,6 +73,30 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertEqual(self.session.read_text(), "original session")
         backup, = self.install.store.glob("rollback-*/config/session.json")
         self.assertEqual(backup.read_text(), "new session")
+
+    def test_retention_keeps_active_and_two_inactive_releases_and_preserves_rollback(self):
+        targets = []
+
+        def versions_on_disk():
+            paths = [self.install.original, *self.install.store.glob("update-*/release")]
+            return {(path / "version").read_text() for path in paths if path.is_dir()}
+
+        with patch.dict(self.script, run=lambda *args: None, service=lambda action: None,
+                        wait_for_status=lambda: None):
+            for number in range(1, 5):
+                work, target = self.release(f"release {number}")
+                self.install.switch(work, target)
+                os.utime(work, (number, number))
+                targets.append(target)
+                self.session.write_text(f"session {number}")
+
+            self.assertEqual(self.install.live.resolve(), targets[-1])
+            self.assertEqual(versions_on_disk(), {"release 2", "release 3", "release 4"})
+            self.install.rollback()
+
+        self.assertEqual(self.install.live.resolve(), targets[-2])
+        self.assertEqual(self.session.read_text(), "session 3")
+        self.assertEqual(versions_on_disk(), {"release 2", "release 3", "release 4"})
 
     def test_unhealthy_release_cannot_replace_the_active_release_or_session(self):
         first_work, first = self.release("first")
