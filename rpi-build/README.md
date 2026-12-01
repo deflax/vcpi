@@ -9,7 +9,7 @@ at first boot or during normal use. SSH and Ableton Link use the local network.
 - `prepare-image.sh` - image download, mount, provisioning, and packing
 - `internal/provision-target.sh` - internal, non-executable target provisioner;
   called only by `prepare-image.sh` inside the mounted image
-- `vcpi-update` - stages updates and rolls them back on an installed Pi
+- [`vcpiadm`](../vcpiadm) (in the repository root) - updates an installed Pi and rolls back releases
 - `services/wifi-unblock.service` - unblocks rfkill and enables Wi-Fi at startup
 - `services/payload.service` - starts vcpi daemon on boot
 - `services/journald-console.conf` - mirrors journal logs to root console (tty1)
@@ -109,8 +109,8 @@ sudo PLUGDATA_URL=https://mirror.example/plugdata-Debian-aarch64.tar.xz \
   stamp so `./vcpi` does not run pip on first use.
 - The `vcpi` client command is installed in `/usr/local/bin` and uses the
   checkout's launcher and virtualenv.
-- The standalone updater is installed at `/home/pi/vcpi-update`, outside the
-  application directory so it remains available if an update fails.
+- The standalone `vcpiadm` updater is installed in `/usr/local/bin` alongside
+  `vcpi`, outside the application directory so it remains available if an update fails.
 - Cardinal 26.01 ARM64 VST3 is installed at `/usr/local/lib/vst3/Cardinal.vst3`.
 - plugdata v0.9.3-2 Debian ARM64 instrument VST3 is installed at
   `/usr/local/lib/vst3/plugdata.vst3`, alongside Cardinal. Its architecture and
@@ -236,24 +236,24 @@ the unpaced null sink is not evidence of latency or audio quality.
 
 ## Updating
 
-To update the application without reflashing, SSH in as `pi` and run the
-standalone updater. Images built before it was bundled need a one-time copy
-from your local checkout:
+To update the application without reflashing, SSH in as `pi` and run `vcpiadm`
+without `sudo`. If your image does not have `vcpiadm`, install it once from your
+local checkout:
 
 ```bash
 # On your workstation, from the repository root:
-scp rpi-build/vcpi-update pi@<pi-ip>:vcpi-update
+scp vcpiadm pi@<pi-ip>:vcpiadm
 # On the Pi, as pi:
-chmod +x ~/vcpi-update
+sudo install -m 0755 ~/vcpiadm /usr/local/bin/vcpiadm
 ```
 
 ```bash
 # On the Pi (replace <tag-or-commit> with a tag name or full commit SHA):
-~/vcpi-update <tag-or-commit>
+vcpiadm <tag-or-commit>
 # Use a trusted mirror instead of the default git.deflax.net HTTPS remote:
-~/vcpi-update --repo https://github.com/<owner>/vcpi.git <tag-or-commit>
+vcpiadm --repo https://github.com/<owner>/vcpi.git <tag-or-commit>
 # Restore the previous installation and its pre-update automatic session:
-~/vcpi-update --rollback
+vcpiadm --rollback
 ```
 
 The Pi needs access to the Git remote, Python packages, and native build

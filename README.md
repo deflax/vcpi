@@ -68,6 +68,7 @@ daemon.
 
 The [Raspberry Pi image guide](rpi-build/README.md) covers building a preconfigured
 64-bit image that starts vcpi at boot and runs without Internet access on the Pi.
+Use [`vcpiadm`](rpi-build/README.md#updating) to update or roll back an installed Pi.
 
 ## License
 

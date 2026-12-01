@@ -252,7 +252,7 @@ def main():
             else:
                 deployment.update(args.repo, args.revision)
     except (OSError, RuntimeError, subprocess.CalledProcessError, KeyboardInterrupt) as exc:
-        print(f"vcpi-update: {exc or 'interrupted'}", file=sys.stderr)
+        print(f"vcpiadm: {exc or 'interrupted'}", file=sys.stderr)
         return 1
     return 0
 

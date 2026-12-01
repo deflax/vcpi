@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "rpi-build/vcpi-update"
+SCRIPT = Path(__file__).resolve().parents[1] / "vcpiadm"
 
 
 class PiUpdaterTests(unittest.TestCase):

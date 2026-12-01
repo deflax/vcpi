@@ -161,8 +161,8 @@ sed -i 's/dtoverlay=vc4-kms-v3d$/dtoverlay=vc4-kms-v3d,noaudio/' "$BOOT_MOUNT/co
 mkdir -p "$MOUNT_DIR/home/pi/vcpi"
 tar -C "$REPO_DIR" --exclude='__pycache__' --exclude='*.egg-info' \
   --exclude='src/vcpi/_vcpi_native*.so' -cf - \
-  src patches sessions docs rpi-build/README.md rpi-build/vcpi-update \
-  build_native.py pyproject.toml requirements.txt vcpi vcpid README.md \
+  src patches sessions docs rpi-build/README.md \
+  build_native.py pyproject.toml requirements.txt vcpi vcpid vcpiadm README.md \
   LICENSE | tar -C "$MOUNT_DIR/home/pi/vcpi" -xf -
 if [ -e "$REPO_DIR/.git" ] && revision=$(git -C "$REPO_DIR" rev-parse --verify HEAD 2>/dev/null); then
   printf '%s\n' "$revision" > "$MOUNT_DIR/home/pi/vcpi/.vcpi-revision"
