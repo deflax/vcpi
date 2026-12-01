@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from vcpi.commands import inspection
 from vcpi.commands.cli import HostCLI
 from vcpi.commands.context import parse_named_source, source_args
 from vcpi.link import LinkSync
@@ -47,6 +48,20 @@ class CLICommandTests(unittest.TestCase):
         self.output.truncate()
         result = self.cli.onecmd(command)
         return result, self.output.getvalue()
+
+    def test_about_reports_the_daemon_revision_for_an_image_snapshot(self):
+        revision = "0123456789abcdef0123456789abcdef01234567"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for expected, marker in (
+                ("unknown", None),
+                (f"{revision} (image snapshot; may include local changes)", revision),
+            ):
+                if marker is not None:
+                    (root / ".vcpi-revision").write_text(f"{marker}\n", encoding="ascii")
+                with patch.object(inspection, "_BUILD_REVISION", inspection._read_build_revision(root)):
+                    _, text = self.execute("about")
+                self.assertIn(f"Revision: {expected}", text.splitlines())
 
     def test_gain_reads_and_sets_both_target_kinds(self):
         for command, expected in (("gain 1", 0.5), ("gain 1 0.2", 0.2)):

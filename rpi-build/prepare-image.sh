@@ -164,6 +164,9 @@ tar -C "$REPO_DIR" --exclude='__pycache__' --exclude='*.egg-info' \
   src patches sessions docs rpi-build/README.md rpi-build/vcpi-update \
   build_native.py pyproject.toml requirements.txt vcpi vcpid README.md \
   LICENSE | tar -C "$MOUNT_DIR/home/pi/vcpi" -xf -
+if [ -e "$REPO_DIR/.git" ] && revision=$(git -C "$REPO_DIR" rev-parse --verify HEAD 2>/dev/null); then
+  printf '%s\n' "$revision" > "$MOUNT_DIR/home/pi/vcpi/.vcpi-revision"
+fi
 
 if [ -e "$MOUNT_DIR/etc/resolv.conf" ] || [ -L "$MOUNT_DIR/etc/resolv.conf" ]; then
   mv "$MOUNT_DIR/etc/resolv.conf" "$MOUNT_DIR/root/vcpi-resolv.conf"

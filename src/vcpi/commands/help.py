@@ -181,7 +181,7 @@ HELP_TOPICS = {
     "deps": ("Report dependency availability", "deps", "No arguments or options.",
              "Reports native audio, aalink, python-rtmidi and mido availability."),
     "about": ("Show project information", "about", "No arguments or options.",
-              "Displays the logo, project URL and license."),
+              "Displays the logo, daemon source revision, project URL and license."),
     "quit": ("Exit the current CLI session", "quit", "No arguments or options.",
              "A socket client disconnects without stopping the daemon. Standalone CLI shuts down its host. Alias: exit. Related: shutdown."),
     "exit": ("Exit the current CLI session", "exit", "No arguments or options.",

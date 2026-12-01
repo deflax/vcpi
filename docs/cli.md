@@ -229,7 +229,7 @@ Choice parameters list available choices instead of a numeric range:
 
 | Command | Description |
 |---|---|
-| `about` | Print the vcpi logo and basic project info |
+| `about` | Print the vcpi logo, the daemon’s source commit SHA (if known), and project info |
 | `status` | Print combined system status |
 | `ps [--all] [--cpu\|--mem]` | Show daemon/child processes and threads; optionally sort by descending CPU or resident memory |
 | `deps` | Check optional dependency availability |
