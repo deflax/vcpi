@@ -17,7 +17,7 @@ def _metadata_text(value, default: str = "n/a") -> str:
     return default if value is None else str(value)
 
 
-def plugin_metadata_rows(plugin: PluginSnapshot) -> list[tuple[str, str]]:
+def plugin_metadata_rows(plugin: PluginSnapshot, *, include_path: bool = True) -> list[tuple[str, str]]:
     """Return metadata fields without accessing a live native plugin."""
     # -- gather metadata -----------------------------------------------------
     name = _metadata_text(plugin.name, "Unknown")
@@ -28,7 +28,7 @@ def plugin_metadata_rows(plugin: PluginSnapshot) -> list[tuple[str, str]]:
     identifier = _metadata_text(plugin.identifier)
     latency = _metadata_text(plugin.reported_latency_samples, "0")
     plugin_type = _metadata_text(plugin.info_type, "Unknown")
-    path = _metadata_text(plugin.path_to_plugin_file, "")
+    path = plugin.path_to_plugin_file if include_path else None
 
     # -- parameters summary --------------------------------------------------
     params = plugin.parameters

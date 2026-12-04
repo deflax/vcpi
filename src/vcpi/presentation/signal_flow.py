@@ -307,8 +307,10 @@ def _build_flow_snapshot(host, engine):
         if track is not None:
             track_row("Mixer", f"gain {_value(track.gain)}; mute {_value(track.muted)}; solo {_value(track.solo)}",
                       f"enabled {_value(track.enabled)}")
-            if track.source_type == "deck":
+            is_deck = track.source_type == "deck"
+            if is_deck:
                 deck = track.deck
+                track_row("Playlist locator", _value(deck.get("bank_path", "not cached")))
                 track_row("Deck transport", "playing" if deck.get("play") else "paused",
                           f"{_value(deck.get('position', 0))} / {_value(deck.get('duration', 0))} s; "
                           f"{deck.get('state', 'not cached')}")
@@ -353,17 +355,16 @@ def _build_flow_snapshot(host, engine):
                     analysis += f"; {song_id} — {entry.get('path', 'not cached')}"
                     title = entry.get("title") or Path(entry.get("path", "")).name or song_id
                     track_row(f"Playlist {ordinal}{marker}", title, analysis)
-            track_row("Source path", track.path)
             track_row("Worker", f"PID {track.worker_pid if track.worker_pid is not None else 'none'}",
                       f"failure: {track.worker_failure or 'none'}; missed blocks: {track.worker_misses}")
             track_row("Worker buffering", f"{track.buffering_samples} samples")
             if track.plugin is not None:
-                for field, value in plugin_metadata_rows(track.plugin):
+                for field, value in plugin_metadata_rows(track.plugin, include_path=not is_deck):
                     track_row(field, value)
             for field, path in (("VCV patch", track.vcv_patch_path), ("PD patch", track.pd_patch_path)):
                 if path:
                     track_row(field, path)
-            if track.source_type == "deck":
+            if is_deck:
                 for field in ("bank_id", "track_id", "track_title", "requested_track_id", "request_id",
                               "cue", "nudge", "phase_offset", "beat_offset",
                               "beat_confidence", "playback_speed", "beat_phase_error"):

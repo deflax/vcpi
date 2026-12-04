@@ -190,9 +190,12 @@ not a fresh peer-tempo reading. There is no external audio-input path.
 
 `show` deliberately reads cached owner health; `status` may detect a newly exited
 owner before a `show` snapshot does. Missing cached values are marked as such.
-`show <track>` includes the source path, worker diagnostics, and instrument
+`show <track>` includes worker diagnostics and cached instrument metadata:
 vendor, version, category, type, ID, latency, description and parameter counts.
-Effect views expose the same full cached plugin metadata:
+**Path** is the plugin location on instrument and effect views; **VCV patch**
+and **PD patch** show the patch file separately. Deck views show the
+**Playlist locator** (which may be a `session:…` label) and the file path of
+each playlist entry.
 
 ```text
 show 1

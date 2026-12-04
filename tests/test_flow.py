@@ -2,6 +2,7 @@
 
 import copy
 import io
+import re
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, PropertyMock, patch
@@ -177,7 +178,10 @@ class FlowTests(unittest.TestCase):
 
     def test_show_deck_reads_cached_state_and_retains_playlist_paths(self):
         self.track.source_type = "deck"
+        self.track.path = "session:previous"
+        self.track.plugin.path_to_plugin_file = self.track.path
         self.track.deck = {
+            "bank_path": "session:current",
             "track_id": "first", "requested_track_id": "second",
             "track_title": "Opening", "bpm": 125, "play": True,
             "tracks": [{"id": "first", "path": "/music/opening.wav"}],
@@ -187,6 +191,10 @@ class FlowTests(unittest.TestCase):
         cli = HostCLI(self.host, stdout=output, owns_host=False)
         cli.onecmd("show 1")
         text = output.getvalue()
+        self.assertIn("Playlist locator", text)
+        self.assertEqual(text.count("session:current"), 1)
+        self.assertNotIn("session:previous", text)
+        self.assertNotIn("Source path", text)
         self.assertIn("125 BPM", text)
         self.assertIn("/music/opening.wav", text)
         self.assertIn("second", text)
@@ -204,7 +212,7 @@ class FlowTests(unittest.TestCase):
                                           ("slow", "Slow"), ("silent", "Silent"),
                                           ("waiting", "Waiting"))],
         }
-        rows = [row for row in self.rows("track1") if row[0].startswith("Playlist ")]
+        rows = [row for row in self.rows("track1") if re.match(r"Playlist \d", row[0])]
         self.assertEqual(rows, [
             ["Playlist 1 (current)", "Playing", "166 BPM; current — /music/current.wav"],
             ["Playlist 2 (requested)", "Next", "analyzing; next — /music/next.wav"],
@@ -217,7 +225,7 @@ class FlowTests(unittest.TestCase):
                                track_title="Next", state="ready", bpm=174,
                                analyzing_track_id="")
         self.track.deck["song_bpms"]["next"] = 174
-        rows = [row for row in self.rows("track1") if row[0].startswith("Playlist ")]
+        rows = [row for row in self.rows("track1") if re.match(r"Playlist \d", row[0])]
         self.assertEqual(rows[0][0], "Playlist 1")
         self.assertEqual(rows[1], ["Playlist 2 (current)", "Next", "174 BPM; next — /music/next.wav"])
         self.track.deck["sync_filter"] = False
@@ -300,8 +308,19 @@ class FlowTests(unittest.TestCase):
         rows = self.rows("track1")
         labels = {row[0] for row in rows}
         self.assertTrue({"State", "Chain", "MIDI channels", "Sequencer banks", "Mixer", "Output"} <= labels)
-        self.assertTrue({"Worker", "Worker buffering", "Source path"} <= labels)
+        self.assertTrue({"Worker", "Worker buffering"} <= labels)
+        self.assertNotIn("Source path", labels)
         self.assert_plugin_metadata(rows, self.track.plugin, (4, 3, 1, 2))
+
+    def test_patch_paths_stay_distinct_from_plugin_path(self):
+        for source, label in (("vcv", "VCV patch"), ("pd", "PD patch")):
+            with self.subTest(source=source):
+                self.track.source_type = source
+                patch_path = f"/patches/lead.{source}"
+                with patch.object(self.track, f"{source}_patch_path", patch_path):
+                    rows = {row[0]: row[1] for row in self.rows("track1")}
+                self.assertEqual(rows["Path"], self.track.plugin.path_to_plugin_file)
+                self.assertEqual(rows[label], patch_path)
 
     def assert_plugin_metadata(self, rows, plugin, counts):
         text = "\n".join(" ".join(row) for row in rows)
@@ -311,6 +330,7 @@ class FlowTests(unittest.TestCase):
             with self.subTest(metadata=value):
                 self.assertIn(value, text)
         by_field = {row[0].strip().lower(): row[1] for row in rows}
+        self.assertEqual(by_field["path"], plugin.path_to_plugin_file)
         for field, count in zip(("reported parameters", "automatable parameters (reported)",
                                  "boolean parameters (reported)", "discrete parameters (reported)"), counts):
             self.assertEqual(by_field[field], str(count))
