@@ -57,7 +57,8 @@ class DeckCLITests(unittest.TestCase):
             tracks=[self.track] + [None] * 7, master_effects=[],
             deck_command=Mock(), set_parameter=Mock(return_value=2),
             request=Mock(side_effect=AssertionError("read must be cache-only")))
-        self.host = SimpleNamespace(engine=self.engine, load_deck=Mock(return_value=self.track))
+        self.host = SimpleNamespace(engine=self.engine, track_focus=TrackFocus(),
+                                    load_deck=Mock(return_value=self.track))
         self.output = io.StringIO()
         self.cli = HostCLI(self.host, stdout=self.output, owns_host=False)
 
@@ -156,7 +157,7 @@ class DeckCLITests(unittest.TestCase):
         lines = self.output.getvalue().splitlines()
         names = [line.strip().split(" = ", 1)[0] for line in lines if " = " in line]
         self.assertEqual(names, [*self.track.plugin.parameters, ".gain",
-                                 ".low", ".mid", ".high", ".mute", ".solo"])
+                                 ".low", ".mid", ".high", ".mute", ".solo", ".focus"])
         rendered = io.StringIO()
         display_response(Console(file=rendered, width=140, color_system=None), "get 1", lines)
         text = rendered.getvalue()
@@ -165,6 +166,7 @@ class DeckCLITests(unittest.TestCase):
         self.assertIn("12.5 s", text)
         self.assertIn("Source controls:", text)
         self.assertIn("Mixer:", text)
+        self.assertIn(".focus", text)
         self.assertNotIn("Opening title", text)
         self.assertNotIn("/music/", text)
 

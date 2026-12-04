@@ -25,7 +25,7 @@ output; MIDI ports & routing; and sequencing, tempo & Link.
 The separator appears in both plain and interactive output.
 Commands follow an explicit order within each group: `save`, `load`; `status`,
 `ps`, `deps`, `debug`; `help`, `about`, `quit`, `shutdown`; `show`; `track`, `get`,
-`set`; `audio`; `midi`, `midimix`, `beatstep`, `note`; and
+`set`, `focus`; `audio`; `midi`, `midimix`, `beatstep`, `note`; and
 `tempo`, `clock`, `transport`, `ableton`, `seq`. The `exit` alias appears in the description of `quit`, not as a
 separate row; it remains available as a command and completion.
 Use `help <command>` for detailed syntax, defaults, and usage. Nested topics
@@ -56,7 +56,7 @@ parameters.
 | Context | Suggestions |
 |---|---|
 | Command name / `help` | Available commands and help topics |
-| `set focus` | Track numbers 1–16, including empty tracks |
+| `focus` | Track numbers 1–16, including empty tracks |
 | `audio` / `audio start` | Subcommands and cached output-device indexes |
 | `midi` / `midimix` / `beatstep` | Subcommands, port directions, current hardware indexes, and opened-input close indexes |
 | `midi link` / `midi cut` | MIDI channels and routing tracks |
@@ -65,11 +65,11 @@ parameters.
 | `clock` / `transport` | Timing authority and transport actions |
 | `note` | Track targets and note option flags |
 | `track` | Track types, installed plugins, patch names, sample packs/samples, and loaded effect indexes for `fx clear` |
-| `show` / `get` / `set` | View or parameter targets and loaded effect indexes; `get` and `set` also offer `focus` |
-| `get` parameter names | Track mixer names (only `.gain` on master), cached musical controls, and `--controls`, `--settings`, `--midi`, `--unused`, `--all` |
+| `show` / `get` / `set` | View or parameter targets and loaded effect indexes |
+| `get` parameter names | Track `.focus`, track mixer names (only `.gain` on master), cached musical controls, and `--controls`, `--settings`, `--midi`, `--unused`, `--all` |
 | `get <target> <listing flag>` | No further arguments |
-| `set` parameter names | Track mixer names, master `.gain`, cached controls and plugin settings; no MIDI or unused slots |
-| `set` value | `on` and `off` for `.mute` and `.solo`; plugin boolean literals and enum choices, quoted when necessary |
+| `set` parameter names | Track `.focus`, track mixer names, master `.gain`, cached controls and plugin settings; no MIDI or unused slots |
+| `set` value | `on` for `.focus`; `on` and `off` for `.mute` and `.solo`; plugin boolean literals and enum choices, quoted when necessary |
 | `save` / `load` | Saved session names from the daemon's sessions directory |
 | `ps` | `--all`, `--cpu`, and `--mem`; conflicting/used options are not offered |
 
@@ -83,17 +83,22 @@ hardware or empty plugin/effect lists may also yield no choices.
 
 | Command | Description |
 |---|---|
-| `get focus` | Read the current selection as `focus = N` |
-| `set focus <1-16>` | Select a track and report `focus = N` |
+| `focus` | Read the current selection as `Focused track: N` |
+| `focus <1-16>` | Select a track and report the resulting focus |
+| `get <1-16> .focus` | Read whether that track is selected (`on` or `off`) |
+| `set <1-16> .focus on` | Select that track |
 
 Focus belongs to the application and is shared by the CLI and controllers.
 It starts at track 1, accepts empty tracks, and does not change MIDI routing,
 playback, song selection or transport. Invalid or excess arguments leave focus
 unchanged. Focus is saved and restored with sessions; older sessions default to track 1.
+The `Mixer:` group in `get <track>` shows `.focus` with the other track controls.
+Exactly one track is focused: there is no `.focus off` setter. The direct
+`.focus` forms work even if the track has no source.
 
 ## Mixer Parameters
 
-Use `get <track> <name>` to read a mixer parameter on a loaded track, or
+Use `get <track> <name>` to read a mixer parameter, or
 `set <track> <name> <value>` to change it. The leading dot distinguishes the
 mixer from the source: `set 1 .gain 0.5` sets track gain, not a plugin control.
 
@@ -102,11 +107,12 @@ mixer from the source: `set 1 .gain 0.5` sets track gain, not a plugin control.
 | `.gain` | Linear gain, 0 to 1 | Loaded track or `master` |
 | `.low`, `.mid`, `.high` | EQ cut/boost, −24 to +6 dB; 0 is flat | Loaded track |
 | `.mute`, `.solo` | `on` or `off`; an explicit state is required | Loaded track |
+| `.focus` | `on` selects the track; reads report `on` or `off` | Any numbered track, even empty |
 
 Reads show the range or choices; writes report the applied value. There is no
 CLI toggle. `get master .gain` and `set master .gain 0.8` work without effects.
 `get <track>` lists `Source controls:` followed by `Mixer:`; use `--controls`
-for source controls alone, or `--all` for all four source groups followed by `Mixer:`.
+for source controls alone, or `--all` for all four source groups plus mixer.
 
 ## Visualization Commands
 
@@ -179,7 +185,7 @@ template sends distinct notes: Mute uses 1, 4, …, 22; Solo + Mute uses
 
 **Rec Arm** (notes 3, 6, …, 24) focuses the track on that strip without arming
 recording or changing playback. The red LED follows focus from either controller
-or `set focus <track>`; all eight are off when the focused track is in the other bank.
+or the CLI; all eight are off when the focused track is in the other bank.
 
 **Bank Left** (note 25) selects tracks 1–8; **Bank Right** (note 26) selects
 tracks 9–16. The mixer starts on Bank Left. Switching banks preserves focus

@@ -195,6 +195,8 @@ updating its file; previously saved sessions retain their embedded old version.
 | `get <track> fx <fx_index> [name \| <listing flag>]` | Read track-effect controls, a selected group, or one exact parameter |
 | `get master [fx_index] [name \| <listing flag>]` | Read master-effect controls, a selected group, or one exact parameter; index defaults to 1 |
 | `get master .gain` / `set master .gain <value>` | Read or set mixer gain even without a master effect |
+| `get <track> .focus` / `set <track> .focus on` | Read or select the shared focus from a numbered track, even when empty |
+| `focus [<track>]` | Read the shared selection or focus a numbered track |
 | `set <track> <name> <value>` | Set a source parameter or a built-in mixer parameter |
 | `set <track> fx <fx_index> <name> <value>` | Set track-effect parameter |
 | `set master <fx_index> <name> <value>` | Set master-effect parameter; explicit index required |
@@ -221,8 +223,9 @@ track 3 vcv "Warm Pad" --name Atmosphere
 
 `get <track>` lists `Source controls:` followed by `Mixer:`. On any loaded track,
 the leading-dot names `.gain`, `.low`, `.mid`, `.high`, `.mute`, and `.solo` select
-[mixer parameters](cli.md#mixer-parameters), not plugin parameters. Bare effect
-reads list only the effect's musical controls.
+[mixer parameters](cli.md#mixer-parameters), not plugin parameters. The Mixer row
+`.focus` indicates whether this track is selected; move the selection with
+`set <track> .focus on`. Bare effect reads list only the effect's musical controls.
 
 Use one exact name to read a parameter, including MIDI helpers and unused slots.
 Alternatively, use one listing flag: `--controls` (musical controls only),
@@ -263,8 +266,8 @@ When metadata is available, the same line ends with either
 `  (range low .. high)` or `  (choices choice1, choice2)`. There are no
 slider bars. An empty parameter list prints `  No parameters`.
 `--all` emits `Controls:`, `Plugin settings:`, `MIDI parameters:`, and
-`Unused parameters:`, followed by `Mixer:` only for track sources. The
-interactive Rich table retains the section headings. Single-group flags
+`Unused parameters:`, followed by `Mixer:` only for track sources.
+The interactive Rich table retains the section headings. Single-group flags
 use the ungrouped format, including `No parameters` if empty.
 
 `set` waits for the owning process to apply the change between render blocks

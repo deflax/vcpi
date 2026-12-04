@@ -55,26 +55,31 @@ HELP_TOPICS = {
     "track clear": ("Clear a track", "track <1-16> clear",
                     "track: 1-based track number.",
                     "Removes the instrument and its track state. Master supports only fx."),
-    "get": ("Read source, effect and mixer parameters or track focus",
+    "get": ("Read source, effect and mixer parameters",
             "get <1-16> [name|listing_flag]\nget <1-16> fx <fx_index> [name|listing_flag]\n"
-            "get master [fx_index] [name|listing_flag]\nget master .gain\nget focus",
-            "name: exact parameter name. Loaded tracks also expose .gain, .low, .mid, .high, .mute and .solo. "
+            "get master [fx_index] [name|listing_flag]\nget master .gain",
+            "name: exact parameter name. Numbered tracks expose .focus, including empty tracks. "
+            "Loaded tracks also expose .gain, .low, .mid, .high, .mute and .solo. "
             "Use one name or one listing flag: --controls, --settings, --midi, --unused, --all.",
-            "Track listings show two sections: Source controls and Mixer. With --all, Mixer follows the four source groups; "
+            "Track listings show Source controls and Mixer (including .focus). With --all, Mixer follows the four source groups; "
             "--controls lists only musical controls. Effect targets list plugin parameters only; "
             "master defaults to effect 1, but master .gain reads mixer gain even without effects. "
             "Reads show units, ranges or choices where available. For decks, get reads seek position; "
-            "use show <track> for playback state, diagnostics and playlist paths. get focus reads the track shared with controllers."),
-    "set": ("Set a source, effect or mixer parameter or select track focus",
+            "use show <track> for playback state, diagnostics and playlist paths."),
+    "set": ("Set a source, effect or mixer parameter",
             "set <1-16> <name> <value>\nset <1-16> fx <fx_index> <name> <value>\n"
-            "set master <fx_index> <name> <value>\nset master .gain <value>\nset focus <1-16>",
+            "set master <fx_index> <name> <value>\nset master .gain <value>",
             "Loaded tracks: .gain is linear 0–1; .low, .mid and .high are EQ in dB (−24 to +6); "
             ".mute and .solo require on or off. Master has only .gain. For effects, fx_index is 1-based and required. "
             "Plugin values use native units; booleans accept true/false. Quote enum values containing spaces.",
-            "Reports applied value. Mute and solo update controller LEDs. Focus can select an empty track without "
-            "changing routing, playback or transport, and is saved with sessions. Unused slots cannot be set. "
+            "Reports applied value. Mute and solo update controller LEDs. Use set <track> .focus on to select a track, "
+            "or focus to read or change the global selection. There is no .focus off. Unused slots cannot be set. "
             "Deck seek sets position in source seconds while preserving play/pause; track <track> deck seek <seconds> "
             "is equivalent. Deck index reports request acceptance, not completed loading. Example: set 1 index 2."),
+    "focus": ("Read or select the shared focused track", "focus [1-16]",
+              "Omit the track number to read the current selection. Empty tracks are selectable.",
+              "Focus is shared with MIDI controllers and saved with sessions. Changing focus does not change routing, "
+              "playback or transport. Use get <track> .focus to check a particular track."),
     "show": ("Inspect cached routing and controls",
              "show [all|midi|controls|audio|1-16|master]\nshow controls [midimix|beatstep]\nshow <1-16|master> fx <fx_index>",
              "Bare show prints the system overview. Targeted views include cached metadata, diagnostics and inactive mappings where applicable.\n"
@@ -279,7 +284,7 @@ def show_help(ctx, arg, entries):
         ("Help, exit & shutdown", ("help", "about", "quit", "shutdown")),
         None,
         ("Overview", ("show",)),
-        ("Instruments & effects", ("track", "get", "set")),
+        ("Instruments & effects", ("track", "get", "set", "focus")),
         ("Audio devices & output", ("audio",)),
         ("MIDI ports & routing", ("midi", "midimix", "beatstep", "note")),
         ("Sequencing, tempo & Link", ("tempo", "clock", "transport", "ableton", "seq")),

@@ -111,12 +111,16 @@ class HostCLI(cmd.Cmd):
         return tracks.track(CommandContext(self.host, self._print), arg)
 
     def do_get(self, arg):
-        """Read source, effect, or mixer controls, or the shared focus."""
+        """Read source, effect, or mixer parameters."""
         return parameters.get(CommandContext(self.host, self._print), arg)
 
     def do_set(self, arg):
-        """Set a source, effect, or mixer control, or select the shared focus."""
+        """Set a source, effect, or mixer parameter."""
         return parameters.set(CommandContext(self.host, self._print), arg)
+
+    def do_focus(self, arg):
+        """Read or select the shared focused track."""
+        return tracks.focus(CommandContext(self.host, self._print), arg)
 
     def do_audio(self, arg):
         """Audio commands: audio start [device] | audio stop | audio devices | audio diagnose"""

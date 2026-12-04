@@ -1,4 +1,4 @@
-"""Track source, deck transport, and effect command handlers."""
+"""Track selection, source, deck transport, and effect command handlers."""
 
 from pathlib import Path
 
@@ -8,6 +8,26 @@ from .help import HELP_TOPICS
 
 
 TRACK_TYPES = ("deck", "vcv", "pd", "fx", "clear")
+
+
+def focus(ctx, arg):
+    """Read or select the application's shared focused track."""
+    usage = HELP_TOPICS["focus"][1]
+    parts = ctx.tokens(arg, usage)
+    if parts is None:
+        return
+    try:
+        if len(parts) > 1:
+            raise ValueError("expected at most one track number")
+        if parts:
+            index = track_index(int(parts[0]))
+            ctx.host.track_focus.select(index)
+    except ValueError as error:
+        ctx.emit(f"Error: {error}")
+        ctx.emit(f"Usage: {usage}")
+        return
+    selected, _ = ctx.host.track_focus.snapshot()
+    ctx.emit(f"Focused track: {selected + 1}")
 
 
 def track_usage():

@@ -20,7 +20,7 @@ from vcpi.deck_bank import selectable_indexes
 
 from . import assets, mixer
 from .help import HELP_TOPICS, command_entries
-from .parameters import parameter_target
+from .parameters import TRACK_FOCUS_CONTROL, parameter_target
 from .tracks import TRACK_TYPES
 
 if TYPE_CHECKING:
@@ -150,6 +150,8 @@ def _complete_general(ctx):
                        if len(parts) > len(args) and parts[:len(args)] == args)
     if command == "debug":
         return choices(("on", "off")) if not args else empty
+    if command == "focus":
+        return choices(_TRACKS) if not args else empty
     if command == "ps":
         valid = ("--all", "--cpu", "--mem")
         if (any(arg not in valid for arg in args) or len(args) != len(set(args))
@@ -343,10 +345,8 @@ def _complete_parameters(ctx):
     empty = {"start_position": 0, "matches": []}
     if command in ("get", "set"):
         if not args:
-            return choices((*_TRACKS, "master", "focus"))
+            return choices((*_TRACKS, "master"))
         target = args[0]
-        if target == "focus":
-            return choices(_TRACKS) if command == "set" and len(args) == 1 else empty
         if target not in (*_TRACKS, "master"):
             return empty
         master = target == "master"
@@ -354,8 +354,10 @@ def _complete_parameters(ctx):
         mixer_names = ((mixer.MASTER_CONTROL,) if master
                        else mixer.CONTROLS if track is not None else ())
         if len(args) > 1 and args[1].startswith("."):
-            if command == "set" and len(args) == 2 and args[1] in mixer_names:
-                if mixer.CONTROLS[args[1]][1] is None:
+            if command == "set" and len(args) == 2:
+                if not master and args[1] == TRACK_FOCUS_CONTROL:
+                    return choices(("on",))
+                if args[1] in mixer_names and mixer.CONTROLS[args[1]][1] is None:
                     return choices(mixer.SWITCH_VALUES)
             return empty
         effects = ctx.host.engine.master_effects if master else track.effects if track is not None else ()
@@ -365,7 +367,7 @@ def _complete_parameters(ctx):
             if command == "set":
                 return choices(target_choices)
         elif not master and len(args) == 1:
-            target_choices = list(mixer_names)
+            target_choices = [*mixer_names, TRACK_FOCUS_CONTROL]
             if effects:
                 target_choices.append("fx")
         elif not master and args[1] == "fx" and len(args) == 2:
@@ -410,7 +412,7 @@ def _complete_parameters(ctx):
 
 
 _GROUP_HANDLERS = {
-    **dict.fromkeys(("save", "load", "help", "debug", "ps"), _complete_general),
+    **dict.fromkeys(("save", "load", "help", "debug", "ps", "focus"), _complete_general),
     "note": _complete_note,
     **dict.fromkeys(("show", "audio"), _complete_inspection),
     **dict.fromkeys(("midi", "midimix", "beatstep"), _complete_midi),

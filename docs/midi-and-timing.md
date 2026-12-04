@@ -133,8 +133,9 @@ or `show controls beatstep`, then run `debug off`.
 All rotaries follow the application's shared focused track, initially track 1.
 Tracks 1–3 can still be focused to adjust gain and exposed source parameters
 without changing the BeatStep sequencer routing.
-Read this selection with `get focus`; `set focus <1-16>` selects the same track
-as a CONTROL step button. Focus belongs to the application and is saved with sessions.
+Read the selection with `focus` or check a specific track with
+`get <track> .focus`. Both `focus <track>` and `set <track> .focus on` select
+the same track as a CONTROL step button. Focus is shared and saved with sessions.
 Step buttons select focus only: they never change MIDI routing,
 playback, song selection or global transport. Empty tracks are selectable,
 but their rotaries and performance pads make no changes.

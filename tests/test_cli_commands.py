@@ -181,7 +181,7 @@ class CLICommandTests(unittest.TestCase):
             "track 1 clear extra", "track 1 fx clear 1 extra", "track master fx clear 1 extra",
             "ableton cut extra", "ableton link 120 extra", "tempo 120 extra",
             "set 1 .gain .5 extra", "set master .gain .5 extra", "set 1 .mute on extra",
-            "set 1 .solo off extra", "get 1 .gain extra", "get focus extra",
+            "set 1 .solo off extra", "get 1 .gain extra", "focus 1 extra",
             "debug on extra", "save Live Set", "load Live Set", "ps all", "ps --cpu --mem",
             "ps --all --all", "ps --unknown")
         for command in commands:
@@ -224,7 +224,7 @@ class CLICommandTests(unittest.TestCase):
                                 self.host.load_effect.reset_mock()
 
     def test_malformed_quotes_are_errors_not_exceptions(self):
-        for command in ("track", "get", "set", "audio", "midi", "midimix",
+        for command in ("track", "get", "set", "focus", "audio", "midi", "midimix",
                         "note", "seq", "ableton", "tempo", "save", "load", "ps", "help"):
             _, text = self.execute(command + ' "unterminated')
             self.assertIn("Error:", text)

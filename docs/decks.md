@@ -132,7 +132,7 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 
 | Command | Behaviour |
 |---|---|
-| `get 1` | Deck controls (including seek position), followed by the track mixer |
+| `get 1` | Deck controls (including seek position), followed by mixer controls including `.focus` |
 | `show 1` | Cached deck transport and grid diagnostics, requested versus applied selection, and ordered playlist with paths and detected BPMs |
 | `track 1 deck reanalyze` | Pause at the current position, discard this song's cached grid and run detection again |
 | `set 1 index 2` | Request playlist entry 2 on mixer track 1; acknowledgement means accepted, not loaded |

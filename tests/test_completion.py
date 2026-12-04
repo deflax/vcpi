@@ -99,7 +99,9 @@ class CompletionTests(unittest.TestCase):
         self.assertNotIn("info", self.matches("help "))
         self.assertEqual(self.matches("info "), [])
         self.assertIn("master", self.matches("  get\t"))
-        for before in ("gain", "solo", "mute", "focus"):
+        self.assertEqual(self.matches("foc"), ["focus"])
+        self.assertEqual(self.matches("help foc"), ["focus"])
+        for before in ("gain", "solo", "mute"):
             self.assertNotIn(before, self.matches(""))
             self.assertNotIn(before, self.matches("help "))
         for before in ("unknown ", "status ", "about ",
@@ -113,11 +115,11 @@ class CompletionTests(unittest.TestCase):
         tracks = {str(i) for i in range(1, NUM_TRACKS + 1)}
         channels = {str(i) for i in range(1, 17)}
         banks = {str(i) for i in range(1, NUM_SEQ_BANKS + 1)}
-        for before in ("note ", "midi link 16 ", "seq link 16 ", "seq cut ", "set focus "):
+        for before in ("note ", "midi link 16 ", "seq link 16 ", "seq cut ", "focus "):
             self.assertEqual(set(self.matches(before)), tracks, before)
         self.assertEqual(set(self.matches("track ")), tracks | {"master"})
         for before in ("get ", "set "):
-            self.assertEqual(set(self.matches(before)), tracks | {"master", "focus"}, before)
+            self.assertEqual(set(self.matches(before)), tracks | {"master"}, before)
         for before in ("midi link ", "midi cut "):
             self.assertEqual(set(self.matches(before)), channels)
         for before in ("seq link ", "seq clear "):
@@ -218,8 +220,8 @@ class CompletionTests(unittest.TestCase):
     def test_built_in_completion_keeps_mixer_focus_and_plugins_distinct(self):
         mixer = {".gain", ".low", ".mid", ".high", ".mute", ".solo"}
         for command in ("get", "set"):
-            self.assertEqual(set(self.matches(f"{command} 1 .")), mixer)
-            self.assertEqual(self.matches(f"{command} 2 ."), [])
+            self.assertEqual(set(self.matches(f"{command} 1 .")), mixer | {".focus"})
+            self.assertEqual(self.matches(f"{command} 2 ."), [".focus"])
             self.assertEqual(self.matches(f"{command} 1 fx 1 ."), [])
             self.assertEqual(self.matches(f"{command} master 1 ."), [])
         self.assertEqual(self.matches("set master "), [".gain", "1", "2"])
@@ -228,8 +230,10 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(self.matches("set master "), [".gain"])
         self.assertEqual(self.matches("set 1 .mute "), ["off", "on"])
         self.assertEqual(self.matches("set 1 .solo of"), ["off"])
-        for before in ("get focus ", "get 1 .mute ", "set 1 .gain ", "set 2 .mute ",
-                       "set focus 2 ", "set master .mute "):
+        self.assertEqual(self.matches("set 2 .focus "), ["on"])
+        self.assertEqual(self.matches("set 2 .focus of"), [])
+        for before in ("get focus ", "set focus ", "set focus 2 ", "focus 2 ", "get 1 .mute ",
+                       "set 1 .gain ", "set 2 .mute ", "set master .mute ", "set master .focus ", "get 2 .focus "):
             self.assertEqual(self.matches(before), [], before)
 
     def test_parameters_and_finite_values_use_cached_metadata(self):

@@ -8,6 +8,9 @@ from . import mixer
 from .context import track_index
 
 
+TRACK_FOCUS_CONTROL = ".focus"
+
+
 def parameter_target(host, parts, *, require_master_index=False):
     """Resolve a cached plugin and leave parameter/value arguments unconsumed."""
     if not parts:
@@ -54,25 +57,35 @@ def parameter_target(host, parts, *, require_master_index=False):
     return idx, fx_idx, plugin, parts[consumed:]
 
 
+def _emit_track_focus(ctx, index, *, describe=True):
+    selected, _ = ctx.host.track_focus.snapshot()
+    value = "on" if index == selected else "off"
+    choices = "  (choices on)" if describe else ""
+    ctx.emit(f"  {TRACK_FOCUS_CONTROL} = {value}{choices}")
+
+
 def _builtin_control(ctx, tokens, *, writing=False):
-    if tokens and tokens[0] == "focus":
-        if len(tokens) != (2 if writing else 1):
-            raise ValueError("use get focus or set focus <track>")
-        focus = ctx.host.track_focus
-        if writing:
-            focus.select(track_index(int(tokens[1])))
-        ctx.emit(f"  focus = {focus.snapshot()[0] + 1}")
-        return True
     if len(tokens) > 1 and tokens[1].startswith("."):
         if len(tokens) != (3 if writing else 2):
-            raise ValueError("expected one mixer control name" + (" and one value" if writing else ""))
-        mixer.control(ctx, tokens[0], tokens[1], tokens[2] if writing else None)
+            raise ValueError("expected one built-in control name" + (" and one value" if writing else ""))
+        target, name = tokens[0], tokens[1]
+        if name == TRACK_FOCUS_CONTROL:
+            if target == "master":
+                raise ValueError(".focus applies to numbered tracks only")
+            index = track_index(int(target))
+            if writing:
+                if tokens[2] != "on":
+                    raise ValueError(".focus only accepts on; select another track to move focus")
+                ctx.host.track_focus.select(index)
+            _emit_track_focus(ctx, index, describe=not writing)
+        else:
+            mixer.control(ctx, target, name, tokens[2] if writing else None)
         return True
     return False
 
 
 def get(ctx, arg):
-    """Read cached source, effect, or mixer controls, or the shared focus."""
+    """Read cached source, effect, or mixer parameters."""
     try:
         tokens = shlex.split(arg)
         if _builtin_control(ctx, tokens):
@@ -131,15 +144,16 @@ def get(ctx, arg):
                 ctx.emit("  No parameters")
         if track is not None and (len(tokens) == 1 or group == "all"):
             mixer.list_controls(ctx, track)
+            _emit_track_focus(ctx, idx)
     except ValueError as error:
         ctx.emit(f"Error: {error}")
         ctx.emit("Usage: get <track> [fx <index>] [name | <listing flag>] | "
-                    "get master [index] [name | <listing flag>] | get focus")
+                 "get master [index] [name | <listing flag>]")
         ctx.emit("Listing flags: --controls, --settings, --midi, --unused, --all")
 
 
 def set(ctx, arg):
-    """Set a source, effect, or mixer control, or select the shared focus."""
+    """Set a source, effect, or mixer parameter."""
     try:
         tokens = shlex.split(arg)
         if _builtin_control(ctx, tokens, writing=True):
@@ -174,6 +188,6 @@ def set(ctx, arg):
     except ValueError as error:
         ctx.emit(f"Error: {error}")
         ctx.emit("Usage: set <track> [fx <index>] <name> <value> | set master .gain <value> | "
-                 "set master <index> <name> <value> | set focus <track>")
+                 "set master <index> <name> <value>")
     except Exception as error:
         ctx.emit(f"Error: {error}")

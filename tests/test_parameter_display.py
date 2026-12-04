@@ -12,7 +12,7 @@ from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.commands.cli import HostCLI
 from vcpi.presentation.client_display import _get_table, display_response
 from vcpi.host import VcpiCore
-from vcpi.models import InstrumentTrack
+from vcpi.models import InstrumentTrack, TrackFocus
 
 
 class ParameterDisplayTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class ParameterDisplayTests(unittest.TestCase):
                                      values={"gain": 0.75})
         track = InstrumentTrack("Synth", "", self.instrument, effects=[self.effect],
                                 source_type="vcv")
-        host = SimpleNamespace(engine=SimpleNamespace(
+        host = SimpleNamespace(track_focus=TrackFocus(), engine=SimpleNamespace(
             tracks=[track, None], master_effects=[self.master, self.effect]))
         self.output = io.StringIO()
         self.cli = HostCLI(cast(VcpiCore, cast(object, host)), stdout=self.output, owns_host=False)
@@ -96,6 +96,23 @@ class ParameterDisplayTests(unittest.TestCase):
                 self.assertIn("  gain = 0.3", self.execute("get 1 gain"))
                 self.assertIn("  .gain = 0.75", self.execute("get 1 .gain"))
 
+    def test_track_focus_shows_the_shared_selection_even_on_empty_tracks(self):
+        self.assertIn("  .focus = on", self.execute("get 1").split("Mixer:\n", 1)[1])
+        self.assertEqual(self.execute("set 2 .focus on"), "  .focus = on\n")
+        self.assertEqual(self.execute("focus"), "Focused track: 2\n")
+        self.assertIn("  .focus = off", self.execute("get 1").split("Mixer:\n", 1)[1])
+        self.assertIn("  .focus = on", self.execute("get 2 .focus"))
+        for command in ("set 2 .focus off", "set 2 .focus", "set 2 .focus on extra",
+                        "get 2 .focus extra", "set 17 .focus on", "get master .focus",
+                        "set master .focus on", "get 1 fx 1 .focus",
+                        "get focus", "set focus 1"):
+            with self.subTest(command=command):
+                self.assertTrue(self.execute(command).startswith("Error:"))
+                self.assertEqual(self.execute("focus"), "Focused track: 2\n")
+        self.assertEqual(self.execute("focus 1"), "Focused track: 1\n")
+        self.assertIn("  .focus = on", self.execute("get 1 .focus"))
+        self.assertIn("  .focus = off", self.execute("get 2 .focus"))
+
     def test_invalid_reads_never_fall_back_to_a_different_target(self):
         for command in ("get", "get 0", "get 2", "get 1 fx", "get 1 fx 0",
                         "get 1 fx 2", "get master 0", "get master -1",
@@ -145,10 +162,11 @@ class ParameterDisplayTests(unittest.TestCase):
             "midi": ["midi_cc_0_1", "midi_cc_15_129"],
             "unused": ["disabled_param"],
         }
-        mixer = [".gain", ".low", ".mid", ".high", ".mute", ".solo"]
+        mixer = [".gain", ".low", ".mid", ".high", ".mute", ".solo", ".focus"]
         bare = self.execute("get 1")
         self.assertEqual(self.parameter_names(bare), expected["controls"] + mixer)
         self.assertLess(bare.index("Source controls:"), bare.index("Mixer:"))
+        self.assertNotIn("Focus:", bare)
         for group, names in expected.items():
             with self.subTest(group=group):
                 text = self.execute(f"get 1 --{group}")
@@ -240,12 +258,12 @@ class ParameterDisplayTests(unittest.TestCase):
         lines = self.execute("get 1 --all").splitlines()
         table = _get_table(lines)
         self.assertIsNotNone(table)
-        self.assertEqual(table.row_count, len(self.instrument.parameters) + 11)
+        self.assertEqual(table.row_count, len(self.instrument.parameters) + 12)
         rendered = io.StringIO()
         display_response(Console(file=rendered, width=140, color_system=None),
                          "get 1 --all", lines)
         for heading in ("Controls:", "Plugin settings:", "MIDI parameters:", "Unused parameters:",
-                        "Mixer:", ".gain", ".low"):
+                        "Mixer:", ".gain", ".low", ".focus"):
             self.assertIn(heading, rendered.getvalue())
         self.assertIn("Range / choices", rendered.getvalue())
         lines = self.execute("get master --all").splitlines()
