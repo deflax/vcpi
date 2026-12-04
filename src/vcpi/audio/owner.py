@@ -331,7 +331,7 @@ class _OwnerRuntime:
             target = "master" if index is None else f"track {index + 1}"
             if fx_index is not None:
                 target += f" fx {fx_index + 1}"
-            logger.info("%s %s -> %s (applied)", target, name, actual)
+            logger.info("%s %s -> %s", target, name, actual)
             del self._pending_parameter_logs[index, fx_index, name]
 
     def publish_track_health(self):

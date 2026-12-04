@@ -174,7 +174,7 @@ class AppliedKnobLoggingTests(unittest.TestCase):
                 clock.return_value = 10.6
                 runtime._flush_parameter_logs()
         self.assertEqual([r.getMessage() for r in captured.records],
-                         ["track 1 play -> False (applied)"])
+                         ["track 1 play -> False"])
 
     def test_deck_seek_waits_for_commit_and_skips_failed_or_superseded_requests(self):
         runtime, worker = self.runtime()
@@ -201,7 +201,7 @@ class AppliedKnobLoggingTests(unittest.TestCase):
                 clock.return_value = 12
                 runtime._flush_parameter_logs()
         self.assertEqual([r.getMessage() for r in captured.records],
-                         ["track 1 seek -> 2.5 (applied)"])
+                         ["track 1 seek -> 2.5"])
 
     def test_deck_index_logs_the_committed_song_title(self):
         runtime, worker = self.runtime()
@@ -217,7 +217,7 @@ class AppliedKnobLoggingTests(unittest.TestCase):
                 **loading, "loading": False, "index": 2, "track_title": "Second Song"})
             runtime._flush_parameter_logs(force=True)
         self.assertEqual([r.getMessage() for r in captured.records],
-                         ["track 1 index -> 2 (Second Song) (applied)"])
+                         ["track 1 index -> 2 (Second Song)"])
 
 
 

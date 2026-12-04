@@ -336,8 +336,8 @@ class NativeAudioTests(unittest.TestCase):
                 self.assertEqual(captured.records, [])
                 clock.return_value = last_update + quiet * 1.1
                 self.engine.apply_pending_controls()
-                self.assertEqual([record.args[-1] for record in captured.records],
-                                 [19 / 20, 19 / 20])
+                self.assertEqual([record.getMessage() for record in captured.records],
+                                 ["track 1 gain -> 0.95", "master gain -> 0.95"])
                 clock.return_value += quiet * 2
                 self.engine.apply_pending_controls()
                 self.assertEqual(len(captured.records), 2)
@@ -373,13 +373,13 @@ class NativeAudioTests(unittest.TestCase):
                 clock.return_value = 10.4
                 self.engine.apply_pending_controls()
                 self.assertEqual([r.getMessage() for r in captured.records],
-                                 ["track 1 solo -> on (applied)"])
+                                 ["track 1 solo -> on"])
                 clock.return_value = 10.6
                 self.engine.apply_pending_controls()
         self.assertEqual([r.getMessage() for r in captured.records], [
-            "track 1 solo -> on (applied)",
-            "track 1 eq_low -> -8.00 dB (applied)",
-            "track 1 muted -> off (applied)",
+            "track 1 solo -> on",
+            "track 1 eq_low -> -8.00 dB",
+            "track 1 muted -> off",
         ])
 
     def test_midi_overflow_is_explicit(self):

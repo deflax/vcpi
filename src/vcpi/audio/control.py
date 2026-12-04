@@ -358,11 +358,11 @@ class AudioEngine:
                 continue
             target = "master" if index is None else f"track {index + 1}"
             if name == "gain":
-                logger.info("%s gain -> %.2f (applied)", target, value)
+                logger.info("%s gain -> %.2f", target, value)
             elif name == "trim_db" or name in MIXER_EQ_BANDS:
-                logger.info("%s %s -> %.2f dB (applied)", target, name, value)
+                logger.info("%s %s -> %.2f dB", target, name, value)
             else:
-                logger.info("%s %s -> %s (applied)", target, name, "on" if value else "off")
+                logger.info("%s %s -> %s", target, name, "on" if value else "off")
             del self._pending_mixer_logs[index, name]
 
     def apply_pending_controls(self):
