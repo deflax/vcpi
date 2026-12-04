@@ -55,26 +55,26 @@ HELP_TOPICS = {
     "track clear": ("Clear a track", "track <1-16> clear",
                     "track: 1-based track number.",
                     "Removes the instrument and its track state. Master supports only fx."),
-    "get": ("Read cached plugin parameters",
-            "get <1-16> [name|listing_flag]\nget <1-16> fx <fx_index> [name|listing_flag]\nget master [fx_index] [name|listing_flag]",
-            "fx_index: 1-based; master defaults to 1. name: exact parameter name.\nListing flags: --controls (default), --settings, --midi, --unused, --all.",
-            "Use one name or one flag, not both. Reports units, ranges and choices from cached metadata. For decks, get reads controls including seek position; set <track> seek <seconds> moves it while preserving play/pause. Use show <track> for playback state, diagnostics and playlist paths. Examples: get 1 --all; get master 1 cutoff."),
-    "set": ("Set a plugin parameter",
-            "set <1-16> <name> <value>\nset <1-16> fx <fx_index> <name> <value>\nset master <fx_index> <name> <value>",
-            "fx_index: 1-based and required for master. name: exact parameter name.\nvalue: native parameter units; booleans true/false; quote enum values containing spaces.",
-            "Reports applied value. Unused slots cannot be set. Deck seek sets position in source seconds while preserving play/pause; track <track> deck seek <seconds> is equivalent. Deck index reports request acceptance, not completed loading. Example: set 1 index 2."),
-    "focus": ("Read or select the shared focused track", "focus [1-16]",
-              "track: 1-based track number; omitted reports the current focus. Empty tracks are selectable.",
-              "Application-owned focus starts at track 1 and is shared with controllers. Selection does not change routing, playback or transport. Saved and restored with sessions."),
-    "gain": ("Read or set mixer gain", "gain <1-16|master> [value]",
-             "value: linear amplitude 0.0-1.0; omitted reads current gain.",
-             "Reports actual gain after setting. Examples: gain 1; gain master 0.8."),
-    "mute": ("Set or toggle track mute", "mute <1-16> [on|off|toggle]",
-             "mode: on/off sets explicitly; toggle or omitted inverts current state.",
-             "Reports actual state and refreshes controller LEDs. Example: mute 1 on."),
-    "solo": ("Set or toggle track solo", "solo <1-16> [on|off|toggle]",
-             "mode: on/off sets explicitly; toggle or omitted inverts current state.",
-             "Reports actual state and refreshes controller LEDs. Example: solo 2 off."),
+    "get": ("Read source, effect and mixer parameters or track focus",
+            "get <1-16> [name|listing_flag]\nget <1-16> fx <fx_index> [name|listing_flag]\n"
+            "get master [fx_index] [name|listing_flag]\nget master .gain\nget focus",
+            "name: exact parameter name. Loaded tracks also expose .gain, .low, .mid, .high, .mute and .solo. "
+            "Use one name or one listing flag: --controls, --settings, --midi, --unused, --all.",
+            "Track listings show two sections: Source controls and Mixer. With --all, Mixer follows the four source groups; "
+            "--controls lists only musical controls. Effect targets list plugin parameters only; "
+            "master defaults to effect 1, but master .gain reads mixer gain even without effects. "
+            "Reads show units, ranges or choices where available. For decks, get reads seek position; "
+            "use show <track> for playback state, diagnostics and playlist paths. get focus reads the track shared with controllers."),
+    "set": ("Set a source, effect or mixer parameter or select track focus",
+            "set <1-16> <name> <value>\nset <1-16> fx <fx_index> <name> <value>\n"
+            "set master <fx_index> <name> <value>\nset master .gain <value>\nset focus <1-16>",
+            "Loaded tracks: .gain is linear 0–1; .low, .mid and .high are EQ in dB (−24 to +6); "
+            ".mute and .solo require on or off. Master has only .gain. For effects, fx_index is 1-based and required. "
+            "Plugin values use native units; booleans accept true/false. Quote enum values containing spaces.",
+            "Reports applied value. Mute and solo update controller LEDs. Focus can select an empty track without "
+            "changing routing, playback or transport, and is saved with sessions. Unused slots cannot be set. "
+            "Deck seek sets position in source seconds while preserving play/pause; track <track> deck seek <seconds> "
+            "is equivalent. Deck index reports request acceptance, not completed loading. Example: set 1 index 2."),
     "show": ("Inspect cached routing and controls",
              "show [all|midi|controls|audio|1-16|master]\nshow controls [midimix|beatstep]\nshow <1-16|master> fx <fx_index>",
              "Bare show prints the system overview. Targeted views include cached metadata, diagnostics and inactive mappings where applicable.\n"
@@ -280,7 +280,6 @@ def show_help(ctx, arg, entries):
         None,
         ("Overview", ("show",)),
         ("Instruments & effects", ("track", "get", "set")),
-        ("Mixer", ("gain", "solo", "mute", "focus")),
         ("Audio devices & output", ("audio",)),
         ("MIDI ports & routing", ("midi", "midimix", "beatstep", "note")),
         ("Sequencing, tempo & Link", ("tempo", "clock", "transport", "ableton", "seq")),

@@ -7,7 +7,7 @@
 - Tracks are **1-16**.
 - MIDI channels are **1-16**.
 - `fx_index` values are **1-based** in CLI commands.
-- `master` means the global master effects bus.
+- `master` targets the global effects bus; `master .gain` targets its mixer gain.
 - MIDI Mix has eight physical strips; Bank Left controls tracks **1–8** and Bank Right controls **9–16**.
 - Hardware audio/MIDI port indexes are **0-based**; use the indexes printed by discovery.
 - Closing a MIDI input uses its **1-based active-input number**, not its hardware port index.
@@ -20,12 +20,12 @@
 Type `help` for commands grouped by purpose. System-related groups come first:
 save & load sessions; status, signal & logging; and help, exit & shutdown.
 A horizontal separator follows these groups. The overview command, `show`,
-appears next, immediately before instruments & effects; then Mixer;
-audio devices & output; MIDI ports & routing; and sequencing, tempo & Link.
+appears next, immediately before instruments & effects; then audio devices &
+output; MIDI ports & routing; and sequencing, tempo & Link.
 The separator appears in both plain and interactive output.
 Commands follow an explicit order within each group: `save`, `load`; `status`,
 `ps`, `deps`, `debug`; `help`, `about`, `quit`, `shutdown`; `show`; `track`, `get`,
-`set`; `gain`, `solo`, `mute`, `focus`; `audio`; `midi`, `midimix`, `beatstep`, `note`; and
+`set`; `audio`; `midi`, `midimix`, `beatstep`, `note`; and
 `tempo`, `clock`, `transport`, `ableton`, `seq`. The `exit` alias appears in the description of `quit`, not as a
 separate row; it remains available as a command and completion.
 Use `help <command>` for detailed syntax, defaults, and usage. Nested topics
@@ -56,26 +56,26 @@ parameters.
 | Context | Suggestions |
 |---|---|
 | Command name / `help` | Available commands and help topics |
-| `focus` | Track numbers 1–16 (not master) |
+| `set focus` | Track numbers 1–16, including empty tracks |
 | `audio` / `audio start` | Subcommands and cached output-device indexes |
 | `midi` / `midimix` / `beatstep` | Subcommands, port directions, current hardware indexes, and opened-input close indexes |
 | `midi link` / `midi cut` | MIDI channels and routing tracks |
 | `seq` | Actions, sequence banks, and target tracks |
 | `ableton` / `debug` | Link actions and debug on/off |
 | `clock` / `transport` | Timing authority and transport actions |
-| `gain` / `mute` / `solo` / `note` | Track targets, mixer states, and note option flags; `gain` also offers `master` |
+| `note` | Track targets and note option flags |
 | `track` | Track types, installed plugins, patch names, sample packs/samples, and loaded effect indexes for `fx clear` |
-| `show` / `get` / `set` | View or plugin targets and actual loaded effect indexes |
-| `get` parameter names | Cached musical controls and `--controls`, `--settings`, `--midi`, `--unused`, `--all` |
+| `show` / `get` / `set` | View or parameter targets and loaded effect indexes; `get` and `set` also offer `focus` |
+| `get` parameter names | Track mixer names (only `.gain` on master), cached musical controls, and `--controls`, `--settings`, `--midi`, `--unused`, `--all` |
 | `get <target> <listing flag>` | No further arguments |
-| `set` parameter names | Cached controls and plugin settings; no MIDI or unused slots |
-| `set` value | Boolean literals and enum choices, quoted when necessary |
+| `set` parameter names | Track mixer names, master `.gain`, cached controls and plugin settings; no MIDI or unused slots |
+| `set` value | `on` and `off` for `.mute` and `.solo`; plugin boolean literals and enum choices, quoted when necessary |
 | `save` / `load` | Saved session names from the daemon's sessions directory |
 | `ps` | `--all`, `--cpu`, and `--mem`; conflicting/used options are not offered |
 
 Incomplete quotes and multiword plugin/enum names are completed as a whole,
 without duplicating words already typed. Session names containing spaces are
-quoted on insertion. Arbitrary gain, tempo, note, velocity, and duration values are not
+quoted on insertion. Arbitrary gain, EQ, tempo, note, velocity, and duration values are not
 guessed. Commands without arguments have no additional suggestions; unavailable
 hardware or empty plugin/effect lists may also yield no choices.
 
@@ -83,25 +83,30 @@ hardware or empty plugin/effect lists may also yield no choices.
 
 | Command | Description |
 |---|---|
-| `focus` | Report the current selection as `Focused track: N` |
-| `focus <1-16>` | Select a track and report the resulting focus |
+| `get focus` | Read the current selection as `focus = N` |
+| `set focus <1-16>` | Select a track and report `focus = N` |
 
 Focus belongs to the application and is shared by the CLI and controllers.
 It starts at track 1, accepts empty tracks, and does not change MIDI routing,
 playback, song selection or transport. Invalid or excess arguments leave focus
 unchanged. Focus is saved and restored with sessions; older sessions default to track 1.
 
-## Mixer Commands
+## Mixer Parameters
 
-| Command | Description |
-|---|---|
-| `gain <track\|master> [value]` | Read or set linear gain (0.0–1.0) |
-| `mute <track> [on\|off\|toggle]` | Set mute explicitly; omitted state toggles |
-| `solo <track> [on\|off\|toggle]` | Set solo explicitly; omitted state toggles |
-| `show [all\|midi\|controls\|audio\|1-16\|master]` | Print a cached operational view at the prompt |
+Use `get <track> <name>` to read a mixer parameter on a loaded track, or
+`set <track> <name> <value>` to change it. The leading dot distinguishes the
+mixer from the source: `set 1 .gain 0.5` sets track gain, not a plugin control.
 
-`gain 1` reads without changing state. `mute 1 on` and `solo 1 off` are
-idempotent; bare `mute 1` and `solo 1` are convenient toggle shortcuts.
+| Name | Values | Targets |
+|---|---|---|
+| `.gain` | Linear gain, 0 to 1 | Loaded track or `master` |
+| `.low`, `.mid`, `.high` | EQ cut/boost, −24 to +6 dB; 0 is flat | Loaded track |
+| `.mute`, `.solo` | `on` or `off`; an explicit state is required | Loaded track |
+
+Reads show the range or choices; writes report the applied value. There is no
+CLI toggle. `get master .gain` and `set master .gain 0.8` work without effects.
+`get <track>` lists `Source controls:` followed by `Mixer:`; use `--controls`
+for source controls alone, or `--all` for all four source groups followed by `Mixer:`.
 
 ## Visualization Commands
 
@@ -174,7 +179,7 @@ template sends distinct notes: Mute uses 1, 4, …, 22; Solo + Mute uses
 
 **Rec Arm** (notes 3, 6, …, 24) focuses the track on that strip without arming
 recording or changing playback. The red LED follows focus from either controller
-or `focus <track>`; all eight are off when the focused track is in the other bank.
+or `set focus <track>`; all eight are off when the focused track is in the other bank.
 
 **Bank Left** (note 25) selects tracks 1–8; **Bank Right** (note 26) selects
 tracks 9–16. The mixer starts on Bank Left. Switching banks preserves focus
@@ -208,7 +213,7 @@ Metadata inspection is part of `show`; there is no `info` command or alias.
 To inspect the corresponding parameters, use `get`:
 
 ```text
-get 1             # track 1 instrument
+get 1             # track 1 source controls and mixer
 get 1 fx 2        # track 1, second effect
 get master        # first master bus effect (index defaults to 1)
 ```

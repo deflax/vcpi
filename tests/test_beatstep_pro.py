@@ -79,7 +79,7 @@ class BeatStepProTests(unittest.TestCase):
             self.engine, self.timeline, self.track_focus)
         self.addCleanup(self.controller.close)
         self.output = io.StringIO()
-        self.cli = HostCLI(SimpleNamespace(track_focus=self.track_focus),
+        self.cli = HostCLI(SimpleNamespace(track_focus=self.track_focus, engine=self.engine),
                            stdout=self.output, owns_host=False)
 
     def execute(self, command):
@@ -287,18 +287,18 @@ class BeatStepProTests(unittest.TestCase):
                 self.press(index)
                 before = self.track_focus.snapshot()
                 self.assertEqual(before[0], index)
-                self.assertRegex(self.execute("focus"), rf"\b{index + 1}\b")
+                self.assertEqual(self.execute("get focus").splitlines(), [f"  focus = {index + 1}"])
                 self.assertEqual(self.track_focus.snapshot(), before)
         self.assertEqual(self.engine.commands, [])
         self.assertEqual(self.engine.midi, [])
 
     def test_cli_focus_routes_midi_controls_to_both_track_boundaries(self):
         self.engine.tracks[15] = deck(80)
-        self.execute("focus 16")
+        self.execute("set focus 16")
         self.assertEqual(self.track_focus.snapshot()[0], 15)
         self.rotary(0, 127)
         self.tap_pad(0)
-        self.execute("focus 1")
+        self.execute("set focus 1")
         self.assertEqual(self.track_focus.snapshot()[0], 0)
         self.rotary(0, 0)
         self.tap_pad(1)
@@ -313,7 +313,7 @@ class BeatStepProTests(unittest.TestCase):
         self.send(0xFA)
         before = self.timeline.snapshot()
         channel_map = dict(self.engine.channel_map)
-        self.execute("focus 16")
+        self.assertEqual(self.execute("set focus 16").splitlines(), ["  focus = 16"])
         self.assertEqual(self.track_focus.snapshot(), (15, 1))
         self.rotary(0, 127)
         self.tap_pad(0)
@@ -328,13 +328,15 @@ class BeatStepProTests(unittest.TestCase):
                          [0, 0, 1, 1, 2, 2])
 
     def test_invalid_cli_focus_preserves_shared_state_and_control_destinations(self):
-        self.execute("focus 5")
+        self.execute("set focus 5")
         before = self.track_focus.snapshot()
         self.assertEqual(before, (4, 1))
-        for argument in ("0", "17", "-1", "1.5", "nan", "true", "track",
+        for argument in ("", "0", "17", "-1", "1.5", "nan", "true", "track",
                          "1 2", "1 extra", '"1'):
             with self.subTest(argument=argument):
-                self.execute("focus " + argument)
+                text = self.execute("set focus " + argument)
+                self.assertIn("Error:", text)
+                self.assertIn("Usage:", text)
                 self.assertEqual(self.track_focus.snapshot(), before)
                 self.assertEqual(self.engine.commands, [])
                 self.assertEqual(self.engine.midi, [])
@@ -398,9 +400,9 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(self.engine.commands[-1], (3, "nudge", 0, None, 77))
 
     def test_nudge_release_after_cli_focus_uses_original_track_and_generation(self):
-        self.execute("focus 4")
+        self.execute("set focus 4")
         self.pad(4)
-        self.execute("focus 5")
+        self.execute("set focus 5")
         self.engine.tracks[3] = deck(77)
         self.assertEqual(self.engine.commands, [(3, "nudge", -1, None, 7)])
         self.pad(4, 0, note_off=True)
@@ -536,7 +538,7 @@ class BeatStepProTests(unittest.TestCase):
         self.rotary(5, 64)
         before = self.track_focus.snapshot()
         self.track_focus.select(0)
-        self.execute("focus 1")
+        self.execute("set focus 1")
         self.press(0)
         self.assertEqual(self.track_focus.snapshot(), before)
         self.rotary(7, 65)

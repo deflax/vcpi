@@ -98,7 +98,10 @@ class CompletionTests(unittest.TestCase):
         self.assertNotIn("info", self.matches(""))
         self.assertNotIn("info", self.matches("help "))
         self.assertEqual(self.matches("info "), [])
-        self.assertIn("master", self.matches("  gain\t"))
+        self.assertIn("master", self.matches("  get\t"))
+        for before in ("gain", "solo", "mute", "focus"):
+            self.assertNotIn(before, self.matches(""))
+            self.assertNotIn(before, self.matches("help "))
         for before in ("unknown ", "status ", "about ",
                        "audio stop ", "audio devices ", "audio diagnose ",
                        "debug on ", "mute 1 on ", "solo 1 off ", "note 1 ",
@@ -110,11 +113,11 @@ class CompletionTests(unittest.TestCase):
         tracks = {str(i) for i in range(1, NUM_TRACKS + 1)}
         channels = {str(i) for i in range(1, 17)}
         banks = {str(i) for i in range(1, NUM_SEQ_BANKS + 1)}
-        for before in ("mute ", "solo ", "note ", "midi link 16 ",
-                       "seq link 16 ", "seq cut "):
+        for before in ("note ", "midi link 16 ", "seq link 16 ", "seq cut ", "set focus "):
             self.assertEqual(set(self.matches(before)), tracks, before)
-        for before in ("gain ", "track ", "get ", "set "):
-            self.assertEqual(set(self.matches(before)), tracks | {"master"}, before)
+        self.assertEqual(set(self.matches("track ")), tracks | {"master"})
+        for before in ("get ", "set "):
+            self.assertEqual(set(self.matches(before)), tracks | {"master", "focus"}, before)
         for before in ("midi link ", "midi cut "):
             self.assertEqual(set(self.matches(before)), channels)
         for before in ("seq link ", "seq clear "):
@@ -181,7 +184,7 @@ class CompletionTests(unittest.TestCase):
             self.assertEqual(self.matches("midi ports "), ["input", "output"])
 
     def test_effect_indexes_follow_loaded_chains_only(self):
-        for before in ("show master fx ", "get master 2", "set master ", "track master fx clear "):
+        for before in ("show master fx ", "get master 2", "track master fx clear "):
             expected = ["2"] if before.endswith("2") else ["1", "2"]
             self.assertEqual(self.matches(before), expected)
         for before in ("show 1 fx ", "get 1 fx ", "set 1 fx ", "track 1 fx clear "):
@@ -205,12 +208,29 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(self.matches("show 1 fx "), [])
         self.assertEqual(self.matches("track 1 fx clear "), [])
         self.assertEqual(self.matches("show master fx "), ["1"])
-        self.assertEqual(self.matches("set master "), ["1"])
+        self.assertEqual(self.matches("set master "), [".gain", "1"])
         for before in ("show 1 fx 1 ", "set 1 fx 1 ", "get master 2 "):
             self.assertEqual(self.matches(before), [])
         self.engine.master_effects.clear()
         self.assertEqual(self.matches("show master "), [])
         self.assertEqual(self.matches("show master fx "), [])
+
+    def test_built_in_completion_keeps_mixer_focus_and_plugins_distinct(self):
+        mixer = {".gain", ".low", ".mid", ".high", ".mute", ".solo"}
+        for command in ("get", "set"):
+            self.assertEqual(set(self.matches(f"{command} 1 .")), mixer)
+            self.assertEqual(self.matches(f"{command} 2 ."), [])
+            self.assertEqual(self.matches(f"{command} 1 fx 1 ."), [])
+            self.assertEqual(self.matches(f"{command} master 1 ."), [])
+        self.assertEqual(self.matches("set master "), [".gain", "1", "2"])
+        self.engine.master_effects.clear()
+        self.assertEqual(self.matches("get master "), [".gain"])
+        self.assertEqual(self.matches("set master "), [".gain"])
+        self.assertEqual(self.matches("set 1 .mute "), ["off", "on"])
+        self.assertEqual(self.matches("set 1 .solo of"), ["off"])
+        for before in ("get focus ", "get 1 .mute ", "set 1 .gain ", "set 2 .mute ",
+                       "set focus 2 ", "set master .mute "):
+            self.assertEqual(self.matches(before), [], before)
 
     def test_parameters_and_finite_values_use_cached_metadata(self):
         self.assertIn("fx", self.matches("get 1 "))
@@ -397,8 +417,8 @@ class CompletionTests(unittest.TestCase):
                 ("help audio st", "start", "help audio start"),
                 ("help track de", "deck", "help track deck"),
                 ("help midi input cl", "close", "help midi input close"),
-                ("mute 1 o", "on", "mute 1 on"),
-                ("solo 2 t", "toggle", "solo 2 toggle"),
+                ("set 1 .mute o", "on", "set 1 .mute on"),
+                ("set 1 .solo of", "off", "set 1 .solo off"),
                 ("note 1 60 --v", "--velocity", "note 1 60 --velocity"),
                 ("ps --a", "--all", "ps --all")):
             self.assertEqual(self.inserted(before, match), expected)

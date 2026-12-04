@@ -8,17 +8,20 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from vcpi.audio_state import PluginSnapshot
 from vcpi.commands import inspection
 from vcpi.commands.cli import HostCLI
 from vcpi.commands.context import parse_named_source, source_args
 from vcpi.link import LinkSync
-from vcpi.models import NUM_TRACKS
+from vcpi.models import NUM_TRACKS, InstrumentTrack
 from vcpi.timeline import MusicalTimeline
 
 
 class MixerState:
     def __init__(self):
-        self.tracks = [SimpleNamespace(name="Bass", gain=0.5, muted=False, solo=False)] + [None] * (NUM_TRACKS - 1)
+        bass = InstrumentTrack("Bass", "", PluginSnapshot(1), source_type="vcv", gain=0.5)
+        self.tracks = [bass] + [None] * (NUM_TRACKS - 1)
+        self.master_effects = []
         self.master_gain = 0.75
 
     def set_track_state(self, index, **fields):
@@ -29,6 +32,7 @@ class MixerState:
 
     def set_master_gain(self, value):
         self.master_gain = value
+        return self.master_gain
 
 
 class CLICommandTests(unittest.TestCase):
@@ -37,7 +41,7 @@ class CLICommandTests(unittest.TestCase):
         self.notes = []
         self.host = SimpleNamespace(
             engine=self.engine, link=LinkSync(), midi_inputs=[],
-            refresh_mixer_leds=lambda indexes: None,
+            refresh_mixer_leds=Mock(),
             send_note=lambda *event: self.notes.append(event))
         self.host.timeline = MusicalTimeline(self.host.link)
         self.output = io.StringIO()
@@ -63,42 +67,79 @@ class CLICommandTests(unittest.TestCase):
                     _, text = self.execute("about")
                 self.assertIn(f"Revision: {expected}", text.splitlines())
 
-    def test_gain_reads_and_sets_both_target_kinds(self):
-        for command, expected in (("gain 1", 0.5), ("gain 1 0.2", 0.2)):
-            self.execute(command)
-            self.assertEqual(self.engine.tracks[0].gain, expected)
-        for command, expected in (("gain master", 0.75), ("gain master 0.4", 0.4)):
-            self.execute(command)
-            self.assertEqual(self.engine.master_gain, expected)
-        for value in ("-0.1", "1.1", "nan", "inf"):
-            self.execute("gain 1 " + value)
-            self.execute("gain master " + value)
-            self.assertEqual(self.engine.tracks[0].gain, 0.2)
-            self.assertEqual(self.engine.master_gain, 0.4)
+    def assert_rejected(self, command):
+        _, text = self.execute(command)
+        self.assertIn("Error:", text)
+        self.assertIn("Usage:", text)
 
-    def test_explicit_switches_are_idempotent_and_bare_switch_toggles(self):
-        for command, field in (("mute", "muted"), ("solo", "solo")):
-            for suffix, expected in ((" on", True), (" on", True), (" off", False),
-                                     (" off", False), (" toggle", True), ("", False)):
-                self.execute(command + " 1" + suffix)
-                self.assertEqual(getattr(self.engine.tracks[0], field), expected)
-            self.execute(command + " 1 yes")
-            self.assertFalse(getattr(self.engine.tracks[0], field))
+    def test_track_and_master_gain_with_no_effects_loaded(self):
+        for target, initial in (("1", 0.5), ("master", 0.75)):
+            with self.subTest(target=target):
+                _, text = self.execute(f"get {target} .gain")
+                self.assertIn(f"  .gain = {initial}", text)
+                self.assertRegex(text, r"range 0(?:\.0+)? \.\. 1\b")
+                for value in (0, 1, 0.25):
+                    _, text = self.execute(f"set {target} .gain {value}")
+                    self.assertIn(f"  .gain = {value}", text)
+                    actual = self.engine.tracks[0].gain if target == "1" else self.engine.master_gain
+                    self.assertEqual(actual, value)
+                for value in ("-0.1", "1.1", "nan", "inf", "loud"):
+                    self.assert_rejected(f"set {target} .gain {value}")
+                _, text = self.execute(f"get {target} .gain")
+                self.assertIn("  .gain = 0.25", text)
+
+    def test_master_gain_reports_applied_value_not_request(self):
+        apply = self.engine.set_master_gain
+        with patch.object(self.engine, "set_master_gain", lambda value: apply(round(value, 1))):
+            _, text = self.execute("set master .gain 0.46")
+        self.assertEqual(text.splitlines(), ["  .gain = 0.5"])
+
+    def test_eq_writes_only_the_selected_band_in_db(self):
+        track = self.engine.tracks[0]
+        for band, value in (("low", -24), ("mid", -3.5), ("high", 6)):
+            with self.subTest(band=band):
+                _, text = self.execute(f"set 1 .{band} {value}")
+                self.assertRegex(text, rf"  \.{band} = \+?{value}(?:\.0+)? dB")
+                for invalid in ("-24.1", "6.1", "-inf", "nan", "flat"):
+                    self.assert_rejected(f"set 1 .{band} {invalid}")
+                _, text = self.execute(f"get 1 .{band}")
+                self.assertRegex(text, rf"  \.{band} = \+?{value}(?:\.0+)? dB")
+                self.assertRegex(text, r"range -24(?:\.0+)? \.\. \+?6\b")
+        self.assertEqual((track.eq_low, track.eq_mid, track.eq_high), (-24, -3.5, 6))
+
+    def test_switches_require_explicit_state_and_refresh_leds_on_write(self):
+        for param, field in ((".mute", "muted"), (".solo", "solo")):
+            with self.subTest(param=param):
+                for value in ("on", "on", "off", "off"):
+                    _, text = self.execute(f"set 1 {param} {value}")
+                    self.assertIn(f"  {param} = {value}", text)
+                    self.assertEqual(getattr(self.engine.tracks[0], field), value == "on")
+                    self.host.refresh_mixer_leds.assert_called_with([0])
+                    self.host.refresh_mixer_leds.reset_mock()
+                    _, text = self.execute(f"get 1 {param}")
+                    self.assertIn(f"  {param} = {value}", text)
+                    self.assertIn("on", text)
+                    self.assertIn("off", text)
+                    self.host.refresh_mixer_leds.assert_not_called()
+                for suffix in ("", " toggle", " yes"):
+                    self.assert_rejected(f"set 1 {param}{suffix}")
+                    self.assertFalse(getattr(self.engine.tracks[0], field))
+                    self.host.refresh_mixer_leds.assert_not_called()
 
     def test_last_track_mixer_commands_do_not_change_first_track(self):
-        self.engine.tracks[15] = SimpleNamespace(name="Last", gain=0.5, muted=False, solo=False)
-        self.execute("gain 16 0.25")
-        self.execute("mute 16 on")
-        self.execute("solo 16 on")
-        self.assertEqual(vars(self.engine.tracks[15]),
-                         dict(name="Last", gain=0.25, muted=True, solo=True))
-        self.assertEqual(vars(self.engine.tracks[0]),
-                         dict(name="Bass", gain=0.5, muted=False, solo=False))
-        for command in ("gain 17 0.5", "mute 17 on", "solo 17 on"):
-            with self.subTest(command=command):
-                _, text = self.execute(command)
-                self.assertIn("Error:", text)
-        self.assertEqual(self.engine.tracks[15].gain, 0.25)
+        last = InstrumentTrack("Last", "", PluginSnapshot(2), source_type="vcv")
+        self.engine.tracks[15] = last
+        self.execute("set 16 .gain 0.25")
+        self.execute("set 16 .mute on")
+        self.execute("set 16 .solo on")
+        for target in ("2", "17"):
+            for param, value in ((".gain", "0.5"), (".mute", "off"), (".solo", "off")):
+                with self.subTest(target=target, param=param):
+                    self.assert_rejected(f"set {target} {param} {value}")
+                    self.assert_rejected(f"get {target} {param}")
+        first = self.engine.tracks[0]
+        self.assertEqual((first.gain, first.muted, first.solo), (0.5, False, False))
+        self.assertEqual((last.gain, last.muted, last.solo), (0.25, True, True))
 
     def test_note_options_defaults_units_and_rejection(self):
         self.execute("note 1 60")
@@ -139,7 +180,8 @@ class CLICommandTests(unittest.TestCase):
             "seq link 1 1 extra", "seq cut 1 extra", "seq clear 1 extra",
             "track 1 clear extra", "track 1 fx clear 1 extra", "track master fx clear 1 extra",
             "ableton cut extra", "ableton link 120 extra", "tempo 120 extra",
-            "gain 1 .5 extra", "gain master .5 extra", "mute 1 on extra", "solo 1 off extra",
+            "set 1 .gain .5 extra", "set master .gain .5 extra", "set 1 .mute on extra",
+            "set 1 .solo off extra", "get 1 .gain extra", "get focus extra",
             "debug on extra", "save Live Set", "load Live Set", "ps all", "ps --cpu --mem",
             "ps --all --all", "ps --unknown")
         for command in commands:
@@ -182,7 +224,7 @@ class CLICommandTests(unittest.TestCase):
                                 self.host.load_effect.reset_mock()
 
     def test_malformed_quotes_are_errors_not_exceptions(self):
-        for command in ("track", "gain", "mute", "solo", "audio", "midi", "midimix",
+        for command in ("track", "get", "set", "audio", "midi", "midimix",
                         "note", "seq", "ableton", "tempo", "save", "load", "ps", "help"):
             _, text = self.execute(command + ' "unterminated')
             self.assertIn("Error:", text)

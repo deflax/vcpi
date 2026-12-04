@@ -8,7 +8,7 @@ from __future__ import annotations
 import cmd
 from typing import TYPE_CHECKING
 
-from . import devices, help, inspection, mixer, parameters, sequencing, sessions, tracks
+from . import devices, help, inspection, parameters, sequencing, sessions, tracks
 from .completion import complete_line
 from .context import CommandContext
 from .help import VCPI_ASCII_LOGO
@@ -111,28 +111,12 @@ class HostCLI(cmd.Cmd):
         return tracks.track(CommandContext(self.host, self._print), arg)
 
     def do_get(self, arg):
-        """Read cached plugin parameters, including units, ranges, and choices."""
+        """Read source, effect, or mixer controls, or the shared focus."""
         return parameters.get(CommandContext(self.host, self._print), arg)
 
     def do_set(self, arg):
-        """Set a plugin parameter and show its actual applied value."""
+        """Set a source, effect, or mixer control, or select the shared focus."""
         return parameters.set(CommandContext(self.host, self._print), arg)
-
-    def do_focus(self, arg):
-        """Read or select the shared focused track."""
-        return mixer.focus(CommandContext(self.host, self._print), arg)
-
-    def do_gain(self, arg):
-        """Read or set track/master gain."""
-        return mixer.gain(CommandContext(self.host, self._print), arg)
-
-    def do_mute(self, arg):
-        """Set or toggle track mute."""
-        return mixer.mute(CommandContext(self.host, self._print), arg)
-
-    def do_solo(self, arg):
-        """Set or toggle track solo."""
-        return mixer.solo(CommandContext(self.host, self._print), arg)
 
     def do_audio(self, arg):
         """Audio commands: audio start [device] | audio stop | audio devices | audio diagnose"""

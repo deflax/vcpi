@@ -18,7 +18,7 @@ from vcpi.presentation.show_request import SHOW_CONTROLLERS, SHOW_TARGETS
 from vcpi.deck_bank import selectable_indexes
 
 
-from . import assets
+from . import assets, mixer
 from .help import HELP_TOPICS, command_entries
 from .parameters import parameter_target
 from .tracks import TRACK_TYPES
@@ -78,14 +78,18 @@ def _words(text: str) -> list[_Word] | None:
     return words
 
 
+def _cached_track(host, target):
+    tracks = host.engine.tracks
+    index = int(target) - 1
+    return tracks[index] if index < len(tracks) else None
+
+
 def _effects(host, target: str) -> list:
     if target == "master":
         return host.engine.master_effects
     if target not in _TRACKS:
         return []
-    tracks = host.engine.tracks
-    index = int(target) - 1
-    track = tracks[index] if index < len(tracks) else None
+    track = _cached_track(host, target)
     return track.effects if track is not None else []
 
 
@@ -156,24 +160,19 @@ def _complete_general(ctx):
     return empty
 
 
-def _complete_mixer(ctx):
-    command, args = ctx.command, ctx.args
-    choices = ctx.choices
+def _complete_note(ctx):
+    args = ctx.args
     empty = {"start_position": 0, "matches": []}
-    if command in ("mute", "solo", "note", "gain", "focus"):
-        if not args:
-            return choices((*_TRACKS, "master") if command == "gain" else _TRACKS)
-        if command in ("mute", "solo") and len(args) == 1 and args[0] in _TRACKS:
-            return choices(("on", "off", "toggle"))
-        if command == "note" and len(args) >= 2 and args[0] in _TRACKS:
-            flags = ("--velocity", "--duration-ms")
-            options = args[2:]
-            if len(options) % 2 or any(flag not in flags for flag in options[::2]):
-                return empty
-            if len(options[::2]) != len(set(options[::2])):
-                return empty
-            return choices(flag for flag in flags if flag not in options[::2])
-        return empty
+    if not args:
+        return ctx.choices(_TRACKS)
+    if len(args) >= 2 and args[0] in _TRACKS:
+        flags = ("--velocity", "--duration-ms")
+        options = args[2:]
+        if len(options) % 2 or any(flag not in flags for flag in options[::2]):
+            return empty
+        if len(options[::2]) != len(set(options[::2])):
+            return empty
+        return ctx.choices(flag for flag in flags if flag not in options[::2])
     return empty
 
 
@@ -344,25 +343,38 @@ def _complete_parameters(ctx):
     empty = {"start_position": 0, "matches": []}
     if command in ("get", "set"):
         if not args:
-            return choices((*_TRACKS, "master"))
+            return choices((*_TRACKS, "master", "focus"))
         target = args[0]
+        if target == "focus":
+            return choices(_TRACKS) if command == "set" and len(args) == 1 else empty
         if target not in (*_TRACKS, "master"):
             return empty
-        effects = _effects(ctx.host, target)
+        master = target == "master"
+        track = None if master else _cached_track(ctx.host, target)
+        mixer_names = ((mixer.MASTER_CONTROL,) if master
+                       else mixer.CONTROLS if track is not None else ())
+        if len(args) > 1 and args[1].startswith("."):
+            if command == "set" and len(args) == 2 and args[1] in mixer_names:
+                if mixer.CONTROLS[args[1]][1] is None:
+                    return choices(mixer.SWITCH_VALUES)
+            return empty
+        effects = ctx.host.engine.master_effects if master else track.effects if track is not None else ()
         indexes = _indexes(effects)
-        if target == "master" and len(args) == 1:
+        if master and len(args) == 1:
+            target_choices = [*indexes, *mixer_names]
             if command == "set":
-                return choices(indexes)
-            target_choices = indexes
-        elif target != "master" and len(args) == 1:
-            target_choices = ["fx"] if effects else []
-        elif target != "master" and args[1] == "fx" and len(args) == 2:
+                return choices(target_choices)
+        elif not master and len(args) == 1:
+            target_choices = list(mixer_names)
+            if effects:
+                target_choices.append("fx")
+        elif not master and args[1] == "fx" and len(args) == 2:
             return choices(indexes)
         else:
             target_choices = []
         try:
-            track_index, fx_index, plugin, remaining = parameter_target(ctx.host, 
-                args, require_master_index=command == "set")
+            index, fx_index, plugin, remaining = parameter_target(
+                ctx.host, args, require_master_index=command == "set")
         except (ValueError, IndexError):
             return choices(target_choices)
         if not remaining:
@@ -386,9 +398,7 @@ def _complete_parameters(ctx):
             if parameter is not None and plugin.parameter_group(remaining[0]) == "unused":
                 return empty
             if parameter is not None:
-                if (remaining[0] == "index" and track_index is not None
-                        and fx_index is None):
-                    track = ctx.host.engine.tracks[track_index]
+                if remaining[0] == "index" and index is not None and fx_index is None:
                     if track.source_type == "deck":
                         return choices(str(index) for index in selectable_indexes(track.deck))
                 if parameter.kind == "bool":
@@ -401,7 +411,7 @@ def _complete_parameters(ctx):
 
 _GROUP_HANDLERS = {
     **dict.fromkeys(("save", "load", "help", "debug", "ps"), _complete_general),
-    **dict.fromkeys(("mute", "solo", "note", "gain", "focus"), _complete_mixer),
+    "note": _complete_note,
     **dict.fromkeys(("show", "audio"), _complete_inspection),
     **dict.fromkeys(("midi", "midimix", "beatstep"), _complete_midi),
     **dict.fromkeys(("seq", "ableton", "clock", "transport"), _complete_sequencing),

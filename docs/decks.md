@@ -132,7 +132,7 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 
 | Command | Behaviour |
 |---|---|
-| `get 1` | Deck control values, units and ranges, including seek position |
+| `get 1` | Deck controls (including seek position), followed by the track mixer |
 | `show 1` | Cached deck transport and grid diagnostics, requested versus applied selection, and ordered playlist with paths and detected BPMs |
 | `track 1 deck reanalyze` | Pause at the current position, discard this song's cached grid and run detection again |
 | `set 1 index 2` | Request playlist entry 2 on mixer track 1; acknowledgement means accepted, not loaded |
@@ -248,8 +248,9 @@ wake-up jitter doesn't trigger a new pitch correction on every refresh.
 With active sync, it moves the phase target only while audio is advancing.
 Without sync, it temporarily changes speed by up to ±2%.
 
-`get <track>` lists the deck's exposed controls, just like other sources;
-`get <track> <parameter>` reads one value. The `pitch` row keeps the manual
+`get <track>` lists the deck's exposed controls, then its track mixer; use
+`get <track> --controls` for deck controls alone. `get <track> <parameter>`
+reads one value. The `pitch` row keeps the manual
 setting and adds effective pitch as a percentage derived from cached playback
 speed, including sync and nudge; the listed range applies to the manual control.
 `get 1 seek` reads position and `set 1 seek <seconds>` moves it while preserving play/pause.

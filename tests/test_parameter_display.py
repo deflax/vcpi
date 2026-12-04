@@ -12,6 +12,7 @@ from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.commands.cli import HostCLI
 from vcpi.presentation.client_display import _get_table, display_response
 from vcpi.host import VcpiCore
+from vcpi.models import InstrumentTrack
 
 
 class ParameterDisplayTests(unittest.TestCase):
@@ -37,7 +38,7 @@ class ParameterDisplayTests(unittest.TestCase):
                                      values={"mix": 0.25})
         self.master = PluginSnapshot(3, parameters={"gain": ParameterSnapshot()},
                                      values={"gain": 0.75})
-        track = SimpleNamespace(plugin=self.instrument, name="Synth", effects=[self.effect],
+        track = InstrumentTrack("Synth", "", self.instrument, effects=[self.effect],
                                 source_type="vcv")
         host = SimpleNamespace(engine=SimpleNamespace(
             tracks=[track, None], master_effects=[self.master, self.effect]))
@@ -76,6 +77,24 @@ class ParameterDisplayTests(unittest.TestCase):
                 text = self.execute(command)
                 self.assertIn(expected, text)
                 self.assertNotIn(absent, text)
+
+    def test_every_source_type_keeps_mixer_gain_separate_from_plugin_gain(self):
+        track = self.cli.host.engine.tracks[0]
+        self.instrument.parameters["gain"] = ParameterSnapshot()
+        self.instrument.values["gain"] = 0.3
+        track.gain = 0.75
+        track.eq_low, track.eq_mid, track.eq_high = -5.0, 0.0, 2.0
+        track.muted, track.solo = True, False
+        for source in ("vcv", "pd", "deck"):
+            with self.subTest(source=source):
+                track.source_type = source
+                text = self.execute("get 1")
+                for row in ("gain = 0.3", ".gain = 0.75", ".low = -5.0 dB",
+                            ".mid = 0.0 dB", ".high = 2.0 dB",
+                            ".mute = on", ".solo = off"):
+                    self.assertIn(f"  {row}", text)
+                self.assertIn("  gain = 0.3", self.execute("get 1 gain"))
+                self.assertIn("  .gain = 0.75", self.execute("get 1 .gain"))
 
     def test_invalid_reads_never_fall_back_to_a_different_target(self):
         for command in ("get", "get 0", "get 2", "get 1 fx", "get 1 fx 0",
@@ -126,7 +145,10 @@ class ParameterDisplayTests(unittest.TestCase):
             "midi": ["midi_cc_0_1", "midi_cc_15_129"],
             "unused": ["disabled_param"],
         }
-        self.assertEqual(self.parameter_names(self.execute("get 1")), expected["controls"])
+        mixer = [".gain", ".low", ".mid", ".high", ".mute", ".solo"]
+        bare = self.execute("get 1")
+        self.assertEqual(self.parameter_names(bare), expected["controls"] + mixer)
+        self.assertLess(bare.index("Source controls:"), bare.index("Mixer:"))
         for group, names in expected.items():
             with self.subTest(group=group):
                 text = self.execute(f"get 1 --{group}")
@@ -144,6 +166,7 @@ class ParameterDisplayTests(unittest.TestCase):
         self.assertEqual(sections, {
             "Controls:": expected["controls"], "Plugin settings:": expected["settings"],
             "MIDI parameters:": expected["midi"], "Unused parameters:": expected["unused"],
+            "Mixer:": mixer,
         })
         self.assertEqual(self.instrument.parameters, parameters)
         self.assertEqual(self.instrument.values, values)
@@ -217,11 +240,12 @@ class ParameterDisplayTests(unittest.TestCase):
         lines = self.execute("get 1 --all").splitlines()
         table = _get_table(lines)
         self.assertIsNotNone(table)
-        self.assertEqual(table.row_count, len(self.instrument.parameters) + 4)
+        self.assertEqual(table.row_count, len(self.instrument.parameters) + 11)
         rendered = io.StringIO()
         display_response(Console(file=rendered, width=140, color_system=None),
                          "get 1 --all", lines)
-        for heading in ("Controls:", "Plugin settings:", "MIDI parameters:", "Unused parameters:"):
+        for heading in ("Controls:", "Plugin settings:", "MIDI parameters:", "Unused parameters:",
+                        "Mixer:", ".gain", ".low"):
             self.assertIn(heading, rendered.getvalue())
         self.assertIn("Range / choices", rendered.getvalue())
         lines = self.execute("get master --all").splitlines()
@@ -240,6 +264,8 @@ class ParameterDisplayTests(unittest.TestCase):
         self.assertIn("cutoff", text)
         self.assertIn("1200.0 Hz", text)
         self.assertIn("midi_depth", text)
+        self.assertIn("Source controls:", text)
+        self.assertIn("Mixer:", text)
 
 
 

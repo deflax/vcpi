@@ -151,17 +151,20 @@ class DeckCLITests(unittest.TestCase):
         self.engine.deck_command.assert_not_called()
         self.host.load_deck.assert_not_called()
 
-    def test_get_lists_only_parameters(self):
+    def test_get_lists_deck_and_mixer_controls_without_playlist_data(self):
         self.cli.onecmd("get 1")
         lines = self.output.getvalue().splitlines()
-        names = [line.strip().split(" = ", 1)[0] for line in lines]
-        self.assertEqual(names, list(self.track.plugin.parameters))
+        names = [line.strip().split(" = ", 1)[0] for line in lines if " = " in line]
+        self.assertEqual(names, [*self.track.plugin.parameters, ".gain",
+                                 ".low", ".mid", ".high", ".mute", ".solo"])
         rendered = io.StringIO()
         display_response(Console(file=rendered, width=140, color_system=None), "get 1", lines)
         text = rendered.getvalue()
         self.assertIn("index", text)
         self.assertIn("seek", text)
         self.assertIn("12.5 s", text)
+        self.assertIn("Source controls:", text)
+        self.assertIn("Mixer:", text)
         self.assertNotIn("Opening title", text)
         self.assertNotIn("/music/", text)
 

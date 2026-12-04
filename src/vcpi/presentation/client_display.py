@@ -100,7 +100,8 @@ def _get_table(lines: list[str]) -> Table | None:
         return None
     table = _table("Parameters", "Parameter", "Value", "Range / choices")
     for line in lines:
-        if line in ("Controls:", "Plugin settings:", "MIDI parameters:", "Unused parameters:"):
+        if line in ("Source controls:", "Controls:", "Plugin settings:", "MIDI parameters:",
+                    "Unused parameters:", "Mixer:"):
             if table.row_count:
                 table.add_section()
             table.add_row(Text(line, style="bold"), Text(""), Text(""))

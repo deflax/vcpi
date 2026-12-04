@@ -191,10 +191,11 @@ updating its file; previously saved sessions retain their embedded old version.
 | `track <track\|master> fx <path\|vst_name> [--name <label>]` | Load effect into track insert chain or master bus |
 | `track <track> clear` | Clear instrument from track |
 | `track <track\|master> fx clear <fx_index>` | Remove effect by index |
-| `get <track> [name \| <listing flag>]` | Read instrument controls, a selected group, or one exact parameter |
+| `get <track> [name \| <listing flag>]` | List source and mixer controls, select a group, or read one exact parameter |
 | `get <track> fx <fx_index> [name \| <listing flag>]` | Read track-effect controls, a selected group, or one exact parameter |
 | `get master [fx_index] [name \| <listing flag>]` | Read master-effect controls, a selected group, or one exact parameter; index defaults to 1 |
-| `set <track> <name> <value>` | Set instrument parameter |
+| `get master .gain` / `set master .gain <value>` | Read or set mixer gain even without a master effect |
+| `set <track> <name> <value>` | Set a source parameter or a built-in mixer parameter |
 | `set <track> fx <fx_index> <name> <value>` | Set track-effect parameter |
 | `set master <fx_index> <name> <value>` | Set master-effect parameter; explicit index required |
 | `show <track>` | Show chain, routing, mixer, mapped controls, source metadata, diagnostics and deck playlist with paths and detected BPMs |
@@ -218,19 +219,22 @@ track 3 vcv "Warm Pad" --name Atmosphere
 ```
 
 
-For `get`, omit `name` to list musical controls, or supply a single exact name
-to read any cached parameter, including MIDI helpers and unused slots.
-Alternatively, use one listing flag: `--controls` (the default), `--settings`,
-`--midi`, `--unused`, or `--all`. Flags affect listing only; they cannot be
-combined with each other or with a parameter name. Use parameter names from the
-listing; quote names or values containing spaces. An unknown name produces an error.
-Track-effect targets require
-`fx <fx_index>`; an index alone is not a track-effect target.
-In `get master`, a numeric token immediately after `master` is always an
-effect index, not a parameter name. With no index, `get master` and
-`get master <name>` read the first master effect. All `set` forms require
-both a name and a value, and `set master` requires an explicit effect index.
-Do not add extra target or name arguments.
+`get <track>` lists `Source controls:` followed by `Mixer:`. On any loaded track,
+the leading-dot names `.gain`, `.low`, `.mid`, `.high`, `.mute`, and `.solo` select
+[mixer parameters](cli.md#mixer-parameters), not plugin parameters. Bare effect
+reads list only the effect's musical controls.
+
+Use one exact name to read a parameter, including MIDI helpers and unused slots.
+Alternatively, use one listing flag: `--controls` (musical controls only),
+`--settings`, `--midi`, `--unused`, or `--all`. Flags cannot be combined with
+each other or with a name. Quote names or values containing spaces. Unknown names
+produce an error.
+
+Track effects require `fx <fx_index>`; an index alone does not select a track
+effect. A numeric token immediately after `master` selects a 1-based effect.
+`get master` and `get master <name>` read the first effect unless the name is
+`.gain`. Use `set master <fx_index> <name> <value>` to change an effect, or
+`set master .gain <value>` to change the mixer.
 
 Examples (parameter names and choices depend on the loaded plugin):
 
@@ -259,12 +263,12 @@ When metadata is available, the same line ends with either
 `  (range low .. high)` or `  (choices choice1, choice2)`. There are no
 slider bars. An empty parameter list prints `  No parameters`.
 `--all` emits `Controls:`, `Plugin settings:`, `MIDI parameters:`, and
-`Unused parameters:` sections, preserving the same parameter rows within each.
-The interactive Rich table retains those section headings. Single-group
-listings use the normal ungrouped format, including `No parameters` if empty.
+`Unused parameters:`, followed by `Mixer:` only for track sources. The
+interactive Rich table retains the section headings. Single-group flags
+use the ungrouped format, including `No parameters` if empty.
 
 `set` waits for the owning process to apply the change between render blocks
-and prints the actual applied value, including plugin clamping. Boolean values
+and prints the actual applied value, including plugin clamping. Plugin booleans
 may use `true`/`false`; quote enum values containing spaces, for example
 `set 1 transpose_semitones "24 semitones"`. `get` and `show`
 read cached snapshots and never call live plugin getters. Track metadata is
@@ -276,14 +280,14 @@ Plugin-side changes between full captures can make diagnostics temporarily stale
 
 Parameter groups distinguish plugin controls from infrastructure:
 
-- `controls` (default): musical controls, including legitimate zero values and
+- `controls`: musical controls, including legitimate zero values and
   non-automatable controls. Cardinal's 24 CV `Parameter N` controls remain here.
 - `settings`: known plugdata bypass/program controls and Cardinal bypass/window
   settings, such as tooltips, cable opacity, and knob mode.
 - `midi`: JUCE-generated `MIDI CC <channel>|<controller>` helpers and Cardinal's
   `MIDI Ch <channel> CC <controller>` bank.
 - `unused`: plugdata slots whose raw labels begin with `(DISABLED)`.
-- `all`: every cached parameter, separated into the four groups above.
+- `all`: all four cached parameter groups, plus the mixer for track sources.
 
 Plugin-specific grouping is identity-scoped; unrelated plugin controls are not
 classified as settings or unused merely because of their name or value.
@@ -293,11 +297,11 @@ Cardinal's settings follow its
 [host parameter definitions](https://github.com/DISTRHO/Cardinal/blob/26.02/src/CardinalPlugin.cpp).
 These groups do not create patch connections: a Pure Data patch must export
 automation controls, and Cardinal's host parameters must be wired inside the patch.
-`get` name completion suggests controls and the listing flags; use
-`get <target> --settings` to discover setting names. `set` name completion
-includes controls and settings, excluding MIDI and unused slots. Explicit MIDI
-names remain readable and writable; setting an unused slot fails before any
-engine mutation. MIDI CC input, raw cached parameters, and native plugin state
+`get` and `set` offer the applicable mixer names. For plugins, `get` name
+completion suggests controls and listing flags; use `get <target> --settings`
+to discover settings. `set` offers controls and settings, excluding MIDI and
+unused slots. Explicit MIDI names remain readable and writable; setting an unused
+slot fails before any engine mutation. MIDI CC input, raw cached parameters, and native plugin state
 chunks are unchanged. Controller mappings select from the controls group, skipping
 settings, MIDI parameters, and unused slots. Exclusions beyond those groups belong
 to each controller profile, not the shared parameter inventory.

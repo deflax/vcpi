@@ -4,6 +4,7 @@ import shlex
 
 from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, deck_loop_bars_label
 
+from . import mixer
 from .context import track_index
 
 
@@ -53,20 +54,32 @@ def parameter_target(host, parts, *, require_master_index=False):
     return idx, fx_idx, plugin, parts[consumed:]
 
 
+def _builtin_control(ctx, tokens, *, writing=False):
+    if tokens and tokens[0] == "focus":
+        if len(tokens) != (2 if writing else 1):
+            raise ValueError("use get focus or set focus <track>")
+        focus = ctx.host.track_focus
+        if writing:
+            focus.select(track_index(int(tokens[1])))
+        ctx.emit(f"  focus = {focus.snapshot()[0] + 1}")
+        return True
+    if len(tokens) > 1 and tokens[1].startswith("."):
+        if len(tokens) != (3 if writing else 2):
+            raise ValueError("expected one mixer control name" + (" and one value" if writing else ""))
+        mixer.control(ctx, tokens[0], tokens[1], tokens[2] if writing else None)
+        return True
+    return False
+
+
 def get(ctx, arg):
-    """Read cached plugin parameters, including units, ranges, and choices.
-
-    get <track 1-16> [name | <listing flag>]
-    get <track 1-16> fx <fx_index> [name | <listing flag>]
-    get master [fx_index] [name | <listing flag>]
-
-    Listing flags: --controls (default), --settings, --midi, --unused, --all.
-    Use one flag or one exact parameter name, not both.
-    Master defaults to its first effect. Reads use cached metadata only.
-    Examples: get 1; get 1 --all; get 1 fx 2; get master 1 cutoff
-    """
+    """Read cached source, effect, or mixer controls, or the shared focus."""
     try:
-        idx, fx_idx, plugin, remaining = parameter_target(ctx.host, shlex.split(arg))
+        tokens = shlex.split(arg)
+        if _builtin_control(ctx, tokens):
+            return
+        idx, fx_idx, plugin, remaining = parameter_target(ctx.host, tokens)
+        track = ctx.host.engine.tracks[idx] if idx is not None and fx_idx is None else None
+        deck = track.deck if track is not None and track.source_type == "deck" else None
         groups = {
             "controls": "Controls:",
             "settings": "Plugin settings:",
@@ -89,7 +102,8 @@ def get(ctx, arg):
             sections = [(heading, plugin.parameter_items(key))
                         for key, heading in groups.items()]
         else:
-            sections = [(None, plugin.parameter_items(group))]
+            heading = "Source controls:" if track is not None and len(tokens) == 1 else None
+            sections = [(heading, plugin.parameter_items(group))]
         for heading, parameters in sections:
             if heading:
                 ctx.emit(heading)
@@ -98,11 +112,11 @@ def get(ctx, arg):
                 found = True
                 value = plugin.values.get(name, parameter.string_value or "???")
                 units = f" {parameter.units}" if parameter.units else ""
-                if idx is not None and fx_idx is None and ctx.host.engine.tracks[idx].source_type == "deck":
+                if deck is not None:
                     if name == "loop_bars" and isinstance(value, (int, float)):
                         value = deck_loop_bars_label(value)
                     elif name == "pitch":
-                        speed = ctx.host.engine.tracks[idx].deck.get("playback_speed")
+                        speed = deck.get("playback_speed")
                         if speed is not None:
                             units += f" (manual; effective {(speed - 1) * 100:+.2f}%)"
                 details = ""
@@ -115,28 +129,22 @@ def get(ctx, arg):
                 ctx.emit(f"  {name} = {value}{units}{details}")
             if not found:
                 ctx.emit("  No parameters")
+        if track is not None and (len(tokens) == 1 or group == "all"):
+            mixer.list_controls(ctx, track)
     except ValueError as error:
         ctx.emit(f"Error: {error}")
         ctx.emit("Usage: get <track> [fx <index>] [name | <listing flag>] | "
-                    "get master [index] [name | <listing flag>]")
-        ctx.emit("Listing flags: --controls (default), --settings, --midi, --unused, --all")
+                    "get master [index] [name | <listing flag>] | get focus")
+        ctx.emit("Listing flags: --controls, --settings, --midi, --unused, --all")
 
 
 def set(ctx, arg):
-    """Set a plugin parameter and show its actual applied value.
-
-    set <track 1-16> <name> <value>
-    set <track 1-16> fx <fx_index> <name> <value>
-    set master <fx_index> <name> <value>
-
-    Boolean values accept true/false; quote enum values containing spaces.
-    Unused plugin slots cannot be set; explicit MIDI parameter names are allowed.
-    Examples: set 1 cutoff 1000; set 1 fx 2 bypass true
-              set master 1 mode "Quiet Mode"
-    """
+    """Set a source, effect, or mixer control, or select the shared focus."""
     try:
-        idx, fx_idx, plugin, remaining = parameter_target(ctx.host, 
-            shlex.split(arg), require_master_index=True)
+        tokens = shlex.split(arg)
+        if _builtin_control(ctx, tokens, writing=True):
+            return
+        idx, fx_idx, plugin, remaining = parameter_target(ctx.host, tokens, require_master_index=True)
         if len(remaining) != 2:
             raise ValueError("expected a parameter name and one value")
         pname, pval = remaining
@@ -155,11 +163,6 @@ def set(ctx, arg):
             except ValueError:
                 if pval.lower() in ("true", "false"):
                     pval = pval.lower() == "true"
-    except ValueError as error:
-        ctx.emit(f"Error: {error}")
-        ctx.emit("Usage: set <track> [fx <index>] <name> <value> | set master <index> <name> <value>")
-        return
-    try:
         actual = ctx.host.engine.set_parameter(idx, pname, pval, fx_index=fx_idx)
         if is_deck and pname == "index":
             ctx.emit(f"  index request accepted = {actual}; "
@@ -168,5 +171,9 @@ def set(ctx, arg):
             ctx.emit(f"  {pname} = {deck_loop_bars_label(actual)}")
         else:
             ctx.emit(f"  {pname} = {actual}")
+    except ValueError as error:
+        ctx.emit(f"Error: {error}")
+        ctx.emit("Usage: set <track> [fx <index>] <name> <value> | set master .gain <value> | "
+                 "set master <index> <name> <value> | set focus <track>")
     except Exception as error:
         ctx.emit(f"Error: {error}")
