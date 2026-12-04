@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from vcpi import midi
 from vcpi.models import NUM_TRACKS
 from vcpi.sequencer import NUM_SEQ_BANKS
-from vcpi.presentation.show_request import SHOW_CONTROLLERS, SHOW_TARGETS, resolve_show
+from vcpi.presentation.show_request import SHOW_CONTROLLERS, SHOW_TARGETS
 from vcpi.deck_bank import selectable_indexes
 
 
@@ -182,31 +182,16 @@ def _complete_inspection(ctx):
     choices = ctx.choices
     empty = {"start_position": 0, "matches": []}
     if command == "show":
-        if args.count("--details") > 1:
-            return empty
-        targets = [arg for arg in args if arg != "--details"]
-        values = []
-        if not targets:
-            values.extend(SHOW_TARGETS)
-        elif targets == ["controls"]:
-            values.extend(SHOW_CONTROLLERS)
-        elif targets[0] in (*_TRACKS, "master"):
-            effects = _effects(ctx.host, targets[0])
-            if len(targets) == 1 and effects:
-                values.append("fx")
-            elif len(targets) == 2 and targets[1] == "fx":
-                values.extend(_indexes(effects))
-        try:
-            request = resolve_show(args)
-        except ValueError:
-            pass
-        else:
-            loaded = True
-            if "fx" in targets:
-                loaded = targets[-1] in _indexes(_effects(ctx.host, targets[0]))
-            if not request.details and loaded:
-                values.append("--details")
-        return choices(values)
+        if not args:
+            return choices(SHOW_TARGETS)
+        if args == ["controls"]:
+            return choices(SHOW_CONTROLLERS)
+        if args[0] in (*_TRACKS, "master"):
+            if len(args) == 1 and _effects(ctx.host, args[0]):
+                return choices(("fx",))
+            if len(args) == 2 and args[1] == "fx":
+                return choices(_indexes(_effects(ctx.host, args[0])))
+        return empty
     if command == "audio":
         if not args:
             return choices(("start", "stop", "devices", "diagnose"))

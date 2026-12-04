@@ -1,8 +1,5 @@
 """Shared parsing for cached inspection in plain and terminal clients."""
 
-from __future__ import annotations
-
-from dataclasses import dataclass
 import shlex
 
 from vcpi.models import NUM_TRACKS
@@ -11,31 +8,21 @@ from vcpi.models import NUM_TRACKS
 SHOW_TARGETS = ("all", "midi", "controls", "audio",
                 *(str(index) for index in range(1, NUM_TRACKS + 1)), "master")
 SHOW_CONTROLLERS = ("midimix", "beatstep")
-SHOW_USAGE = ("Usage: show [all|midi|controls|audio|1-16|master] [--details] | "
-              "show controls [midimix|beatstep] [--details] | "
-              "show <1-16|master> fx <fx_index> [--details]")
+SHOW_USAGE = ("Usage: show [all|midi|controls|audio|1-16|master] | "
+              "show controls [midimix|beatstep] | "
+              "show <1-16|master> fx <fx_index>")
 
 
-@dataclass(frozen=True)
-class ShowRequest:
-    view: str = "overview"
-    details: bool = False
-
-
-def resolve_show(arguments: list[str]) -> ShowRequest:
-    """Resolve shell tokens once, regardless of the eventual renderer."""
-    details = "--details" in arguments
-    if arguments.count("--details") > 1:
-        raise ValueError(SHOW_USAGE)
-    tokens = [token for token in arguments if token != "--details"]
+def parse_show(argument: str) -> str:
+    """Return the requested view for either renderer."""
+    tokens = shlex.split(argument)
     if not tokens:
-        return ShowRequest(details=details)
+        return "overview"
     target = tokens[0]
     if len(tokens) == 1 and target in SHOW_TARGETS:
-        view = f"track{target}" if target.isdecimal() else target
-        return ShowRequest(view, details)
+        return f"track{target}" if target.isdecimal() else target
     if len(tokens) == 2 and target == "controls" and tokens[1] in SHOW_CONTROLLERS:
-        return ShowRequest(f"controls{tokens[1]}", details)
+        return f"controls{tokens[1]}"
     if (len(tokens) == 3 and target in (*map(str, range(1, NUM_TRACKS + 1)), "master")
             and tokens[1] == "fx"):
         try:
@@ -45,9 +32,5 @@ def resolve_show(arguments: list[str]) -> ShowRequest:
         if index < 1:
             raise ValueError("fx_index must be a positive integer")
         prefix = "master" if target == "master" else f"track{target}"
-        return ShowRequest(f"{prefix}fx{index}", details)
+        return f"{prefix}fx{index}"
     raise ValueError(SHOW_USAGE)
-
-
-def parse_show(argument: str) -> ShowRequest:
-    return resolve_show(shlex.split(argument))

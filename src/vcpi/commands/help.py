@@ -58,7 +58,7 @@ HELP_TOPICS = {
     "get": ("Read cached plugin parameters",
             "get <1-16> [name|listing_flag]\nget <1-16> fx <fx_index> [name|listing_flag]\nget master [fx_index] [name|listing_flag]",
             "fx_index: 1-based; master defaults to 1. name: exact parameter name.\nListing flags: --controls (default), --settings, --midi, --unused, --all.",
-            "Use one name or one flag, not both. Reports units, ranges and choices from cached metadata. For decks, get reads controls including seek position; set <track> seek <seconds> moves it while preserving play/pause. Use show <track> for operational info and --details for diagnostics and playlist paths. Examples: get 1 --all; get master 1 cutoff."),
+            "Use one name or one flag, not both. Reports units, ranges and choices from cached metadata. For decks, get reads controls including seek position; set <track> seek <seconds> moves it while preserving play/pause. Use show <track> for playback state, diagnostics and playlist paths. Examples: get 1 --all; get master 1 cutoff."),
     "set": ("Set a plugin parameter",
             "set <1-16> <name> <value>\nset <1-16> fx <fx_index> <name> <value>\nset master <fx_index> <name> <value>",
             "fx_index: 1-based and required for master. name: exact parameter name.\nvalue: native parameter units; booleans true/false; quote enum values containing spaces.",
@@ -76,8 +76,12 @@ HELP_TOPICS = {
              "mode: on/off sets explicitly; toggle or omitted inverts current state.",
              "Reports actual state and refreshes controller LEDs. Example: solo 2 off."),
     "show": ("Inspect cached routing and controls",
-             "show [all|midi|controls|audio|1-16|master] [--details]\nshow controls [midimix|beatstep] [--details]\nshow <1-16|master> fx <fx_index> [--details]",
-             "Bare show prints a compact overview at the prompt.\nshow <track> includes deck transport, detected BPM, requested/active sync, errors and the ordered playlist with per-entry BPMs. The applied entry is marked current; a different requested entry is marked separately. Playlist analysis displays pending analysis, analyzing or unavailable until a reliable BPM is known. BPMs describe source audio, not shared/global tempo.\n--details adds metadata, diagnostics and inactive mappings. For decks it includes full diagnostics, grid confidence/offsets and playlist paths. fx_index: explicit 1-based effect position.",
+             "show [all|midi|controls|audio|1-16|master]\nshow controls [midimix|beatstep]\nshow <1-16|master> fx <fx_index>",
+             "Bare show prints the system overview. Targeted views include cached metadata, diagnostics and inactive mappings where applicable.\n"
+             "show <track> includes deck transport, detected BPM, requested/active sync, errors, grid confidence and offsets, and the ordered playlist with per-entry paths and BPMs. "
+             "The applied entry is marked current; a different requested entry is marked separately. "
+             "Playlist analysis displays pending analysis, analyzing or unavailable until a reliable BPM is known. "
+             "BPMs describe source audio, not shared/global tempo.\nfx_index: explicit 1-based effect position.",
              "Uses cached state without waiting for the worker; never queries live plugins or verifies hardware templates. Unreliable deck beat grids remain unsynced. Related: get (deck control values); status."),
     "audio": ("Manage audio output",
               "audio start [device]\naudio stop\naudio devices\naudio diagnose",

@@ -75,7 +75,7 @@ Use `midimix input <port>` for the dedicated control input and optionally
 `midimix output <port>` for LED feedback. The eight strips target tracks 1–8
 or 9–16 depending on the selected bank. For banking, fader pickup, and LEDs, see
 the [controller views](cli.md#visualization-commands). Run
-`show controls midimix --details` to inspect the configured bindings.
+`show controls midimix` to inspect the configured bindings.
 
 | Factory control | MIDI message (strip order where applicable) |
 |---|---|
@@ -208,9 +208,9 @@ release held notes/nudges. While disconnected, mappings remain configured
 expectations, not active hardware input.
 
 `show controls` summarizes connections and expected profiles;
-`show controls beatstep` displays usable mappings for the current focus.
-Add `--details` for unassigned, unsupported, empty and disconnected slots, ranges,
-modes and unavailable reasons. Hardware sequencers retain their fixed routing,
+`show controls beatstep` displays mappings for the current focus, including
+unassigned, unsupported, empty and disconnected slots, ranges, modes and
+unavailable reasons. Hardware sequencers retain their fixed routing,
 independently of focus and generic `midi link` routes, and do not control vcpi
 sequence banks.
 

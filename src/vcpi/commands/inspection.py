@@ -37,15 +37,14 @@ _BUILD_REVISION = _read_build_revision(repo_root())
 
 
 def show(ctx, arg):
-    """Inspect cached routing: show [target] [--details]
+    """Inspect cached routing, metadata, and diagnostics: show [target]
 
-    Bare show prints a compact overview. Use show controls [midimix|beatstep]
-    for mappings, or --details for metadata and diagnostics.
+    Bare show prints an overview. Use show controls [midimix|beatstep] for mappings.
     """
     try:
-        request = parse_show(arg)
-        snapshot = build_flow_snapshot(ctx.host, details=request.details)
-        ctx.emit(render_flow_snapshot(snapshot, None if request.view == "all" else request.view))
+        view = parse_show(arg)
+        snapshot = build_flow_snapshot(ctx.host)
+        ctx.emit(render_flow_snapshot(snapshot, None if view == "all" else view))
     except ValueError as error:
         ctx.emit(f"Error: {error}")
 

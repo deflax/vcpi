@@ -93,9 +93,9 @@ def connect(sock_path: str | Path | None = None):
             command = line.strip().split(maxsplit=1)
             if console is not None and command and command[0] == "show":
                 try:
-                    request = parse_show(command[1] if len(command) > 1 else "")
-                    snapshot = _fetch_flow_snapshot(rfile, wfile, details=request.details)
-                    display_flow(console, snapshot, request.view)
+                    view = parse_show(command[1] if len(command) > 1 else "")
+                    snapshot = _fetch_flow_snapshot(rfile, wfile)
+                    display_flow(console, snapshot, view)
                 except (OSError, ValueError) as error:
                     console.print(f"Error: {error}", markup=False, style="bold red")
                 continue
@@ -185,9 +185,9 @@ def _read_response(rfile, console: Console | None = None, command: str = "") -> 
     return True
 
 
-def _fetch_flow_snapshot(rfile, wfile, *, details: bool = False) -> dict:
+def _fetch_flow_snapshot(rfile, wfile) -> dict:
     """Consume a complete response before reporting a malformed flow snapshot."""
-    wfile.write("\x02" + json.dumps({"details": details}) + "\n")
+    wfile.write("\x02\n")
     wfile.flush()
     lines = _read_response_lines(rfile)
     if lines is None:

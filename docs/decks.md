@@ -92,13 +92,13 @@ to a song retains its detected BPM/grid without sharing another song's phase
 correction. Momentary nudge is reset, not remembered.
 
 ```text
-show 1 --details
+show 1
 set 1 index 2
 save live-set
 ```
 
-`show 1` lists playlist titles, 1-based indexes and detected BPMs, marking the
-current entry and any different requested selection. `show 1 --details` adds paths.
+`show 1` lists playlist titles, paths, 1-based indexes and detected BPMs,
+marking the current entry and any different requested selection.
 To change the songs, replace the whole playlist with `track 1 deck <path>`.
 Use `track 1 clear` to remove the whole deck.
 
@@ -133,8 +133,7 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | Command | Behaviour |
 |---|---|
 | `get 1` | Deck control values, units and ranges, including seek position |
-| `show 1` | Cached deck transport, current entry, ordered playlist with detected BPMs, requested/active sync and errors |
-| `show 1 --details` | Full cached deck diagnostics, requested versus applied selection, detected grid and playlist paths |
+| `show 1` | Cached deck transport and grid diagnostics, requested versus applied selection, and ordered playlist with paths and detected BPMs |
 | `track 1 deck reanalyze` | Pause at the current position, discard this song's cached grid and run detection again |
 | `set 1 index 2` | Request playlist entry 2 on mixer track 1; acknowledgement means accepted, not loaded |
 | `track 1 deck <audio-file|directory> [--bpm-hint <bpm>] [--no-sync-filter] [--name <label>]` | Replace the playlist; default sync-ready selection, optional manual-audio opt-out and expected median tempo; retain mixer, routing and inserts |
@@ -265,9 +264,8 @@ errors. Decks also show the whole ordered playlist with per-entry detected BPMs.
 Playlist entries show `pending analysis`, `analyzing` or `unavailable` until a
 reliable BPM is known; unreadable or beatless entries never display 0 BPM.
 Detected BPM is the source tempo, distinct from shared/global playback tempo.
-Add `--details` for full transport/grid diagnostics (including confidence and
-offsets), requested versus applied selection and playlist paths. Both views
-read cached state without waiting for analysis or reading files. Empty `error`
+The view also includes grid confidence and offsets and playlist paths. It
+reads cached state without waiting for analysis or reading files. Empty `error`
 or `sync_error` fields are normal when no error is present.
 
 Queen Mary DSP analyzes the entire selected file off the render thread, using
@@ -439,8 +437,8 @@ render thread. It retains position, cue, pitch, nudge, sync, `phase_offset`,
 playlist and effects; it does not resume playback automatically. Once status is `ready`, use
 `set 1 play true` to resume. Like a seek or selection, activating the prepared
 result requires an audio render block; if audio output is stopped, start it to
-complete activation. Cache-removal or analysis errors appear in compact `show 1`
-output; use `show 1 --details` for full diagnostics.
+complete activation. Cache-removal or analysis errors appear in `show 1`
+along with the other deck diagnostics.
 
 Other decks and other songs' cache entries are not cleared. An already-loaded
 deck retains its own in-memory result until reloaded or reanalyzed. No music,

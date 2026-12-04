@@ -169,8 +169,7 @@ def deck(ctx, track_num, parts, text):
                 idx, str(Path(sources[0]).expanduser()), name,
                 bpm_hint=bpm_hint, sync_filter=sync_filter)
             ctx.emit(f"  track {track_num} = {track.name}")
-            ctx.emit(f"  Use show {track_num} for playback state or "
-                     f"show {track_num} --details for the playlist.")
+            ctx.emit(f"  Use show {track_num} for playback state and the playlist.")
     except Exception as error:
         ctx.emit(f"Error: {error}")
     return

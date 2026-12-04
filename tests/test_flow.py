@@ -68,12 +68,12 @@ class FlowTests(unittest.TestCase):
         self.host.beatstep = BeatStepProController(
             self.engine, self.host.timeline, self.host.track_focus)
 
-    def section(self, section_id, *, details=False):
-        return next(section for section in build_flow_snapshot(self.host, details=details)["sections"]
+    def section(self, section_id):
+        return next(section for section in build_flow_snapshot(self.host)["sections"]
                     if section["id"] == section_id)
 
-    def rows(self, section_id, *, details=False):
-        return self.section(section_id, details=details)["rows"]
+    def rows(self, section_id):
+        return self.section(section_id)["rows"]
 
     def track_state(self):
         return next(row[1] for row in self.rows("track1") if row[0] == "State")
@@ -84,7 +84,7 @@ class FlowTests(unittest.TestCase):
         labels = [row[0] for row in overview["rows"]]
         self.assertEqual([label for label in labels if label.startswith("Track ")],
                          [f"Track {index}" for index in range(1, 17)])
-        self.assertTrue({"Master", "Output", "Controls", "Problems"} <= set(labels))
+        self.assertTrue({"Master", "Output", "Controls", "Problems", "Clock", "Scope"} <= set(labels))
         rendered = render_flow_snapshot(snapshot, "overview")
         self.assertNotIn("/plugins/", rendered)
         self.assertNotIn("worker", rendered.lower())
@@ -101,14 +101,16 @@ class FlowTests(unittest.TestCase):
 
     def test_midimix_track_view_follows_the_selected_bank(self):
         self.engine.tracks[15] = copy.deepcopy(self.track)
-        rows = self.rows("track16", details=True)
+        rows = self.rows("track16")
         self.assertFalse(any(row[0].startswith("MIDI Mix:") for row in rows))
         self.assertIn("16", next(row[1] for row in rows if row[0] == "MIDI channels"))
         self.host.midimix.bank_offset = 8
-        self.assertTrue(any(row[0].startswith("MIDI Mix:") for row in self.rows("track16", details=True)))
-        self.assertFalse(any(row[0].startswith("MIDI Mix:") for row in self.rows("track1", details=True)))
+        self.assertTrue(any(row[0].startswith("MIDI Mix:") for row in self.rows("track16")))
+        self.assertFalse(any(row[0].startswith("MIDI Mix:") for row in self.rows("track1")))
         right = next(row for row in self.rows("controlsmidimix") if row[0] == "Bank Right")
-        self.assertEqual(right[2:4], ["Tracks 9–16", "selected"])
+        self.assertEqual(right[2], "Tracks 9–16")
+        self.assertEqual(right[3].partition(";")[0], "selected")
+        self.assertIn("feedback: LED on", right[3])
 
     def test_overview_keeps_problem_marker_when_source_names_are_long(self):
         self.track.plugin.name = "Long source " * 30
@@ -119,7 +121,7 @@ class FlowTests(unittest.TestCase):
         self.assertIn("worker failed", text)
         self.assertIn("blocked track", text)
 
-    def test_deck_operational_state_is_compact_and_details_expand_reference(self):
+    def test_deck_view_includes_operational_state_and_grid_diagnostics(self):
         self.track.source_type = "deck"
         self.track.deck = {
             "track_id": "opening", "track_title": "Opening title",
@@ -132,44 +134,37 @@ class FlowTests(unittest.TestCase):
             "loop_state": "resize queued", "loop_bars": 0.125, "active_loop_bars": 0.5,
             "tracks": [{"id": "opening", "title": "Opening title", "path": "/music/opening.wav"}],
         }
-        compact = self.rows("track1")
-        self.assertTrue(any("Opening title" in cell for row in compact for cell in row))
+        by_label = {row[0]: row for row in self.rows("track1")}
         self.assertIn("deck paused", self.track_state())
-        by_label = {row[0]: row for row in compact}
         self.assertEqual(by_label["Detected BPM"][1], "123.5 BPM")
         self.assertIn("loading", by_label["Deck transport"][2])
         self.assertEqual(by_label["Deck loop"][1:], ["resize queued", "1/2 bars active; 1/8 selected"])
         self.assertEqual(by_label["Deck sync"][1], "requested true; active false")
         self.assertEqual(by_label["Deck sync_error"][1], "Waiting for global clock")
         self.assertEqual(by_label["Deck error"][1], "Could not load next song")
-        self.assertNotIn("Deck requested_track_id", {row[0] for row in compact})
-        detailed = {row[0]: row[1] for row in self.rows("track1", details=True)}
-        self.assertEqual(detailed["Deck track_id"], "opening")
-        self.assertEqual(detailed["Deck requested_track_id"], "next")
-        self.assertEqual(detailed["Playlist 1 (current)"], "Opening title")
-        playlist = next(row for row in self.rows("track1", details=True) if row[0] == "Playlist 1 (current)")
-        self.assertIn("/music/opening.wav", playlist[2])
+        self.assertEqual(by_label["Deck track_id"][1], "opening")
+        self.assertEqual(by_label["Deck requested_track_id"][1], "next")
+        self.assertEqual(by_label["Playlist 1 (current)"][1], "Opening title")
+        self.assertIn("/music/opening.wav", by_label["Playlist 1 (current)"][2])
         for field, expected in (("beat_offset", "0.125"), ("beat_confidence", "0.9"),
                                 ("playback_speed", "1.02"), ("beat_phase_error", "-0.01")):
-            self.assertEqual(detailed[f"Deck {field}"], expected)
-        self.assertFalse(any(row[0].startswith("Deck note") for row in self.rows("midi")))
-        midi = {row[0]: row[1] for row in self.rows("midi", details=True)}
+            self.assertEqual(by_label[f"Deck {field}"][1], expected)
+        midi = {row[0]: row[1] for row in self.rows("midi")}
         self.assertEqual(midi["Deck note 63"], "nudge_down")
         self.assertEqual(midi["Deck note 64"], "nudge_up")
         self.assertIn("pitch", midi["Deck CC 20"])
 
-    def test_deck_pitch_uses_applied_speed_in_compact_and_detailed_views(self):
+    def test_deck_pitch_uses_applied_speed(self):
         self.track.source_type = "deck"
         for sync, speed, expected in ((True, 1.25, "+25.00%"), (False, 0.98, "-2.00%"),
                                       (True, None, "not cached")):
             self.track.deck = {"pitch": -1.25, "sync": sync, "sync_active": sync}
             if speed is not None:
                 self.track.deck["playback_speed"] = speed
-            for details in (False, True):
-                with self.subTest(sync=sync, speed=speed, details=details):
-                    rows = {row[0]: row[1] for row in self.rows("track1", details=details)}
-                    self.assertEqual(rows["Deck pitch"], "-1.25 %")
-                    self.assertEqual(rows["Effective pitch"], expected)
+            with self.subTest(sync=sync, speed=speed):
+                rows = {row[0]: row[1] for row in self.rows("track1")}
+                self.assertEqual(rows["Deck pitch"], "-1.25 %")
+                self.assertEqual(rows["Effective pitch"], expected)
 
     def test_deck_bpm_distinguishes_pending_and_unavailable_grid(self):
         self.track.source_type = "deck"
@@ -191,15 +186,10 @@ class FlowTests(unittest.TestCase):
         output = io.StringIO()
         cli = HostCLI(self.host, stdout=output, owns_host=False)
         cli.onecmd("show 1")
-        compact = output.getvalue()
-        self.assertIn("125 BPM", compact)
-        self.assertNotIn("/music/", compact)
-        output.seek(0)
-        output.truncate()
-        cli.onecmd("show 1 --details")
-        detailed = output.getvalue()
-        self.assertIn("/music/opening.wav", detailed)
-        self.assertIn("second", detailed)
+        text = output.getvalue()
+        self.assertIn("125 BPM", text)
+        self.assertIn("/music/opening.wav", text)
+        self.assertIn("second", text)
         self.engine.request.assert_not_called()
 
     def test_deck_playlist_keeps_applied_selection_and_per_song_analysis_distinct(self):
@@ -216,11 +206,11 @@ class FlowTests(unittest.TestCase):
         }
         rows = [row for row in self.rows("track1") if row[0].startswith("Playlist ")]
         self.assertEqual(rows, [
-            ["Playlist 1 (current)", "Playing", "166 BPM"],
-            ["Playlist 2 (requested)", "Next", "analyzing"],
-            ["Playlist 3", "Slow", "83 BPM"],
-            ["Playlist 4", "Silent", "unavailable; excluded"],
-            ["Playlist 5", "Waiting", "pending analysis"],
+            ["Playlist 1 (current)", "Playing", "166 BPM; current — /music/current.wav"],
+            ["Playlist 2 (requested)", "Next", "analyzing; next — /music/next.wav"],
+            ["Playlist 3", "Slow", "83 BPM; slow — /music/slow.wav"],
+            ["Playlist 4", "Silent", "unavailable; excluded; silent — /music/silent.wav"],
+            ["Playlist 5", "Waiting", "pending analysis; waiting — /music/waiting.wav"],
         ])
         # A prepared/requested entry does not become current until commit.
         self.track.deck.update(track_id="next", requested_track_id="next",
@@ -229,11 +219,11 @@ class FlowTests(unittest.TestCase):
         self.track.deck["song_bpms"]["next"] = 174
         rows = [row for row in self.rows("track1") if row[0].startswith("Playlist ")]
         self.assertEqual(rows[0][0], "Playlist 1")
-        self.assertEqual(rows[1], ["Playlist 2 (current)", "Next", "174 BPM"])
+        self.assertEqual(rows[1], ["Playlist 2 (current)", "Next", "174 BPM; next — /music/next.wav"])
         self.track.deck["sync_filter"] = False
         rows = {row[0]: row for row in self.rows("track1")}
         self.assertEqual(rows["Deck selection filter"][1], "off")
-        self.assertEqual(rows["Playlist 4"][2], "unavailable")
+        self.assertEqual(rows["Playlist 4"][2], "unavailable; silent — /music/silent.wav")
 
     def test_output_eligibility_tracks_independent_blockers(self):
         self.assertEqual(self.track_state(), "eligible")
@@ -264,7 +254,7 @@ class FlowTests(unittest.TestCase):
         disconnected = self.rows("controlsmidimix")
         knob = next(row for row in disconnected if row[0] == "Track 1 knob 1")
         self.assertEqual(knob[2], "Track 1 high EQ")
-        self.assertEqual(knob[-1], "disconnected")
+        self.assertEqual(knob[-1], "disconnected: controller input disconnected")
 
     def test_track_contains_relevant_bindings_from_both_controllers(self):
         self.track.source_type = "deck"
@@ -288,7 +278,7 @@ class FlowTests(unittest.TestCase):
                             for label, row in zip(labels, rows)))
         self.assertFalse(any("Track 2" in row[0] for row in rows))
 
-    def test_midi_shows_configured_empty_destinations_without_full_reference(self):
+    def test_midi_reports_configured_and_unused_routes(self):
         rows = self.rows("midi")
         channel = next(row for row in rows if row[0] == "MIDI channel 16")
         bank = next(row for row in rows if row[0] == "Sequencer bank 1")
@@ -296,28 +286,22 @@ class FlowTests(unittest.TestCase):
         self.assertIn("empty", channel[2])
         self.assertIn("Track 16", bank[1])
         self.assertIn("empty", bank[2])
-        self.assertEqual(sum(row[0].startswith("MIDI channel ") for row in rows), 2)
+        self.assertEqual(sum(row[0].startswith("MIDI channel ") for row in rows), 16)
         self.assertEqual(next(row[1] for row in rows if row[0] == "Unused channels"), "14")
-        self.assertNotIn("C4 (60)", bank[2])
-        details = self.rows("midi", details=True)
-        self.assertEqual([row[:2] for row in details if row[0].startswith("BeatStep ")], [
+        self.assertEqual(sum(row[0].startswith("Sequencer bank ") for row in rows), 16)
+        self.assertIn("C4 (60)", bank[2])
+        self.assertEqual([row[:2] for row in rows if row[0].startswith("BeatStep ")], [
             ["BeatStep SEQ1 ch 1", "Track 1: Lead"],
             ["BeatStep SEQ2 ch 2", "Track 2: empty"],
             ["BeatStep DRUM ch 10", "Track 3: empty"],
         ])
-        self.assertEqual(sum(row[0].startswith("MIDI channel ") for row in details), 16)
-        self.assertEqual(sum(row[0].startswith("Sequencer bank ") for row in details), 16)
-        self.assertIn("C4 (60)", next(row[2] for row in details if row[0] == "Sequencer bank 1"))
 
-    def test_track_details_expand_metadata_and_worker_diagnostics(self):
-        compact = self.rows("track1")
-        labels = {row[0] for row in compact}
+    def test_track_view_includes_metadata_and_worker_diagnostics(self):
+        rows = self.rows("track1")
+        labels = {row[0] for row in rows}
         self.assertTrue({"State", "Chain", "MIDI channels", "Sequencer banks", "Mixer", "Output"} <= labels)
-        self.assertFalse({"Worker", "Worker buffering", "Path"} & labels)
-        self.assertNotIn(self.track.plugin.identifier, str(compact))
-        detailed = self.rows("track1", details=True)
-        self.assertTrue({"Worker", "Worker buffering"} <= {row[0] for row in detailed})
-        self.assert_plugin_metadata(detailed, self.track.plugin, (4, 3, 1, 2))
+        self.assertTrue({"Worker", "Worker buffering", "Source path"} <= labels)
+        self.assert_plugin_metadata(rows, self.track.plugin, (4, 3, 1, 2))
 
     def assert_plugin_metadata(self, rows, plugin, counts):
         text = "\n".join(" ".join(row) for row in rows)
@@ -332,23 +316,20 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(by_field[field], str(count))
         self.assertEqual(by_field["sound controls"], str(counts[0]))
 
-    def test_effect_views_exist_in_both_modes_and_details_expand_metadata(self):
-        compact = {section["id"]: section for section in build_flow_snapshot(self.host)["sections"]}
-        snapshot = build_flow_snapshot(self.host, details=True)
-        detailed = {section["id"]: section for section in snapshot["sections"]}
-        self.assertEqual(set(compact), set(detailed))
+    def test_effect_views_include_full_metadata(self):
+        snapshot = build_flow_snapshot(self.host)
+        sections = {section["id"]: section for section in snapshot["sections"]}
         for section_id, plugin, counts in (
                 ("track1fx1", self.track.effects[0], (1, 1, 0, 0)),
                 ("masterfx1", self.engine.master_effects[0], (1, 0, 1, 1))):
             with self.subTest(section=section_id):
-                self.assertNotIn(plugin.identifier, str(compact[section_id]["rows"]))
-                self.assert_plugin_metadata(detailed[section_id]["rows"], plugin, counts)
+                self.assert_plugin_metadata(sections[section_id]["rows"], plugin, counts)
                 self.assertIn(plugin.identifier, render_flow_snapshot(snapshot, section_id))
                 self.assertIn(plugin.identifier, render_flow_snapshot(snapshot))
 
     def test_audio_is_output_configuration_not_repeated_track_chains(self):
         rows = self.rows("audio")
-        self.assertTrue({"Output", "Backend", "Stream", "Problems"} <= {row[0] for row in rows})
+        self.assertTrue({"Output", "Backend", "Stream", "Problems", "Scope"} <= {row[0] for row in rows})
         self.assertFalse(any(row[0].startswith("Track ") for row in rows))
         self.assertNotIn(self.track.plugin.name, str(rows))
 
@@ -360,9 +341,8 @@ class FlowTests(unittest.TestCase):
         original = copy.deepcopy((self.track, self.engine.master_effects))
         with patch("vcpi.midi.list_midi_input_ports", forbidden), \
                 patch("vcpi.midi.list_midi_output_ports", forbidden):
-            for details in (False, True):
-                snapshot = build_flow_snapshot(self.host, details=details)
-                render_flow_snapshot(snapshot)
+            snapshot = build_flow_snapshot(self.host)
+            render_flow_snapshot(snapshot)
         forbidden.assert_not_called()
         self.assertEqual((self.track, self.engine.master_effects), original)
 

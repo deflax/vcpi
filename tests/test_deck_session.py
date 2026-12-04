@@ -667,7 +667,7 @@ class DeckSessionTests(unittest.TestCase):
             self.assertIn("seek accepted", command("track 1 deck seek 0.5"))
             self.assertIn("cue_set accepted", command("track 1 deck cue set"))
             self.assertIn("cue accepted", command("track 1 deck cue"))
-            status_text = command("show 1 --details")
+            status_text = command("show 1")
             # Plain show wraps long playlist paths into the third column.
             paths = "".join(line.rsplit("|", 1)[-1].strip()
                             for line in status_text.splitlines() if "|" in line)

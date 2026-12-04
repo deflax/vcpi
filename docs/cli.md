@@ -98,7 +98,7 @@ unchanged. Focus is saved and restored with sessions; older sessions default to 
 | `gain <track\|master> [value]` | Read or set linear gain (0.0–1.0) |
 | `mute <track> [on\|off\|toggle]` | Set mute explicitly; omitted state toggles |
 | `solo <track> [on\|off\|toggle]` | Set solo explicitly; omitted state toggles |
-| `show [all\|midi\|controls\|audio\|1-16\|master] [--details]` | Print a compact cached view at the prompt |
+| `show [all\|midi\|controls\|audio\|1-16\|master]` | Print a cached operational view at the prompt |
 
 `gain 1` reads without changing state. `mute 1 on` and `solo 1 off` are
 idempotent; bare `mute 1` and `solo 1` are convenient toggle shortcuts.
@@ -113,28 +113,28 @@ Text choices and boolean switches are inferred at load even when a plugin
 omits VST3 step counts. `raw_value` remains normalized.
 
 **`show`** prints a compact operational overview in both interactive and piped
-clients. It includes all sixteen tracks, routes, source/FX summaries, master/output,
-connected controllers and problems. It does not enter a full-screen interface.
+clients. The overview includes all sixteen tracks, routes, source/FX summaries,
+master/output, connected controllers, problems and clock. It does not enter a
+full-screen interface.
 Inspection is read-only; parameters belong to `get`, not another parameter dump.
 
 | Command | View |
 |---|---|
 | `show` | Compact whole-system overview |
-| `show midi` | Connected generic inputs, configured channel/bank routes, unused-channel count and cached clock |
+| `show midi` | Inputs, all channel and bank routes, cached clock, deck MIDI bindings |
 | `show controls` | Controller connections, configured profiles, bound/inactive counts |
-| `show controls midimix` | MIDI Mix mapped controls, targets and cached values |
-| `show controls beatstep` | BeatStep Pro focus selectors, focused rotaries and performance pads |
-| `show audio` | Output device/backend, stream format, master path and audio problems |
-| `show 1` … `show 16` | Chain, MIDI/sequencer routes, mixer state, relevant controller bindings |
-| `show <track> fx <index>` | Selected track-effect summary |
-| `show master` | Master chain, gain, control and output |
-| `show master fx <index>` | Selected master-effect summary |
-| `show all` | Every compact view, including controller mappings and loaded effects |
-| Any of the above with `--details` | Expanded metadata, paths, diagnostics, ranges, feedback and inactive slots |
+| `show controls midimix` | MIDI Mix mappings, including ranges, feedback and inactive slots |
+| `show controls beatstep` | BeatStep Pro focus selectors, focused rotaries, performance pads and inactive slots |
+| `show audio` | Output device/backend, stream format, master path and audio diagnostics |
+| `show 1` … `show 16` | Chain, routes, mixer, controller bindings, paths, plugin metadata and diagnostics |
+| `show <track> fx <index>` | Selected track effect and its plugin metadata |
+| `show master` | Master chain, gain, control, output and stream format |
+| `show master fx <index>` | Selected master effect and its plugin metadata |
+| `show all` | Every view, including controller mappings and loaded effects |
 
 Effect selectors require an explicit 1-based index; `show master` never implicitly
-selects an effect. `--details` may precede or follow the target. Quoted arguments
-use the same shell parsing in interactive and plain clients.
+selects an effect. Quoted arguments use the same shell parsing in interactive
+and plain clients.
 
 Controller views describe **configured expectations**, not mappings read from the
 hardware. The physical controller template must match vcpi's map; vcpi does not
@@ -142,11 +142,10 @@ verify or upload it. MIDI Mix uses a fixed CC/note map and accepts all channels;
 BeatStep uses its configured application profile.
 
 Each binding separates Control, Message, Target, Cached value and State.
-Detailed views add range, input mode, LED feedback and an unavailable reason.
-`mapped`, `disconnected`, `unbound`, `unsupported` and `unavailable` describe
-different conditions. A track being muted or audio being stopped does not disable
-its controller bindings. Unbound, unsupported and unavailable slots are hidden
-from compact binding lists and included with `--details`.
+Bindings include range, input mode, LED feedback and unavailable reasons where
+applicable. `mapped`, `disconnected`, `unbound`, `unsupported` and `unavailable`
+describe different conditions. A track being muted or audio being stopped does
+not disable its controller bindings.
 
 The overview keeps one row per stage; focused views retain full values through
 wrapping. Colours come from explicit state: green for healthy/mapped,
@@ -191,14 +190,14 @@ not a fresh peer-tempo reading. There is no external audio-input path.
 
 `show` deliberately reads cached owner health; `status` may detect a newly exited
 owner before a `show` snapshot does. Missing cached values are marked as such.
-`show <track> --details` adds the source path, worker diagnostics, and instrument
+`show <track>` includes the source path, worker diagnostics, and instrument
 vendor, version, category, type, ID, latency, description and parameter counts.
-Effect details expose the same full cached plugin metadata:
+Effect views expose the same full cached plugin metadata:
 
 ```text
-show 1 --details
-show 1 fx 1 --details
-show master fx 1 --details
+show 1
+show 1 fx 1
+show master fx 1
 ```
 
 Metadata inspection is part of `show`; there is no `info` command or alias.

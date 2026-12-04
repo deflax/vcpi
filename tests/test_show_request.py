@@ -6,19 +6,14 @@ from vcpi.presentation.show_request import parse_show
 
 
 class ShowRequestTests(unittest.TestCase):
-    def test_details_preserves_target_and_can_precede_it(self):
-        for arguments in ('controls "beatstep" --details', '--details controls beatstep'):
-            request = parse_show(arguments)
-            self.assertEqual(request.view, 'controlsbeatstep')
-            self.assertTrue(request.details)
-        effect = parse_show('1 fx "2" --details')
-        self.assertEqual(effect.view, 'track1fx2')
-        self.assertTrue(effect.details)
+    def test_shell_quoted_targets_keep_their_meaning(self):
+        self.assertEqual(parse_show('controls "beatstep"'), 'controlsbeatstep')
+        self.assertEqual(parse_show('1 fx "2"'), 'track1fx2')
 
-    def test_conflicting_targets_and_duplicate_flags_are_rejected(self):
-        for arguments in ('--details --details', 'browse', 'browse --details', 'browse 1', 'browse midi',
-                          'controls unknown', 'controls midimix beatstep',
-                          '1 fx --details', '1 --unknown', '"midi', 'midi audio'):
+    def test_removed_flag_and_conflicting_targets_are_rejected(self):
+        for arguments in ('--details', '--details 1', '1 --details', '1 fx 2 --details',
+                          'browse', 'browse 1', 'browse midi', 'controls unknown',
+                          'controls midimix beatstep', '1 --unknown', '"midi', 'midi audio'):
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 parse_show(arguments)
 

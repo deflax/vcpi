@@ -197,9 +197,9 @@ updating its file; previously saved sessions retain their embedded old version.
 | `set <track> <name> <value>` | Set instrument parameter |
 | `set <track> fx <fx_index> <name> <value>` | Set track-effect parameter |
 | `set master <fx_index> <name> <value>` | Set master-effect parameter; explicit index required |
-| `show <track> [--details]` | Show chain, routing, mixer, mapped controls and deck playlist with current entry and detected BPMs; details adds metadata, diagnostics and playlist paths |
-| `show <track> fx <fx_index> [--details]` | Inspect a track effect; details adds full metadata; explicit 1-based index required |
-| `show master fx <fx_index> [--details]` | Inspect a master effect; details adds full metadata; explicit 1-based index required |
+| `show <track>` | Show chain, routing, mixer, mapped controls, source metadata, diagnostics and deck playlist with paths and detected BPMs |
+| `show <track> fx <fx_index>` | Inspect a track effect's metadata; explicit 1-based index required |
+| `show master fx <fx_index>` | Inspect a master effect's metadata; explicit 1-based index required |
 
 VST effect names and paths may contain spaces: `track 1 fx My Reverb` loads the
 effect named `My Reverb`. Quotes are also supported. Use

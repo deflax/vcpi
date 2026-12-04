@@ -360,13 +360,9 @@ class VcpiServer:
             except Exception as exc:
                 return f"Error: {exc}\n", False
 
-        if line.startswith("\x02"):
+        if line == "\x02":
             try:
-                options = json.loads(line[1:])
-                if (not isinstance(options, dict) or set(options) != {"details"}
-                        or type(options["details"]) is not bool):
-                    raise ValueError("show snapshot request requires a details boolean")
-                snapshot = build_flow_snapshot(self.host, details=options["details"])
+                snapshot = build_flow_snapshot(self.host)
                 return json.dumps(snapshot, ensure_ascii=True, separators=(",", ":")) + "\n", False
             except Exception as exc:
                 return f"Error: {exc}\n", False
