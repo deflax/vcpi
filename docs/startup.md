@@ -11,8 +11,9 @@
 | `python -m vcpi serve` | Starts headless server with Unix socket control |
 | `python -m vcpi cli` | Connects to a running headless server |
 
-Server startup displays the vcpi logo regardless of `LOG_LEVEL`, before
-initializing the host.
+Server startup displays the vcpi logo, source revision (if known), license, and
+project URL before initializing the host, regardless of `LOG_LEVEL`. The CLI
+shows the daemon’s project information when it connects.
 
 Both launchers install the application in editable mode when the environment is
 new, `requirements.txt` or `pyproject.toml` changes, or imports point to another

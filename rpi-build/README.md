@@ -100,7 +100,7 @@ sudo PLUGDATA_URL=https://mirror.example/plugdata-Debian-aarch64.tar.xz \
 - OS packages and Python dependencies are installed inside the image.
 - The current local application checkout, including uncommitted source changes,
   is copied to `/home/pi/vcpi`; no remote clone is used.
-  `about` reports its base commit if the builder has Git metadata. The
+  The startup banner reports its base commit if the builder has Git metadata. The
   snapshot can include local changes that aren’t part of that commit.
 - Host `.venv`, native extension, build cache, Git metadata and image credential
   files are not copied. Target-native binaries are rebuilt using the image's Python.
@@ -271,8 +271,8 @@ rollback target is always kept, and session/config backups are not pruned.
 The `status` check confirms the daemon is serving requests, not that it
 restored your set or opened audio. After updating, check `status` and
 `journalctl -u payload` before relying on the new version live.
-Run `about` to see the full commit SHA the daemon loaded, even if you
-deployed by tag.
+Connect with `./vcpi` and check `Revision:` in the startup banner for the full
+commit SHA the daemon loaded, even if you deployed by tag.
 
 Custom files in `patches/`, `samples/`, and `sessions/` are copied forward
 without overwriting files shipped by the new revision. For the original image

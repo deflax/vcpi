@@ -101,10 +101,10 @@ class CompletionTests(unittest.TestCase):
         self.assertIn("master", self.matches("  get\t"))
         self.assertEqual(self.matches("foc"), ["focus"])
         self.assertEqual(self.matches("help foc"), ["focus"])
-        for before in ("gain", "solo", "mute"):
+        for before in ("deps", "about", "gain", "solo", "mute"):
             self.assertNotIn(before, self.matches(""))
             self.assertNotIn(before, self.matches("help "))
-        for before in ("unknown ", "status ", "about ",
+        for before in ("unknown ", "status ",
                        "audio stop ", "audio devices ", "audio diagnose ",
                        "debug on ", "mute 1 on ", "solo 1 off ", "note 1 ",
                        "gain master ", "tempo ", "ableton cut ", "ableton link "):

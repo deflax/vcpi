@@ -180,17 +180,13 @@ HELP_TOPICS = {
              "name: session name/path, optionally ending in .json; quote spaces.",
              "Relative names resolve under sessions/. Restores saved audio state and updates the automatic session; named files change only on save. Related: save."),
     "status": ("Show overall host status", "status", "No arguments or options.",
-               "Includes current session, audio, MIDI inputs and Link state. Related: show; audio diagnose."),
+               "Includes current session, audio, MIDI inputs, Link state and dependency availability. Related: show; audio diagnose."),
     "ps": ("Inspect processes and threads", "ps [--all] [--cpu|--mem]",
            "--all: include idle generic threads. --cpu: descending CPU. --mem: descending process RSS.\nDefault: process order; hidden idle generic threads.",
            "Samples about 200 ms. CPU 100% is one core; memory is MiB. Includes daemon descendants, not CLI client. Sort flags are mutually exclusive."),
     "debug": ("Read or set debug logging", "debug [on|off]",
               "mode: omitted reads logging state; on enables DEBUG; off restores INFO.",
               "Applies to daemon and live/new workers until exit. Native output is hidden unless enabled. Startup: LOG_LEVEL=DEBUG ./vcpid."),
-    "deps": ("Report dependency availability", "deps", "No arguments or options.",
-             "Reports native audio, aalink, python-rtmidi and mido availability."),
-    "about": ("Show project information", "about", "No arguments or options.",
-              "Displays the logo, daemon source revision, project URL and license."),
     "quit": ("Exit the current CLI session", "quit", "No arguments or options.",
              "A socket client disconnects without stopping the daemon. Standalone CLI shuts down its host. Alias: exit. Related: shutdown."),
     "exit": ("Exit the current CLI session", "exit", "No arguments or options.",
@@ -198,21 +194,6 @@ HELP_TOPICS = {
     "shutdown": ("Shut down the host and server", "shutdown", "No arguments or options.",
                  "Stops the daemon, which may be restarted by its service manager. Unlike quit, affects every client."),
 }
-
-
-VCPI_ASCII_LOGO = r"""
-                                 ███
-                                ░░░
- █████ █████  ██████  ████████  ████
-░░███ ░░███  ███░░███░░███░░███░░███
- ░███  ░███ ░███ ░░░  ░███ ░███ ░███
- ░░███ ███  ░███  ███ ░███ ░███ ░███
-  ░░█████   ░░██████  ░███████  █████
-   ░░░░░     ░░░░░░   ░███░░░  ░░░░░
-                      ░███
-                      █████
-                     ░░░░░
-""".strip("\n")
 
 
 def command_entries(cli) -> list[tuple[str, str]]:
@@ -280,8 +261,8 @@ def show_help(ctx, arg, entries):
     ctx.emit("Available commands:")
     groups = (
         ("Save & load sessions", ("save", "load")),
-        ("Status, signal & logging", ("status", "ps", "deps", "debug")),
-        ("Help, exit & shutdown", ("help", "about", "quit", "shutdown")),
+        ("Status, signal & logging", ("status", "ps", "debug")),
+        ("Help, exit & shutdown", ("help", "quit", "shutdown")),
         None,
         ("Overview", ("show",)),
         ("Instruments & effects", ("track", "get", "set", "focus")),

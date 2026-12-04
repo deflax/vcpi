@@ -51,8 +51,7 @@ class CompletionProtocolTests(unittest.TestCase):
         self.handler = threading.Thread(target=self.server._handle_client, args=(peer,), daemon=True)
         self.handler.start()
         self.addCleanup(self._close_connection)
-        banner = _read_response_lines(self.rfile)
-        self.assertIsNotNone(banner)
+        self.banner = _read_response_lines(self.rfile) or []
         self.completer = CommandCompleter(self.rfile, self.wfile)
 
     def _close_connection(self):
@@ -97,6 +96,9 @@ class CompletionProtocolTests(unittest.TestCase):
         return result
 
     def test_root_and_arguments_share_framed_stream_with_normal_commands(self):
+        self.assertRegex("\n".join(self.banner), r"(?m)^Revision: \S")
+        self.assertIn("License: AGPL-3.0 (see LICENSE); no warranty.", self.banner)
+        self.assertIn("Source: https://github.com/deflax/vcpi", self.banner)
         root = self._complete(Document(""))
         self.assertIn("seq ", [item.text for item in root])
         self.assertIn("status ", [item.text for item in self._complete(Document("sta"))])

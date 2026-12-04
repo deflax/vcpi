@@ -1,13 +1,15 @@
 """System status panel renderer for vcpi.
 
 Displays audio engine state, backend, MIDI connections, Ableton Link,
-session path, render worker capacity, and callback health in an ASCII box.
+session path, render worker capacity, callback health, and dependency availability.
 """
 
 from __future__ import annotations
 
 import os
 from typing import TYPE_CHECKING
+
+from vcpi.deps import HAS_LINK, HAS_RTMIDI, HAS_MIDO
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
@@ -174,6 +176,17 @@ def render_status(host: VcpiCore) -> str:
         rows.append(("Session", str(host.loaded_session_path)))
     else:
         rows.append(("Session", str(host.session_path)))
+
+    rows.append(("", ""))  # spacer
+    dependencies = (
+        ("native audio (JUCE/PortAudio)", engine.native_dependencies["native"]),
+        ("aalink", HAS_LINK),
+        ("python-rtmidi", HAS_RTMIDI),
+        ("mido", HAS_MIDO),
+    )
+    rows.append(("Dependencies", " | ".join(
+        f"{name}: {'OK' if available else 'MISSING'}" for name, available in dependencies
+    )))
 
     # -- render box ----------------------------------------------------------
     title = "vcpi Status"

@@ -8,10 +8,11 @@ from __future__ import annotations
 import cmd
 from typing import TYPE_CHECKING
 
+from vcpi.presentation.banner import STARTUP_BANNER
+
 from . import devices, help, inspection, parameters, sequencing, sessions, tracks
 from .completion import complete_line
 from .context import CommandContext
-from .help import VCPI_ASCII_LOGO
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
 class HostCLI(cmd.Cmd):
     intro = (
         "\n"
-        f"{VCPI_ASCII_LOGO}\n"
+        f"{STARTUP_BANNER}\n\n"
         "Type 'help' for available commands.\n"
         "Tracks are numbered 1-16.  MIDI channels are numbered 1-16."
     )
@@ -178,10 +179,6 @@ class HostCLI(cmd.Cmd):
         """Show or toggle daemon debug logging: debug [on|off]"""
         return inspection.debug(CommandContext(self.host, self._print), arg)
 
-    def do_about(self, arg):
-        """Show vcpi logo and project info: about"""
-        return inspection.about(CommandContext(self.host, self._print), arg)
-
     def do_status(self, arg):
         """Overall status: status"""
         return inspection.status(CommandContext(self.host, self._print), arg)
@@ -189,10 +186,6 @@ class HostCLI(cmd.Cmd):
     def do_ps(self, arg):
         """Show processes and threads: ps [--all] [--cpu | --mem]"""
         return inspection.ps(CommandContext(self.host, self._print), arg)
-
-    def do_deps(self, arg):
-        """Check dependencies."""
-        return inspection.deps(CommandContext(self.host, self._print), arg)
 
     do_exit = do_quit
     do_EOF = do_quit

@@ -24,7 +24,7 @@ appears next, immediately before instruments & effects; then audio devices &
 output; MIDI ports & routing; and sequencing, tempo & Link.
 The separator appears in both plain and interactive output.
 Commands follow an explicit order within each group: `save`, `load`; `status`,
-`ps`, `deps`, `debug`; `help`, `about`, `quit`, `shutdown`; `show`; `track`, `get`,
+`ps`, `debug`; `help`, `quit`, `shutdown`; `show`; `track`, `get`,
 `set`, `focus`; `audio`; `midi`, `midimix`, `beatstep`, `note`; and
 `tempo`, `clock`, `transport`, `ableton`, `seq`. The `exit` alias appears in the description of `quit`, not as a
 separate row; it remains available as a command and completion.
@@ -242,10 +242,8 @@ Choice parameters list available choices instead of a numeric range:
 
 | Command | Description |
 |---|---|
-| `about` | Print the vcpi logo, the daemon’s source commit SHA (if known), and project info |
-| `status` | Print combined system status |
+| `status` | Print combined system status, including availability of native audio, aalink, python-rtmidi, and mido |
 | `ps [--all] [--cpu\|--mem]` | Show daemon/child processes and threads; optionally sort by descending CPU or resident memory |
-| `deps` | Check optional dependency availability |
 | `debug [on\|off]` | Show current logging level; enable DEBUG or return to INFO |
 | `shutdown` | Shut down the vcpi daemon process |
 | `quit` / `exit` / `Ctrl-D` | Disconnect this client session |
@@ -257,7 +255,8 @@ before tearing down audio.
 resources. The client can exit while teardown is still running; wait for
 `[Host] Shutdown complete` in the daemon log before restarting.
 
-The interactive startup banner and `about` logo use a diagonal yellow
+On connection, the startup banner shows the daemon’s source revision (if known),
+license, and project URL. Its logo uses a diagonal yellow
 (`#FFE037`) → green (`#00C600`) → purple (`#8404D9`) gradient, with broad yellow
 and purple regions and a narrow green centre. Truecolour terminals display the
 exact colours; other colour terminals approximate them. Non-interactive output

@@ -1,39 +1,12 @@
 """Inspection command handlers."""
 
 import logging
-from pathlib import Path
-import re
-import subprocess
 
-from vcpi.deps import HAS_LINK, HAS_RTMIDI, HAS_MIDO
 from vcpi.logging_setup import set_log_level
 from vcpi.processes import render_processes
 from vcpi.presentation.signal_flow import build_flow_snapshot, render_flow_snapshot
 from vcpi.presentation.show_request import parse_show
 from vcpi.presentation.status import render_status
-from vcpi.resources import repo_root
-from .help import VCPI_ASCII_LOGO
-
-
-def _read_build_revision(root: Path) -> str:
-    snapshot = not (root / ".git").exists()
-    try:
-        if snapshot:
-            revision = (root / ".vcpi-revision").read_text(encoding="ascii").strip()
-        else:
-            revision = subprocess.check_output(
-                ["git", "-C", str(root), "rev-parse", "--verify", "HEAD"],
-                stderr=subprocess.DEVNULL, text=True, timeout=1,
-            ).strip()
-    except (OSError, UnicodeError, subprocess.SubprocessError):
-        return "unknown"
-    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision):
-        return "unknown"
-    return f"{revision} (image snapshot; may include local changes)" if snapshot else revision
-
-
-# Capture the checkout the daemon loaded, not a later HEAD or the client's checkout.
-_BUILD_REVISION = _read_build_revision(repo_root())
 
 
 def show(ctx, arg):
@@ -76,21 +49,6 @@ def debug(ctx, arg):
                 f"(log level: {logging.getLevelName(level)})")
 
 
-def about(ctx, arg):
-    """Show vcpi logo and project info: about"""
-    if arg.strip():
-        ctx.emit("Usage: about")
-        return
-
-    ctx.emit(VCPI_ASCII_LOGO)
-    ctx.emit()
-    ctx.emit("vcpi - Native VST3 host with Ableton Link tempo sync")
-    ctx.emit(f"Revision: {_BUILD_REVISION}")
-    ctx.emit("License: AGPL-3.0 (see LICENSE); no warranty.")
-    ctx.emit("Redistribution is permitted under the license.")
-    ctx.emit("Source: https://github.com/deflax/vcpi")
-
-
 def status(ctx, arg):
     """Overall status: status"""
     if arg.strip():
@@ -124,15 +82,3 @@ def ps(ctx, arg):
                                      sort_by=sort_by))
     except (OSError, RuntimeError) as exc:
         ctx.emit(f"Error collecting process resources: {exc}")
-
-
-def deps(ctx, arg):
-    """Check dependencies."""
-    if arg.strip():
-        ctx.emit("Usage: deps")
-        return
-    native = ctx.host.engine.native_dependencies
-    for name, ok in [("native audio (JUCE/PortAudio)", native["native"]),
-                     ("aalink", HAS_LINK), ("python-rtmidi", HAS_RTMIDI),
-                     ("mido", HAS_MIDO)]:
-        ctx.emit(f"  {name}: {'OK' if ok else 'MISSING'}")

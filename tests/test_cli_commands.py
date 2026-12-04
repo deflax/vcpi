@@ -9,11 +9,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 from vcpi.audio_state import PluginSnapshot
-from vcpi.commands import inspection
 from vcpi.commands.cli import HostCLI
 from vcpi.commands.context import parse_named_source, source_args
 from vcpi.link import LinkSync
 from vcpi.models import NUM_TRACKS, InstrumentTrack
+from vcpi.presentation.banner import _build_startup_banner
 from vcpi.timeline import MusicalTimeline
 
 
@@ -53,18 +53,18 @@ class CLICommandTests(unittest.TestCase):
         result = self.cli.onecmd(command)
         return result, self.output.getvalue()
 
-    def test_about_reports_the_daemon_revision_for_an_image_snapshot(self):
+    def test_startup_banner_reports_the_daemon_revision_for_an_image_snapshot(self):
         revision = "0123456789abcdef0123456789abcdef01234567"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for expected, marker in (
                 ("unknown", None),
+                ("unknown", "not-a-revision"),
                 (f"{revision} (image snapshot; may include local changes)", revision),
             ):
                 if marker is not None:
                     (root / ".vcpi-revision").write_text(f"{marker}\n", encoding="ascii")
-                with patch.object(inspection, "_BUILD_REVISION", inspection._read_build_revision(root)):
-                    _, text = self.execute("about")
+                text = _build_startup_banner(root)
                 self.assertIn(f"Revision: {expected}", text.splitlines())
 
     def assert_rejected(self, command):
@@ -172,7 +172,7 @@ class CLICommandTests(unittest.TestCase):
 
     def test_fixed_arity_commands_reject_trailing_words_before_host_access(self):
         commands = (
-            "about extra", "status extra", "deps extra", "quit extra", "exit extra",
+            "status extra", "quit extra", "exit extra",
             "shutdown extra", "audio stop extra", "audio devices extra", "audio diagnose extra",
             "audio start 1 extra", "midi ports input extra", "midi ports output extra",
             "midi input 0 extra", "midi input close 1 extra", "midi link 1 1 extra",
@@ -207,6 +207,14 @@ class CLICommandTests(unittest.TestCase):
         _, text = self.execute("help track vst")
         self.assertIn("No help for", text)
         self.assertNotIn("Usage:", text)
+
+    def test_removed_commands_are_unavailable(self):
+        for command in ("deps", "about"):
+            with self.subTest(command=command):
+                _, text = self.execute(command)
+                self.assertIn("Unknown syntax", text)
+                _, text = self.execute(f"help {command}")
+                self.assertIn("No help for", text)
 
     def test_track_and_master_effects_resolve_multiword_plugin_names(self):
         self.host.load_effect = Mock()

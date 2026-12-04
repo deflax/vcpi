@@ -137,7 +137,7 @@ def display_response(console: Console, command: str, lines: list[str]) -> None:
         console.print(table)
         return
     logo_lines = []
-    if name in ("", "about"):
+    if not name:
         logo_lines = [
             line for line in lines if line.strip() and set(line) <= set(" █░")
         ]

@@ -166,7 +166,7 @@ def _boot_host(args) -> "VcpiCore":
 
 def _cmd_serve(args):
     """Run the host as a headless server."""
-    from vcpi.commands.help import VCPI_ASCII_LOGO
+    from vcpi.presentation.banner import STARTUP_BANNER
     from vcpi.server import run_server
 
     # Prevent accidental duplicate instances.
@@ -180,7 +180,7 @@ def _cmd_serve(args):
         )
         sys.exit(1)
 
-    print(f"\n{VCPI_ASCII_LOGO}\n", flush=True)
+    print(f"\n{STARTUP_BANNER}\n", flush=True)
 
     with native_output("daemon"):
         level = configure_logging()
