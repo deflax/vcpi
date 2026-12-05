@@ -70,6 +70,25 @@ class DeckCLITests(unittest.TestCase):
         self.host.load_deck.assert_not_called()
         self.assertIn("Error:", self.output.getvalue())
 
+    def test_sort_bpm_reports_new_current_slot(self):
+        self.engine.request = Mock(return_value=4)
+        self.engine.tracks[2] = self.track
+        self.cli.onecmd("track 3 deck sort bpm")
+        self.engine.request.assert_called_once_with("sort_deck", track_index=2)
+        self.assertIn("current slot: 4", self.output.getvalue())
+
+    def test_sort_requires_literal_bpm_and_a_loaded_deck(self):
+        for invalid in ("sort", "sort BPM", "sort title", "sort bpm extra"):
+            with self.subTest(invalid=invalid):
+                self.output.seek(0)
+                self.output.truncate()
+                self.cli.onecmd("track 1 deck " + invalid)
+                self.assertIn("expected sort bpm", self.output.getvalue())
+        self.cli.onecmd("track 2 deck sort bpm")
+        self.assertIn("Track 2 is not a deck", self.output.getvalue())
+        self.engine.request.assert_not_called()
+        self.host.load_deck.assert_not_called()
+
     def test_loop_size_completion_set_and_cached_state(self):
         self.assertEqual(set(complete_line(self.cli, "set 1 loop_bars ")["matches"]),
                          {"1/8", "1/4", "1/2", "1", "2", "4", "8", "16", "32"})
@@ -224,6 +243,9 @@ class RecordingDeckEngine:
     def enqueue_param_change(self, index, name, value, *, generation):
         if self.tracks[index].generation == generation:
             self.commands.append((index, name, value, generation))
+
+    def enqueue_deck_selection(self, index, slot, song_id, *, generation):
+        self.enqueue_param_change(index, "index", slot, generation=generation)
 
     def enqueue_deck_command(self, index, action, value=0, *, generation):
         self.commands.append((index, action, value, generation))

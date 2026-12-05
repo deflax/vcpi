@@ -42,7 +42,7 @@ produce only one entry within the new list.
 **Sync-ready filtering is enabled by default.** Loading scans from the initial
 entry for a readable file with a reliable detected beat grid. Unreadable files
 and rejected grids are skipped; if none qualify, loading reports an error and
-retains any existing source. Entries are never removed or renumbered.
+retains any existing source. Filtering never removes or renumbers entries.
 
 ```text
 track 1 deck "/music/DnB" --bpm-hint 174
@@ -104,6 +104,16 @@ marking the current entry and any different requested selection.
 To change the songs, replace the whole playlist with `track 1 deck <path>`.
 Use `track 1 clear` to remove the whole deck.
 
+To renumber the slots themselves, wait for playlist analysis and any selection
+or seek to finish, then run `track 1 deck sort bpm`. Slot 1 becomes the slowest
+entry with a detected BPM. Equal BPMs keep their existing order; entries with
+unavailable BPMs go last, also in their existing order. The command reports
+the current song's new slot. It does not switch songs, interrupt playback or
+change the playhead, cue or other remembered song settings. Save the session
+as usual to keep the new order. Later reanalysis can change the BPM ranking in
+`show` and controller browsing, but slots do not change unless you sort again
+or replace the playlist.
+
 Audio paths are expanded and saved as absolute paths. Stable song IDs preserve
 the selected identity independently of playlist indexes. Session files contain
 the playlist metadata, not copies of audio files; the audio must remain available.
@@ -137,6 +147,7 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | `get 1` | Deck controls (including seek position), followed by mixer controls including `.focus` |
 | `show 1` | Cached deck transport and grid diagnostics, requested versus applied selection, and ordered playlist with paths and detected BPMs |
 | `track 1 deck reanalyze` | Pause at the current position, discard this song's cached grid and run detection again |
+| `track 1 deck sort bpm` | Renumber playlist slots by detected source BPM, slowest first, without changing the current song |
 | `set 1 index 2` | Request playlist entry 2 on mixer track 1; acknowledgement means accepted, not loaded |
 | `track 1 deck <audio-file|directory> [--bpm-hint <bpm>] [--no-sync-filter] [--name <label>]` | Replace the playlist; default sync-ready selection, optional manual-audio opt-out and expected median tempo; retain mixer, routing and inserts |
 | `track 1 clear` | Remove the whole deck |
@@ -265,10 +276,10 @@ while paused stays silent.
 Use `show <track>` for operational info: title, transport, detected BPM, manual
 and effective pitch, requested versus active sync, grid confidence and offsets,
 and any load, analysis or sync errors. Both playlist views sort by detected BPM,
-slowest first. Songs with the same BPM keep their original order, and songs
-without a usable BPM appear last. Slot numbers still refer to the original
-playlist, so `set <track> index <n>` is unchanged. The compact view shows the
-last directory in each source path once per consecutive run. If an
+slowest first. Songs with the same BPM keep their playlist order, and songs
+without a usable BPM appear last. Each row shows its playlist slot for
+`set <track> index <n>`; displaying the list does not renumber it.
+The compact view shows the last directory in each source path once per consecutive run. If an
 `Artist - Album` folder name repeats at the start of a title, the row shows
 `Artist - Song`.
 `(current)` marks the applied entry, even while another entry is `(requested)`.

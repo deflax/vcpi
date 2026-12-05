@@ -582,6 +582,11 @@ void Plugin::updateDeckCatalog(const std::string& catalog) {
     description.descriptiveName = description.name;
     description.identifier = "deck:" + deck->bankId();
 }
+void Plugin::reorderDeck(const std::vector<int>& slots) {
+    if (!deck) throw std::invalid_argument("Source is not a deck");
+    std::lock_guard<std::mutex> lock(deckMutex);
+    deck->reorder(slots);
+}
 void Plugin::process(float* left, float* right, juce::MidiBuffer& midi) {
     if (deck) { deck->render(left, right, frames); return; }
     audio.clear();

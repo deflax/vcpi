@@ -8,7 +8,8 @@ import time
 import unittest
 import wave
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -23,6 +24,7 @@ from vcpi.deck_bank import make_catalog
 from vcpi.audio.control import AudioEngine
 from vcpi.host import VcpiCore
 from vcpi.models import InstrumentTrack, NUM_TRACKS, TrackFocus
+from vcpi.plugin_host import PluginHost
 from vcpi.audio.track_client import TrackWorker
 
 
@@ -394,6 +396,24 @@ class DeckOwnerTests(unittest.TestCase):
 
 
 class DeckCacheTests(unittest.TestCase):
+    def test_sort_waits_for_analysis_and_transport_requests(self):
+        plugin = SimpleNamespace(native=Mock())
+        entries = [{"id": "playing"}, {"id": "waiting"}]
+        track = InstrumentTrack("deck", "bank", plugin, source_type="deck",
+                                deck={"tracks": entries})
+        owner = PluginHost.__new__(PluginHost)
+        owner.engine = SimpleNamespace(tracks=[track])
+        for loading, bpm, message in ((True, 120, "deck request"), (False, None, "BPM analysis")):
+            with self.subTest(loading=loading):
+                plugin.native.deck_status.return_value = {
+                    "loading": loading, "track_id": "playing", "index": 1,
+                    "song_bpms": {"playing": 166, "waiting": bpm},
+                }
+                with self.assertRaisesRegex(ValueError, message):
+                    owner.sort_deck(0)
+                self.assertEqual(track.deck["tracks"], entries)
+                plugin.native.reorder_deck.assert_not_called()
+
     def test_old_epoch_and_generation_status_cannot_mutate_new_source(self):
         engine = RemoteAudioEngine.__new__(RemoteAudioEngine)
         engine._state_condition = threading.Condition()

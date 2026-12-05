@@ -122,6 +122,9 @@ class _OwnerRuntime:
         elif kind == "deck":
             self.pending_parameters.append(
                 (index, generation, payload[0], payload[1], "deck", None, None))
+        elif kind == "deck_select":
+            self.pending_parameters.append(
+                (index, generation, "index", payload, "deck_select", None, None))
         elif kind == "deck_clock":
             self.pending_parameters.append(
                 (index, generation, None, payload, "deck_clock", None, None))
@@ -281,6 +284,19 @@ class _OwnerRuntime:
                         or track.effects[fx_index].token != fx_token):
                     continue
             try:
+                if kind == "deck_select":
+                    if track.source_type != "deck":
+                        continue
+                    slot, song_id = value
+                    songs = track.deck["tracks"]
+                    if slot > len(songs) or songs[slot - 1]["id"] != song_id:
+                        # A sort may have published new slots while the MIDI
+                        # event was queued. Still select the song it targeted.
+                        slot = next((i for i, song in enumerate(songs, 1)
+                                     if song["id"] == song_id), None)
+                        if slot is None:
+                            continue
+                    value = slot
                 if kind == "deck":
                     self.track_request(index, "deck_command", action=name, value=value)
                     continue
@@ -528,11 +544,11 @@ class _OwnerRuntime:
             forwarded = {key: value for key, value in arguments.items() if key != "track_index"}
             self.track_request(index, operation, **forwarded)
             return self.state_reply()
-        if operation == "update_deck_catalog":
+        if operation in {"update_deck_catalog", "sort_deck"}:
             index = arguments["track_index"]
             forwarded = {key: value for key, value in arguments.items() if key != "track_index"}
-            self.track_request(index, operation, **forwarded)
-            return self.state_reply()
+            result = self.track_request(index, operation, **forwarded)
+            return self.state_reply(result)
         if operation == "load_plugin_state":
             index = arguments.get("track_index")
             if index is not None:

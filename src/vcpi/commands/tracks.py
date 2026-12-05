@@ -8,6 +8,7 @@ from .help import HELP_TOPICS
 
 
 TRACK_TYPES = ("deck", "vcv", "pd", "fx", "clear")
+DECK_ACTIONS = ("reanalyze", "seek", "cue", "phase", "loop", "sort")
 
 
 def focus(ctx, arg):
@@ -142,9 +143,9 @@ def deck(ctx, track_num, parts, text):
     try:
         tokens = parts[2:]
         if not tokens:
-            raise ValueError("expected audio path, reanalyze, seek <seconds>, cue [set], phase reset, or loop")
+            raise ValueError("expected audio path, reanalyze, seek <seconds>, cue [set], phase reset, loop, or sort bpm")
         action = tokens[0]
-        if action in ("reanalyze", "seek", "cue", "phase", "loop"):
+        if action in DECK_ACTIONS:
             track = ctx.host.engine.tracks[idx]
             if track is None or track.source_type != "deck":
                 raise ValueError(f"Track {track_num} is not a deck")
@@ -152,6 +153,11 @@ def deck(ctx, track_num, parts, text):
                 ctx.host.engine.deck_command(idx, "reanalyze")
                 ctx.emit("  Reanalysis accepted; deck paused at its current position. "
                          f"Check show {track_num} for completion.")
+            elif action == "sort":
+                if tokens != ["sort", "bpm"]:
+                    raise ValueError("expected sort bpm")
+                slot = ctx.host.engine.request("sort_deck", track_index=idx)
+                ctx.emit(f"  Playlist sorted by BPM; current slot: {slot}")
             elif tokens == ["phase", "reset"]:
                 ctx.host.engine.deck_command(idx, "phase_reset")
                 ctx.emit("  phase offset reset accepted")
@@ -166,7 +172,7 @@ def deck(ctx, track_num, parts, text):
                 ctx.host.engine.deck_command(idx, command)
                 ctx.emit(f"  {command} accepted")
             else:
-                raise ValueError("expected reanalyze, seek <seconds>, cue [set], phase reset, or loop")
+                raise ValueError("expected reanalyze, seek <seconds>, cue [set], phase reset, loop, or sort bpm")
         else:
             path_end = next((i for i, token in enumerate(tokens) if token.startswith("--")),
                             len(tokens))

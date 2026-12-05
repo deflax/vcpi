@@ -366,6 +366,27 @@ class PluginHost:
         if name is not None:
             track.name = name
 
+    def sort_deck(self, track_index: int) -> int:
+        """Publish a new slot order without reloading the active reader or song state."""
+        from vcpi.deck_bank import playlist_by_bpm
+
+        track = self.engine.tracks[track_index]
+        if track is None or track.source_type != "deck":
+            raise ValueError(f"track {track_index + 1} is not a deck")
+        status = track.plugin.native.deck_status()
+        if status["loading"]:
+            raise ValueError("Wait for the current deck request to finish before sorting")
+        status["tracks"] = track.deck["tracks"]
+        songs = playlist_by_bpm(status)
+        if any(bpm is None for _, _, bpm in songs):
+            raise ValueError("Wait for playlist BPM analysis to finish before sorting")
+        slots = [slot for slot, _, _ in songs]
+        if any(old != new for new, old in enumerate(slots, 1)):
+            entries = [entry for _, entry, _ in songs]
+            track.plugin.native.reorder_deck(slots)
+            track.deck["tracks"] = entries
+        return slots.index(status["index"]) + 1
+
     def remove_instrument(self, track_index: int) -> InstrumentTrack:
         """Unload and clear one instrument track."""
         if not 0 <= track_index < NUM_TRACKS:

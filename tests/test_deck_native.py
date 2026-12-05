@@ -230,6 +230,41 @@ class NativeDeckTests(unittest.TestCase):
         plugin.deck_command("phase_reset")
         self.assertEqual(plugin.get_parameter("phase_offset"), 0)
 
+    def test_reorder_preserves_pending_selection_and_uses_latest_slot_numbers(self):
+        paths = [self.tone(name, seconds=2) for name in ("first", "second", "third")]
+        plugin, runner, _ = self.deck(paths, cue=0.25, play=True, sync=False)
+        runner.render_once()
+        playing = plugin.deck_status()
+        plugin.reorder_deck([3, 1, 2])
+        first = plugin.deck_status()
+        self.assertEqual((first["index"], first["requested_index"], first["track_id"]),
+                         (2, 2, "track-1"))
+        for key in ("request_id", "song_states", "position", "cue", "play"):
+            self.assertEqual(first[key], playing[key], key)
+
+        plugin.set_parameter("index", 3)  # Requests track-2 from the reordered playlist.
+        request = plugin.deck_status()["request_id"]
+        plugin.reorder_deck([3, 1, 2])  # Public order is now 2, 3, 1.
+        for invalid in ([1, 2], [1, 1, 3], [3, 2, 4], [3, 2, 0]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                plugin.reorder_deck(invalid)
+        pending = plugin.deck_status()
+        self.assertEqual((pending["index"], pending["track_id"]), (3, "track-1"))
+        self.assertEqual((pending["requested_index"], pending["requested_track_id"]), (1, "track-2"))
+        self.assertEqual(pending["request_id"], request)
+        self.assertEqual(plugin.get_parameter("index"), 1)
+        selected = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertEqual((selected["index"], selected["track_id"]), (1, "track-2"))
+
+        # Removing the selected public slot picks its successor, not its old physical neighbor.
+        plugin.update_deck_catalog(self.catalog([paths[2], paths[0]], ids=[3, 1]))
+        replacement = plugin.deck_status()
+        self.assertEqual((replacement["index"], replacement["track_id"]), (1, "track-3"))
+        plugin.set_parameter("index", 2)
+        recalled = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertEqual((recalled["index"], recalled["track_id"], recalled["cue"], recalled["play"]),
+                         (2, "track-1", 0.25, True))
+
     def test_append_and_nonactive_removal_preserve_exact_active_audio(self):
         paths = [self.tone("first"), self.tone("active"), self.tone("appended")]
         edited, runner, _ = self.deck(paths[:2], initial_track=2, cue=0.25, pitch=2, sync=0)

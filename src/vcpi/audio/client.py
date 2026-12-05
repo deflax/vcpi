@@ -331,6 +331,9 @@ class RemoteAudioEngine:
     def enqueue_deck_command(self, track_index, action, value=0, generation=None):
         return self._enqueue("deck", track_index, (action, value), generation)
 
+    def enqueue_deck_selection(self, track_index, slot, song_id, *, generation):
+        return self._enqueue("deck_select", track_index, (slot, song_id), generation)
+
     def enqueue_deck_clock(self, track_index, bpm, beat, sampled_at, generation=None):
         return self._enqueue("deck_clock", track_index, (bpm, beat, sampled_at), generation)
 

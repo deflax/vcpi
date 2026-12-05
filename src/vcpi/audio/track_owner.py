@@ -153,6 +153,8 @@ def _execute(owner, index, operation, arguments):
     elif operation == "load_plugin_state":
         owner.engine.load_plugin_state(track_index=index, **arguments)
         result = None
+    elif operation == "sort_deck":
+        result = owner.sort_deck(track_index=index)
     elif operation in ("load_effect", "remove_effect", "update_deck_catalog"):
         getattr(owner, operation)(track_index=index, **arguments)
         result = None

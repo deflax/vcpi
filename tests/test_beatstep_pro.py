@@ -17,7 +17,7 @@ from vcpi.timeline import MusicalTimeline
 def deck(generation=7):
     plugin = PluginSnapshot(1, values={"index": 1})
     track = InstrumentTrack("Deck", "", plugin, source_type="deck", generation=generation)
-    track.deck = {"sync_filter": False, "sync": False, "pitch": 0.0, "position": 12.0,
+    track.deck = {"track_id": "0", "sync_filter": False, "sync": False, "pitch": 0.0, "position": 12.0,
                   "duration": 127.0, "tracks": [{"id": str(n)} for n in range(4)]}
     return track
 
@@ -40,6 +40,9 @@ class RecordingEngine:
     def enqueue_param_change(self, index, name, value, *, generation, fx_index=None,
                              fx_token=None):
         self.commands.append((index, name, value, fx_index, generation))
+
+    def enqueue_deck_selection(self, index, slot, song_id, *, generation):
+        self.enqueue_param_change(index, "index", slot, generation=generation)
 
     def enqueue_track_change(self, index, *, generation, **fields):
         self.commands.append((index, "mixer", fields, None, generation))
@@ -707,6 +710,7 @@ class BeatStepProTests(unittest.TestCase):
             "0": None, "1": 120.0, "2": 0.0, "3": 128.0, "6": 90.0,
         }
         track.plugin.values["index"] = 1
+        track.deck["track_id"] = "0"
         return track
 
     def test_filtered_relative_steps_accumulate_across_gaps_and_clamp(self):
@@ -742,6 +746,7 @@ class BeatStepProTests(unittest.TestCase):
             with self.subTest(current=current, delta=delta):
                 track = self.filtered_track()
                 track.plugin.values["index"] = current
+                track.deck["track_id"] = str(current - 1)
                 self.configure(rotary_modes=("offset",) * 16)
                 self.engine.commands.clear()
                 self.rotary(7, 64 + delta)
@@ -766,6 +771,16 @@ class BeatStepProTests(unittest.TestCase):
         self.rotary(7, 11)
         self.assertEqual(self.engine.commands[-1], (0, "index", 5, None, 7))
 
+    def test_rotary_keeps_optimistic_song_when_the_playlist_is_renumbered(self):
+        track = self.filtered_track()
+        self.rotary(7, 64)
+        self.rotary(7, 65)
+        entries = track.deck["tracks"]
+        track.deck["tracks"] = [entries[i] for i in (6, 1, 3, 0, 2, 4, 5, 7)]
+        track.plugin.values["index"] = 4
+        self.rotary(7, 66)
+        self.assertEqual(self.engine.commands, [(0, "index", slot, None, 7) for slot in (7, 2)])
+
     def test_filtered_empty_selection_leaves_gain_transport_and_seek_available(self):
         self.press(3)
         track = self.filtered_track(3)
@@ -784,6 +799,7 @@ class BeatStepProTests(unittest.TestCase):
         track = self.filtered_track()
         track.deck["sync_filter"] = False
         track.plugin.values["index"] = 7
+        track.deck["track_id"] = "6"
         for value in range(8):
             self.rotary(7, value)
         self.assertEqual(self.engine.commands, [

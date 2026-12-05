@@ -238,6 +238,8 @@ PYBIND11_MODULE(_vcpi_native, module) {
              }, py::arg("bpm"), py::arg("beat"), py::arg("sampled_at"))
         .def("update_deck_catalog", &Plugin::updateDeckCatalog, py::arg("catalog"),
              py::call_guard<py::gil_scoped_release>())
+        .def("reorder_deck", &Plugin::reorderDeck, py::arg("slots"),
+             py::call_guard<py::gil_scoped_release>())
         .def("load_preset", &Plugin::loadPreset, py::arg("path"), py::call_guard<py::gil_scoped_release>())
         .def("get_state", [](Plugin& plugin) {
             juce::MemoryBlock result;

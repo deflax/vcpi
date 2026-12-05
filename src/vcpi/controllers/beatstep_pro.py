@@ -539,18 +539,21 @@ class BeatStepProController:
             if not delta:
                 return
             if track.source_type == "deck":
-                songs = playlist_by_bpm(track.deck, selectable_only=True)
+                deck = track.deck
+                songs = playlist_by_bpm(deck, selectable_only=True)
                 if songs:
-                    observed = int(track.plugin.values.get("index", 1))
+                    observed = deck["track_id"]
                     current = self._current(index, track, "index", observed)
                     # If the current slot isn't selectable, start at the BPM
                     # end the encoder is turning away from.
                     start = -1 if delta > 0 else len(songs)
-                    position = next((pos for pos, (slot, _, _) in enumerate(songs)
-                                     if slot == current), start)
-                    selected = songs[max(0, min(len(songs) - 1, position + delta))][0]
-                    if selected != current:
-                        self._set(index, track, "index", selected, observed)
+                    position = next((pos for pos, (_, entry, _) in enumerate(songs)
+                                     if entry["id"] == current), start)
+                    slot, entry, _ = songs[max(0, min(len(songs) - 1, position + delta))]
+                    if entry["id"] != current:
+                        self._pending[(index, track.generation, "index")] = (observed, entry["id"])
+                        self._engine.enqueue_deck_selection(index, slot, entry["id"],
+                                                            generation=track.generation)
             else:
                 _, bank, last = self._source_bank(index, track)
                 selected = max(0, min(last, bank + delta))

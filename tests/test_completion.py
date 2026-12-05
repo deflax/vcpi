@@ -413,6 +413,14 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(self.matches(bare_path + " --bpm-hint 174 --n"),
                          ["--name", "--no-sync-filter"])
 
+    def test_deck_sort_completes_only_bpm_in_command_and_help(self):
+        for prefix in ("track 1 deck", "help track deck"):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(self.matches(prefix + " so"), ["sort"])
+                self.assertEqual(self.matches(prefix + " sort "), ["bpm"])
+                self.assertEqual(self.inserted(prefix + " sort b", "bpm"), prefix + " sort bpm")
+                self.assertEqual(self.matches(prefix + " sort bpm "), [])
+
     def test_deck_index_completion_skips_unready_entries_unless_filter_disabled(self):
         self.track.source_type = "deck"
         self.track.plugin.parameters["index"] = ParameterSnapshot(kind="int", range=(1, 4))

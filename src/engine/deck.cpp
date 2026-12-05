@@ -208,6 +208,28 @@ Deck::~Deck() {
     stopping.store(true, std::memory_order_release);
     if (worker.joinable()) worker.join();
 }
+void Deck::reorder(const std::vector<int>& slots) {
+    if (slots.size() != tracks.size())
+        throw std::invalid_argument("Deck order must contain every playlist slot exactly once");
+    const int count = trackCount();
+    int i = 0;
+    while (i < count && slots[i] == i + 1) ++i;
+    if (i == count) return;
+
+    std::vector<int> nextTrackToSlot(count, 0);
+    for (int index = 0; index < count; ++index) {
+        const int slot = slots[index];
+        if (slot < 1 || slot > count)
+            throw std::invalid_argument("Deck order contains an out-of-range playlist slot");
+        auto& next = nextTrackToSlot[physicalTrack(slot) - 1];
+        if (next != 0) throw std::invalid_argument("Deck order contains a duplicate playlist slot");
+        next = index + 1;
+    }
+    slotToTrack.resize(count);
+    for (int track = 0; track < count; ++track)
+        slotToTrack[nextTrackToSlot[track] - 1] = track + 1;
+    trackToSlot.swap(nextTrackToSlot);
+}
 void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
     // Plugin serializes all control readers/writers, but audio keeps consuming
     // the active ring during parsing, cancellation, joining and preparation.
@@ -280,7 +302,8 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
         if (prepared >= 0) {
             if (newTrack == 0)
                 newTrack = replacement.bank == bank
-                    ? std::min(oldTrack, static_cast<int>(replacement.tracks.size())) : replacement.initialTrack;
+                    ? std::min(publicSlot(oldTrack), static_cast<int>(replacement.tracks.size()))
+                    : replacement.initialTrack;
             streams[prepared].state.store(preparing, std::memory_order_release);
             auto& next = replacement.tracks[static_cast<std::size_t>(newTrack - 1)];
             // Cancelled pending selections cannot mutate inactive memory.
@@ -321,6 +344,8 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
         worker = std::thread([this] { work(); });
         throw;
     }
+    slotToTrack.clear();
+    trackToSlot.clear();
     worker = std::thread([this] { work(); });
 }
 bool Deck::cancelled(std::uint64_t id) const noexcept {
@@ -1415,7 +1440,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
     beatPhaseError.store(phaseError, std::memory_order_release);
 }
 double Deck::parameter(const std::string& key) const {
-    if (key == "index") return requestedTrack.load(std::memory_order_acquire);
+    if (key == "index") return publicSlot(requestedTrack.load(std::memory_order_acquire));
     if (key == "seek") return positionSeconds.load(std::memory_order_acquire);
     if (key == "play") return playing.load(std::memory_order_acquire) ? 1.0 : 0.0;
     if (key == "pitch") return pitchTarget.load(std::memory_order_acquire);
@@ -1431,7 +1456,7 @@ double Deck::setParameter(const std::string& key, double value) {
     if (key == "index") {
         if (value != std::floor(value) || value < 1 || value > trackCount())
             throw std::invalid_argument("Deck index is a 1-based playlist index");
-        request(static_cast<int>(value), 0, selection);
+        request(physicalTrack(static_cast<int>(value)), 0, selection);
     } else if (key == "seek") {
         value = std::clamp(value, 0.0, durationSeconds.load(std::memory_order_acquire));
         command("seek", value);
@@ -1593,6 +1618,8 @@ DeckStatus Deck::status() const {
     result.trackId = selected.id;
     result.trackTitle = selected.title;
     result.requestedTrackId = tracks[static_cast<std::size_t>(result.requestedTrackSelect - 1)].id;
+    result.trackSelect = publicSlot(result.trackSelect);
+    result.requestedTrackSelect = publicSlot(result.requestedTrackSelect);
     result.ready = !result.buffering;
     result.state = result.loading ? "loading" : result.buffering ? "buffering" : result.ended ? "ended" : "ready";
     { std::lock_guard<std::mutex> lock(errorMutex); result.error = lastError; }

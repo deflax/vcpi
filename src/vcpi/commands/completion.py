@@ -21,7 +21,7 @@ from vcpi.deck_bank import selectable_indexes
 from . import assets, mixer
 from .help import HELP_TOPICS, command_entries
 from .parameters import TRACK_FOCUS_CONTROL, parameter_target
-from .tracks import TRACK_TYPES
+from .tracks import DECK_ACTIONS, TRACK_TYPES
 
 if TYPE_CHECKING:
     from vcpi.commands.cli import HostCLI
@@ -314,12 +314,14 @@ def _complete_track(ctx):
             return empty
         if mode == "deck":
             if len(args) == 2:
-                return choices(("reanalyze", "seek", "cue", "phase", "loop"))
+                return choices(DECK_ACTIONS)
             if args[2:] == ["cue"]:
                 return choices(("set",))
             if args[2:] == ["phase"]:
                 return choices(("reset",))
-            if len(args) >= 3 and args[2] not in ("reanalyze", "seek", "cue", "phase", "loop"):
+            if args[2:] == ["sort"]:
+                return choices(("bpm",))
+            if len(args) >= 3 and args[2] not in DECK_ACTIONS:
                 flags = ("--name", "--bpm-hint", "--no-sync-filter")
                 path_end = next((i for i in range(2, len(args)) if args[i].startswith("--")),
                                 len(args))

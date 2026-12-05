@@ -353,6 +353,52 @@ class DeckSessionTests(unittest.TestCase):
         self.assertEqual(completed["tracks"], entries)
         self.assertEqual(completed["track_id"], "first")
 
+    def test_sort_bpm_renumbers_slots_and_persists_without_reloading(self):
+        song = self.pulse_song(83)
+        entries = [
+            {"id": "fast", "path": str(song), "title": "Fast", "bpm_hint": 174},
+            dict(self.entries[0]),
+            {"id": "slow", "path": str(song), "title": "Slow", "bpm_hint": 83},
+            {"id": "tied", "path": str(song), "title": "Tied", "bpm_hint": 83},
+            {"id": "missing", "path": str(self.root / "absent.wav"), "title": "Missing"},
+        ]
+        host = self.host()
+        host.restore_deck(0, {
+            "bank_id": "sort", "bank_path": "session:sort", "track_id": "fast",
+            "tracks": entries, "cue": 0.1, "pitch": 2, "position": 0.25,
+            "play": False, "sync": False, "phase_offset": 0.125, "song_states": {},
+            "sync_filter": False,
+        })
+        before = self.await_status(host, 0, lambda s: not s["analyzing_track_id"]
+                                   and all(s["song_bpms"].get(e["id"]) is not None for e in entries))
+        keep = {key: before[key] for key in ("track_id", "position", "cue", "pitch",
+                                             "phase_offset", "play", "song_states", "song_bpms")}
+        track = host.engine.tracks[0]
+        server = VcpiServer(host)
+        text, _ = server._run_command("track 1 deck sort bpm", "test")
+        self.assertNotIn("Error:", text)
+        after = host.engine.tracks[0]
+        self.assertEqual((after.worker_pid, after.generation), (track.worker_pid, track.generation))
+        self.assertEqual({key: after.deck[key] for key in keep}, keep)
+        self.assertEqual(after.plugin.values["index"], 3)
+        expected = [entries[i] for i in (2, 3, 0, 1, 4)]
+        self.assertEqual(after.deck["tracks"], expected)
+
+        host.save_session()
+        restored = self.host()
+        restored.restore_session(start_audio=False)
+        self.assertEqual(restored.engine.tracks[0].deck["tracks"], expected)
+        self.assertEqual(restored.engine.tracks[0].deck["index"], 3)
+
+        text, _ = server._run_command("set 1 index 2", "test")
+        self.assertNotIn("Error:", text)
+        self.await_status(host, 0, lambda s: s["requested_track_id"] == "tied")
+        # A MIDI selection resolved using the old layout must still target the
+        # same song when it reaches the owner after slot numbers have changed.
+        host.engine.enqueue_deck_selection(0, 3, "slow", generation=after.generation)
+        self.await_status(host, 0, lambda s: s["requested_track_id"] == "slow")
+        self.assertEqual(host.engine.tracks[0].deck["requested_index"], 1)
+
     def test_malformed_bpm_hints_preserve_existing_deck_on_load_and_restore(self):
         host = self.host()
         host.load_deck(0, str(self.root / "first.wav"), "Original", bpm_hint=174,

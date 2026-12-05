@@ -118,9 +118,9 @@ class MidiInputController:
                 songs = playlist_by_bpm(track.deck, selectable_only=True)
                 if songs:
                     position = (msg.value * (len(songs) - 1) + 63) // 127
-                    selection = songs[position][0]
-                    self._engine.enqueue_param_change(
-                        track_index, "index", selection, generation=generation)
+                    slot, entry, _ = songs[position]
+                    self._engine.enqueue_deck_selection(
+                        track_index, slot, entry["id"], generation=generation)
             elif msg.control == DECK_LOOP_BARS_CC:
                 self._engine.enqueue_param_change(
                     track_index, "loop_bars", deck_loop_bars_from_cc(msg.value),

@@ -66,6 +66,7 @@ public:
     void command(const std::string& action, double value = 0);
     void setClock(double bpm, double beat, double sampledAtSeconds);
     void updateCatalog(const std::string& catalog, Ownership& ownership);
+    void reorder(const std::vector<int>& slots);
     int trackCount() const noexcept { return static_cast<int>(tracks.size()); }
     const std::string& bankId() const noexcept { return bank; }
     const std::string& bankPath() const noexcept { return locator; }
@@ -195,6 +196,14 @@ private:
     const bool phaseSnap;
     std::string bank, locator;
     std::vector<Track> tracks;
+    // Control-only, one-based indices. Empty maps mean catalog order.
+    std::vector<int> slotToTrack, trackToSlot;
+    int physicalTrack(int slot) const noexcept {
+        return slotToTrack.empty() ? slot : slotToTrack[slot - 1];
+    }
+    int publicSlot(int track) const noexcept {
+        return trackToSlot.empty() ? track : trackToSlot[track - 1];
+    }
     bool syncFilter = true; // Control-owned; worker changes only while joined.
     std::array<Stream, 3> streams;
     juce::AudioBuffer<float> decode{2, decodeFrames};
