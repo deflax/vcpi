@@ -138,10 +138,11 @@ Inspection is read-only; parameters belong to `get`, not another parameter dump.
 | `show controls beatstep` | BeatStep Pro focus selectors, focused rotaries, performance pads and inactive slots |
 | `show audio` | Output device/backend, stream format, master path and audio diagnostics |
 | `show 1` … `show 16` | Chain, routes, mixer, controller bindings, paths, plugin metadata and diagnostics |
+| `show <track> playlist` | Full titles, song IDs and source paths for a deck playlist |
 | `show <track> fx <index>` | Selected track effect and its plugin metadata |
 | `show master` | Master chain, gain, control, output and stream format |
 | `show master fx <index>` | Selected master effect and its plugin metadata |
-| `show all` | Every view, including controller mappings and loaded effects |
+| `show all` | Overview and standard views, including controller mappings and loaded effects |
 
 Effect selectors require an explicit 1-based index; `show master` never implicitly
 selects an effect. Quoted arguments use the same shell parsing in interactive

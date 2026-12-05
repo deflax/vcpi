@@ -10,6 +10,7 @@ SHOW_TARGETS = ("all", "midi", "controls", "audio",
 SHOW_CONTROLLERS = ("midimix", "beatstep")
 SHOW_USAGE = ("Usage: show [all|midi|controls|audio|1-16|master] | "
               "show controls [midimix|beatstep] | "
+              "show <1-16> playlist | "
               "show <1-16|master> fx <fx_index>")
 
 
@@ -23,6 +24,8 @@ def parse_show(argument: str) -> str:
         return f"track{target}" if target.isdecimal() else target
     if len(tokens) == 2 and target == "controls" and tokens[1] in SHOW_CONTROLLERS:
         return f"controls{tokens[1]}"
+    if len(tokens) == 2 and target.isdecimal() and target in SHOW_TARGETS and tokens[1] == "playlist":
+        return f"track{target}playlist"
     if (len(tokens) == 3 and target in (*map(str, range(1, NUM_TRACKS + 1)), "master")
             and tokens[1] == "fx"):
         try:

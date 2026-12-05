@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, PropertyMock, patch
 
+from rich.console import Console
+
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.commands.cli import HostCLI
 from vcpi.models import NUM_TRACKS, InstrumentTrack, TrackFocus
@@ -146,7 +148,7 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(by_label["Deck track_id"][1], "opening")
         self.assertEqual(by_label["Deck requested_track_id"][1], "next")
         self.assertEqual(by_label["Playlist 1 (current)"][1], "Opening title")
-        self.assertIn("/music/opening.wav", by_label["Playlist 1 (current)"][2])
+        self.assertEqual(by_label["Playlist 1 (current)"][2], "123.5 BPM")
         for field, expected in (("beat_offset", "0.125"), ("beat_confidence", "0.9"),
                                 ("playback_speed", "1.02"), ("beat_phase_error", "-0.01")):
             self.assertEqual(by_label[f"Deck {field}"][1], expected)
@@ -176,7 +178,7 @@ class FlowTests(unittest.TestCase):
                 rows = {row[0]: row[1] for row in self.rows("track1")}
                 self.assertEqual(rows["Detected BPM"], expected)
 
-    def test_show_deck_reads_cached_state_and_retains_playlist_paths(self):
+    def test_show_deck_reads_cached_state_and_full_paths_are_opt_in(self):
         self.track.source_type = "deck"
         self.track.path = "session:previous"
         self.track.plugin.path_to_plugin_file = self.track.path
@@ -196,8 +198,21 @@ class FlowTests(unittest.TestCase):
         self.assertNotIn("session:previous", text)
         self.assertNotIn("Source path", text)
         self.assertIn("125 BPM", text)
-        self.assertIn("/music/opening.wav", text)
+        self.assertRegex(text, r"Playlist folder\s*\|\s*music")
+        self.assertNotIn("/music/opening.wav", text)
         self.assertIn("second", text)
+        output.seek(0)
+        output.truncate()
+        cli.onecmd("show 1 playlist")
+        self.assertIn("/music/opening.wav", output.getvalue())
+        self.assertIn("first", output.getvalue())
+
+        snapshot = build_flow_snapshot(self.host)
+        self.assertNotIn("== Track 1 Playlist ==", render_flow_snapshot(snapshot))
+        console = Console(width=100)
+        with console.capture() as capture:
+            flow_display.display_flow(console, snapshot, "track1playlist")
+        self.assertIn("/music/opening.wav", capture.get())
         self.engine.request.assert_not_called()
 
     def test_deck_playlist_keeps_applied_selection_and_per_song_analysis_distinct(self):
@@ -214,11 +229,11 @@ class FlowTests(unittest.TestCase):
         }
         rows = [row for row in self.rows("track1") if re.match(r"Playlist \d", row[0])]
         self.assertEqual(rows, [
-            ["Playlist 1 (current)", "Playing", "166 BPM; current — /music/current.wav"],
-            ["Playlist 2 (requested)", "Next", "analyzing; next — /music/next.wav"],
-            ["Playlist 3", "Slow", "83 BPM; slow — /music/slow.wav"],
-            ["Playlist 4", "Silent", "unavailable; excluded; silent — /music/silent.wav"],
-            ["Playlist 5", "Waiting", "pending analysis; waiting — /music/waiting.wav"],
+            ["Playlist 1 (current)", "Playing", "166 BPM"],
+            ["Playlist 2 (requested)", "Next", "analyzing"],
+            ["Playlist 3", "Slow", "83 BPM"],
+            ["Playlist 4", "Silent", "unavailable; excluded"],
+            ["Playlist 5", "Waiting", "pending analysis"],
         ])
         # A prepared/requested entry does not become current until commit.
         self.track.deck.update(track_id="next", requested_track_id="next",
@@ -227,11 +242,35 @@ class FlowTests(unittest.TestCase):
         self.track.deck["song_bpms"]["next"] = 174
         rows = [row for row in self.rows("track1") if re.match(r"Playlist \d", row[0])]
         self.assertEqual(rows[0][0], "Playlist 1")
-        self.assertEqual(rows[1], ["Playlist 2 (current)", "Next", "174 BPM; next — /music/next.wav"])
+        self.assertEqual(rows[1], ["Playlist 2 (current)", "Next", "174 BPM"])
         self.track.deck["sync_filter"] = False
         rows = {row[0]: row for row in self.rows("track1")}
         self.assertEqual(rows["Deck selection filter"][1], "off")
-        self.assertEqual(rows["Playlist 4"][2], "unavailable; silent — /music/silent.wav")
+        self.assertEqual(rows["Playlist 4"][2], "unavailable")
+
+    def test_playlist_keeps_artist_and_order_across_source_folders(self):
+        self.track.source_type = "deck"
+        self.track.deck = {"tracks": [
+            {"id": "a", "title": "DJ Koncept - Pacific Perception LP - 01 Black Ice",
+             "path": "/music/DJ Koncept - Pacific Perception LP/black-ice.flac"},
+            {"id": "b", "title": "DJ Koncept - Pacific Perception LP - 02 Inspiration",
+             "path": "/music/DJ Koncept - Pacific Perception LP/inspiration.flac"},
+            {"id": "c", "title": "DJ Mix - Separate Title", "path": "/music/Singles/mix.flac"},
+            {"id": "d", "title": "DJ Koncept - Pacific Perception LP - 03 Sunray",
+             "path": "/music/DJ Koncept - Pacific Perception LP/sunray.flac"},
+        ]}
+        rows = [row[:2] for row in self.rows("track1")
+                if row[0].startswith("Playlist ") and row[0] != "Playlist locator"]
+        self.assertEqual(rows, [
+            ["Playlist folder", "DJ Koncept - Pacific Perception LP"],
+            ["Playlist 1", "DJ Koncept - 01 Black Ice"],
+            ["Playlist 2", "DJ Koncept - 02 Inspiration"],
+            ["Playlist folder", "Singles"],
+            ["Playlist 3", "DJ Mix - Separate Title"],
+            ["Playlist folder", "DJ Koncept - Pacific Perception LP"],
+            ["Playlist 4", "DJ Koncept - 03 Sunray"],
+        ])
+        self.assertEqual(self.rows("track1playlist")[0][1], self.track.deck["tracks"][0]["title"])
 
     def test_output_eligibility_tracks_independent_blockers(self):
         self.assertEqual(self.track_state(), "eligible")

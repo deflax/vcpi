@@ -259,14 +259,17 @@ While playing, a seek keeps the old position audible until the newest target
 is ready, then blends into it over 5 ms without waiting for a beat. Seeking
 while paused stays silent.
 Use `show <track>` for operational info: title, transport, detected BPM, manual
-and effective pitch, requested versus active sync and any load, analysis or sync
-errors. Decks also show the whole ordered playlist with per-entry detected BPMs.
+and effective pitch, requested versus active sync, grid confidence and offsets,
+and any load, analysis or sync errors. Decks also show the ordered playlist with
+song titles, detected BPMs, and the last directory in each source path. A folder
+is shown once for consecutive entries from that folder; if an `Artist - Album`
+folder name repeats at the start of a title, the row shows `Artist - Song`.
 `(current)` marks the applied entry, even while another entry is `(requested)`.
 Playlist entries show `pending analysis`, `analyzing` or `unavailable` until a
 reliable BPM is known; unreadable or beatless entries never display 0 BPM.
 Detected BPM is the source tempo, distinct from shared/global playback tempo.
-The view also includes grid confidence and offsets and playlist paths. It
-reads cached state without waiting for analysis or reading files. Empty `error`
+Use `show <track> playlist` for full titles, song IDs and paths. Both views
+read cached state without waiting for analysis or reading files. Empty `error`
 or `sync_error` fields are normal when no error is present.
 
 Queen Mary DSP analyzes the entire selected file off the render thread, using

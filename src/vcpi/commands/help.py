@@ -65,7 +65,7 @@ HELP_TOPICS = {
             "--controls lists only musical controls. Effect targets list plugin parameters only; "
             "master defaults to effect 1, but master .gain reads mixer gain even without effects. "
             "Reads show units, ranges or choices where available. For decks, get reads seek position; "
-            "use show <track> for playback state, diagnostics and playlist paths."),
+            "use show <track> for playback and diagnostics or show <track> playlist for full paths."),
     "set": ("Set a source, effect or mixer parameter",
             "set <1-16> <name> <value>\nset <1-16> fx <fx_index> <name> <value>\n"
             "set master <fx_index> <name> <value>\nset master .gain <value>",
@@ -81,9 +81,11 @@ HELP_TOPICS = {
               "Focus is shared with MIDI controllers and saved with sessions. Changing focus does not change routing, "
               "playback or transport. Use get <track> .focus to check a particular track."),
     "show": ("Inspect cached routing and controls",
-             "show [all|midi|controls|audio|1-16|master]\nshow controls [midimix|beatstep]\nshow <1-16|master> fx <fx_index>",
+             "show [all|midi|controls|audio|1-16|master]\nshow controls [midimix|beatstep]\n"
+             "show <1-16> playlist\nshow <1-16|master> fx <fx_index>",
              "Bare show prints the system overview. Targeted views include cached metadata, diagnostics and inactive mappings where applicable.\n"
-             "show <track> includes deck transport, detected BPM, requested/active sync, errors, grid confidence and offsets, and the ordered playlist with per-entry paths and BPMs. "
+             "show <track> includes deck transport, detected BPM, requested/active sync, errors, grid confidence and offsets, and the ordered playlist with source folders and BPMs. "
+             "Use show <track> playlist for full song titles, IDs and paths. "
              "The applied entry is marked current; a different requested entry is marked separately. "
              "Playlist analysis displays pending analysis, analyzing or unavailable until a reliable BPM is known. "
              "BPMs describe source audio, not shared/global tempo.\nfx_index: explicit 1-based effect position.",

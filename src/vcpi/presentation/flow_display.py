@@ -75,7 +75,7 @@ def display_flow(console: Console, snapshot: dict, view: str = "overview") -> No
     section_id = _section_id(view)
     sections = [
         section for section in snapshot["sections"]
-        if view == "all" or section["id"] == section_id
+        if (not section.get("detail_only") if view == "all" else section["id"] == section_id)
     ]
     if not sections:
         raise ValueError(f"No loaded show target: {view}")

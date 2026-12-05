@@ -296,6 +296,8 @@ def _build_flow_snapshot(host, engine):
     all_bindings = [binding for controller in bindings.values() for binding in controller]
     for index, track in enumerate(tracks):
         rows, states = [], []
+        playlist_details = None
+
         def track_row(label, value, note="", state=None):
             rows.append([label, value, note])
             states.append(state)
@@ -339,6 +341,8 @@ def _build_flow_snapshot(host, engine):
                     if deck.get(field):
                         track_row(f"Deck {field}", deck[field], state="error" if field == "error" else "warning")
                 song_bpms = deck.get("song_bpms", {})
+                playlist_details = []
+                previous_folder = None
                 for ordinal, entry in enumerate(deck.get("tracks", []), 1):
                     song_id = entry["id"]
                     current = song_id == deck.get("track_id")
@@ -352,9 +356,23 @@ def _build_flow_snapshot(host, engine):
                                     else "pending analysis")
                     if sync_filter and song_bpm == 0:
                         analysis += "; excluded"
-                    analysis += f"; {song_id} — {entry.get('path', 'not cached')}"
-                    title = entry.get("title") or Path(entry.get("path", "")).name or song_id
-                    track_row(f"Playlist {ordinal}{marker}", title, analysis)
+                    source = entry.get("path")
+                    path = Path(source) if source else None
+                    folder = path.parent if path is not None else None
+                    if ordinal == 1 or folder != previous_folder:
+                        folder_name = (folder.name or folder.anchor) if folder is not None else "not cached"
+                        track_row("Playlist folder", folder_name)
+                        previous_folder = folder
+                        prefix = f"{folder_name} - "
+                        artist, _, album = folder_name.partition(" - ")
+                    title = entry.get("title") or (path.name if path is not None else song_id)
+                    compact_title = title
+                    # The folder already shows the album in "Artist - Album - Song" filenames.
+                    if artist and album and title.startswith(prefix) and len(title) > len(prefix):
+                        compact_title = f"{artist} - {title[len(prefix):]}"
+                    track_row(f"Playlist {ordinal}{marker}", compact_title, analysis)
+                    playlist_details.append([f"{ordinal}{marker}", title,
+                                             f"{analysis}; {song_id} — {source or 'not cached'}"])
             track_row("Worker", f"PID {track.worker_pid if track.worker_pid is not None else 'none'}",
                       f"failure: {track.worker_failure or 'none'}; missed blocks: {track.worker_misses}")
             track_row("Worker buffering", f"{track.buffering_samples} samples")
@@ -380,6 +398,11 @@ def _build_flow_snapshot(host, engine):
         track_row("Output", "master sum -> master FX -> master gain -> output")
         section_id = f"track{index + 1}"
         sections.append(_section(section_id, f"Track {index + 1}", ["Field / control", "Value / target", "State / route"], rows, states=states))
+        if playlist_details is not None:
+            details = _section(f"{section_id}playlist", f"Track {index + 1} Playlist",
+                               ["Slot", "Title", "Analysis / source"], playlist_details)
+            details["detail_only"] = True
+            sections.append(details)
         if track is not None:
             for effect_index, effect in enumerate(track.effects, 1):
                 sections.append(_effect_section(f"{section_id}fx{effect_index}", f"Track {index + 1} FX {effect_index}", effect))
@@ -404,9 +427,9 @@ def _build_flow_snapshot(host, engine):
 
 
 def render_flow_snapshot(snapshot: dict, section_id: str | None = None) -> str:
-    """Render every section or one target as literal, bounded-width plain text."""
+    """Render standard sections or one explicit target as bounded-width plain text."""
     sections = [section for section in snapshot["sections"]
-                if section_id is None or section["id"] == section_id]
+                if (not section.get("detail_only") if section_id is None else section["id"] == section_id)]
     if not sections:
         raise ValueError(f"No loaded show target: {section_id}")
     lines = [snapshot["title"]]

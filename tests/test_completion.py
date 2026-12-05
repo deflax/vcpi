@@ -217,6 +217,13 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(self.matches("show master "), [])
         self.assertEqual(self.matches("show master fx "), [])
 
+    def test_show_playlist_completion_is_deck_only(self):
+        self.assertEqual(self.matches("show 1 pl"), [])
+        self.track.source_type = "deck"
+        self.assertEqual(set(self.matches("show 1 ")), {"fx", "playlist"})
+        self.assertEqual(self.inserted("show 1 pl", "playlist"), "show 1 playlist")
+        self.assertEqual(self.matches("show 1 playlist "), [])
+
     def test_built_in_completion_keeps_mixer_focus_and_plugins_distinct(self):
         mixer = {".gain", ".low", ".mid", ".high", ".mute", ".solo"}
         for command in ("get", "set"):

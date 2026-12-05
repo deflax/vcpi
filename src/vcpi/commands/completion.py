@@ -188,8 +188,13 @@ def _complete_inspection(ctx):
         if args == ["controls"]:
             return choices(SHOW_CONTROLLERS)
         if args[0] in (*_TRACKS, "master"):
-            if len(args) == 1 and _effects(ctx.host, args[0]):
-                return choices(("fx",))
+            if len(args) == 1:
+                options = ["fx"] if _effects(ctx.host, args[0]) else []
+                if args[0] != "master":
+                    track = _cached_track(ctx.host, args[0])
+                    if track is not None and track.source_type == "deck":
+                        options.append("playlist")
+                return choices(options)
             if len(args) == 2 and args[1] == "fx":
                 return choices(_indexes(_effects(ctx.host, args[0])))
         return empty
