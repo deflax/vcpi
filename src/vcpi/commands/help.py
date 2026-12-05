@@ -81,9 +81,11 @@ HELP_TOPICS = {
               "Focus is shared with MIDI controllers and saved with sessions. Changing focus does not change routing, "
               "playback or transport. Use get <track> .focus to check a particular track."),
     "show": ("Inspect cached routing and controls",
-             "show [all|midi|controls|audio|1-16|master]\nshow controls [midimix|beatstep]\n"
+             "show [all|midi|audio|1-16|master]\nshow midi [midimix|beatstep]\n"
              "show <1-16> playlist\nshow <1-16|master> fx <fx_index>",
              "Bare show prints the system overview. Targeted views include cached metadata, diagnostics and inactive mappings where applicable.\n"
+             "show midi groups general routing and timing, MIDI Mix, and BeatStep Pro. Add a controller name to see just its group. "
+             "The MIDI group in show <track> lists only routes and controls for that track.\n"
              "show <track> includes deck transport, detected BPM, requested/active sync, errors, grid confidence and offsets, and the playlist sorted by BPM with source folders and original slot numbers. "
              "Use show <track> playlist for full song titles, IDs and paths. "
              "The applied entry is marked current; a different requested entry is marked separately. "

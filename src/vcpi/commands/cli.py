@@ -172,7 +172,7 @@ class HostCLI(cmd.Cmd):
         return sessions.load(CommandContext(self.host, self._print), arg)
 
     def do_show(self, arg):
-        """Inspect routing and plugin metadata: show [all|midi|controls|audio|1-16|master]"""
+        """Inspect routing and plugin metadata: show [target]"""
         return inspection.show(CommandContext(self.host, self._print), arg)
 
     def do_debug(self, arg):

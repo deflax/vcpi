@@ -132,12 +132,11 @@ Inspection is read-only; parameters belong to `get`, not another parameter dump.
 | Command | View |
 |---|---|
 | `show` | Compact whole-system overview |
-| `show midi` | Inputs, all channel and bank routes, cached clock, deck MIDI bindings |
-| `show controls` | Controller connections, configured profiles, bound/inactive counts |
-| `show controls midimix` | MIDI Mix mappings, including ranges, feedback and inactive slots |
-| `show controls beatstep` | BeatStep Pro focus selectors, focused rotaries, performance pads and inactive slots |
+| `show midi` | General MIDI inputs, channel and sequencer-bank routes, clock, and deck MIDI bindings, followed by separate MIDI Mix and BeatStep Pro groups |
+| `show midi midimix` | MIDI Mix input, LED output, and mappings, including ranges, feedback and inactive slots |
+| `show midi beatstep` | BeatStep Pro input, fixed note routes, focus selectors, focused rotaries, performance pads and inactive slots |
 | `show audio` | Output device/backend, stream format, master path and audio diagnostics |
-| `show 1` … `show 16` | Chain, routes, mixer, controller bindings, paths, plugin metadata and diagnostics |
+| `show 1` … `show 16` | General track details (chain, mixer, worker, output), then MIDI routes and controller bindings, then source details (deck and playlist, or patch path and plugin metadata) |
 | `show <track> playlist` | Full titles, song IDs and source paths for a deck playlist |
 | `show <track> fx <index>` | Selected track effect and its plugin metadata |
 | `show master` | Master chain, gain, control, output and stream format |
@@ -147,6 +146,10 @@ Inspection is read-only; parameters belong to `get`, not another parameter dump.
 Effect selectors require an explicit 1-based index; `show master` never implicitly
 selects an effect. Quoted arguments use the same shell parsing in interactive
 and plain clients.
+
+The MIDI group in `show <track>` is the track-specific view of the same routes,
+sequencer banks and controller mappings. Use `show midi` to compare across tracks
+and inspect controller connections, clock and global bindings.
 
 Controller views describe **configured expectations**, not mappings read from the
 hardware. The physical controller template must match vcpi's map; vcpi does not

@@ -15,6 +15,7 @@ from vcpi.models import NUM_TRACKS, InstrumentTrack, TrackFocus
 from vcpi.sequencer import SequenceBank
 from vcpi.presentation.signal_flow import build_flow_snapshot, render_flow_snapshot
 from vcpi.presentation import flow_display
+from vcpi.presentation.show_request import parse_show
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
 from vcpi.controllers.beatstep_pro import BeatStepProController
@@ -76,7 +77,9 @@ class FlowTests(unittest.TestCase):
                     if section["id"] == section_id)
 
     def rows(self, section_id):
-        return self.section(section_id)["rows"]
+        return [row for section in build_flow_snapshot(self.host)["sections"]
+                if section["id"] == section_id or section.get("parent") == section_id
+                for row in section["rows"]]
 
     def track_state(self):
         return next(row[1] for row in self.rows("track1") if row[0] == "State")
@@ -95,12 +98,48 @@ class FlowTests(unittest.TestCase):
 
     def test_numeric_display_targets_include_every_track(self):
         snapshot = build_flow_snapshot(self.host)
-        console = Mock(width=80)
-        with patch.object(flow_display, "_section_table") as table:
-            for number in range(1, 17):
-                with self.subTest(track=number):
+        console = Console(width=100)
+        for number in range(1, 17):
+            with self.subTest(track=number):
+                with console.capture() as capture:
                     flow_display.display_flow(console, snapshot, str(number))
-                    self.assertEqual(table.call_args.args[0]["id"], f"track{number}")
+                self.assertEqual(re.findall(r"Track (\d+) — General", capture.get()), [str(number)])
+
+    def test_track_groups_keep_general_midi_and_source_details_separate(self):
+        self.host.sequencer.banks[0].linked_track = 0
+        self.track.deck = {"tracks": [{"id": "opening", "title": "Opening"}]}
+        console = Console(width=120)
+        output = io.StringIO()
+        cli = HostCLI(self.host, stdout=output, owns_host=False)
+        heading = r"Track \d+ — (?:General|MIDI|Deck details|Patch details|Source details)"
+        for number, source_type, source_heading, detail in (
+                (1, "deck", "Deck details", "Opening"),
+                (1, "vcv", "Patch details", "Sound controls"),
+                (1, "pd", "Patch details", "Sound controls"),
+                (16, None, "Source details", "empty")):
+            with self.subTest(track=number, source=source_type):
+                if source_type is not None:
+                    self.track.source_type = source_type
+                output.seek(0)
+                output.truncate()
+                cli.onecmd(f"show {number}")
+                with console.capture() as capture:
+                    flow_display.display_flow(console, build_flow_snapshot(self.host), f"track{number}")
+                expected = [f"Track {number} — {label}" for label in ("General", "MIDI", source_heading)]
+                for text in (output.getvalue(), capture.get()):
+                    self.assertEqual(re.findall(heading, text), expected)
+                    _, general, midi, source = re.split(heading, text)
+                    self.assertIn("Output", general)
+                    self.assertNotIn("MIDI channels", general)
+                    self.assertIn("MIDI channels", midi)
+                    if source_type is not None:
+                        self.assertIn("Bank 1", midi)
+                        self.assertIn("MIDI Mix:", midi)
+                    self.assertNotIn(detail, midi)
+                    self.assertIn(detail, source)
+                    self.assertNotIn("MIDI channels", source)
+                    self.assertNotIn(f"Track {number} FX 1", text)
+                    self.assertNotIn(f"Track {number} Playlist", text)
 
     def test_midimix_track_view_follows_the_selected_bank(self):
         self.engine.tracks[15] = copy.deepcopy(self.track)
@@ -110,7 +149,7 @@ class FlowTests(unittest.TestCase):
         self.host.midimix.bank_offset = 8
         self.assertTrue(any(row[0].startswith("MIDI Mix:") for row in self.rows("track16")))
         self.assertFalse(any(row[0].startswith("MIDI Mix:") for row in self.rows("track1")))
-        right = next(row for row in self.rows("controlsmidimix") if row[0] == "Bank Right")
+        right = next(row for row in self.rows("midimidimix") if row[0] == "Bank Right")
         self.assertEqual(right[2], "Tracks 9–16")
         self.assertEqual(right[3].partition(";")[0], "selected")
         self.assertIn("feedback: LED on", right[3])
@@ -297,12 +336,12 @@ class FlowTests(unittest.TestCase):
 
     def test_mapping_targets_survive_muting_and_controller_disconnect(self):
         self.track.muted = True
-        connected = self.rows("controlsmidimix")
+        connected = self.rows("midimidimix")
         knob = next(row for row in connected if row[0] == "Track 1 knob 1")
         self.assertEqual(knob[2], "Track 1 high EQ")
         self.assertEqual(knob[-1], "mapped")
         self.host.midimix.input_port_name = None
-        disconnected = self.rows("controlsmidimix")
+        disconnected = self.rows("midimidimix")
         knob = next(row for row in disconnected if row[0] == "Track 1 knob 1")
         self.assertEqual(knob[2], "Track 1 high EQ")
         self.assertEqual(knob[-1], "disconnected: controller input disconnected")
@@ -319,6 +358,12 @@ class FlowTests(unittest.TestCase):
         with patch.object(BeatStepProController, "input_port_name",
                           new_callable=PropertyMock, return_value="BeatStep"):
             rows = self.rows("track1")
+            global_pad = next(row for row in self.rows("midibeatstep") if row[0] == "Pad 1")
+        self.assertEqual(global_pad[2], "Track 1: play_toggle")
+        self.assertIn(f"{global_pad[1]}; {global_pad[-1]}",
+                      next(row[2] for row in rows if row[0] == "BeatStep Pro: Pad 1"))
+        route = next(row for row in rows if row[0] == "BeatStep Pro: SEQ1")
+        self.assertEqual(route[1:], ["ch 1", "unsupported: deck ignores sequencer notes"])
         labels = [row[0] for row in rows]
         self.assertTrue(any(label.startswith("MIDI Mix:") for label in labels))
         self.assertTrue(any(label.startswith("BeatStep Pro:") for label in labels))
@@ -341,11 +386,42 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(next(row[1] for row in rows if row[0] == "Unused channels"), "14")
         self.assertEqual(sum(row[0].startswith("Sequencer bank ") for row in rows), 16)
         self.assertIn("C4 (60)", bank[2])
-        self.assertEqual([row[:2] for row in rows if row[0].startswith("BeatStep ")], [
-            ["BeatStep SEQ1 ch 1", "Track 1: Lead"],
-            ["BeatStep SEQ2 ch 2", "Track 2: empty"],
-            ["BeatStep DRUM ch 10", "Track 3: empty"],
+        self.assertIn(["Bank 1", "C4 (60)", "velocity 100"], self.rows("track16midi"))
+        beatstep_routes = [row for row in self.rows("midibeatstep") if row[0] in {"SEQ1", "SEQ2", "DRUM"}]
+        self.assertEqual([row[:3] for row in beatstep_routes], [
+            ["SEQ1", "ch 1", "Track 1: Lead"],
+            ["SEQ2", "ch 2", "Track 2: empty"],
+            ["DRUM", "ch 10", "Track 3: empty"],
         ])
+        self.assertIn(["BeatStep Pro: SEQ2", "ch 2", beatstep_routes[1][-1]], self.rows("track2midi"))
+        self.assertIn("disconnected", beatstep_routes[1][-1])
+
+    def test_show_midi_groups_general_routes_and_controller_details(self):
+        self.host.midimix.output_port_name = "Mixer LEDs"
+        output = io.StringIO()
+        cli = HostCLI(self.host, stdout=output, owns_host=False)
+        snapshot = build_flow_snapshot(self.host)
+        console = Console(width=130)
+        heading = r"^[ \t]*(?:== )?(MIDI routing & sequencer|MIDI Mix|BeatStep Pro)(?: ==)?[ \t]*$"
+        general = ("MIDI routing & sequencer", "MIDI channel 1")
+        midimix = ("MIDI Mix", "Mixer LEDs")
+        beatstep = ("BeatStep Pro", "SEQ1")
+        for args, groups in (("midi", (general, midimix, beatstep)),
+                             ("midi midimix", (midimix,)), ("midi beatstep", (beatstep,)),
+                             ("all", (general, midimix, beatstep))):
+            with self.subTest(args=args):
+                output.seek(0)
+                output.truncate()
+                cli.onecmd(f"show {args}")
+                with console.capture() as capture:
+                    flow_display.display_flow(console, snapshot, parse_show(args))
+                for text in (output.getvalue(), capture.get()):
+                    parts = re.split(heading, text, flags=re.MULTILINE)
+                    self.assertEqual(parts[1::2], [title for title, _ in groups])
+                    for body, (_, marker) in zip(parts[2::2], groups):
+                        self.assertIn(marker, body)
+                    for _, marker in (group for group in (general, midimix, beatstep) if group not in groups):
+                        self.assertNotIn(marker, text)
 
     def test_track_view_includes_metadata_and_worker_diagnostics(self):
         rows = self.rows("track1")

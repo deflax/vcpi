@@ -205,7 +205,7 @@ Each chop plays at the matched tempo when synced and ends at the next cut
 or after one source beat, whichever comes first. Release early to return
 to the still-running loop; pressing another pad cuts to that chop.
 
-Use `show controls beatstep` to see which pads are ready. With `debug on`,
+Use `show midi beatstep` to see which pads are ready. With `debug on`,
 the daemon logs `deck-slice` with the pad slot, cut offset from the loop start,
 absolute source time, and length in seconds.
 

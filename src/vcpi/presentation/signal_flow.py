@@ -14,6 +14,7 @@ from vcpi.controllers.midi_input import (
 from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, deck_loop_bars_label, playlist_by_bpm
 from vcpi.models import NUM_TRACKS
 from vcpi.presentation.plugin_info import plugin_metadata_rows
+from vcpi.presentation.show_request import select_flow_sections
 from vcpi.presentation.status import format_output_device
 from vcpi.sequencer import NUM_SEQ_BANKS, midi_to_note_name
 
@@ -39,9 +40,11 @@ def _value(value) -> str:
     return str(value)
 
 
-def _section(section_id, title, columns, rows, *, states=None) -> dict:
+def _section(section_id, title, columns, rows, *, states=None, parent=None) -> dict:
     result = {"id": section_id, "title": title, "columns": list(columns),
               "rows": [[str(cell) for cell in row] for row in rows]}
+    if parent is not None:
+        result["parent"] = parent
     result["cell_states"] = [
         [None] * (len(columns) - 1) + [state]
         for state in (states if states is not None else [None] * len(rows))
@@ -213,6 +216,8 @@ def _build_flow_snapshot(host, engine):
         midi_rows.append([source, target, state])
         midi_states.append(token)
 
+    if not inputs:
+        midi_row("Inputs", "none", "no generic input", "neutral")
     for number, name in inputs:
         midi_row(f"Input {number}", name or "disconnected", "shared channel map" if name else "disconnected",
                  "healthy" if name else "warning")
@@ -225,15 +230,9 @@ def _build_flow_snapshot(host, engine):
         midi_row(f"MIDI channel {channel + 1}", _target(tracks, target), state, token)
     unused = sum(channel_map.get(channel) is None for channel in range(16))
     midi_row("Unused channels", str(unused), "unlinked", "neutral")
-    for name, channel, target in zip(
-            ("SEQ1", "SEQ2", "DRUM"), host.beatstep.profile.sequence_channels, SEQUENCE_TRACKS):
-        state, token = statuses[target]
-        if not beatstep_input:
-            state = "disconnected; " + state
-            token = "warning" if token != "error" else token
-        midi_row(f"BeatStep {name} ch {channel + 1}", _target(tracks, target), state, token)
     midi_row("Sequencer", "direct bank links", "running" if sequencer_running else "stopped")
     midi_row("Clock", clock, "cached; four-beat bar grid")
+    midi_row("Position", "confirmed" if sample.position_confirmed else "unconfirmed", "cached clock position")
     for index in range(NUM_SEQ_BANKS):
         bank = banks[index] if index < len(banks) else None
         target = bank.linked_track if bank is not None else None
@@ -249,37 +248,52 @@ def _build_flow_snapshot(host, engine):
     midi_row(f"Deck CC {DECK_PITCH_CC}", "pitch -16 .. +16%", "linear 0-127")
     midi_row(f"Deck CC {DECK_SELECT_CC}", "select by BPM", "slowest to fastest, scaled 0-127")
     midi_row(f"Deck CC {DECK_LOOP_BARS_CC}", "loop_bars", " / ".join(DECK_LOOP_BARS_BY_LABEL))
-    midi_row("Position", "confirmed" if sample.position_confirmed else "unconfirmed", "cached clock position")
     sections.append(_section("midi", "MIDI routing & sequencer", ["Source / route", "Destination", "State"],
                              midi_rows, states=midi_states))
 
-    controller_rows, controller_states = [], []
+    beatstep_routes = {}
+    for name, channel, target in zip(
+            ("SEQ1", "SEQ2", "DRUM"), host.beatstep.profile.sequence_channels, SEQUENCE_TRACKS):
+        state, token = statuses[target]
+        track = tracks[target]
+        if track is not None and track.source_type == "deck":
+            state, token = "unsupported: deck ignores sequencer notes", "warning"
+        if not beatstep_input:
+            state = "disconnected; " + state
+            token = "warning" if token != "error" else token
+        beatstep_routes[target] = ([name, f"ch {channel + 1}", _target(tracks, target), "-", state], token)
+
+    track_bindings = [[] for _ in tracks]
+    master_bindings = []
     for key, controller_bindings in bindings.items():
+        name, port = _CONTROLLER_NAMES[key], ports[key]
         bound = sum(binding.availability in {"mapped", "disconnected"} for binding in controller_bindings)
         inactive = len(controller_bindings) - bound
-        profile = "fixed map" if key == "midimix" else "vcpi profile"
-        controller_rows.append([_CONTROLLER_NAMES[key], ports[key] or "disconnected",
-                                f"{profile} (unverified)", f"{bound} bound; {inactive} inactive",
-                                "connected" if ports[key] else "disconnected"])
-        controller_states.append("healthy" if ports[key] else "warning")
-    sections.append(_section("controls", "Hardware controls", ["Controller", "Input", "Profile", "Bindings", "State"],
-                             controller_rows, states=controller_states))
-    for key, controller_bindings in bindings.items():
-        ordered = sorted(controller_bindings,
-                         key=lambda binding: binding.track if binding.track is not None else NUM_TRACKS + 1)
-        rows = [_binding_row(binding) for binding in ordered]
-        states = [_BINDING_STATES[binding.availability] for binding in ordered]
-        if not rows:
-            rows.append(["Bindings", "-", "No available targets", "-", "unbound"])
-            states.append("neutral")
+        rows = [["Input", "-", port or "-", f"{bound} bound; {inactive} inactive",
+                 "connected" if port else "disconnected"]]
+        states = ["healthy" if port else "warning"]
+        if key == "beatstep":
+            for row, token in beatstep_routes.values():
+                rows.append(row)
+                states.append(token)
+        for binding in sorted(controller_bindings,
+                              key=lambda binding: binding.track if binding.track is not None else NUM_TRACKS + 1):
+            row = _binding_row(binding)
+            token = _BINDING_STATES[binding.availability]
+            rows.append(row)
+            states.append(token)
+            if binding.track is not None:
+                track_bindings[binding.track - 1].append((name, row, token))
+            elif key == "midimix":
+                master_bindings.append((row, token))
         if key == "midimix":
             rows.append(["LED output", "channel 1", midimix_output or "disconnected",
                          "cached mute / solo / focus / bank",
                          "connected" if midimix_output else "disconnected"])
             states.append("healthy" if midimix_output else "warning")
-        section = _section(f"controls{key}", _CONTROLLER_NAMES[key],
+        section = _section(f"midi{key}", name,
                            ["Control", "Message", "Target", "Cached value", "State"], rows,
-                           states=states)
+                           states=states, parent="midi")
         section["description"] = (
             "Fixed CC/note map; all input channels. Device template not verified."
             if key == "midimix" else PROFILE_NOTE)
@@ -293,10 +307,11 @@ def _build_flow_snapshot(host, engine):
     audio_states.append(None)
     sections.append(_section("audio", "Audio output", ["Field", "Value", "State"], audio_rows, states=audio_states))
 
-    all_bindings = [binding for controller in bindings.values() for binding in controller]
+    track_columns = ["Field / control", "Value / target", "State / route"]
     for index, track in enumerate(tracks):
+        section_id = f"track{index + 1}"
+        title = f"Track {index + 1}"
         rows, states = [], []
-        playlist_details = None
 
         def track_row(label, value, note="", state=None):
             rows.append([label, value, note])
@@ -304,12 +319,36 @@ def _build_flow_snapshot(host, engine):
 
         track_row("State", statuses[index][0], "cached eligibility, not signal level", statuses[index][1])
         track_row("Chain", _chain(track), "-> track mixer -> master")
-        track_row("MIDI channels", ", ".join(map(str, routes[index])) or "none", "; ".join(open_names) or "no generic input")
-        track_row("Sequencer banks", ", ".join(map(str, linked_banks[index])) or "none", "running" if sequencer_running else "stopped")
         if track is not None:
             track_row("Mixer", f"gain {_value(track.gain)}; mute {_value(track.muted)}; solo {_value(track.solo)}",
                       f"enabled {_value(track.enabled)}")
+            track_row("Worker", f"PID {track.worker_pid if track.worker_pid is not None else 'none'}",
+                      f"failure: {track.worker_failure or 'none'}; missed blocks: {track.worker_misses}")
+            track_row("Worker buffering", f"{track.buffering_samples} samples")
+        track_row("Output", "master sum -> master FX -> master gain -> output")
+        sections.append(_section(section_id, f"{title} — General", track_columns, rows, states=states))
+
+        rows, states = [], []
+        track_row("MIDI channels", ", ".join(map(str, routes[index])) or "none", "; ".join(open_names) or "no generic input")
+        track_row("Sequencer banks", ", ".join(map(str, linked_banks[index])) or "none", "running" if sequencer_running else "stopped")
+        for number in linked_banks[index]:
+            track_row(f"Bank {number}", _pattern(banks[number - 1]), f"velocity {banks[number - 1].velocity}")
+        if index in beatstep_routes:
+            (control, message, _, _, state), token = beatstep_routes[index]
+            track_row(f"BeatStep Pro: {control}", message, state, token)
+        for controller, (control, message, target, value, state), token in track_bindings[index]:
+            track_row(f"{controller}: {control}", f"{target}: {value}", f"{message}; {state}", token)
+        sections.append(_section(f"{section_id}midi", f"{title} — MIDI", track_columns, rows,
+                                 states=states, parent=section_id))
+
+        rows, states = [], []
+        playlist_details = None
+        if track is None:
+            source_title = "Source details"
+            track_row("Source", "empty")
+        else:
             is_deck = track.source_type == "deck"
+            source_title = "Deck details" if is_deck else "Patch details"
             if is_deck:
                 deck = track.deck
                 track_row("Playlist locator", _value(deck.get("bank_path", "not cached")))
@@ -340,6 +379,10 @@ def _build_flow_snapshot(host, engine):
                 for field in ("error", "sync_error", "loop_error"):
                     if deck.get(field):
                         track_row(f"Deck {field}", deck[field], state="error" if field == "error" else "warning")
+                for field in ("bank_id", "track_id", "track_title", "requested_track_id", "request_id",
+                              "cue", "nudge", "phase_offset", "beat_offset",
+                              "beat_confidence", "playback_speed", "beat_phase_error"):
+                    track_row(f"Deck {field}", _value(deck.get(field, "not cached")))
                 playlist_details = []
                 previous_folder = None
                 for ordinal, entry, song_bpm in playlist_by_bpm(deck):
@@ -363,39 +406,22 @@ def _build_flow_snapshot(host, engine):
                         previous_folder = folder
                         prefix = f"{folder_name} - "
                         artist, _, album = folder_name.partition(" - ")
-                    title = entry.get("title") or (path.name if path is not None else song_id)
-                    compact_title = title
+                    song_title = entry.get("title") or (path.name if path is not None else song_id)
+                    compact_title = song_title
                     # The folder already shows the album in "Artist - Album - Song" filenames.
-                    if artist and album and title.startswith(prefix) and len(title) > len(prefix):
-                        compact_title = f"{artist} - {title[len(prefix):]}"
+                    if artist and album and song_title.startswith(prefix) and len(song_title) > len(prefix):
+                        compact_title = f"{artist} - {song_title[len(prefix):]}"
                     track_row(f"Playlist {ordinal}{marker}", compact_title, analysis)
-                    playlist_details.append([f"{ordinal}{marker}", title,
+                    playlist_details.append([f"{ordinal}{marker}", song_title,
                                              f"{analysis}; {song_id} — {source or 'not cached'}"])
-            track_row("Worker", f"PID {track.worker_pid if track.worker_pid is not None else 'none'}",
-                      f"failure: {track.worker_failure or 'none'}; missed blocks: {track.worker_misses}")
-            track_row("Worker buffering", f"{track.buffering_samples} samples")
             if track.plugin is not None:
                 for field, value in plugin_metadata_rows(track.plugin, include_path=not is_deck):
                     track_row(field, value)
             for field, path in (("VCV patch", track.vcv_patch_path), ("PD patch", track.pd_patch_path)):
                 if path:
                     track_row(field, path)
-            if is_deck:
-                for field in ("bank_id", "track_id", "track_title", "requested_track_id", "request_id",
-                              "cue", "nudge", "phase_offset", "beat_offset",
-                              "beat_confidence", "playback_speed", "beat_phase_error"):
-                    track_row(f"Deck {field}", _value(track.deck.get(field, "not cached")))
-            for number in linked_banks[index]:
-                track_row(f"Bank {number}", _pattern(banks[number - 1]), f"velocity {banks[number - 1].velocity}")
-        for binding in all_bindings:
-            if binding.track != index + 1:
-                continue
-            control, message, target, value, state = _binding_row(binding)
-            track_row(f"{_CONTROLLER_NAMES[binding.controller]}: {control}", f"{target}: {value}",
-                      f"{message}; {state}", _BINDING_STATES[binding.availability])
-        track_row("Output", "master sum -> master FX -> master gain -> output")
-        section_id = f"track{index + 1}"
-        sections.append(_section(section_id, f"Track {index + 1}", ["Field / control", "Value / target", "State / route"], rows, states=states))
+        sections.append(_section(f"{section_id}source", f"{title} — {source_title}", track_columns, rows,
+                                 states=states, parent=section_id))
         if playlist_details is not None:
             details = _section(f"{section_id}playlist", f"Track {index + 1} Playlist",
                                ["Slot", "Title", "Analysis / source"], playlist_details)
@@ -410,12 +436,9 @@ def _build_flow_snapshot(host, engine):
                    ["Master gain", _value(master_gain), "gain zero" if master_gain == 0 else "range 0 .. 1"],
                    ["Output", output, audio_state]]
     master_states = [None, None, "warning" if master_gain == 0 else "healthy", audio_token]
-    for binding in bindings["midimix"]:
-        if binding.track is not None:
-            continue
-        control, message, target, value, state = _binding_row(binding)
+    for (control, message, target, value, state), token in master_bindings:
         master_rows.append([control, f"{target}: {value}", f"{message}; {state}"])
-        master_states.append(_BINDING_STATES[binding.availability])
+        master_states.append(token)
     master_rows.append(["Stream", stream, backend])
     master_states.append(None)
     sections.append(_section("master", "Master bus", ["Field", "Value", "State / route"], master_rows, states=master_states))
@@ -425,11 +448,8 @@ def _build_flow_snapshot(host, engine):
 
 
 def render_flow_snapshot(snapshot: dict, section_id: str | None = None) -> str:
-    """Render standard sections or one explicit target as bounded-width plain text."""
-    sections = [section for section in snapshot["sections"]
-                if (not section.get("detail_only") if section_id is None else section["id"] == section_id)]
-    if not sections:
-        raise ValueError(f"No loaded show target: {section_id}")
+    """Render standard sections or one explicit view as bounded-width plain text."""
+    sections = select_flow_sections(snapshot, section_id)
     lines = [snapshot["title"]]
     for section in sections:
         lines.extend(["", f"== {section['title']} =="])

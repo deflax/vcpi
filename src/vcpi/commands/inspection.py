@@ -12,7 +12,7 @@ from vcpi.presentation.status import render_status
 def show(ctx, arg):
     """Inspect cached routing, metadata, and diagnostics: show [target]
 
-    Bare show prints an overview. Use show controls [midimix|beatstep] for mappings.
+    Bare show prints an overview. Use show midi [midimix|beatstep] for routing and mappings.
     """
     try:
         view = parse_show(arg)

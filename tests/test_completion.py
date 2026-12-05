@@ -126,7 +126,7 @@ class CompletionTests(unittest.TestCase):
             self.assertEqual(set(self.matches(before)), banks)
         self.assertEqual(set(self.matches("seq ")), banks | {"link", "cut", "clear"})
         for before, expected in (
-                ("show ", tracks | {"all", "midi", "controls", "audio", "master"}),
+                ("show ", tracks | {"all", "midi", "audio", "master"}),
                 ("audio ", {"start", "stop", "devices", "diagnose"}),
                 ("midi ", {"ports", "input", "link", "cut"}),
                 ("midi ports ", {"input", "output"}),
@@ -194,14 +194,14 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(self.matches("show master fx 2"), ["2"])
         for before in ("show 1 ", "show master "):
             self.assertEqual(self.matches(before), ["fx"])
-        self.assertEqual(set(self.matches("show controls ")), {"midimix", "beatstep"})
-        for before in ("show 2 ", "show 9 ", "show 16 ", "show all ", "show midi ", "show audio ",
-                       "show 1 fx 1 ", "show master fx 2 ",
-                       "show controls midimix ", "show controls beatstep "):
+        self.assertEqual(set(self.matches("show midi ")), {"midimix", "beatstep"})
+        for before in ("show 2 ", "show 9 ", "show 16 ", "show all ", "show audio ",
+                       "show 1 fx 1 ", "show master fx 2 ", "show controls ",
+                       "show midi midimix ", "show midi beatstep "):
             self.assertEqual(self.matches(before), [], before)
         for before in ("show browse ", "show explore ", "show 0 ", "show 17 ", "show master 1 ",
                        "show 1 fx 0", "show master fx 3", "show 1 fx -1",
-                       "show 1 fx 1 --details ", "show --details 1 ", "show controls --details "):
+                       "show 1 fx 1 --details ", "show --details 1 ", "show midi --details "):
             self.assertEqual(self.matches(before), [], before)
         self.assertNotIn("browse", self.matches("show "))
         self.track.effects.clear()

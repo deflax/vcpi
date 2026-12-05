@@ -75,7 +75,7 @@ Use `midimix input <port>` for the dedicated control input and optionally
 `midimix output <port>` for LED feedback. The eight strips target tracks 1–8
 or 9–16 depending on the selected bank. For banking, fader pickup, and LEDs, see
 the [controller views](cli.md#visualization-commands). Run
-`show controls midimix` to inspect the configured bindings.
+`show midi midimix` to inspect the configured bindings.
 
 | Factory control | MIDI message (strip order where applicable) |
 |---|---|
@@ -128,7 +128,7 @@ daemon terminal or service journal (not the client) for
 `vcpi.controllers.beatstep_pro` lines such as `MIDI ch 16 CC 20 value=127`.
 The log shows incoming channels and values even when they don't match the
 profile. Clock ticks are omitted. Compare the messages with the table above
-or `show controls beatstep`, then run `debug off`.
+or `show midi beatstep`, then run `debug off`.
 
 All rotaries follow the application's shared focused track, initially track 1.
 Tracks 1–3 can still be focused to adjust gain and exposed source parameters
@@ -197,9 +197,9 @@ load leaves the current song playing, and the newest selection wins.
 G#/Mixolydian (note 48) and A# (note 49) are unassigned.
 Pad aftertouch does not trigger actions.
 Rotary 7 (CC 73) selects one of six loop lengths in equal zones in absolute mode,
-or steps through them in a relative mode. On a focused deck, `show controls beatstep`
+or steps through them in a relative mode. On a focused deck, `show midi beatstep`
 shows the selected length and the Oct−/Blues pad's loop state.
-With an active loop, `show controls beatstep` also shows which slice pads are ready.
+With an active loop, `show midi beatstep` also shows which slice pads are ready.
 
 Performance pads do nothing on non-decks. A deck on tracks 1–3 responds to
 CONTROL pads but still ignores sequencer notes. A held nudge belongs to the
@@ -208,8 +208,9 @@ another deck or a replacement source. Disconnect, close and lifecycle clearing
 release held notes/nudges. While disconnected, mappings remain configured
 expectations, not active hardware input.
 
-`show controls` summarizes connections and expected profiles;
-`show controls beatstep` displays mappings for the current focus, including
+`show midi` groups general routing and timing separately from each controller's
+connection, expected profile and mappings. `show midi beatstep` shows only the
+BeatStep Pro group, including fixed note routes and mappings for the current focus:
 unassigned, unsupported, empty and disconnected slots, ranges, modes and
 unavailable reasons. Hardware sequencers retain their fixed routing,
 independently of focus and generic `midi link` routes, and do not control vcpi

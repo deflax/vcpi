@@ -185,7 +185,7 @@ def _complete_inspection(ctx):
     if command == "show":
         if not args:
             return choices(SHOW_TARGETS)
-        if args == ["controls"]:
+        if args == ["midi"]:
             return choices(SHOW_CONTROLLERS)
         if args[0] in (*_TRACKS, "master"):
             if len(args) == 1:

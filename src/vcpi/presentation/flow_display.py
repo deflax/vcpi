@@ -8,6 +8,7 @@ from rich.table import Table
 from rich.text import Text
 
 from vcpi.models import NUM_TRACKS
+from vcpi.presentation.show_request import select_flow_sections
 
 
 def _section_id(view: str) -> str:
@@ -71,14 +72,8 @@ def _section_table(section: dict, width: int) -> Table:
 
 
 def display_flow(console: Console, snapshot: dict, view: str = "overview") -> None:
-    """Render one section, a numbered track, or all sections from a snapshot."""
-    section_id = _section_id(view)
-    sections = [
-        section for section in snapshot["sections"]
-        if (not section.get("detail_only") if view == "all" else section["id"] == section_id)
-    ]
-    if not sections:
-        raise ValueError(f"No loaded show target: {view}")
+    """Render an inspection view or all standard sections from a snapshot."""
+    sections = select_flow_sections(snapshot, None if view == "all" else _section_id(view))
     console.print(Text(snapshot["title"], style="bold cyan"))
     for section in sections:
         if section.get("description"):
