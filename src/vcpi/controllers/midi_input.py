@@ -12,7 +12,7 @@ from threading import RLock
 from typing import Optional
 
 from vcpi.controllers.bindings import deck_loop_bars_from_cc
-from vcpi.deck_bank import selectable_indexes
+from vcpi.deck_bank import playlist_by_bpm
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.midi import MidiInPort
 
@@ -115,9 +115,10 @@ class MidiInputController:
                     track_index, "pitch", -16.0 + 32.0 * msg.value / 127.0,
                     generation=generation)
             elif msg.control == DECK_SELECT_CC:
-                indexes = selectable_indexes(track.deck)
-                if indexes:
-                    selection = indexes[(msg.value * (len(indexes) - 1) + 63) // 127]
+                songs = playlist_by_bpm(track.deck, selectable_only=True)
+                if songs:
+                    position = (msg.value * (len(songs) - 1) + 63) // 127
+                    selection = songs[position][0]
                     self._engine.enqueue_param_change(
                         track_index, "index", selection, generation=generation)
             elif msg.control == DECK_LOOP_BARS_CC:

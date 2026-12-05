@@ -240,21 +240,21 @@ class DeckMidiTests(unittest.TestCase):
                                    "4": 128.0, "256": 90.0}
         return track
 
-    def test_generic_selection_scales_across_ready_original_indexes(self):
+    def test_generic_selection_scales_across_ready_songs_by_bpm(self):
         track = self.filtered_track()
         for value in (0, 31, 32, 63, 64, 95, 96, 127):
             self.send(0xB0, 21, value)
         self.assertEqual(self.engine.commands, [
-            (0, "index", index, 7) for index in (2, 2, 5, 5, 5, 5, 257, 257)])
+            (0, "index", index, 7) for index in (257, 257, 2, 2, 2, 2, 5, 5)])
         self.assertEqual(track.plugin.parameters["index"].range, (1, 257))
         track.deck["song_bpms"]["1"] = None
-        self.send(0xB0, 21, 0)
-        self.assertEqual(self.engine.commands[-1], (0, "index", 5, 7))
+        self.send(0xB0, 21, 32)
+        self.assertEqual(self.engine.commands[-1], (0, "index", 257, 7))
         track.deck["sync_filter"] = False
         for value in (0, 64, 127):
             self.send(0xB0, 21, value)
         self.assertEqual(self.engine.commands[-3:], [
-            (0, "index", index, 7) for index in (1, 130, 257)])
+            (0, "index", index, 7) for index in (257, 129, 256)])
 
     def test_generic_empty_selection_keeps_transport_and_pitch_available(self):
         track = self.filtered_track()

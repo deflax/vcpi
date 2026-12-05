@@ -122,14 +122,29 @@ def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
     return validate_catalog(json.dumps(catalog, ensure_ascii=False, separators=(",", ":")))
 
 
+def _playlist_entries(deck, *, selectable_only):
+    ready_only = selectable_only and deck.get("sync_filter", True)
+    bpms = deck.get("song_bpms", {})
+    current_id = deck.get("track_id")
+    current_bpm = deck.get("bpm")
+    for index, entry in enumerate(deck.get("tracks", ()), 1):
+        song_id = entry["id"]
+        bpm = bpms.get(song_id, current_bpm if song_id == current_id else None)
+        if not ready_only or (bpm is not None and bpm > 0):
+            yield index, entry, bpm
+
+
+def playlist_by_bpm(deck, *, selectable_only=False):
+    """Return original slots, entries and BPMs, slowest first and unknown last."""
+    return sorted(_playlist_entries(deck, selectable_only=selectable_only),
+                  key=lambda song: song[2] if song[2] is not None and song[2] > 0 else math.inf)
+
+
 def selectable_indexes(deck):
     """Return original one-based indexes selectable from cached analysis only."""
-    tracks = deck.get("tracks", ())
     if not deck.get("sync_filter", True):
-        return list(range(1, len(tracks) + 1))
-    bpms = deck.get("song_bpms", {})
-    return [index for index, entry in enumerate(tracks, 1)
-            if (bpms.get(entry["id"]) or 0) > 0]
+        return list(range(1, len(deck.get("tracks", ())) + 1))
+    return [index for index, _, _ in _playlist_entries(deck, selectable_only=True)]
 
 
 def validate_catalog(catalog):

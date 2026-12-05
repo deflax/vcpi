@@ -219,9 +219,11 @@ loop, start with `LOG_LEVEL=DEBUG ./vcpid` and check `deck-loop-restore` for
 the saved and restored states and any loop error.
 
 On the Arturia BeatStep Pro in CONTROL mode, focus a deck with its step button
-or the MIDI Mix strip's Rec Arm. Rotary **8** steps through playlist entries;
-**5** seeks through the song, **6** makes fine seek adjustments, and **3** sets
-phase correction (−0.5 to +0.5 beats; absolute CC 63 and 64 both set zero).
+or the MIDI Mix strip's Rec Arm. Rotary **8** steps through selectable songs in
+BPM order. If the current song isn't selectable, turning up starts at the
+slowest song and turning down starts at the fastest. **5** seeks through the
+song, **6** makes fine seek adjustments, and **3** sets phase correction
+(−0.5 to +0.5 beats; absolute CC 63 and 64 both set zero).
 With sync active, the deck settles at the selected phase instead of drifting.
 
 The MIDI Mix deck strip's rotaries are for mixing: **high** (top), **mid**
@@ -260,10 +262,13 @@ is ready, then blends into it over 5 ms without waiting for a beat. Seeking
 while paused stays silent.
 Use `show <track>` for operational info: title, transport, detected BPM, manual
 and effective pitch, requested versus active sync, grid confidence and offsets,
-and any load, analysis or sync errors. Decks also show the ordered playlist with
-song titles, detected BPMs, and the last directory in each source path. A folder
-is shown once for consecutive entries from that folder; if an `Artist - Album`
-folder name repeats at the start of a title, the row shows `Artist - Song`.
+and any load, analysis or sync errors. Both playlist views sort by detected BPM,
+slowest first. Songs with the same BPM keep their original order, and songs
+without a usable BPM appear last. Slot numbers still refer to the original
+playlist, so `set <track> index <n>` is unchanged. The compact view shows the
+last directory in each source path once per consecutive run. If an
+`Artist - Album` folder name repeats at the start of a title, the row shows
+`Artist - Song`.
 `(current)` marks the applied entry, even while another entry is `(requested)`.
 Playlist entries show `pending analysis`, `analyzing` or `unavailable` until a
 reliable BPM is known; unreadable or beatless entries never display 0 BPM.
@@ -528,12 +533,15 @@ Other source types retain their usual MIDI behaviour.
 | Note 64 press/release | Hold/release positive nudge |
 | Note 65 press | Toggle the deck loop |
 | CC 20, value 0..127 | Pitch linearly -16..+16 percent |
-| CC 21, value 0..127 | Nearest playlist selection 1..N (7-bit resolution) |
+| CC 21, value 0..127 | Select across playable songs in BPM order (7-bit resolution) |
 | CC 22, value 0..127 | Select 1/8, 1/4, 1/2, 1, 2, 4, 8, 16 or 32 loop bars in nine knob zones |
 
 Note-off and velocity-zero note-on both release; opposing nudge holds cancel.
 Closing the input, removing its channel route or replacing the deck clears held
 nudge. MIDI Mix buttons are not nudge bindings.
+With the sync-ready filter off, MIDI includes songs without a usable BPM at
+the end. As analysis finishes, songs can move into BPM order; for CC 21 this
+can change which song corresponds to a knob position.
 Use CLI integer selection to address every entry in playlists larger than MIDI's
 7-bit selection resolution.
 

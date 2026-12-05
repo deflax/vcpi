@@ -11,7 +11,7 @@ from vcpi.controllers.beatstep_pro import PROFILE_NOTE, SEQUENCE_TRACKS
 from vcpi.controllers.midi_input import (
     DECK_LOOP_BARS_CC, DECK_NOTE_BINDINGS, DECK_PITCH_CC, DECK_SELECT_CC,
 )
-from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, deck_loop_bars_label
+from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, deck_loop_bars_label, playlist_by_bpm
 from vcpi.models import NUM_TRACKS
 from vcpi.presentation.plugin_info import plugin_metadata_rows
 from vcpi.presentation.status import format_output_device
@@ -247,7 +247,7 @@ def _build_flow_snapshot(host, engine):
                  "routed generic MIDI; note release ends nudge" if note in (63, 64)
                  else "routed generic MIDI; press only")
     midi_row(f"Deck CC {DECK_PITCH_CC}", "pitch -16 .. +16%", "linear 0-127")
-    midi_row(f"Deck CC {DECK_SELECT_CC}", "index 1 .. N", "scaled 0-127")
+    midi_row(f"Deck CC {DECK_SELECT_CC}", "select by BPM", "slowest to fastest, scaled 0-127")
     midi_row(f"Deck CC {DECK_LOOP_BARS_CC}", "loop_bars", " / ".join(DECK_LOOP_BARS_BY_LABEL))
     midi_row("Position", "confirmed" if sample.position_confirmed else "unconfirmed", "cached clock position")
     sections.append(_section("midi", "MIDI routing & sequencer", ["Source / route", "Destination", "State"],
@@ -340,15 +340,13 @@ def _build_flow_snapshot(host, engine):
                 for field in ("error", "sync_error", "loop_error"):
                     if deck.get(field):
                         track_row(f"Deck {field}", deck[field], state="error" if field == "error" else "warning")
-                song_bpms = deck.get("song_bpms", {})
                 playlist_details = []
                 previous_folder = None
-                for ordinal, entry in enumerate(deck.get("tracks", []), 1):
+                for ordinal, entry, song_bpm in playlist_by_bpm(deck):
                     song_id = entry["id"]
                     current = song_id == deck.get("track_id")
                     requested = not current and song_id == deck.get("requested_track_id")
                     marker = " (current)" if current else " (requested)" if requested else ""
-                    song_bpm = song_bpms.get(song_id, bpm if current else None)
                     if song_bpm is not None:
                         analysis = f"{_value(song_bpm)} BPM" if song_bpm > 0 else "unavailable"
                     else:
@@ -359,7 +357,7 @@ def _build_flow_snapshot(host, engine):
                     source = entry.get("path")
                     path = Path(source) if source else None
                     folder = path.parent if path is not None else None
-                    if ordinal == 1 or folder != previous_folder:
+                    if not playlist_details or folder != previous_folder:
                         folder_name = (folder.name or folder.anchor) if folder is not None else "not cached"
                         track_row("Playlist folder", folder_name)
                         previous_folder = folder

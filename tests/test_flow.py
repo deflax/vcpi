@@ -221,28 +221,32 @@ class FlowTests(unittest.TestCase):
             "track_id": "current", "track_title": "Playing", "bpm": 166,
             "requested_track_id": "next", "state": "loading",
             "analyzing_track_id": "next",
-            "song_bpms": {"current": 166, "next": None, "slow": 83, "silent": 0, "waiting": None},
+            "song_bpms": {"current": 166, "next": None, "slow": 83, "silent": 0,
+                          "waiting": None, "tied": 83},
             "tracks": [{"id": key, "title": title, "path": f"/music/{key}.wav"}
                        for key, title in (("current", "Playing"), ("next", "Next"),
                                           ("slow", "Slow"), ("silent", "Silent"),
-                                          ("waiting", "Waiting"))],
+                                          ("waiting", "Waiting"), ("tied", "Same Tempo"))],
         }
         rows = [row for row in self.rows("track1") if re.match(r"Playlist \d", row[0])]
         self.assertEqual(rows, [
+            ["Playlist 3", "Slow", "83 BPM"],
+            ["Playlist 6", "Same Tempo", "83 BPM"],
             ["Playlist 1 (current)", "Playing", "166 BPM"],
             ["Playlist 2 (requested)", "Next", "analyzing"],
-            ["Playlist 3", "Slow", "83 BPM"],
             ["Playlist 4", "Silent", "unavailable; excluded"],
             ["Playlist 5", "Waiting", "pending analysis"],
         ])
+        self.assertEqual([row[0] for row in self.rows("track1playlist")],
+                         ["3", "6", "1 (current)", "2 (requested)", "4", "5"])
         # A prepared/requested entry does not become current until commit.
         self.track.deck.update(track_id="next", requested_track_id="next",
                                track_title="Next", state="ready", bpm=174,
                                analyzing_track_id="")
         self.track.deck["song_bpms"]["next"] = 174
         rows = [row for row in self.rows("track1") if re.match(r"Playlist \d", row[0])]
-        self.assertEqual(rows[0][0], "Playlist 1")
-        self.assertEqual(rows[1], ["Playlist 2 (current)", "Next", "174 BPM"])
+        self.assertEqual(rows[2][0], "Playlist 1")
+        self.assertEqual(rows[3], ["Playlist 2 (current)", "Next", "174 BPM"])
         self.track.deck["sync_filter"] = False
         rows = {row[0]: row for row in self.rows("track1")}
         self.assertEqual(rows["Deck selection filter"][1], "off")

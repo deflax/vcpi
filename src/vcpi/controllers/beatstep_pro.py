@@ -9,14 +9,12 @@ Default CONTROL assignments match MIDI captured from a BeatStep Pro.
 
 from __future__ import annotations
 
-from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from itertools import islice
 import logging
 import math
 from threading import RLock
 
-from vcpi.deck_bank import selectable_indexes
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.midi import MidiInPort
 from vcpi.models import MIXER_TRIM_MAX_DB
@@ -24,7 +22,7 @@ from vcpi.controllers.bindings import (
     ControlBinding, cached_value, deck_loop_bars_from_cc,
     input_availability, parameter_range, parameter_value, supported_parameter,
 )
-from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, DECK_LOOP_SIZES, deck_loop_bars_label
+from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, DECK_LOOP_SIZES, deck_loop_bars_label, playlist_by_bpm
 
 
 logger = logging.getLogger(__name__)
@@ -541,15 +539,16 @@ class BeatStepProController:
             if not delta:
                 return
             if track.source_type == "deck":
-                indexes = selectable_indexes(track.deck)
-                if indexes:
+                songs = playlist_by_bpm(track.deck, selectable_only=True)
+                if songs:
                     observed = int(track.plugin.values.get("index", 1))
                     current = self._current(index, track, "index", observed)
-                    # If current became unavailable, the first step takes the
-                    # nearest eligible entry in the requested direction.
-                    position = (bisect_right(indexes, current) - 1 if delta > 0
-                                else bisect_left(indexes, current))
-                    selected = indexes[max(0, min(len(indexes) - 1, position + delta))]
+                    # If the current slot isn't selectable, start at the BPM
+                    # end the encoder is turning away from.
+                    start = -1 if delta > 0 else len(songs)
+                    position = next((pos for pos, (slot, _, _) in enumerate(songs)
+                                     if slot == current), start)
+                    selected = songs[max(0, min(len(songs) - 1, position + delta))][0]
                     if selected != current:
                         self._set(index, track, "index", selected, observed)
             else:

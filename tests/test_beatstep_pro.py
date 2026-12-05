@@ -720,7 +720,7 @@ class BeatStepProTests(unittest.TestCase):
                 for value in (positive,) * 4 + (negative,) * 4:
                     self.rotary(7, value)
                 self.assertEqual(self.engine.commands, [
-                    (0, "index", index, None, 7) for index in (2, 4, 7, 4, 2)])
+                    (0, "index", index, None, 7) for index in (7, 2, 4, 2, 7)])
                 self.assertEqual(track.plugin.values["index"], 1)
                 binding = next(binding for binding in self.controller.control_bindings()
                                if binding.control == "Rotary 8")
@@ -733,13 +733,12 @@ class BeatStepProTests(unittest.TestCase):
         for value in (65, 66, 68, 67, 65, 0):
             self.rotary(7, value)
         self.assertEqual(self.engine.commands, [
-            (0, "index", index, None, 7) for index in (2, 4, 7, 4, 2)])
+            (0, "index", index, None, 7) for index in (7, 2, 4, 2, 7)])
         self.assertEqual(track.plugin.values["index"], 1)
 
     def test_filtered_steps_start_from_unavailable_current_index(self):
         for current, delta, expected in (
-                (3, 1, 4), (3, -1, 2), (0, 1, 2), (9, -1, 7),
-                (3, 2, 7), (6, -2, 2)):
+                (3, 1, 7), (3, -1, 4), (3, 2, 2), (6, -2, 2)):
             with self.subTest(current=current, delta=delta):
                 track = self.filtered_track()
                 track.plugin.values["index"] = current
@@ -752,19 +751,19 @@ class BeatStepProTests(unittest.TestCase):
         track = self.filtered_track()
         self.rotary(7, 10)
         self.rotary(7, 12)
-        self.assertEqual(self.engine.commands, [(0, "index", 4, None, 7)])
-        track.deck["song_bpms"]["3"] = None
+        self.assertEqual(self.engine.commands, [(0, "index", 2, None, 7)])
+        track.deck["song_bpms"]["6"] = 140.0
         self.rotary(7, 13)
-        self.assertEqual(self.engine.commands[-1], (0, "index", 7, None, 7))
-        track.deck["song_bpms"]["6"] = 0.0
+        self.assertEqual(self.engine.commands[-1], (0, "index", 4, None, 7))
+        track.deck["song_bpms"]["3"] = 0.0
         self.rotary(7, 12)
-        self.assertEqual(self.engine.commands[-1], (0, "index", 2, None, 7))
+        self.assertEqual(self.engine.commands[-1], (0, "index", 7, None, 7))
         self.assertEqual(track.plugin.values["index"], 1)
         track.deck["song_bpms"]["4"] = 125.0
         count = len(self.engine.commands)
         self.controller.control_bindings()
         self.assertEqual(len(self.engine.commands), count)
-        self.rotary(7, 13)
+        self.rotary(7, 11)
         self.assertEqual(self.engine.commands[-1], (0, "index", 5, None, 7))
 
     def test_filtered_empty_selection_leaves_gain_transport_and_seek_available(self):
@@ -784,7 +783,8 @@ class BeatStepProTests(unittest.TestCase):
     def test_filter_optout_steps_include_pending_failed_and_missing_entries(self):
         track = self.filtered_track()
         track.deck["sync_filter"] = False
+        track.plugin.values["index"] = 7
         for value in range(8):
             self.rotary(7, value)
         self.assertEqual(self.engine.commands, [
-            (0, "index", index, None, 7) for index in range(2, 9)])
+            (0, "index", index, None, 7) for index in (2, 4, 1, 3, 5, 6, 8)])
