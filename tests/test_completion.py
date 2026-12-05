@@ -408,6 +408,10 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(self.matches(path + " --no-sync-filter --bpm-hint 174 "), ["--name"])
         self.assertEqual(self.matches(path + " --no-sync-filter --no-sync-filter "), [])
         self.assertEqual(self.matches(path + ' --name DnB --no-sync-filter --bpm-hint 174 '), [])
+        bare_path = "track 1 deck /music/Live Set"
+        self.assertEqual(self.matches(bare_path + " "), self.matches(path + " "))
+        self.assertEqual(self.matches(bare_path + " --bpm-hint 174 --n"),
+                         ["--name", "--no-sync-filter"])
 
     def test_deck_index_completion_skips_unready_entries_unless_filter_disabled(self):
         self.track.source_type = "deck"

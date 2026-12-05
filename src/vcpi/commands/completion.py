@@ -321,7 +321,11 @@ def _complete_track(ctx):
                 return choices(("reset",))
             if len(args) >= 3 and args[2] not in ("reanalyze", "seek", "cue", "phase", "loop"):
                 flags = ("--name", "--bpm-hint", "--no-sync-filter")
-                options, used, offset = args[3:], set(), 0
+                path_end = next((i for i in range(2, len(args)) if args[i].startswith("--")),
+                                len(args))
+                if path_end == 2:
+                    return empty
+                options, used, offset = args[path_end:], set(), 0
                 while offset < len(options):
                     flag = options[offset]
                     if flag not in flags or flag in used:

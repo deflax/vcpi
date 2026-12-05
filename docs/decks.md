@@ -33,9 +33,11 @@ retains the track's mixer settings, routing, inserts and existing name unless
 entry by default, or its first entry with `--no-sync-filter`.
 
 Use `track 1 deck "/music/Live Set"` to load a directory's supported WAV, AIFF,
-MP3 and FLAC files in filename order. Subdirectories and unsupported files are
-ignored; a directory with no supported audio files reports an error. Symlinks
-resolving to the same file produce only one entry within the new list.
+MP3 and FLAC files in filename order. A deck path can contain spaces without
+quotes; use straight quotes to preserve repeated spaces or shell characters.
+Subdirectories and unsupported files are ignored; a directory with no
+supported audio files reports an error. Symlinks resolving to the same file
+produce only one entry within the new list.
 
 **Sync-ready filtering is enabled by default.** Loading scans from the initial
 entry for a readable file with a reliable detected beat grid. Unreadable files

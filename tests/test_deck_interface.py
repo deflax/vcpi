@@ -63,10 +63,11 @@ class DeckCLITests(unittest.TestCase):
         self.cli = HostCLI(self.host, stdout=self.output, owns_host=False)
 
     def test_invalid_transport_grammar_does_not_mutate_deck(self):
-        for invalid in ("cue extra", "status extra", "reanalyze extra", "seek", "seek xx", "seek 1 2",
+        for invalid in ("cue extra", "reanalyze extra", "seek", "seek xx", "seek 1 2",
                         "phase", "phase extra", "phase reset extra", "loop extra"):
             self.cli.onecmd("track 1 deck " + invalid)
         self.engine.deck_command.assert_not_called()
+        self.host.load_deck.assert_not_called()
         self.assertIn("Error:", self.output.getvalue())
 
     def test_loop_size_completion_set_and_cached_state(self):
@@ -95,6 +96,22 @@ class DeckCLITests(unittest.TestCase):
                 apply_deck_status(self.track, {"loop_state": state})
                 self.cli.onecmd("get 1 loop")
                 self.assertIn(f"loop = {requested}", self.output.getvalue())
+
+    def test_deck_load_accepts_paths_with_spaces_and_preserves_quoted_whitespace(self):
+        for path, expected in (
+                ("/music/Live Set", "/music/Live Set"),
+                ('"/music/Live  Set"', "/music/Live  Set"),
+                ("'/music/Live  Set'", "/music/Live  Set"),
+                (r"/music/Live\ Set", "/music/Live Set")):
+            with self.subTest(path=path):
+                self.output.seek(0)
+                self.output.truncate()
+                self.cli.onecmd(
+                    f'track 1 deck {path} --name "Room A" --no-sync-filter --bpm-hint 174')
+                self.assertIn("track 1 = Deck A", self.output.getvalue())
+                self.host.load_deck.assert_called_once_with(
+                    0, expected, "Room A", bpm_hint=174, sync_filter=False)
+                self.host.load_deck.reset_mock()
 
     def test_malformed_analysis_hint_options_do_not_replace_loaded_deck(self):
         for suffix in ("--bpm-hint", "--bpm-hint nope",

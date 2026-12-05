@@ -168,6 +168,12 @@ def deck(ctx, track_num, parts, text):
             else:
                 raise ValueError("expected reanalyze, seek <seconds>, cue [set], phase reset, or loop")
         else:
+            path_end = next((i for i, token in enumerate(tokens) if token.startswith("--")),
+                            len(tokens))
+            if path_end == 0:
+                raise ValueError("expected an audio file or directory before deck options")
+            if path_end > 1:
+                tokens = [" ".join(tokens[:path_end]), *tokens[path_end:]]
             if tokens.count("--no-sync-filter") > 1:
                 raise ValueError("--no-sync-filter may only be supplied once")
             sync_filter = "--no-sync-filter" not in tokens
