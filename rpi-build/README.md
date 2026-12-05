@@ -160,7 +160,7 @@ different socket. Audio is still started explicitly from the CLI:
 
 ```text
 track 1 vcv default
-midi link 1 1
+set 1 .midi_in 1
 audio start
 ```
 
@@ -168,7 +168,7 @@ Or use the included plugdata patch; no plugin-path environment setting is needed
 
 ```text
 track 1 pd sine
-midi link 1 1
+set 1 .midi_in 1
 audio start
 note 1 60 --velocity 100 --duration-ms 500
 ```

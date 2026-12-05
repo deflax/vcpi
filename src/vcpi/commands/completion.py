@@ -19,8 +19,9 @@ from vcpi.deck_bank import selectable_indexes
 
 
 from . import assets, mixer
+from .devices import MIDI_TEMPLATES
 from .help import HELP_TOPICS, command_entries
-from .parameters import TRACK_FOCUS_CONTROL, parameter_target
+from .parameters import TRACK_FOCUS_CONTROL, TRACK_MIDI_IN_CONTROL, parameter_target
 from .tracks import DECK_ACTIONS, TRACK_TYPES
 
 if TYPE_CHECKING:
@@ -213,35 +214,24 @@ def _complete_inspection(ctx):
 
 
 def _complete_midi(ctx):
-    command, args, prefix = ctx.command, ctx.args, ctx.prefix
+    args, prefix = ctx.args, ctx.prefix
     choices = ctx.choices
     empty = {"start_position": 0, "matches": []}
-    if command == "midi":
-        if not args:
-            return choices(("ports", "input", "link", "cut"))
-        if args == ["ports"]:
-            return choices(("input", "output"))
-        if args == ["input"]:
-            return choices(["close", *_port_choices("input", prefix)])
-        if args == ["input", "close"]:
-            return choices(_indexes(ctx.host.midi_inputs))
-        if len(args) == 1 and args[0] in ("link", "cut"):
-            return choices(_CHANNELS)
-        if len(args) == 2 and args[0] == "link" and args[1] in _CHANNELS:
-            return choices(_TRACKS)
+    if not args:
+        return choices(("ports", *MIDI_TEMPLATES))
+    if args == ["ports"]:
+        return choices(MIDI_TEMPLATES)
+    templates = MIDI_TEMPLATES.get(args[0])
+    if templates is None:
         return empty
-    if command == "midimix":
-        if not args:
-            return choices(("input", "output"))
-        if len(args) == 1 and args[0] in ("input", "output"):
-            return choices(_port_choices(args[0], prefix))
+    if len(args) == 1:
+        return choices(templates)
+    if args[1] not in templates:
         return empty
-    if command == "beatstep":
-        if not args:
-            return choices(("input", "close"))
-        if args == ["input"]:
-            return choices(_port_choices("input", prefix))
-        return empty
+    if len(args) == 2:
+        return choices(("close", *_port_choices(args[0], prefix)))
+    if args == ["input", "generic", "close"]:
+        return choices(_indexes(ctx.host.midi_inputs))
     return empty
 
 
@@ -350,6 +340,20 @@ def _complete_track(ctx):
     return empty
 
 
+def _complete_midi_channels(ctx, track_index):
+    routes = ctx.host.engine.channel_map
+    head, sep, _ = ctx.prefix.rpartition(",")
+    used = head.split(",") if sep else ()
+    available = [channel for index, channel in enumerate(_CHANNELS)
+                 if routes.get(index, track_index) == track_index]
+    if any(channel not in available for channel in used):
+        return ctx.choices(())
+    channels = [f"{head}{sep}{channel}" for channel in available if channel not in used]
+    if not sep:
+        channels.append("off")
+    return ctx.choices(channels)
+
+
 def _complete_parameters(ctx):
     command, args = ctx.command, ctx.args
     choices = ctx.choices
@@ -368,6 +372,8 @@ def _complete_parameters(ctx):
             if command == "set" and len(args) == 2:
                 if not master and args[1] == TRACK_FOCUS_CONTROL:
                     return choices(("on",))
+                if not master and args[1] == TRACK_MIDI_IN_CONTROL:
+                    return _complete_midi_channels(ctx, int(target) - 1)
                 if args[1] in mixer_names and mixer.CONTROLS[args[1]][1] is None:
                     return choices(mixer.SWITCH_VALUES)
             return empty
@@ -378,7 +384,7 @@ def _complete_parameters(ctx):
             if command == "set":
                 return choices(target_choices)
         elif not master and len(args) == 1:
-            target_choices = [*mixer_names, TRACK_FOCUS_CONTROL]
+            target_choices = [*mixer_names, TRACK_FOCUS_CONTROL, TRACK_MIDI_IN_CONTROL]
             if effects:
                 target_choices.append("fx")
         elif not master and args[1] == "fx" and len(args) == 2:
@@ -426,7 +432,7 @@ _GROUP_HANDLERS = {
     **dict.fromkeys(("save", "load", "help", "debug", "ps", "focus"), _complete_general),
     "note": _complete_note,
     **dict.fromkeys(("show", "audio"), _complete_inspection),
-    **dict.fromkeys(("midi", "midimix", "beatstep"), _complete_midi),
+    "midi": _complete_midi,
     **dict.fromkeys(("seq", "ableton", "clock", "transport"), _complete_sequencing),
     "track": _complete_track,
     **dict.fromkeys(("get", "set"), _complete_parameters),
@@ -460,10 +466,10 @@ def complete_line(cli: HostCLI, before: str) -> dict:
     prefix = current.value
     start = rest_start + current.start
     # Match the case handling of each existing execution parser.
-    if args and command in ("midi", "midimix", "seq"):
+    if command == "midi":
+        args[:3] = [part.lower() for part in args[:3]]
+    elif args and command == "seq":
         args[0] = args[0].lower()
-    if command == "midi" and len(args) > 1 and args[0] == "input":
-        args[1] = args[1].lower()
 
     handler = _GROUP_HANDLERS.get(command)
     if handler is None:

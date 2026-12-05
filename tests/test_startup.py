@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from vcpi.audio.control import AudioEngine
+from vcpi.commands.cli import HostCLI
 from vcpi.host import VcpiCore
 from vcpi.link import LinkSync, validate_bpm
 from vcpi.main import _boot_host, _build_parser
@@ -212,6 +213,50 @@ class StartupTests(unittest.TestCase):
             self.assertIsNone(restored.beatstep.input_port_name)
             host.open_beatstep_midi()
             self.assertEqual(host.beatstep.input_port_name, "Arturia BeatStep Pro")
+
+    def test_midi_cli_keeps_controller_ports_and_generic_close_numbers_separate(self):
+        host = self.boot("--no-restore")
+        output = io.StringIO()
+        cli = HostCLI(host, stdout=output, owns_host=False)
+
+        def command(text):
+            output.seek(0)
+            output.truncate()
+            cli.onecmd(text)
+            return output.getvalue()
+
+        self.assertIn("[2] MIDI Mix", command("midi ports output"))
+        self.assertIn("generic|beatstep|midimix", command("midi input 0"))
+        self.assertIn("Usage:", command("midi output generic 2"))
+        self.assertEqual(MidiHardware.opened, [])
+        self.assertIn("Opened: Live Keyboard", command("midi input generic 1"))
+        self.assertIn("Opened: Saved Keyboard", command('midi input generic "Saved Keyboard"'))
+        self.assertIn("Error:", command("midi input generic close 0"))
+        self.assertEqual(host.midi_input_names, ["Live Keyboard", "Saved Keyboard"])
+        command("midi input generic close 1")
+        self.assertEqual(host.midi_input_names, ["Saved Keyboard"])
+
+        self.assertIn("MIDI Mix input opened: MIDI Mix", command('midi input midimix "MIDI Mix"'))
+        self.assertIn("MIDI Mix LED output opened: MIDI Mix", command("midi output midimix 2"))
+        command("midi input midimix close")
+        self.assertIsNone(host.mixer_midi_name)
+        self.assertEqual(host.mixer_midi_out_name, "MIDI Mix")
+        command("midi input midimix 2")
+        command("midi output midimix close")
+        self.assertIsNone(host.mixer_midi_out_name)
+        self.assertEqual(host.mixer_midi_name, "MIDI Mix")
+
+        self.assertIn("Expected one BeatStep Pro", command("midi input beatstep"))
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro", "BeatStep Pro 2")):
+            self.assertIn("Expected one BeatStep Pro", command("midi input beatstep"))
+            self.assertIn("BeatStep Pro opened: BeatStep Pro 2",
+                          command('midi input beatstep "BeatStep Pro 2"'))
+            self.assertIn("automatic reconnection disabled", command("midi input beatstep close"))
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro")):
+            host._discover_beatstep()
+            self.assertIsNone(host.beatstep.input_port_name)
+            self.assertIn("BeatStep Pro opened: Arturia BeatStep Pro", command("midi input beatstep"))
+        self.assertEqual(host.midi_input_names, ["Saved Keyboard"])
 
     def test_loading_disabled_controller_session_closes_current_input(self):
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro")):

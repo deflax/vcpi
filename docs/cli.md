@@ -25,11 +25,11 @@ output; MIDI ports & routing; and sequencing, tempo & Link.
 The separator appears in both plain and interactive output.
 Commands follow an explicit order within each group: `save`, `load`; `status`,
 `ps`, `debug`; `help`, `quit`, `shutdown`; `show`; `track`, `get`,
-`set`, `focus`; `audio`; `midi`, `midimix`, `beatstep`, `note`; and
+`set`, `focus`; `audio`; `midi`, `note`; and
 `tempo`, `clock`, `transport`, `ableton`, `seq`. The `exit` alias appears in the description of `quit`, not as a
 separate row; it remains available as a command and completion.
 Use `help <command>` for detailed syntax, defaults, and usage. Nested topics
-such as `help track deck`, `help audio start`, and `help midi input close`
+such as `help track deck`, `help audio start`, and `help midi input generic close`
 focus on one operation; Tab completes valid topics. Unknown topics are errors.
 The interactive overview uses one compact table, with a different colour for each
 category's heading and command names; descriptions remain neutral. Descriptions
@@ -61,18 +61,17 @@ parameters.
 | Command name / `help` | Available commands and help topics |
 | `focus` | Track numbers 1–16, including empty tracks |
 | `audio` / `audio start` | Subcommands and cached output-device indexes |
-| `midi` / `midimix` / `beatstep` | Subcommands, port directions, current hardware indexes, and opened-input close indexes |
-| `midi link` / `midi cut` | MIDI channels and routing tracks |
+| `midi` | Port directions, input/output templates, hardware ports, and active generic input numbers |
 | `seq` | Actions, sequence banks, and target tracks |
 | `ableton` / `debug` | Link actions and debug on/off |
 | `clock` / `transport` | Timing authority and transport actions |
 | `note` | Track targets and note option flags |
 | `track` | Track types, installed plugins, patch names, sample packs/samples, and loaded effect indexes for `fx clear` |
 | `show` / `get` / `set` | View or parameter targets and loaded effect indexes |
-| `get` parameter names | Track `.focus`, track mixer names (only `.gain` on master), cached musical controls, and `--controls`, `--settings`, `--midi`, `--unused`, `--all` |
+| `get` parameter names | Track `.focus` and `.midi_in`, track mixer names (only `.gain` on master), cached musical controls, and `--controls`, `--settings`, `--midi`, `--unused`, `--all` |
 | `get <target> <listing flag>` | No further arguments |
-| `set` parameter names | Track `.focus`, track mixer names, master `.gain`, cached controls and plugin settings; no MIDI or unused slots |
-| `set` value | `on` for `.focus`; `on` and `off` for `.mute` and `.solo`; plugin boolean literals and enum choices, quoted when necessary |
+| `set` parameter names | Track `.focus` and `.midi_in`, track mixer names, master `.gain`, cached controls and plugin settings; no plugin MIDI helper or unused slots |
+| `set` value | `on` for `.focus`; free or already owned channels and `off` for `.midi_in`; `on` and `off` for `.mute` and `.solo`; plugin boolean literals and enum choices |
 | `save` / `load` | Saved session names from the daemon's sessions directory |
 | `ps` | `--all`, `--cpu`, and `--mem`; conflicting/used options are not offered |
 
@@ -199,7 +198,7 @@ tracks 9–16. The mixer starts on Bank Left. Switching banks preserves focus
 and mixer values, and updates the bank and strip LEDs. After switching, each
 strip fader waits until it reaches or crosses the new track's current gain.
 Knobs remain direct and the master fader is global. LED feedback requires
-`midimix output`.
+`midi output midimix <port>`.
 
 These views perform no hardware discovery, native-owner requests, or routing
 changes. They show cached applied values and routing eligibility, **not live

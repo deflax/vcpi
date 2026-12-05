@@ -222,7 +222,7 @@ def vcv(ctx, track_num, parts, text):
     ctx.emit(f"  patch    : {patch_path}")
     ctx.emit(f"  cardinal : {cardinal_path}")
     ctx.emit(f"  result   : {patch_result}")
-    ctx.emit(f"  route with: midi link <channel 1-16> {track_num}")
+    ctx.emit(f"  route generic MIDI with: set {track_num} .midi_in <channel 1-16>")
     return
 
 
@@ -244,5 +244,5 @@ def pd(ctx, track_num, parts, text):
     ctx.emit(f"  patch    : {patch_path}")
     ctx.emit(f"  plugdata : {plugdata_path}")
     ctx.emit(f"  result   : {patch_result}")
-    ctx.emit(f"  route with: midi link <channel 1-16> {track_num}")
+    ctx.emit(f"  route generic MIDI with: set {track_num} .midi_in <channel 1-16>")
     return

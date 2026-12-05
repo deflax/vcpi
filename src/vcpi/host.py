@@ -371,6 +371,19 @@ class VcpiCore:
         self._clear_deck_holds(channel=midi_channel)
         self.engine.unroute(midi_channel)
 
+    def set_track_midi_channels(self, track_index: int, channels: set[int]):
+        """Replace a track's generic MIDI channels without taking another track's routes."""
+        routes = self.channel_map
+        for channel in sorted(channels):
+            owner = routes.get(channel)
+            if owner is not None and owner != track_index:
+                raise ValueError(f"MIDI channel {channel + 1} is already assigned to track {owner + 1}")
+        existing = {channel for channel, owner in routes.items() if owner == track_index}
+        for channel in sorted(existing - channels):
+            self.unroute(channel)
+        for channel in sorted(channels - existing):
+            self.route(channel, track_index)
+
     # -- MIDI controllers ----------------------------------------------------
 
     def open_midi_input(self, port_index: int | str) -> MidiInputController:

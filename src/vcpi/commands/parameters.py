@@ -5,10 +5,11 @@ import shlex
 from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, deck_loop_bars_label
 
 from . import mixer
-from .context import track_index
+from .context import channel_index, track_index
 
 
 TRACK_FOCUS_CONTROL = ".focus"
+TRACK_MIDI_IN_CONTROL = ".midi_in"
 
 
 def parameter_target(host, parts, *, require_master_index=False):
@@ -64,6 +65,21 @@ def _emit_track_focus(ctx, index, *, describe=True):
     ctx.emit(f"  {TRACK_FOCUS_CONTROL} = {value}{choices}")
 
 
+def _emit_track_midi_in(ctx, index):
+    channels = sorted(channel + 1 for channel, owner in ctx.host.engine.channel_map.items()
+                      if owner == index)
+    value = ",".join(map(str, channels)) or "off"
+    ctx.emit(f"  {TRACK_MIDI_IN_CONTROL} = {value}")
+
+
+def _midi_channels(value):
+    parts = () if value == "off" else value.split(",")
+    try:
+        return {channel_index(int(part)) for part in parts}
+    except ValueError:
+        raise ValueError(".midi_in accepts comma-separated channels 1-16 or off") from None
+
+
 def _builtin_control(ctx, tokens, *, writing=False):
     if len(tokens) > 1 and tokens[1].startswith("."):
         if len(tokens) != (3 if writing else 2):
@@ -78,6 +94,13 @@ def _builtin_control(ctx, tokens, *, writing=False):
                     raise ValueError(".focus only accepts on; select another track to move focus")
                 ctx.host.track_focus.select(index)
             _emit_track_focus(ctx, index, describe=not writing)
+        elif name == TRACK_MIDI_IN_CONTROL:
+            if target == "master":
+                raise ValueError(".midi_in applies to numbered tracks only")
+            index = track_index(int(target))
+            if writing:
+                ctx.host.set_track_midi_channels(index, _midi_channels(tokens[2]))
+            _emit_track_midi_in(ctx, index)
         else:
             mixer.control(ctx, target, name, tokens[2] if writing else None)
         return True
@@ -145,6 +168,7 @@ def get(ctx, arg):
         if track is not None and (len(tokens) == 1 or group == "all"):
             mixer.list_controls(ctx, track)
             _emit_track_focus(ctx, idx)
+            _emit_track_midi_in(ctx, idx)
     except ValueError as error:
         ctx.emit(f"Error: {error}")
         ctx.emit("Usage: get <track> [fx <index>] [name | <listing flag>] | "

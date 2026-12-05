@@ -3,7 +3,7 @@
 import math
 from vcpi.midi import list_midi_input_ports, list_midi_output_ports
 from vcpi.presentation.status import format_output_device, format_realtime
-from .context import track_index, channel_index
+from .context import track_index
 
 
 def audio(ctx, arg):
@@ -105,151 +105,90 @@ def audio(ctx, arg):
         ctx.emit(f"Unknown audio subcommand: {sub}")
 
 
-def midi(ctx, arg):
-    """MIDI commands: midi ports input | midi ports output | midi input <port> | midi input close <index> | midi link <ch> <track> | midi cut <ch>
+MIDI_TEMPLATES = {"input": ("generic", "beatstep", "midimix"), "output": ("midimix",)}
+_MIDI_USAGE = ("midi ports input|output | midi input generic|beatstep|midimix ... | "
+               "midi output midimix ...; see help midi")
+_MIDI_CONNECTION_USAGE = {
+    ("input", "generic"): "midi input generic <port> | midi input generic close <active-number>",
+    ("input", "beatstep"): "midi input beatstep [port] | midi input beatstep close",
+    ("input", "midimix"): "midi input midimix <port> | midi input midimix close",
+    ("output", "midimix"): "midi output midimix <port> | midi output midimix close",
+}
 
-    Subcommands:
-      midi ports input       -- list MIDI input ports
-      midi ports output      -- list MIDI output ports
-      midi input <port>      -- open a MIDI input port
-      midi input close <idx> -- close a MIDI input by index
-      midi link <ch> <track>  -- route MIDI channel to track
-      midi cut <ch>          -- remove MIDI channel route
-    """
-    parts = ctx.tokens(arg, "midi ports input|output | midi input <port> | midi input close <number> | midi link <ch> <track> | midi cut <ch>")
+
+def midi(ctx, arg):
+    """List MIDI ports or open and close a port for a specific template."""
+    parts = ctx.tokens(arg, _MIDI_USAGE)
     if parts is None:
         return
     if not parts:
-        ctx.emit(
-            "Usage: midi ports input | midi ports output | "
-            "midi input <port> | midi input close <index> | "
-            "midi link <ch> <track> | midi cut <ch>"
-        )
+        ctx.emit(f"Usage: {_MIDI_USAGE}")
         return
-
-    sub = parts[0].lower()
-
-    # --- midi ports input / midi ports output ---------------------------
-    if sub == "ports":
-        if len(parts) != 2:
+    direction = parts[0].lower()
+    if direction == "ports":
+        if len(parts) != 2 or parts[1].lower() not in MIDI_TEMPLATES:
             ctx.emit("Usage: midi ports input | midi ports output")
             return
         direction = parts[1].lower()
-        if direction == "input":
-            ports = list_midi_input_ports()
-            if not ports:
-                ctx.emit("  No MIDI input ports found.")
-                return
-            for i, name in enumerate(ports):
-                ctx.emit(f"  [{i}] {name}")
-        elif direction == "output":
-            ports = list_midi_output_ports()
-            if not ports:
-                ctx.emit("  No MIDI output ports found.")
-                return
-            for i, name in enumerate(ports):
-                ctx.emit(f"  [{i}] {name}")
-        else:
-            ctx.emit("Usage: midi ports input | midi ports output")
-        return
-
-    # --- midi input <port> / midi input close <index> -------------------
-    if sub == "input":
-        if len(parts) < 2:
-            ctx.emit("Usage: midi input <port> | midi input close <index>")
+        try:
+            ports = list_midi_input_ports() if direction == "input" else list_midi_output_ports()
+        except Exception as error:
+            ctx.emit(f"Error: {error}")
             return
-        if parts[1].lower() == "close":
-            if len(parts) != 3:
-                ctx.emit("Usage: midi input close <index>")
-                return
-            try:
-                idx = int(parts[2]) - 1
-                if not 0 <= idx < len(ctx.host.midi_inputs):
-                    raise ValueError("active input number must be 1 through the number of open inputs")
-                ctx.host.close_midi_input(idx)
+        if not ports:
+            ctx.emit(f"  No MIDI {direction} ports found.")
+        for index, name in enumerate(ports):
+            ctx.emit(f"  [{index}] {name}")
+        return
+    if direction not in MIDI_TEMPLATES:
+        ctx.emit(f"Usage: {_MIDI_USAGE}")
+        return
+    templates = MIDI_TEMPLATES[direction]
+    if len(parts) < 2 or parts[1].lower() not in templates:
+        ctx.emit(f"Usage: midi {direction} {'|'.join(templates)} ...; see help midi {direction}")
+        return
+    _midi_connection(ctx, direction, parts[1].lower(), parts[2:])
+
+
+def _midi_connection(ctx, direction, template, args):
+    closing = bool(args) and args[0].lower() == "close"
+    if closing:
+        valid = len(args) == (2 if template == "generic" else 1)
+    else:
+        valid = len(args) == 1 or (not args and template == "beatstep")
+    if not valid:
+        ctx.emit(f"Usage: {_MIDI_CONNECTION_USAGE[direction, template]}")
+        return
+    host = ctx.host
+    try:
+        if closing:
+            if template == "generic":
+                index = int(args[1]) - 1
+                if not 0 <= index < len(host.midi_inputs):
+                    raise ValueError("active input number must identify an open generic input")
+                host.close_midi_input(index)
                 ctx.emit("  Closed.")
-            except Exception as e:
-                ctx.emit(f"Error: {e}")
+            elif template == "beatstep":
+                host.close_beatstep_midi()
+                ctx.emit("  BeatStep Pro closed; automatic reconnection disabled.")
+            elif direction == "input":
+                host.midimix.close_input()
+                ctx.emit("  MIDI Mix input closed.")
+            else:
+                host.midimix.close_output()
+                ctx.emit("  MIDI Mix LED output closed.")
+        elif template == "generic":
+            controller = host.open_midi_input(args[0])
+            ctx.emit(f"  Opened: {controller.port_name}")
+        elif template == "beatstep":
+            host.open_beatstep_midi(args[0] if args else None)
+            ctx.emit(f"  BeatStep Pro opened: {host.beatstep.input_port_name}")
+        elif direction == "input":
+            host.open_mixer_midi(args[0])
+            ctx.emit(f"  MIDI Mix input opened: {host.mixer_midi_name}")
         else:
-            if len(parts) != 2:
-                ctx.emit("Usage: midi input <port index|name>; quote names containing spaces")
-                return
-            try:
-                ctrl = ctx.host.open_midi_input(parts[1])
-                ctx.emit(f"  Opened: {ctrl.port_name}")
-            except Exception as e:
-                ctx.emit(f"Error: {e}")
-        return
-
-    # --- midi link <ch> <track> ------------------------------------------
-    if sub == "link":
-        if len(parts) != 3:
-            ctx.emit("Usage: midi link <channel 1-16> <track 1-16>")
-            return
-        try:
-            ch = channel_index(int(parts[1]))
-            idx = track_index(int(parts[2]))
-        except ValueError as e:
-            ctx.emit(f"Error: {e}")
-            return
-        ctx.host.route(ch, idx)
-        ctx.emit(f"  ch {parts[1]} -> track {parts[2]}")
-        return
-
-    # --- midi cut <ch> --------------------------------------------------
-    if sub == "cut":
-        if len(parts) != 2:
-            ctx.emit("Usage: midi cut <channel 1-16>")
-            return
-        try:
-            ch = channel_index(int(parts[1]))
-        except ValueError as e:
-            ctx.emit(f"Error: {e}")
-            return
-        ctx.host.unroute(ch)
-        ctx.emit(f"  ch {parts[1]} unlinked")
-        return
-
-    ctx.emit(
-        "Unknown midi subcommand. Use: ports, input, link, cut"
-    )
-
-
-def midimix(ctx, arg):
-    """Open MIDI Mix control input or LED feedback output."""
-    parts = ctx.tokens(arg, "midimix input|output <port index|name>")
-    if parts is None:
-        return
-    if len(parts) != 2 or parts[0].lower() not in ("input", "output"):
-        ctx.emit("Usage: midimix input|output <port index|name>")
-        return
-    try:
-        port = int(parts[1]) if parts[1].isdigit() else parts[1]
-        if parts[0].lower() == "input":
-            ctx.host.open_mixer_midi(port)
-        else:
-            ctx.host.open_mixer_midi_out(port)
-    except Exception as error:
-        ctx.emit(f"Error: {error}")
-
-
-def beatstep(ctx, arg):
-    """Connect the supported BeatStep Pro controller without MIDI learn."""
-    usage = "beatstep [input [port index|name]|close]"
-    parts = ctx.tokens(arg, usage)
-    if parts is None:
-        return
-    try:
-        if not parts:
-            ctx.emit(f"  BeatStep Pro: {ctx.host.beatstep.input_port_name or 'closed'}")
-        elif parts == ["close"]:
-            ctx.host.close_beatstep_midi()
-            ctx.emit("  BeatStep Pro closed; automatic reconnection disabled.")
-        elif parts[0] == "input" and len(parts) <= 2:
-            ctx.host.open_beatstep_midi(parts[1] if len(parts) == 2 else None)
-            ctx.emit(f"  BeatStep Pro opened: {ctx.host.beatstep.input_port_name}")
-        else:
-            raise ValueError(usage)
+            host.open_mixer_midi_out(args[0])
+            ctx.emit(f"  MIDI Mix LED output opened: {host.mixer_midi_out_name}")
     except Exception as error:
         ctx.emit(f"Error: {error}")
 

@@ -5,7 +5,7 @@
 HELP_TOPICS = {
     "help": ("Browse command help", "help\nhelp <command> [subcommand...]",
              "command/subcommand: a topic name; Tab lists valid topics.",
-             "No arguments lists commands. Examples: help audio start; help track deck; help midi input close."),
+             "No arguments lists commands. Examples: help audio start; help track deck; help midi input generic."),
     "track": ("Manage instruments and effects",
               "track <1-16> <deck|vcv|pd|clear> ...\ntrack <1-16|master> fx ...",
               "track: 1-based track number. --name <label>: optional display label for every source and effect.",
@@ -47,10 +47,10 @@ HELP_TOPICS = {
                         "True arms a fresh loop for the next shared downbeat. False cancels arming or queues an exit at the current loop end. Re-arming before that end plays straight through until the new loop starts. Changing loop_bars during an active loop keeps its start. The deck command toggles the loop request. See show <track> for the actual loop state."),
     "track vcv": ("Load a VCV patch", "track <1-16> vcv <patch[.vcv]> [--name <label>]",
                   "patch: patch name/path under the patches directory; quote spaces.\n--name: optional display label, otherwise the patch name.",
-                  "Loads the patch using Cardinal. Related: midi link; get; set."),
+                  "Loads the patch using Cardinal. Related: set .midi_in; get; set."),
     "track pd": ("Load a Pure Data patch", "track <1-16> pd <patch[.pd]> [--name <label>]",
                  "patch: patch name/path. --name: optional display label, otherwise the patch name.",
-                 "Uses plugdata. Unquoted multiword patch names are supported; quote display labels. Related: midi link; get; set."),
+                 "Uses plugdata. Unquoted multiword patch names are supported; quote display labels. Related: set .midi_in; get; set."),
     "track fx": ("Load or remove effects",
                  "track <1-16|master> fx <path|plugin name> [--name <label>]\ntrack <1-16|master> fx clear <fx_index>",
                  "target: track 1-16 or master. fx_index: 1-based chain position.\n--name: optional display label, otherwise plugin name.",
@@ -64,10 +64,10 @@ HELP_TOPICS = {
     "get": ("Read source, effect and mixer parameters",
             "get <1-16> [name|listing_flag]\nget <1-16> fx <fx_index> [name|listing_flag]\n"
             "get master [fx_index] [name|listing_flag]\nget master .gain",
-            "name: exact parameter name. Numbered tracks expose .focus, including empty tracks. "
+            "name: exact parameter name. Numbered tracks expose .focus and .midi_in, including empty tracks. "
             "Loaded tracks also expose .gain, .low, .mid, .high, .mute and .solo. "
             "Use one name or one listing flag: --controls, --settings, --midi, --unused, --all.",
-            "Track listings show Source controls and Mixer (including .focus). With --all, Mixer follows the four source groups; "
+            "Track listings show Source controls and Mixer (including .focus and .midi_in). With --all, Mixer follows the four source groups; "
             "--controls lists only musical controls. Effect targets list plugin parameters only; "
             "master defaults to effect 1, but master .gain reads mixer gain even without effects. "
             "Reads show units, ranges or choices where available. For decks, get reads seek position; "
@@ -79,9 +79,16 @@ HELP_TOPICS = {
             ".mute and .solo require on or off. Master has only .gain. For effects, fx_index is 1-based and required. "
             "Plugin values use native units; booleans accept true/false. Quote enum values containing spaces.",
             "Reports applied value. Mute and solo update controller LEDs. Use set <track> .focus on to select a track, "
-            "or focus to read or change the global selection. There is no .focus off. Unused slots cannot be set. "
+            "or focus to read or change the global selection. There is no .focus off. "
+            "Use set <track> .midi_in to assign generic MIDI channels. Unused slots cannot be set. "
             "Deck seek sets position in source seconds while preserving play/pause; track <track> deck seek <seconds> "
             "is equivalent. Deck index reports request acceptance, not completed loading. Example: set 1 index 2."),
+    "set .midi_in": ("Assign generic MIDI input channels to a track",
+                     "set <track> .midi_in <channels|off>\nget <track> .midi_in",
+                     "channels: one channel or comma-separated channels 1-16; off clears the assignment.",
+                     "Replaces the track's assignment even if it is empty. All generic ports share the map. "
+                     "A channel already assigned to another track must be cleared there first. "
+                     "Does not open ports or change controller mappings. Example: set 4 .midi_in 1,10."),
     "focus": ("Read or select the shared focused track", "focus [1-16]",
               "Omit the track number to read the current selection. Empty tracks are selectable.",
               "Focus is shared with MIDI controllers and saved with sessions. Changing focus does not change routing, "
@@ -111,45 +118,43 @@ HELP_TOPICS = {
                       "Shows zero-based indexes, full names, channels, backend and selected device. Related: audio start."),
     "audio diagnose": ("Inspect audio and MIDI diagnostics", "audio diagnose", "No arguments or options.",
                        "Reports delivery counters and lifetime peak high-water marks, not current levels. Related: status."),
-    "midi": ("Manage MIDI ports and routing",
-             "midi ports input|output\nmidi input <port>\nmidi input close <number>\nmidi link <channel> <track>\nmidi cut <channel>",
-             "port: zero-based hardware index or quoted name. number: 1-based active input number.\nchannel: 1-16. track: 1-16.",
-             "Opening an input does not create routes. Related: help midi input; help midi link."),
+    "midi": ("Manage MIDI ports and controller connections",
+             "midi ports input|output\nmidi input generic|beatstep|midimix ...\nmidi output midimix ...",
+             "Ports use a zero-based hardware index or quoted name. See the input and output topics for each template.",
+             "Assign generic input channels with set <track> .midi_in. Inspect routes and controller mappings with show midi."),
     "midi ports": ("List MIDI hardware ports", "midi ports input\nmidi ports output",
                    "direction: input or output.", "Hardware port indexes start at zero, unlike active-input numbers. Related: midi input."),
     "midi ports input": ("List MIDI input ports", "midi ports input", "No additional arguments or options.",
                          "Lists zero-based hardware input indexes and names. Related: midi input."),
     "midi ports output": ("List MIDI output ports", "midi ports output", "No additional arguments or options.",
-                          "Lists zero-based hardware output indexes and names. Related: midimix output."),
-    "midi input": ("Open or close MIDI inputs", "midi input <port>\nmidi input close <number>",
-                   "port: zero-based hardware index or quoted name. number: 1-based active-input number.",
-                   'Opening adds an active input; closing uses its active number, not hardware index. Example: midi input "USB Keyboard". Related: status; midi link.'),
-    "midi input close": ("Close an active MIDI input", "midi input close <number>",
-                         "number: 1-based position among currently open inputs, shown by status.",
-                         "Not a zero-based hardware port index. Example: midi input close 1. Remaining active inputs are renumbered."),
-    "midi link": ("Route a MIDI channel to a track", "midi link <channel> <track>",
-                  "channel: 1-16. track: 1-16; both 1-based.",
-                  "Replaces the channel route. Example: midi link 1 2. Related: midi cut; show midi."),
-    "midi cut": ("Remove a MIDI route", "midi cut <channel>", "channel: 1-16, 1-based.",
-                 "Removes the channel's track route without closing input ports."),
-    "midimix": ("Connect MIDI Mix controls and LEDs", "midimix input <port>\nmidimix output <port>",
-                "port: zero-based hardware port index or quoted name.",
-                "Input handles fixed tracks 1-8 (no banking) and master; output provides LED feedback. Use CLI or routed generic MIDI for tracks 9-16. Related: midi ports."),
-    "midimix input": ("Open MIDI Mix control input", "midimix input <port>",
-                      "port: zero-based hardware input index or quoted name.",
-                      'Example: midimix input "MIDI Mix". Related: midi ports input; midimix output.'),
-    "midimix output": ("Open MIDI Mix LED feedback output", "midimix output <port>",
-                       "port: zero-based hardware output index or quoted name.",
-                       'Example: midimix output "MIDI Mix". Related: midi ports output; midimix input.'),
-    "beatstep": ("Connect BeatStep Pro",
-                 "beatstep\nbeatstep input [port]\nbeatstep close",
-                 "port: zero-based hardware input index or quoted name; omitted identifies one BeatStep Pro.",
-                 "Routes SEQ1/SEQ2/DRUM to tracks 1/2/3. CONTROL steps select focus on any track, rotaries follow focus, and pads work on any focused deck. Auto-discovered at startup. close disables reconnection; input enables it. No hardware template writes."),
-    "beatstep input": ("Open BeatStep Pro", "beatstep input [port]",
-                       "port: zero-based input index or quoted name; omitted discovers one device.",
-                       "Dedicated input handles controls, notes, clock and transport. Do not also open the same port as generic MIDI input."),
-    "beatstep close": ("Disconnect BeatStep Pro", "beatstep close", "No arguments.",
-                       "Releases held controls and disables automatic reconnection. Clock continues internally without restarting a stopped transport."),
+                          "Lists zero-based hardware output indexes and names. Related: midi output midimix."),
+    "midi input": ("Open or close MIDI inputs",
+                   "midi input generic|beatstep|midimix ...",
+                   "Choose a template: generic, beatstep or midimix. Tab completes valid choices.",
+                   "Generic inputs follow track .midi_in assignments. Dedicated controllers use their own mappings."),
+    "midi input generic": ("Open or close a generic MIDI input",
+                           "midi input generic <port>\nmidi input generic close <active-number>",
+                           "port: zero-based input index or quoted name. active-number: 1-based position in show midi.",
+                           'Example: midi input generic "USB Keyboard". Use set <track> .midi_in to assign channels.'),
+    "midi input generic close": ("Close a generic MIDI input",
+                                 "midi input generic close <active-number>",
+                                 "active-number: 1-based position among currently open generic inputs, shown by show midi.",
+                                 "Not a hardware port index. Remaining active inputs are renumbered."),
+    "midi input midimix": ("Open or close MIDI Mix controls",
+                           "midi input midimix <port>\nmidi input midimix close",
+                           "port: zero-based input index or quoted name.",
+                           "Controls strips for tracks 1-8 or 9-16 by bank and the global master. LED output is independent."),
+    "midi input beatstep": ("Open or close BeatStep Pro",
+                            "midi input beatstep [port]\nmidi input beatstep close",
+                            "port: zero-based input index or quoted name; omit it to discover one matching controller.",
+                            "Uses dedicated mappings for notes and controls and receives clock and transport. "
+                            "Do not also open the port as generic input. Close releases held controls and disables reconnection."),
+    "midi output": ("Manage controller MIDI outputs", "midi output midimix ...",
+                    "Only the midimix template is supported.", "This output handles MIDI Mix LEDs, not track MIDI."),
+    "midi output midimix": ("Open or close MIDI Mix LED feedback",
+                            "midi output midimix <port>\nmidi output midimix close",
+                            "port: zero-based output index or quoted name. Use midi ports output to find it.",
+                            "The LED output can be opened or closed independently of the controls input."),
     "clock": ("Inspect or select timing authority", "clock\nclock source auto|internal|link|beatstep",
               "auto: BeatStep Pro clock, then Link peers, then internal timing.",
               "Shows selected/active source, sync status and whether musical position is confirmed. Source selection is saved; live position is not."),
@@ -277,7 +282,7 @@ def show_help(ctx, arg, entries):
         ("Overview", ("show",)),
         ("Instruments & effects", ("track", "get", "set", "focus")),
         ("Audio devices & output", ("audio",)),
-        ("MIDI ports & routing", ("midi", "midimix", "beatstep", "note")),
+        ("MIDI ports & routing", ("midi", "note")),
         ("Sequencing, tempo & Link", ("tempo", "clock", "transport", "ableton", "seq")),
     )
     remaining = dict(entries)

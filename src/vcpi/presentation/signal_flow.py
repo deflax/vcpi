@@ -219,7 +219,7 @@ def _build_flow_snapshot(host, engine):
     if not inputs:
         midi_row("Inputs", "none", "no generic input", "neutral")
     for number, name in inputs:
-        midi_row(f"Input {number}", name or "disconnected", "shared channel map" if name else "disconnected",
+        midi_row(f"Input {number}", name or "disconnected", "shared .midi_in map" if name else "disconnected",
                  "healthy" if name else "warning")
     for channel in range(16):
         target = channel_map.get(channel)

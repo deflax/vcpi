@@ -21,7 +21,7 @@
 ## Cardinal/VCV helpers
 
 - `track <n> vcv` looks for patch files in `patches/` by default.
-- `track <n> vcv` does not auto-route channels; use `midi link <ch> <track>` explicitly.
+- `track <n> vcv` does not auto-route channels; use `set <n> .midi_in <channel>` explicitly.
 - Override the patch directory with `VCPI_PATCHES_DIR`. Without an override, use
   the working directory's `patches` if present, otherwise the checkout's.
 - Override Cardinal plugin path with `CARDINAL_VST3_PATH`.
@@ -55,7 +55,7 @@
   are accepted. Quote names containing spaces, or use unquoted multiword patch
   names; labels require `--name`.
 - Import runs headlessly in a staged track process. Failure leaves the previous
-  track intact. MIDI routing remains explicit: `midi link <ch> <track>`.
+  track intact. MIDI routing remains explicit: `set <track> .midi_in <channel>`.
 - Patches must be UTF-8 Pure Data files, at most 16 MiB. Use MIDI objects such as
   `notein` and audio output such as `dac~`; there is no external audio-input path
   into an instrument track. The included `sine` patch is a velocity-sensitive
@@ -79,7 +79,7 @@
 
 ```text
 track 1 pd sine
-midi link 1 1
+set 1 .midi_in 1
 audio start
 note 1 60 --velocity 100 --duration-ms 500
 ```
@@ -88,7 +88,7 @@ Load the polyphonic pad and play it from MIDI channel 1:
 
 ```text
 track 1 pd poly-pad
-midi link 1 1
+set 1 .midi_in 1
 audio start
 note 1 60 --velocity 100 --duration-ms 3000
 ```
@@ -119,7 +119,7 @@ channels, so use vcpi's routing to select which channel reaches the track.
 
 ```text
 track 1 pd tb-303 --name Acid
-midi link 1 1
+set 1 .midi_in 1
 audio start
 note 1 36 --velocity 85 --duration-ms 150
 note 1 36 --velocity 115 --duration-ms 150
@@ -177,7 +177,7 @@ Restoring an older session can bring back its embedded, pre-automation patch.
 
 Both monophonic patches accept note-on/note-off on all MIDI channels and replace
 the current note when a newer note arrives. Releasing a stolen older note does
-not stop the newer one. Use `midi link <ch> <track>` for external MIDI routing,
+not stop the newer one. Use `set <track> .midi_in <channel>` for external MIDI routing,
 or `seq link <bank> <track>` for vcpi's internal sequencer. Reload a patch after
 updating its file; previously saved sessions retain their embedded old version.
 

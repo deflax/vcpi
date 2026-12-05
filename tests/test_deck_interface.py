@@ -54,7 +54,7 @@ class DeckCLITests(unittest.TestCase):
     def setUp(self):
         self.track = deck_track()
         self.engine = SimpleNamespace(
-            tracks=[self.track] + [None] * 7, master_effects=[],
+            tracks=[self.track] + [None] * 7, master_effects=[], channel_map={},
             deck_command=Mock(), set_parameter=Mock(return_value=2),
             request=Mock(side_effect=AssertionError("read must be cache-only")))
         self.host = SimpleNamespace(engine=self.engine, track_focus=TrackFocus(),
@@ -193,7 +193,7 @@ class DeckCLITests(unittest.TestCase):
         lines = self.output.getvalue().splitlines()
         names = [line.strip().split(" = ", 1)[0] for line in lines if " = " in line]
         self.assertEqual(names, [*self.track.plugin.parameters, ".gain",
-                                 ".low", ".mid", ".high", ".mute", ".solo", ".focus"])
+                                 ".low", ".mid", ".high", ".mute", ".solo", ".focus", ".midi_in"])
         rendered = io.StringIO()
         display_response(Console(file=rendered, width=140, color_system=None), "get 1", lines)
         text = rendered.getvalue()

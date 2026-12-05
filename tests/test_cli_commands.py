@@ -175,8 +175,10 @@ class CLICommandTests(unittest.TestCase):
             "status extra", "quit extra", "exit extra",
             "shutdown extra", "audio stop extra", "audio devices extra", "audio diagnose extra",
             "audio start 1 extra", "midi ports input extra", "midi ports output extra",
-            "midi input 0 extra", "midi input close 1 extra", "midi link 1 1 extra",
-            "midi cut 1 extra", "midimix input 0 extra", "midimix output 0 extra",
+            "midi input generic 0 extra", "midi input generic close 1 extra",
+            "midi input beatstep 0 extra", "midi input beatstep close extra",
+            "midi input midimix 0 extra", "midi input midimix close extra",
+            "midi output midimix 0 extra", "midi output midimix close extra",
             "seq link 1 1 extra", "seq cut 1 extra", "seq clear 1 extra",
             "track 1 clear extra", "track 1 fx clear 1 extra", "track master fx clear 1 extra",
             "ableton cut extra", "ableton link 120 extra", "tempo 120 extra",
@@ -209,7 +211,7 @@ class CLICommandTests(unittest.TestCase):
         self.assertNotIn("Usage:", text)
 
     def test_removed_commands_are_unavailable(self):
-        for command in ("deps", "about"):
+        for command in ("deps", "about", "midimix", "beatstep"):
             with self.subTest(command=command):
                 _, text = self.execute(command)
                 self.assertIn("Unknown syntax", text)
@@ -232,7 +234,7 @@ class CLICommandTests(unittest.TestCase):
                                 self.host.load_effect.reset_mock()
 
     def test_malformed_quotes_are_errors_not_exceptions(self):
-        for command in ("track", "get", "set", "focus", "audio", "midi", "midimix",
+        for command in ("track", "get", "set", "focus", "audio", "midi", "midi input midimix",
                         "note", "seq", "ableton", "tempo", "save", "load", "ps", "help"):
             _, text = self.execute(command + ' "unterminated')
             self.assertIn("Error:", text)

@@ -4,21 +4,22 @@
 
 ## MIDI Commands
 
-Generic discovery/routing uses `midi`; supported controllers have dedicated commands:
+Choose an input template when opening a port. Use `generic` for devices that
+should follow the track MIDI channel assignments.
 
 | Command | Description |
 |---|---|
 | `midi ports input` | List MIDI input ports |
 | `midi ports output` | List MIDI output ports |
-| `midi input <port>` | Open a MIDI input by 0-based hardware index or quoted name |
-| `midi input close <active-input-number>` | Close an opened input by its 1-based position in the active list, not hardware index |
-| `midi link <ch> <track>` | Route MIDI channel to track |
-| `midi cut <ch>` | Remove MIDI channel route |
-| `midimix input <port>` | Open Akai MIDI Mix input by index or quoted name |
-| `midimix output <port>` | Open Akai MIDI Mix output by index or quoted name (LED feedback) |
-| `beatstep` | Show the dedicated controller input |
-| `beatstep input [port]` | Open a BeatStep Pro input, or discover one unambiguous device |
-| `beatstep close` | Close and disable automatic reconnection |
+| `midi input generic <port>` | Open a generic MIDI input by 0-based hardware index or quoted name |
+| `midi input generic close <active-number>` | Close the generic input at its 1-based position in `show midi` |
+| `midi input midimix <port>` / `midi input midimix close` | Open or close Akai MIDI Mix controls |
+| `midi output midimix <port>` / `midi output midimix close` | Open or close the MIDI Mix LED feedback output |
+| `midi input beatstep [port]` | Open BeatStep Pro by port, or discover one unambiguous device |
+| `midi input beatstep close` | Close BeatStep Pro and disable automatic reconnection |
+| `set <track> .midi_in <channels\|off>` | Replace or clear that track's generic input channels |
+| `get <track> .midi_in` | Read that track's generic input channels |
+| `show midi [midimix\|beatstep]` | Inspect open connections, routes and controller mappings |
 | `note <track> <note> [--velocity <value>] [--duration-ms <value>]` | Send a test MIDI note (0–127); velocity defaults to 100, duration to 300 ms |
 
 Index discovery:
@@ -33,20 +34,20 @@ vcpi> midi ports output
   [0] MIDI Mix MIDI 1
 ```
 
-Use the numeric value in `[]` from `midi ports input` with `midi input`,
-`midimix input`, or `beatstep input`. Use output indexes with `midimix output`.
-Indexes may change after reboot or replug.
-Quoted full port names are accepted too, for example `midi input "Keyboard MIDI"`.
-`midi input close 1` closes the first active input shown by `show midi`, not
-hardware port 1. Active-input numbers shift when an input is closed.
+Use the zero-based number in `[]` from `midi ports input` to open an input and
+from `midi ports output` to open the MIDI Mix LED output. Indexes can change
+after reboot or replug. Quoted port names also work, for example
+`midi input generic "Keyboard MIDI"`.
+`midi input generic close 1` closes the first active generic input in `show midi`,
+not hardware port 1. Active-input numbers shift when an input is closed.
 Note velocity must be 0–127 and duration must be positive and finite.
 
-You can open multiple generic MIDI inputs simultaneously. Generic inputs share
-the channel routing table (`midi link <ch> <track>`); BeatStep Pro uses fixed
-per-device routing instead.
-
-Important: `midi link <ch> <track>` only maps MIDI channels internally. It does
-not open hardware ports; `midi input` and `midimix input` do.
+Multiple generic inputs share the same channel assignments. Set a single
+channel or a comma-separated list (1–16); a write replaces the track's whole
+list, and `off` clears it. A channel can belong to only one track: clear it
+from the old track before assigning it to another. You can assign channels
+to an empty track or before opening hardware. BeatStep Pro and MIDI Mix use
+their own mappings, and there is no track MIDI output setting.
 
 ### Example: route instruments from a keyboard
 
@@ -58,21 +59,21 @@ your keyboard's. Switch its transmit channel to select the track.
 track 1 pd classic-subtractive-synth --name Lead
 track 2 pd sine --name Bass
 track 3 pd poly-pad --name Pad
-midi input 1
-midi link 1 1
-midi link 2 2
-midi link 3 3
+midi input generic 1
+set 1 .midi_in 1
+set 2 .midi_in 2
+set 3 .midi_in 3
 audio start
 show
 ```
 
-Connect a mixer with `midimix input <port>`, add a [VST3 effect](plugins.md#plugin-commands),
+Connect a mixer with `midi input midimix <port>`, add a [VST3 effect](plugins.md#plugin-commands),
 or enable Link with `ableton link 120`.
 
 ## Akai MIDI Mix
 
-Use `midimix input <port>` for the dedicated control input and optionally
-`midimix output <port>` for LED feedback. The eight strips target tracks 1–8
+Use `midi input midimix <port>` for the dedicated control input and optionally
+`midi output midimix <port>` for LED feedback. The eight strips target tracks 1–8
 or 9–16 depending on the selected bank. For banking, fader pickup, and LEDs, see
 the [controller views](cli.md#visualization-commands). Run
 `show midi midimix` to inspect the configured bindings.
@@ -92,10 +93,10 @@ the [controller views](cli.md#visualization-commands). Run
 ## BeatStep Pro Controller
 
 The dedicated controller is automatically discovered after startup when exactly
-one matching input is present. `--beatstep-input` or `beatstep input <port>`
-selects a specific input; `beatstep input` discovers it explicitly. Saved targets
-reconnect by name after replug, not by unstable hardware index. `beatstep close`
-releases held notes/nudges and disables reconnection until explicitly opened.
+one matching input is present. `--beatstep-input` or `midi input beatstep <port>`
+selects a specific input; `midi input beatstep` discovers it explicitly. Saved
+targets reconnect by name after replug, not by unstable hardware index.
+`midi input beatstep close` releases held notes/nudges and disables reconnection until explicitly opened.
 Do not open the same port as generic MIDI input.
 
 The profile in `src/vcpi/controllers/beatstep_pro.py` matches a captured
@@ -122,8 +123,8 @@ recall, and performance pads to Gate MIDI Note. Custom `BeatStepProProfile`
 mappings can use notes or CCs for buttons and pads, but CONTROL must stay on
 a channel unused by the sequencers.
 
-To check what the hardware actually sends, run `beatstep` to confirm the
-input is open, then run `debug on` and move one control at a time. Look in the
+To check what the hardware actually sends, run `show midi beatstep` to confirm
+the input is open, then run `debug on` and move one control at a time. Look in the
 daemon terminal or service journal (not the client) for
 `vcpi.controllers.beatstep_pro` lines such as `MIDI ch 16 CC 20 value=127`.
 The log shows incoming channels and values even when they don't match the
@@ -213,7 +214,7 @@ connection, expected profile and mappings. `show midi beatstep` shows only the
 BeatStep Pro group, including fixed note routes and mappings for the current focus:
 unassigned, unsupported, empty and disconnected slots, ranges, modes and
 unavailable reasons. Hardware sequencers retain their fixed routing,
-independently of focus and generic `midi link` routes, and do not control vcpi
+independently of focus and generic `.midi_in` routes, and do not control vcpi
 sequence banks.
 
 Use the BeatStep Pro's INT sync mode to supply its own clock. Received MIDI

@@ -72,7 +72,7 @@ Hidden directories present in the workspace:
 - MIDI channels are `1-16`.
 - `fx_index` values in CLI commands are `1-based`.
 - `master` refers to the global master effects bus.
-- `midi link <ch> <track>` only changes internal routing; it does **not** open hardware ports.
+- `set <track> .midi_in <channels|off>` assigns generic MIDI channels without opening hardware ports.
 - Use `midi ports input` / `midi ports output` to discover current indexes before opening devices.
 - Port indexes can change after reboot or replug.
 - Sessions support only the current format (currently `3`). Reject other versions; do not add backward-compatibility readers or migrations when changing the format.

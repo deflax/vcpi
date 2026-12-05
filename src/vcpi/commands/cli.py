@@ -128,16 +128,8 @@ class HostCLI(cmd.Cmd):
         return devices.audio(CommandContext(self.host, self._print), arg)
 
     def do_midi(self, arg):
-        """Manage MIDI ports and routing."""
+        """Manage generic and dedicated MIDI connections."""
         return devices.midi(CommandContext(self.host, self._print), arg)
-
-    def do_midimix(self, arg):
-        """Open MIDI Mix control input or LED feedback output."""
-        return devices.midimix(CommandContext(self.host, self._print), arg)
-
-    def do_beatstep(self, arg):
-        """Connect or disconnect the supported BeatStep Pro controller."""
-        return devices.beatstep(CommandContext(self.host, self._print), arg)
 
     def do_clock(self, arg):
         """Inspect or select the shared musical timing source."""

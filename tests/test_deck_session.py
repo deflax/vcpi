@@ -1,5 +1,6 @@
 """Format-3 deck identity, paused restore, routed input and daemon commands."""
 
+import io
 import json
 import pickle
 from pathlib import Path
@@ -17,6 +18,7 @@ import numpy as np
 from vcpi.audio.protocol import CONTROL_LIMIT, STATE_LIMIT
 from vcpi.controllers.midi_input import MidiInputController
 from vcpi.client import _read_response_lines
+from vcpi.commands.cli import HostCLI
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.host import VcpiCore
 from vcpi.server import VcpiServer
@@ -170,7 +172,8 @@ class DeckSessionTests(unittest.TestCase):
             **host.engine.tracks[0].deck, "track_id": selected,
             "song_states": {}, "cue": 0.25, "position": 0.75, "pitch": -1.25,
         }, "A")
-        host.route(3, 0)
+        cli = HostCLI(host, stdout=io.StringIO(), owns_host=False)
+        cli.onecmd("set 1 .midi_in 4")
         host.engine.set_track_state(0, gain=0.4, muted=True, eq_low=-12, eq_mid=3, eq_high=-6)
         host.engine.set_parameter(0, "play", True)
         host.engine.set_parameter(0, "nudge", 1)
@@ -720,6 +723,20 @@ class DeckSessionTests(unittest.TestCase):
             self.assertIn(str(self.root / "first.wav"), paths)
             self.assertIn(str(self.root / "second.wav"), paths)
             self.assertIn("index", command("get 1"))
+            self.assertIn(".midi_in = 1,16", command("set 1 .midi_in 16,1"))
+            self.assertIn(".midi_in = 10", command("set 16 .midi_in 10"))
+            self.assertIn("channel 16 is already assigned to track 1",
+                          command("set 16 .midi_in 2,16"))
+            for value in ("0", "17", "1,", "on", "1,off"):
+                self.assertIn("Error:", command(f"set 1 .midi_in {value}"))
+            self.assertIn("Error:", command("set master .midi_in 2"))
+            self.assertIn(".midi_in = 10", command("get 16 .midi_in"))
+            self.assertIn(".midi_in = 1,16", command("get 1"))
+            self.assertEqual(host.channel_map, {0: 0, 9: 15, 15: 0})
+            self.assertIn(".midi_in = 1", command("set 1 .midi_in 1"))
+            self.assertIn(".midi_in = 10,16", command("set 16 .midi_in 10,16"))
+            self.assertIn(".midi_in = off", command("set 1 .midi_in off"))
+            self.assertEqual(host.channel_map, {9: 15, 15: 15})
             self.assertIn("request accepted", command("set 1 index 2"))
             selected = host.engine.tracks[0].deck["tracks"][1]["id"]
             status = self.await_status(host, 0, lambda state: state.get("requested_track_id") == selected)

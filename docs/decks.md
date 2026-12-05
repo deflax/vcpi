@@ -534,7 +534,8 @@ Status progress is capped at 10 Hz. There is no key lock/time stretching,
 scratching, reverse, loop-point editing, waveform UI or crossfader.
 
 Routed generic MIDI input uses the following local deck mapping. Route the device
-channel explicitly with `midi link <channel> <track>`, then open its input port.
+channel explicitly with `set <track> .midi_in <channel>`, then open its port
+with `midi input generic <port>`.
 Other source types retain their usual MIDI behaviour.
 
 | MIDI message | Deck action |
