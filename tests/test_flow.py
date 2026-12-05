@@ -423,6 +423,24 @@ class FlowTests(unittest.TestCase):
                     for _, marker in (group for group in (general, midimix, beatstep) if group not in groups):
                         self.assertNotIn(marker, text)
 
+    def test_show_colors_switch_values_but_not_track_numbers_or_midi_velocities(self):
+        self.track.muted = True
+        self.track.plugin.parameters["switch"] = ParameterSnapshot(kind="enum", valid_values=("0", "1"))
+        self.track.plugin.values["switch"] = "0"
+        snapshot = build_flow_snapshot(self.host)
+        for view in ("track1", "midimidimix"):
+            with self.subTest(view=view):
+                output = io.StringIO()
+                console = Console(file=output, width=160, force_terminal=True, color_system="standard",
+                                  no_color=False)
+                flow_display.display_flow(console, snapshot, view)
+                text = output.getvalue()
+                self.assertIn("\x1b[32mtrue\x1b[0m", text)
+                self.assertIn("\x1b[31mfalse\x1b[0m", text)
+                # Only the binary mapping's current value and two choices get digit colours.
+                digits = re.findall(r"\x1b\[(?:31|32)m([01])\x1b\[0m", text)
+                self.assertEqual(digits, ["0", "0", "1"] if view == "track1" else [])
+
     def test_track_view_includes_metadata_and_worker_diagnostics(self):
         rows = self.rows("track1")
         labels = {row[0] for row in rows}

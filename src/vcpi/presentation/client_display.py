@@ -9,6 +9,8 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from vcpi.presentation.terminal_text import is_binary_values, switch_text
+
 
 def _logo_colour(column: int, row: int, width: int, height: int) -> str:
     """Diagonal blend with broad yellow/purple ends and a narrow green centre."""
@@ -64,14 +66,14 @@ def _help(console: Console, lines: list[str]) -> None:
         elif line.startswith("  "):
             name, _, summary = stripped.partition(" ")
             table.add_row(Text(category, style=colour), Text(name, style=colour),
-                          Text(summary.strip()))
+                          switch_text(summary.strip()))
             category = ""
         else:
             notes.append(line)
     if table.row_count:
         console.print(table)
     for note in notes:
-        console.print(Text(note))
+        console.print(switch_text(note))
 
 
 def _status_table(lines: list[str], title: str) -> Table | None:
@@ -89,7 +91,7 @@ def _status_table(lines: list[str], title: str) -> Table | None:
             table.add_section()
         elif " : " in body:
             key, value = body.split(" : ", 1)
-            table.add_row(Text(key.strip()), Text(value))
+            table.add_row(Text(key.strip()), switch_text(value))
         else:
             table.add_row(Text(body, style="bold"), Text(""))
     return table
@@ -113,11 +115,14 @@ def _get_table(lines: list[str]) -> Table | None:
             return None
         name, value = line.lstrip().split(" = ", 1)
         range_text = ""
-        match = re.search(r"  \((?:range|choices) (.*)\)$", value)
+        match = re.search(r"  \((range|choices) (.*)\)$", value)
+        choices = match is not None and match[1] == "choices"
         if match:
-            range_text = match.group(1)
+            range_text = match[2]
             value = value[:match.start()]
-        table.add_row(Text(name), Text(value), Text(range_text))
+        binary_choices = choices and is_binary_values(range_text)
+        table.add_row(Text(name), switch_text(value, binary=match is None or binary_choices),
+                      switch_text(range_text, binary=binary_choices) if choices else Text(range_text))
     return table
 
 
@@ -145,15 +150,21 @@ def display_response(console: Console, command: str, lines: list[str]) -> None:
     logo_row = 0
     # Preserve spacing and width for diagrams, including on narrow terminals.
     for line in lines:
-        text = Text(line)
-        if logo_width and line.strip() and set(line) <= set(" █░"):
+        if line.lstrip().startswith(("Error:", "***")):
+            text = Text(line, style="bold red")
+        elif logo_width and line.strip() and set(line) <= set(" █░"):
+            text = Text(line)
             for column, char in enumerate(line):
                 if char in "█░":
                     colour = _logo_colour(column, logo_row, logo_width, len(logo_lines))
                     text.stylize(colour, column, column + 1)
             logo_row += 1
-        if line.lstrip().startswith(("Error:", "***")):
-            text.stylize("bold red")
-        elif name == "show":
-            text.stylize("cyan")
+        else:
+            field, separator, value = line.partition(" = ") if name in ("get", "set") else ("", "", line)
+            text = switch_text(value if separator else line, style="cyan" if name == "show" else "",
+                               binary=True)
+            if separator:
+                prefix = Text(field + separator)
+                prefix.append_text(text)
+                text = prefix
         console.print(text, soft_wrap=True)

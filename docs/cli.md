@@ -40,6 +40,9 @@ and Rich for terminal presentation. `help`, `get`, `status`, and
 `show` use tables. Bare `show` prints a compact overview at the prompt.
 Piped output remains plain text.
 Other responses, including `help <command>`, retain their text.
+Switch values use green for `true`/`on` and red for `false`/`off`.
+Bare `1` and `0` in parameter values or binary choices follow the same colours;
+track numbers, ranges and other measurements aren't switches.
 
 - Up/Down recall commands from the current client session.
 - `Ctrl-C` cancels the current input without disconnecting.
@@ -163,9 +166,9 @@ describe different conditions. A track being muted or audio being stopped does
 not disable its controller bindings.
 
 The overview keeps one row per stage; focused views retain full values through
-wrapping. Colours come from explicit state: green for healthy/mapped,
+wrapping. Health colours come from explicit state: green for healthy/mapped,
 yellow for warnings/unavailable conditions, red for errors and dim for neutral
-entries—not words found inside plugin names or descriptions.
+entries.
 
 Generic MIDI inputs share the channel map; sequencer banks target tracks directly.
 On every loaded strip (VCV, Pd or deck), the MIDI Mix knobs control high, mid

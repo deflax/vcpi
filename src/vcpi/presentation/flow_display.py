@@ -9,6 +9,7 @@ from rich.text import Text
 
 from vcpi.models import NUM_TRACKS
 from vcpi.presentation.show_request import select_flow_sections
+from vcpi.presentation.terminal_text import switch_text
 
 
 def _section_id(view: str) -> str:
@@ -23,9 +24,9 @@ _STATE_COLOURS = {
 }
 
 
-def _cell_text(cell: str, state: str | None = None) -> Text:
-    """Apply explicit snapshot semantics without interpreting literal cell text."""
-    return Text(cell, style=_STATE_COLOURS.get(state, ""))
+def _cell_text(cell: str, state: str | None, *, label: bool) -> Text:
+    style = _STATE_COLOURS.get(state, "")
+    return Text(cell, style=style) if label else switch_text(cell, style=style)
 
 
 def _section_table(section: dict, width: int) -> Table:
@@ -54,7 +55,7 @@ def _section_table(section: dict, width: int) -> Table:
                     text.append("\n")
                 text.append(column, style="bold cyan")
                 text.append(": ")
-                text.append_text(_cell_text(cell, cell_state(row_index, index)))
+                text.append_text(_cell_text(cell, cell_state(row_index, index), label=index == 0))
             table.add_row(text)
     else:
         for index, column in enumerate(columns):
@@ -65,7 +66,7 @@ def _section_table(section: dict, width: int) -> Table:
             )
         for row_index, row in enumerate(section["rows"]):
             table.add_row(*(
-                _cell_text(cell, cell_state(row_index, index))
+                _cell_text(cell, cell_state(row_index, index), label=index == 0)
                 for index, cell in enumerate(row)
             ))
     return table

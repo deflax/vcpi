@@ -285,6 +285,43 @@ class ParameterDisplayTests(unittest.TestCase):
         self.assertIn("Source controls:", text)
         self.assertIn("Mixer:", text)
 
+    def test_interactive_switch_colors_match_across_command_output(self):
+        self.instrument.parameters.update(
+            enabled=ParameterSnapshot(kind="bool"),
+            switch=ParameterSnapshot(kind="enum", valid_values=("0", "1")),
+            count=ParameterSnapshot(kind="int", range=(0, 9)),
+            length=ParameterSnapshot(kind="enum", valid_values=("1/2", "1", "2")),
+        )
+        self.instrument.values.update(enabled=True, switch="0", count=1, length="1")
+        cases = (
+            ("get 1", self.execute("get 1").splitlines(), (("True", 32), ("off", 31), ("0", 31), ("1", 32))),
+            ("set 1 switch 1", ["  switch = 1"], (("1", 32),)),
+            ("set 1 switch 0", ["  switch = 0"], (("0", 31),)),
+            ("set 1 switch nope", ["Error: invalid value", "Usage: set <track> <name> <value>", "Choose on or off"],
+             (("on", 32), ("off", 31))),
+            ("debug", ["  Debug logging: off (log level: INFO)"], (("off", 31),)),
+            ("status", ["+----+", "| Flag : false |", "| Callbacks : 0 |", "+----+"], (("false", 31),)),
+            ("help debug", ["Usage: debug [on|off]", "Booleans: true/false"], (("on", 32), ("false", 31))),
+        )
+        for command, lines, values in cases:
+            with self.subTest(command=command):
+                rendered = io.StringIO()
+                console = Console(file=rendered, width=140, force_terminal=True, color_system="standard",
+                                  no_color=False)
+                display_response(console, command, lines)
+                for value, color in values:
+                    self.assertIn(f"\x1b[{color}m{value}\x1b[0m", rendered.getvalue())
+        rendered = io.StringIO()
+        console = Console(file=rendered, width=140, force_terminal=True, color_system="standard",
+                          no_color=False)
+        display_response(console, "get 1 count", self.execute("get 1 count").splitlines())
+        display_response(console, "get 1 length", self.execute("get 1 length").splitlines())
+        display_response(console, "focus", ["  Focus on track 1: /music/off.wav [bold]"])
+        text = rendered.getvalue()
+        self.assertNotIn("\x1b[32m", text)
+        self.assertNotIn("\x1b[31m", text)
+        self.assertIn("Focus on track 1: /music/off.wav [bold]", text)
+
 
 
 if __name__ == "__main__":
