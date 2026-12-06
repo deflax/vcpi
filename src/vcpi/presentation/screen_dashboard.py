@@ -669,19 +669,22 @@ class Dashboard:
                 colour = _ACCENT if band > 0 else _AMBER if band < 0 else _TEXT
                 draw.text((x + 5, y), label, _MUTED, font=small, anchor="lm")
                 draw.text((x + 45, y), _db_label(band), colour, font=small, anchor="rm")
-            draw.line((x + 5, 50, x + 45, 50), _LINE)
-            draw.text((x + 5, 57), "F", _MUTED, font=small, anchor="lm")
-            draw.text((x + 45, 57), _db_label(controls.fader_db), _TEXT, font=small, anchor="rm")
+            self._draw_mixer_fader(draw, x + 5, x + 45, controls.fader_db)
         return tile
+
+    def _draw_mixer_fader(self, draw: ImageDraw.ImageDraw, left: int, right: int, db: float | None) -> None:
+        font = self._fonts[11]
+        width = right - left - 8  # Leave room for the F label and a gap.
+        draw.line((left, 50, right, 50), _LINE)
+        draw.text((left, 57), "F", _MUTED, font=font, anchor="lm")
+        draw.text((right, 57), _clip(_db_label(db), width, font), _TEXT, font=font, anchor="rm")
 
     def _mixer_master_gain(self, db: float | None) -> Image.Image:
         tile = Image.new("RGB", (_MIXER_MASTER_WIDTH, 64), _BACKGROUND)
         draw = ImageDraw.Draw(tile)
         center = _MIXER_MASTER_CENTER
         draw.rounded_rectangle((center - 22, 0, center + 21, 63), 4, fill=_SURFACE, outline=_ACCENT)
-        draw.text((center, 18), "FADER dB", _MUTED, font=self._fonts[10], anchor="mm")
-        font = self._fonts[13]
-        draw.text((center, 40), _clip(_db_label(db), 38, font), _TEXT, font=font, anchor="mm")
+        self._draw_mixer_fader(draw, center - 19, center + 17, db)
         return tile
 
     def _mixer_readouts(self, state: MixerState) -> Image.Image:
