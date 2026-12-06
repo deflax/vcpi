@@ -137,6 +137,8 @@ class StartupTests(unittest.TestCase):
         tracks = host.engine.tracks.copy()
         tracks[1] = InstrumentTrack("Deck", "/deck", object(), source_type="deck")
         with patch.object(host.engine, "tracks", tracks):
+            host.track_focus.select(0)
+            self.assertEqual(host.screen_pages.page, "track")
             host.track_focus.select(1)
             self.assertEqual(host.screen_pages.page, "decks")
             host.midimix.on_midi(([0x90, 26, 127], 0))

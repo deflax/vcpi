@@ -11,10 +11,11 @@ from unittest.mock import patch
 
 from PIL import Image, ImageChops, ImageColor
 
-from vcpi.models import ScreenPages, TrackFocus
+from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
+from vcpi.models import InstrumentTrack, ScreenPages, SourceControl, TrackFocus
 from vcpi.presentation.screen_dashboard import (
     Dashboard, DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip, Notice,
-    PlaylistState, UnderrunMonitor, dashboard_state, mixer_state, rgb565, screen_state,
+    PlaylistState, TrackState, UnderrunMonitor, dashboard_state, mixer_state, rgb565, screen_state,
 )
 
 if TYPE_CHECKING:
@@ -286,6 +287,36 @@ class ScreenDashboardTests(unittest.TestCase):
         self.assertIsNone(pinned.number)
         focus.select(1)
         self.assertEqual(screen_state(host), applied)
+
+    def test_track_focus_shows_the_target_and_updates_with_the_applied_control_value(self):
+        pages = ScreenPages()
+        focus = TrackFocus()
+        parameter = ParameterSnapshot(label="Filter Cutoff", string_value="240 Hz")
+        synth = PluginSnapshot(12, parameters={"cutoff": parameter}, values={"cutoff": 240.0})
+        track = InstrumentTrack("Bass", "bass.pd", synth, midi_channels={0, 5}, source_type="pd", generation=3)
+        host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus,
+                                               engine=SimpleNamespace(tracks=[None, track])))
+        pages.enable_follow()
+        pages.activity("track", 1, SourceControl(3, "cutoff"))
+        before = screen_state(host)
+        self.assertEqual(before, TrackState(2, "Bass", "PURE DATA", "1, 6", "Filter Cutoff", "240 Hz"))
+        parameter.string_value = "880 Hz"
+        after = screen_state(host)
+        self.assertEqual(after, TrackState(2, "Bass", "PURE DATA", "1, 6", "Filter Cutoff", "880 Hz"))
+        ui = Dashboard((480, 320))
+        (_, _, prior), = ui.updates(before)
+        (x, y, tile), = ui.updates(after, before)
+        self.assertEqual((x % 32, tile.width % 32), (0, 0))
+        prior.paste(tile, (x, y))
+        (_, _, expected), = ui.updates(after)
+        self.assertEqual(prior.tobytes(), expected.tobytes())
+
+        pages.select("track")
+        self.assertEqual(screen_state(host), TrackState(1, "Empty track", "NO SOURCE"))
+        focus.select(1)
+        self.assertEqual(screen_state(host), after)
+        track.generation += 1
+        self.assertEqual(screen_state(host), TrackState(2, "Bass", "PURE DATA", "1, 6"))
 
     def test_deck_marquee_moves_only_long_labels_and_resets_after_track_changes(self):
         dashboard = Dashboard((480, 320))

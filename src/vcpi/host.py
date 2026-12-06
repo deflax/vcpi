@@ -76,7 +76,7 @@ class VcpiCore:
     def _follow_track_focus(self):
         index, _ = self.track_focus.snapshot()
         track = self.engine.tracks[index]
-        self.screen_pages.activity("decks" if track is not None and track.source_type == "deck" else "mixer")
+        self.screen_pages.activity("decks" if track is not None and track.source_type == "deck" else "track")
 
     def _feed_deck_clock(self, bpm, beat, sampled_at):
         decks = [(index, track.generation)

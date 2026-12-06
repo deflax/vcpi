@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.protocol import AudioProcessError
+from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.models import InstrumentTrack
 
 
@@ -27,10 +28,10 @@ class AudioControlActivityTests(unittest.TestCase):
         engine._exchange = Mock(return_value=None)  # No owner process or hardware.
         self.pages = []
 
-        def activity(page, track):
+        def activity(page, track, control):
             self.assertFalse(engine._rpc_lock.locked())
             self.assertFalse(engine._input_lock.locked())
-            self.pages.append(page if track is None else (page, track))
+            self.pages.append((page, track, control.name) if control else page if track is None else (page, track))
 
         engine.on_control_activity = activity
 
@@ -83,6 +84,16 @@ class AudioControlActivityTests(unittest.TestCase):
         engine.enqueue_param_change(0, "pitch", 2)
         engine.enqueue_deck_selection(0, 1, "song", generation=2)
         self.assertEqual(self.pages, ["decks", ("playlist", 0), "decks", "mixer", "mixer"])
+
+    def test_instrument_knob_and_cli_parameter_follow_but_inserts_and_stale_knobs_do_not(self):
+        engine = self.engine
+        engine.tracks[1].plugin = PluginSnapshot(8, parameters={"cutoff": ParameterSnapshot()})
+        engine.enqueue_param_change(1, "cutoff", 0.2, generation=2)
+        engine.enqueue_param_change(1, "cutoff", 0.2, generation=3, fx_index=0, fx_token=8)
+        self.assertEqual(self.pages, [])
+        engine.enqueue_param_change(1, "cutoff", 0.4, generation=3)
+        engine.set_parameter(1, "cutoff", 0.7)
+        self.assertEqual(self.pages, [("track", 1, "cutoff"), ("track", 1, "cutoff")])
 
     def test_full_queue_does_not_report_discarded_control(self):
         engine = self.engine

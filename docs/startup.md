@@ -151,10 +151,11 @@ for eight track strips and a dedicated master strip. `screen playlist` pins the
 focused deck's playlist, and `screen overview` returns to the first page.
 **Follow** is the startup default: it switches to Overview on clock, transport,
 or audio changes; Mixer on mixer adjustments or MIDI Mix bank changes; Playlist
-on song selection; and Decks on other deck controls. Track focus selects Decks
-for a deck, or Mixer otherwise. Routine beat and playback progress do not switch
-pages. `screen auto` rotates through the pages every 10 seconds, starting from
-the current page. `screen follow` returns to Follow mode.
+on song selection; Decks on other deck controls; and Track Focus on instrument
+source controls. Selecting a track brings up Decks for a deck, or Track Focus
+otherwise. Routine beat and playback progress do not switch pages.
+`screen auto` rotates through the pages every 10 seconds, starting from the
+current page. `screen follow` returns to Follow mode.
 `screen` reports the current page and mode. Selecting a named page or pressing
 a page pad pins the result and leaves Follow or slideshow mode.
 
@@ -168,6 +169,11 @@ title), and detected BPM. It centers on the requested song while it loads and
 marks it as loaded only after the deck confirms it. Turning the index control
 still requests a load immediately; displaying the playlist does not change
 playback or add a confirmation step.
+
+`screen track` pins **Track Focus**. It shows the focused track, source type,
+assigned generic MIDI channels, and the last instrument source control you
+touched, with its applied value. Mixer, deck transport, and playlist controls
+retain their own pages.
 
 On the factory BeatStep Pro CONTROL map, G#/Mixolydian and A# cycle backward
 and forward through the pages. Changing track focus or MIDI Mix banks does

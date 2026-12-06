@@ -7,14 +7,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 from time import monotonic
-from typing import Literal
+from typing import Literal, NamedTuple
 
 NUM_TRACKS = 16
 MIXER_EQ_BANDS = ("eq_low", "eq_mid", "eq_high")
 MIXER_EQ_MIN_DB = -24.0
 MIXER_EQ_MAX_DB = 6.0
 MIXER_TRIM_MAX_DB = 6.0
-SCREEN_PAGES = ("overview", "decks", "mixer", "playlist")
+SCREEN_PAGES = ("overview", "decks", "mixer", "playlist", "track")
 SCREEN_MODES = (*SCREEN_PAGES, "auto", "follow")
 _SCREEN_PAGE_SECONDS = 10
 ScreenMode = Literal["pinned", "auto", "follow"]
@@ -55,6 +55,11 @@ class TrackFocus:
             callback()
 
 
+class SourceControl(NamedTuple):
+    generation: int
+    name: str
+
+
 class ScreenPages:
     """Daemon-local display selection, independent of track focus and MIDI banks."""
 
@@ -64,6 +69,7 @@ class ScreenPages:
         self._mode: ScreenMode = "pinned"
         self._auto_since = 0.0
         self._activity_track: int | None = None
+        self._source_controls: dict[int, SourceControl] = {}
         self._lock = Lock()
 
     def _current_index(self) -> int:
@@ -82,11 +88,13 @@ class ScreenPages:
         with self._lock:
             return SCREEN_PAGES[self._current_index()], self._mode
 
-    def display(self) -> tuple[str, int | None]:
-        """Return the visible page and any track targeted by Follow activity."""
+    def display(self, focused: int) -> tuple[str, int, SourceControl | None]:
+        """Return the visible page, its target, and that track's last touched source control."""
         with self._lock:
             track = self._activity_track if self._mode == "follow" else None
-            return SCREEN_PAGES[self._current_index()], track
+            track = focused if track is None else track
+            page = SCREEN_PAGES[self._current_index()]
+            return page, track, self._source_controls.get(track) if page == "track" else None
 
     def enable_auto(self) -> None:
         with self._lock:
@@ -101,9 +109,11 @@ class ScreenPages:
                 self._activity_track = None
             self._mode = "follow"
 
-    def activity(self, page: str, track: int | None = None) -> None:
-        """Follow a control action only when the user has enabled Follow mode."""
+    def activity(self, page: str, track: int | None = None, control: SourceControl | None = None) -> None:
+        """Remember touched controls and follow gestures only in Follow mode."""
         with self._lock:
+            if track is not None and control is not None:
+                self._source_controls[track] = control
             if self._mode == "follow":
                 self._index = SCREEN_PAGES.index(page)
                 self._activity_track = track

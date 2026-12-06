@@ -16,7 +16,7 @@ from multiprocessing.connection import wait as wait_connections
 
 from vcpi.audio_state import apply_deck_status, hydrate_tracks
 from vcpi.deck_bank import encode_deck_message
-from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS
+from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS, SourceControl
 from vcpi.native_output import output_destination
 from vcpi.state_transport import (
     encode_native_message, receive_frame, send_frame, validate_native_state,
@@ -36,7 +36,7 @@ _MIXER_FIELDS = frozenset(("gain", "trim_db", "muted", "solo", *MIXER_EQ_BANDS))
 class RemoteAudioEngine:
     """Control-process facade: local snapshots, bounded inputs, explicit RPCs."""
 
-    on_control_activity: Callable[[str, int | None], None] | None = None
+    on_control_activity: Callable[[str, int | None, SourceControl | None], None] | None = None
 
     def __init__(self, sample_rate=44100, buffer_size=512):
         self.sample_rate = sample_rate
@@ -341,14 +341,23 @@ class RemoteAudioEngine:
         # The owner remains authoritative if a source changes while in flight.
         if activity is not None and (notify := self.on_control_activity) is not None:
             if kind == "master_gain":
-                notify(activity, None)
+                notify(activity, None, None)
             elif index is not None and 0 <= index < len(self.tracks):
                 track = self.tracks[index]
-                if (track is not None and track.generation == generation
-                        and (activity == "mixer" or
-                             (track.source_type == "deck" and track.worker_failure is None))):
-                    notify(activity, index if activity == "playlist" else None)
+                if track is not None and track.generation == generation:
+                    if activity == "mixer":
+                        notify(activity, None, None)
+                    elif track.worker_failure is None:
+                        if track.source_type == "deck":
+                            notify(activity, index if activity == "playlist" else None, None)
+                        elif kind == "parameter":
+                            self._notify_source_control(notify, index, track, payload[0])
         return True
+
+    @staticmethod
+    def _notify_source_control(notify, index, track, name):
+        if track.plugin is not None and name in track.plugin.parameters:
+            notify("track", index, SourceControl(track.generation, name))
 
     def enqueue_midi(self, track_index, message, generation=None):
         self._enqueue("midi", track_index, message.dict(), generation)
@@ -477,12 +486,12 @@ class RemoteAudioEngine:
                         track.midi_channels = {channel for channel, target in result.items() if target == index}
         if (notify := self.on_control_activity) is not None:
             if operation in {"start_audio", "stop_audio"}:
-                notify("overview", None)
+                notify("overview", None, None)
             elif (operation == "set_master_gain" or
                   (operation == "set_track_state" and not _MIXER_FIELDS.isdisjoint(arguments))):
-                notify("mixer", None)
+                notify("mixer", None, None)
             elif operation in {"load_deck", "update_deck_catalog", "sort_deck", "deck_command"}:
-                notify("decks", None)
+                notify("decks", None, None)
             elif (operation in {"set_parameter", "set_parameters"}
                   and arguments.get("fx_index") is None
                   and (operation == "set_parameter" or result["values"])):
@@ -490,9 +499,11 @@ class RemoteAudioEngine:
                 track = self.tracks[index] if index is not None else None
                 if track is not None and track.source_type == "deck":
                     if operation == "set_parameter" and arguments["name"] == "index":
-                        notify("playlist", index)
+                        notify("playlist", index, None)
                     else:
-                        notify("decks", None)
+                        notify("decks", None, None)
+                elif track is not None and operation == "set_parameter":
+                    self._notify_source_control(notify, index, track, arguments["name"])
         return result
 
     def set_parameter(self, track_index, name, value, fx_index=None):

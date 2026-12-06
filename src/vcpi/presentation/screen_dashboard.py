@@ -15,7 +15,7 @@ from tinytag import TinyTag, TinyTagException
 
 from vcpi.controllers.akai_midimix import STRIPS_PER_BANK
 from vcpi.deck_bank import playlist_by_bpm
-from vcpi.models import SCREEN_PAGES
+from vcpi.models import SCREEN_PAGES, SourceControl
 from vcpi.presentation.banner import SHORT_REVISION
 from vcpi.presentation.logo import logo_colour
 from vcpi.timeline import MusicalTimeline, TimelineSnapshot
@@ -147,7 +147,16 @@ class PlaylistState(NamedTuple):
     rows: tuple[PlaylistRow, ...] = ()
 
 
-ScreenState = DashboardState | DecksState | MixerState | PlaylistState
+class TrackState(NamedTuple):
+    number: int
+    name: str
+    source: str
+    midi: str = ""
+    control: str = ""
+    value: str = ""
+
+
+ScreenState = DashboardState | DecksState | MixerState | PlaylistState | TrackState
 
 
 class UnderrunMonitor:
@@ -274,9 +283,7 @@ def decks_state(host: VcpiCore) -> DecksState:
                       max(0, len(others) - 3))
 
 
-def _playlist_state(host: VcpiCore, index: int | None) -> PlaylistState:
-    if index is None:
-        index = host.track_focus.snapshot()[0]
+def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
     track = host.engine.tracks[index]
     if track is None or track.source_type != "deck":
         return PlaylistState(None)
@@ -295,6 +302,29 @@ def _playlist_state(host: VcpiCore, index: int | None) -> PlaylistState:
         title = _tagged_title(entry["path"], " ".join(entry["title"].split()))
         rows.append(PlaylistRow(slot, title, round(bpm, 1) if bpm and bpm > 0 else None, status))
     return PlaylistState(index + 1, deck.get("index"), tuple(rows))
+
+
+def _track_state(host: VcpiCore, index: int, control: SourceControl | None) -> TrackState:
+    track = host.engine.tracks[index]
+    if track is None:
+        return TrackState(index + 1, "Empty track", "NO SOURCE")
+    midi = ", ".join(str(channel + 1) for channel in sorted(track.midi_channels))
+    name = " ".join(track.name.split())
+    source = {"pd": "PURE DATA", "vcv": "VCV RACK", "deck": "DECK"}[track.source_type]
+    plugin = track.plugin
+    if control is not None and control.generation == track.generation and plugin is not None:
+        parameter = plugin.parameters.get(control.name)
+        if parameter is not None:
+            value = plugin.values.get(control.name)
+            display = parameter.string_value
+            if not display and value is not None:
+                display = f"{value:.6g}" if isinstance(value, float) else str(value)
+                if parameter.units:
+                    display += f" {parameter.units}"
+            return TrackState(index + 1, name, source, midi,
+                              " ".join((parameter.label or control.name).split()),
+                              " ".join(display.split()) or "--")
+    return TrackState(index + 1, name, source, midi)
 
 
 def _gain_db(amplitude: float) -> float | None:
@@ -350,13 +380,15 @@ def mixer_state(host: VcpiCore) -> MixerState:
 
 
 def screen_state(host: VcpiCore, *, recent_underrun: bool = False) -> ScreenState:
-    page, target = host.screen_pages.display()
+    page, target, control = host.screen_pages.display(host.track_focus.snapshot()[0])
     if page == "decks":
         return decks_state(host)
     if page == "mixer":
         return mixer_state(host)
     if page == "playlist":
         return _playlist_state(host, target)
+    if page == "track":
+        return _track_state(host, target, control)
     return dashboard_state(host, recent_underrun=recent_underrun)
 
 
@@ -432,7 +464,8 @@ class Dashboard:
         if SHORT_REVISION is not None:
             revision_x = self._wordmark_position[0] + self._wordmark.width + 10
             draw.text((revision_x, 25), SHORT_REVISION, _MUTED, font=self._fonts[11], anchor="lm")
-        label = f"{SCREEN_PAGES.index(page) + 1}/{len(SCREEN_PAGES)}  {page.upper()}"
+        name = "TRACK FOCUS" if page == "track" else page.upper()
+        label = f"{SCREEN_PAGES.index(page) + 1}/{len(SCREEN_PAGES)}  {name}"
         draw.text((448, 25), label, _MUTED, font=self._fonts[15], anchor="rm")
         draw.line((32, 46, 447, 46), _LINE)
         return image
@@ -487,6 +520,10 @@ class Dashboard:
             last_mixer = previous if isinstance(previous, MixerState) else None
             yield from self._compose("mixer", self._mixer_tiles(state, last_mixer), last_mixer is None)
             return
+        if isinstance(state, TrackState):
+            last_track = previous if isinstance(previous, TrackState) else None
+            yield from self._compose("track", self._track_tiles(state, last_track), last_track is None)
+            return
         previous = previous if isinstance(previous, DashboardState) else None
         full = self._background() if previous is None else None
         for index, ((x, y, width, height, size), value) in enumerate(zip(_TILES, state)):
@@ -538,6 +575,35 @@ class Dashboard:
             yield 0, 0, image
         else:
             yield from tiles
+
+    def _track_tiles(self, state: TrackState, previous: TrackState | None
+                     ) -> Iterator[tuple[int, int, Image.Image]]:
+        if (previous is None or state.number != previous.number or state.name != previous.name
+                or state.source != previous.source or state.midi != previous.midi):
+            tile = Image.new("RGB", (416, 106), _BACKGROUND)
+            draw = ImageDraw.Draw(tile)
+            draw.text((0, 15), f"TRACK {state.number:02d}", _ACCENT, font=self._fonts[17], anchor="lm")
+            draw.text((415, 15), state.source, _MUTED, font=self._fonts[15], anchor="rm")
+            font = self._fonts[34]
+            draw.text((0, 54), _clip(state.name, 416, font), _TEXT, font=font, anchor="lm")
+            routes = f"GENERIC MIDI  CH {state.midi}" if state.midi else "GENERIC MIDI  —"
+            font = self._fonts[15]
+            draw.text((0, 88), _clip(routes, 416, font), _MUTED, font=font, anchor="lm")
+            yield 32, 54, tile
+        if previous is None or state.control != previous.control or state.value != previous.value:
+            tile = Image.new("RGB", (416, 139), _SURFACE)
+            draw = ImageDraw.Draw(tile)
+            draw.text((16, 20), "LAST SOURCE CONTROL", _MUTED, font=self._fonts[13], anchor="lm")
+            font = self._fonts[26]
+            if state.control:
+                draw.text((16, 53), _clip(state.control, 384, font), _TEXT, font=font, anchor="lm")
+                font = self._fonts[44]
+                if font.getlength(state.value) > 384:
+                    font = self._fonts[26]
+                draw.text((16, 100), _clip(state.value, 384, font), _ACCENT, font=font, anchor="lm")
+            else:
+                draw.text((16, 76), "No control moved", _MUTED, font=font, anchor="lm")
+            yield 32, 166, tile
 
     def _playlist_tiles(self, state: PlaylistState, previous: PlaylistState | None, now: float
                         ) -> Iterator[tuple[int, int, Image.Image]]:
