@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from PIL import Image, ImageDraw, ImageFont
 
 from vcpi.controllers.akai_midimix import STRIPS_PER_BANK
-from vcpi.timeline import MusicalTimeline
+from vcpi.timeline import MusicalTimeline, TimelineSnapshot
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
@@ -29,17 +29,25 @@ _CLOCKS = {"internal": "Internal", "link": "Ableton Link", "beatstep": "BeatStep
 _BAR_BEATS = int(MusicalTimeline.BAR)
 _PHASE_STEPS_PER_BEAT = 4
 _PHASE_TILE = (160, 194, 288, 16)
+_CLOCK_HEALTH_TILE = (320, 101, 128, 19, 13)
+_WARNING_TILE = (32, 291, 416, 25, 17)
+_UNDERRUN_NOTICE_SECONDS = 5.0
 
 # Rev A expects entire 64-byte pixel packets. Each update starts on a
 # 32-pixel boundary and has a width divisible by 32 (RGB565).
 _TILES = (
     (32, 82, 256, 83, 82),  # BPM
-    (320, 76, 128, 34, 20),  # Clock
-    (320, 132, 128, 34, 20),  # Transport
+    (320, 75, 128, 26, 20),  # Clock
+    (320, 137, 128, 32, 20),  # Transport
     (320, 226, 128, 31, 20),  # Audio state
-    (32, 255, 416, 52, 26),  # Output device
+    (32, 255, 416, 34, 26),  # Output device
     (32, 187, 96, 29, 26),  # Running beat number
 )
+
+
+class Notice(NamedTuple):
+    text: str
+    colour: str
 
 
 class DashboardState(NamedTuple):
@@ -50,6 +58,8 @@ class DashboardState(NamedTuple):
     output: str
     beat: int | None
     bar_phase: int | None  # Quarter-beat steps within the bar
+    clock_health: Notice | None = None
+    warning: Notice | None = None
 
 
 class FeaturedDeck(NamedTuple):
@@ -84,25 +94,73 @@ class MixerState(NamedTuple):
 ScreenState = DashboardState | DecksState | MixerState
 
 
-def dashboard_state(host: VcpiCore) -> DashboardState:
+class UnderrunMonitor:
+    """Track recent increases, not the lifetime count reported by the audio owner."""
+
+    def __init__(self) -> None:
+        self._count: int | None = None
+        self._until: float | None = None
+
+    def observe(self, count: int, now: float) -> bool:
+        previous = self._count
+        self._count = count
+        if previous is not None and count > previous:
+            self._until = now + _UNDERRUN_NOTICE_SECONDS
+        elif previous is not None and count < previous:
+            self._until = None
+        return self._until is not None and now < self._until
+
+
+def _clock_health(host: VcpiCore, sample: TimelineSnapshot) -> Notice | None:
+    if sample.active_source == "link":
+        peers = host.link.num_peers
+        return Notice(f"{peers} {'PEER' if peers == 1 else 'PEERS'}", _GREEN if peers else _MUTED)
+    if sample.active_source == "beatstep":
+        return Notice("LOCKED", _GREEN) if sample.position_confirmed else Notice("UNCONFIRMED", _AMBER)
+    if "; acquiring " in sample.status:
+        return Notice("SYNC AT BAR", _AMBER)
+    if sample.source in ("auto", "beatstep"):
+        if sample.status.startswith("holdover"):
+            return Notice("HOLDOVER", _AMBER)
+        if sample.status.startswith("waiting for clock"):
+            return Notice("WAITING", _AMBER)
+    if sample.source == "link":
+        return Notice("LINK OFF", _AMBER)
+    return None
+
+
+def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> DashboardState:
     """Read display values from the control process, without polling audio owners."""
     sample = host.timeline.cached_snapshot
     bpm = sample.bpm
     tempo = f"{bpm:.1f}" if 0.1 <= bpm < 1000 else f"{bpm:.3g}"
     engine = host.engine
     name = engine.audio_output_name
-    running = engine.running
-    audio = "LIVE" if running else "FAILED" if engine.failure else "STOPPED"
+    failure = engine.failure
+    running = engine.running and not failure
+    audio = "FAILED" if failure else "LIVE" if running else "STOPPED"
     output = " ".join(name.split()) if name else "No device open"
     if name and not running:
         output = f"Last: {output}"
+    warning = None
+    if failure:
+        warning = Notice(f"Audio: {' '.join(failure.split())}", _RED)
+    else:
+        for index, track in enumerate(engine.tracks, 1):
+            if track is not None and track.worker_failure:
+                reason = " ".join(track.worker_failure.split())
+                warning = Notice(f"Track {index:02d} failed: {reason}", _RED)
+                break
+        if warning is None and running and recent_underrun:
+            warning = Notice("Recent audio underrun", _AMBER)
     beat = bar_phase = None
     if isfinite(sample.beat):
         beat = floor(sample.beat) + 1
         bar_phase = min(_BAR_BEATS * _PHASE_STEPS_PER_BEAT - 1,
                         int((sample.beat % _BAR_BEATS) * _PHASE_STEPS_PER_BEAT))
     return DashboardState(tempo, _CLOCKS[sample.active_source],
-                          "RUNNING" if sample.running else "STOPPED", audio, output, beat, bar_phase)
+                          "RUNNING" if sample.running else "STOPPED", audio, output, beat, bar_phase,
+                          _clock_health(host, sample), warning)
 
 
 def decks_state(host: VcpiCore) -> DecksState:
@@ -146,13 +204,13 @@ def mixer_state(host: VcpiCore) -> MixerState:
     return MixerState(offset, round(engine.master_gain * 100), strips)
 
 
-def screen_state(host: VcpiCore) -> ScreenState:
+def screen_state(host: VcpiCore, *, recent_underrun: bool = False) -> ScreenState:
     page = host.screen_pages.page
     if page == "decks":
         return decks_state(host)
     if page == "mixer":
         return mixer_state(host)
-    return dashboard_state(host)
+    return dashboard_state(host, recent_underrun=recent_underrun)
 
 
 def _time_label(seconds: int) -> str:
@@ -194,7 +252,7 @@ class Dashboard:
         draw.line((296, 62, 296, 165), _LINE)
         draw.line((32, 223, 447, 223), _LINE)
         for position, label in (((32, 70), "TEMPO / BPM"), ((320, 66), "CLOCK"),
-                                ((320, 122), "TRANSPORT"), ((32, 179), "BEAT"),
+                                ((320, 128), "TRANSPORT"), ((32, 179), "BEAT"),
                                 ((160, 179), "BAR PHASE"), ((32, 242), "AUDIO OUTPUT")):
             draw.text(position, label, _MUTED, font=self._fonts[15], anchor="lm")
         return image
@@ -247,6 +305,21 @@ class Dashboard:
         if previous is None or state.bar_phase != previous.bar_phase:
             x, y, _, _ = _PHASE_TILE
             tile = self._phase_tile(state.bar_phase)
+            if full is not None:
+                full.paste(tile, (x, y))
+            else:
+                yield x, y, tile
+        for (x, y, width, height, size), notice, old in (
+            (_CLOCK_HEALTH_TILE, state.clock_health, previous.clock_health if previous else None),
+            (_WARNING_TILE, state.warning, previous.warning if previous else None),
+        ):
+            if notice == old:
+                continue
+            tile = Image.new("RGB", (width, height), _BACKGROUND)
+            if notice is not None:
+                font = self._fonts[size]
+                ImageDraw.Draw(tile).text((0, height // 2), _clip(notice.text, width, font),
+                                         notice.colour, font=font, anchor="lm")
             if full is not None:
                 full.paste(tile, (x, y))
             else:

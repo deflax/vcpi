@@ -129,13 +129,16 @@ def _usb_writer() -> Iterator[_Write | None]:
 
 
 def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event) -> None:
-    from vcpi.presentation.screen_dashboard import Dashboard, rgb565, screen_state
+    from vcpi.presentation.screen_dashboard import Dashboard, UnderrunMonitor, rgb565, screen_state
 
     dashboard = Dashboard((_WIDTH, _HEIGHT))
+    underruns = UnderrunMonitor()
     previous = None
     while not stopping.is_set():
-        next_poll = time.monotonic() + 0.25
-        state = screen_state(host)
+        now = time.monotonic()
+        next_poll = now + 0.25
+        recent_underrun = underruns.observe(host.engine.underruns, now)
+        state = screen_state(host, recent_underrun=recent_underrun)
         if state != previous:
             for x, y, image in dashboard.updates(state, previous):
                 if stopping.is_set():

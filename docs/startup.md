@@ -136,6 +136,11 @@ drive the screen at a time.
 The logo gives way to **Overview**: tempo, clock, transport, running beat count,
 four-beat bar phase, and audio output. The beat and phase follow the shared
 transport and freeze when it stops.
+Clock health shows Link peer count, BeatStep Pro lock, or waiting/holdover
+status. The warning line stays blank when healthy. An audio output or owner
+failure takes priority over a failed track, then a recent underrun. An
+underrun warning clears five seconds after the last increase in the counter.
+
 Use `screen decks` for the focused deck and other playing decks, or `screen mixer`
 for eight track strips and master gain. `screen overview` returns to the first
 page. `screen auto` rotates through the three pages every 10 seconds, starting

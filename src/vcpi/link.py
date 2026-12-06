@@ -137,7 +137,8 @@ class LinkSync:
 
     @property
     def num_peers(self) -> int:
-        return self._link.num_peers if self._link else 0
+        link = self._link
+        return link.num_peers if link is not None else 0
 
     def timeline(self) -> tuple[float, float, float]:
         """Sample shared BPM, beat and local monotonic time without waiting.
