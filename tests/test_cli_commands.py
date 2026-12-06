@@ -159,21 +159,22 @@ class CLICommandTests(unittest.TestCase):
                 self.assertEqual(self.notes, [])
 
     def test_tempo_rejects_nonfinite_and_nonpositive_without_changing_state(self):
-        self.execute("clock tempo 240.5")
+        _, text = self.execute("clock 240.5")
+        self.assertIn("240.50 BPM", text)
         self.assertEqual(self.host.timeline.bpm, 240.5)
         for value in ("0", "-1", "nan", "inf", "-inf", "1e999", "not-a-number"):
-            for command in ("clock tempo ", "ableton link "):
+            for command in ("clock ", "ableton link "):
                 with self.subTest(command=command, value=value):
                     _, text = self.execute(command + value)
                     self.assertIn("Error:", text)
                     self.assertEqual(self.host.timeline.bpm, 240.5)
-        self.execute("clock tempo 100000")
+        self.execute("clock 100000")
         self.assertEqual(self.host.timeline.bpm, 100000)
 
     def test_clock_reports_timing_and_controls_the_stopped_position(self):
         now = 0.0
         self.host.timeline = MusicalTimeline(self.host.link, clock=lambda: now)
-        self.execute("clock tempo 90")
+        self.execute("clock 90")
         _, text = self.execute("clock source beatstep")
         self.assertIn("selected=beatstep active=internal", text)
         self.assertIn("waiting for clock", text)
@@ -211,8 +212,8 @@ class CLICommandTests(unittest.TestCase):
             "midi output midimix 0 extra", "midi output midimix close extra",
             "seq link 1 1 extra", "seq cut 1 extra", "seq clear 1 extra",
             "track 1 clear extra", "track 1 fx clear 1 extra", "track master fx clear 1 extra",
-            "ableton cut extra", "ableton link 120 extra", "clock tempo 120 extra",
-            "clock tempo", "clock source", "clock source internal extra",
+            "ableton cut extra", "ableton link 120 extra", "clock 120 extra",
+            "clock tempo 120", "clock source", "clock source internal extra",
             "clock start extra", "clock stop extra", "clock continue extra", "clock align extra",
             "set 1 .gain .5 extra", "set master .gain .5 extra", "set 1 .mute on extra",
             "set 1 .solo off extra", "get 1 .gain extra", "focus 1 extra",

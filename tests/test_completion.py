@@ -108,7 +108,8 @@ class CompletionTests(unittest.TestCase):
         for before in ("unknown ", "status ",
                        "audio stop ", "audio devices ", "audio diagnose ",
                        "debug on ", "mute 1 on ", "solo 1 off ", "note 1 ",
-                       "gain master ", "clock tempo ", "clock stop ", "ableton cut ", "ableton link "):
+                       "gain master ", "clock 12", "clock 128 ", "clock stop ",
+                       "ableton cut ", "ableton link "):
             with self.subTest(before=before):
                 self.assertEqual(self.matches(before), [])
 
@@ -132,9 +133,9 @@ class CompletionTests(unittest.TestCase):
                 ("midi ports ", {"input", "output"}),
                 ("midi input ", {"generic", "beatstep", "midimix"}),
                 ("midi output ", {"midimix"}),
-                ("clock ", {"tempo", "source", "start", "stop", "continue", "align"}),
+                ("clock ", {"source", "start", "stop", "continue", "align"}),
                 ("clock source ", {"auto", "internal", "link", "beatstep"}),
-                ("help clock ", {"tempo", "source", "start", "stop", "continue", "align"}),
+                ("help clock ", {"source", "start", "stop", "continue", "align"}),
                 ("ableton ", {"link", "cut"}),
                 ("debug ", {"on", "off"}),
                 ("track master ", {"fx"}),

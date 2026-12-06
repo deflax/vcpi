@@ -283,7 +283,7 @@ the current tempo.
 | Command | Meaning |
 |---|---|
 | `clock` | Show BPM, selected/active authority, sync status, running/stopped state, beat, bar phase, and position confidence |
-| `clock tempo <bpm>` | Set the shared tempo to a positive finite BPM |
+| `clock <bpm>` | Set the shared tempo to a positive finite BPM (for example, `clock 128`) |
 | `clock source auto\|internal\|link\|beatstep` | Select timing authority |
 | `clock start` | Reset shared position to beat one and run |
 | `clock stop` | Freeze built-in sequence position and release held notes |
@@ -316,5 +316,5 @@ Pointer still apply immediately.
 Link is a collaborative tempo/phase session, not a hardware master/slave bus.
 With Link selected, vcpi follows peer phase and shared transport changes. With
 BeatStep Pro selected and Link enabled, vcpi publishes received tempo, phase and
-transport to Link. `clock tempo` changes the timeline, but an external authority
-may replace that tempo; select `internal` for independent tempo control.
+transport to Link. Setting BPM with `clock` changes the timeline, but an external
+authority may replace that tempo; select `internal` for independent tempo control.

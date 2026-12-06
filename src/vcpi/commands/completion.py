@@ -241,7 +241,7 @@ def _complete_sequencing(ctx):
     empty = {"start_position": 0, "matches": []}
     if command == "clock":
         if not args:
-            return choices(("tempo", "source", "start", "stop", "continue", "align"))
+            return choices(("source", "start", "stop", "continue", "align"))
         return choices(("auto", "internal", "link", "beatstep")) if args == ["source"] else empty
     if command == "ableton":
         return choices(("link", "cut")) if not args else empty

@@ -179,7 +179,7 @@ def ableton(ctx, arg):
 
 def clock(ctx, arg):
     """Inspect or control the shared musical timeline."""
-    usage = "clock [tempo <bpm> | source <auto|internal|link|beatstep> | start | stop | continue | align]"
+    usage = "clock [<bpm> | source <auto|internal|link|beatstep> | start | stop | continue | align]"
     parts = ctx.tokens(arg, usage)
     if parts is None:
         return
@@ -189,8 +189,6 @@ def clock(ctx, arg):
         match parts:
             case []:
                 pass
-            case ["tempo", bpm]:
-                timeline.bpm = bpm
             case ["source", source]:
                 timeline.select_source(source)
             case ["start"]:
@@ -201,6 +199,8 @@ def clock(ctx, arg):
                 timeline.resume()
             case ["align"]:
                 timeline.align()
+            case [bpm] if bpm != "source":
+                timeline.bpm = bpm
             case _:
                 ctx.emit(f"Usage: {usage}")
                 return

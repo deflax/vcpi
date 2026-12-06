@@ -156,13 +156,12 @@ HELP_TOPICS = {
                             "port: zero-based output index or quoted name. Use midi ports output to find it.",
                             "The LED output can be opened or closed independently of the controls input."),
     "clock": ("Inspect or control shared timing",
-              "clock\nclock tempo <bpm>\nclock source auto|internal|link|beatstep\nclock start|stop|continue|align",
+              "clock\nclock <bpm>\nclock source auto|internal|link|beatstep\nclock start|stop|continue|align",
+              "bpm: positive finite beats per minute. Example: clock 128.\n"
               "No arguments: show BPM, selected/active source, sync status, and sequencer state and position.",
+              "An external timing source may override the new tempo. "
               "Transport actions control built-in sequences, not deck play/pause. Four beats per bar. "
               "Tempo and source are saved; live transport state and position are not restored."),
-    "clock tempo": ("Set the shared tempo", "clock tempo <bpm>",
-                    "bpm: positive finite beats per minute. Use bare clock to read the current BPM.",
-                    "An external timing source may override the new tempo. Example: clock tempo 128."),
     "clock source": ("Select timing authority", "clock source auto|internal|link|beatstep",
                      "auto: BeatStep Pro clock, then Link peers, then internal timing.",
                      "Connecting USB alone does not reset transport. Missing external clock holds over internally."),
@@ -194,7 +193,7 @@ HELP_TOPICS = {
                      "bpm: positive finite beats per minute; omitted preserves current tempo.",
                      "Reports actual enabled tempo. Example: ableton link 128. Related: ableton cut."),
     "ableton cut": ("Disable Ableton Link", "ableton cut", "No additional arguments or options.",
-                    "Disconnects Link; local tempo remains available. Related: clock tempo."),
+                    "Disconnects Link; local tempo remains available. Related: clock."),
     "save": ("Save a named session", "save [name]",
              "name: session name/path, optionally ending in .json; quote spaces.\nDefault: previously loaded named session.",
              "Relative names resolve under sessions/. The automatic session is written on shutdown. Example: save \"Live Set\". Related: load."),
