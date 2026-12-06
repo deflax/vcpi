@@ -209,7 +209,7 @@ class ScreenDashboardTests(unittest.TestCase):
         engine.running = False
         self.assertIsNone(mixer_state(host).strips[1].peak_db)
 
-    def test_page_switch_replaces_previous_pixels_and_gain_change_repaints_one_strip(self):
+    def test_page_switch_replaces_previous_pixels_and_gain_repaints_controls(self):
         dashboard = Dashboard((480, 320))
         overview = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open", 1, 0)
         decks = DecksState(None, None, (), 0)
@@ -237,17 +237,16 @@ class ScreenDashboardTests(unittest.TestCase):
         hot = quiet._replace(strips=(strips[0]._replace(peak_db=0), *strips[1:]))
         stopped = quiet._replace(running=False, strips=(strips[0]._replace(peak_db=None), *strips[1:]))
         (_, _, image), = dashboard.updates(quiet)
-        (x, y, patch), = dashboard.updates(hot, quiet)
-        self.assertEqual((x % 32, patch.width % 32), (0, 0))
-        self.assertEqual(patch.width, 32)
-        readout = patch.crop((0, patch.height - 18, patch.width, patch.height))
+        (_, _, readout), (x, _, meter) = dashboard.updates(hot, quiet)
+        self.assertEqual((x % 32, meter.width % 32), (0, 0))
+        self.assertLessEqual(meter.width, 64)
         red = ImageColor.getrgb("#ff8b89")
         self.assertIn(red, (colour for _, colour in readout.getcolors(readout.width * readout.height)))
         near = quiet._replace(strips=(strips[0]._replace(peak_db=-0.1), *strips[1:]))
-        (_, _, patch), = dashboard.updates(near, quiet)
-        readout = patch.crop((0, patch.height - 18, patch.width, patch.height))
+        (_, _, readout), (_, _, _) = dashboard.updates(near, quiet)
         self.assertNotIn(red, (colour for _, colour in readout.getcolors(readout.width * readout.height)))
-        for state, previous in ((hot, quiet), (quiet, hot), (stopped, quiet)):
+        empty = quiet._replace(strips=(MixerStrip(1, True), *strips[1:]))
+        for state, previous in ((hot, quiet), (quiet, hot), (stopped, quiet), (empty, stopped), (quiet, empty)):
             for x, y, patch in dashboard.updates(state, previous):
                 image.paste(patch, (x, y))
             (_, _, expected), = dashboard.updates(state)
@@ -262,12 +261,12 @@ class ScreenDashboardTests(unittest.TestCase):
 
         def filled(db):
             state = silent._replace(strips=(strips[0]._replace(peak_db=db), *strips[1:]))
-            (_, _, patch), = dashboard.updates(state, silent)
-            # Scan a column through the bar, above the readout.
-            column = patch.crop((15, 0, 16, patch.height - 18))
-            return [y for y in range(column.height) if column.getpixel((0, y)) in colours]
+            (_, _, image), = dashboard.updates(state)
+            # Scan a column through the bar, above the readout and controls.
+            return [y for y in range(84, 224) if image.getpixel((59, y)) in colours]
 
         full = filled(0)
+        self.assertGreater(len(full), 120)
         before, after = filled(-10), filled(-24)
         self.assertTrue(after)
         self.assertEqual(before[-1], full[-1])
