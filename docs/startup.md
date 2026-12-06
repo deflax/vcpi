@@ -127,11 +127,13 @@ The PID file is stored at `~/.config/vcpi/vcpi.pid`.
 ## USB startup screen
 
 On macOS and Linux, the daemon automatically draws the vcpi logo when it finds
-a Turing/TURZX 3.5-inch Rev A screen (`1a86:5722`, `USB35INCHIPSV2`) at startup.
-No flag or separate driver setup is needed. On Linux, the
-daemon user needs read/write access to the panel's `/dev/ttyACM*` device
-(usually through the `dialout` group or a udev rule). Only one program should
-drive the screen at a time.
+a Turing/TURZX 3.5-inch Rev A screen (`1a86:5722`, `USB35INCHIPSV2`). If the
+screen is absent or disconnects, the daemon looks for it once a second and
+redraws the dashboard when it returns. No flag or separate driver setup is needed.
+On Linux, unplugging is detected even when the dashboard is idle, and the daemon
+user needs read/write access to the panel's `/dev/ttyACM*` device (usually through
+the `dialout` group or a udev rule). Only one program should drive the screen at
+a time.
 
 The logo gives way to **Overview**: tempo, clock, transport, running beat count,
 four-beat bar phase, and audio output. The bar phase lights one marker at a

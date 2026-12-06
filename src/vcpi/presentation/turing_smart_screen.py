@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import select
 import struct
 import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from threading import Event, Thread
 from typing import TYPE_CHECKING
 
@@ -23,6 +25,12 @@ _SERIAL = "USB35INCHIPSV2"
 _WIDTH, _HEIGHT = 480, 320
 _CHUNK_SIZE = 4096  # Whole 64-byte USB packets for the Rev A firmware.
 _Write = Callable[[bytes | memoryview], int | None]
+
+
+@dataclass(frozen=True)
+class _ScreenConnection:
+    write: _Write
+    check_connected: Callable[[], None] | None = None
 
 
 def _rgb565(red: int, green: int, blue: int) -> bytes:
@@ -92,21 +100,29 @@ def _screen_off(write: _Write) -> None:
 
 
 @contextmanager
-def _serial_writer() -> Iterator[_Write | None]:
+def _serial_writer() -> Iterator[_ScreenConnection | None]:
     from serial import Serial
     from serial.tools.list_ports import comports
 
     for port in comports():
         if (port.vid, port.pid, port.serial_number) == (_VID, _PID, _SERIAL):
             with Serial(port.device, 115200, rtscts=True, write_timeout=2, exclusive=True) as connection:
-                yield connection.write
+                poller = select.poll()
+                # Hangups and errors are reported even without requesting I/O events.
+                poller.register(connection.fileno(), 0)
+
+                def check_connected() -> None:
+                    if poller.poll(0):
+                        raise OSError("serial port disconnected")
+
+                yield _ScreenConnection(connection.write, check_connected)
                 connection.flush()
             return
     yield None
 
 
 @contextmanager
-def _usb_writer() -> Iterator[_Write | None]:
+def _usb_writer() -> Iterator[_ScreenConnection | None]:
     from libusb_package import get_libusb1_backend
     import usb.core
     import usb.util
@@ -123,18 +139,21 @@ def _usb_writer() -> Iterator[_Write | None]:
     try:
         # Claim the CDC data interface without detaching Apple's serial driver.
         usb.util.claim_interface(device, 1)
-        yield lambda data: device.write(0x03, data, timeout=2000)
+        yield _ScreenConnection(lambda data: device.write(0x03, data, timeout=2000))
     finally:
         usb.util.dispose_resources(device)
 
 
-def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event) -> None:
+def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event,
+                    check_connected: Callable[[], None] | None = None) -> None:
     from vcpi.presentation.screen_dashboard import Dashboard, UnderrunMonitor, rgb565, screen_state
 
     dashboard = Dashboard((_WIDTH, _HEIGHT))
     underruns = UnderrunMonitor()
     previous = None
     while not stopping.is_set():
+        if check_connected is not None:
+            check_connected()
         now = time.monotonic()
         recent_underrun = underruns.observe(host.engine.underruns, now)
         state = screen_state(host, recent_underrun=recent_underrun)
@@ -149,8 +168,6 @@ def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event) -> None:
 
 
 def _run_screen(stopping: Event, get_host: Callable[[], VcpiCore | None]) -> None:
-    if stopping.is_set():
-        return
     if sys.platform == "darwin":
         writer = _usb_writer
     elif sys.platform == "linux":
@@ -158,23 +175,33 @@ def _run_screen(stopping: Event, get_host: Callable[[], VcpiCore | None]) -> Non
     else:
         return
 
-    try:
-        with writer() as write:
-            if write is None or stopping.is_set():
-                return
-            _send_logo(write)
-            if not stopping.wait(0.75) and (host := get_host()) is not None:
-                _show_dashboard(write, host, stopping)
-            _screen_off(write)
-    except ImportError as exc:
-        logger.debug("Turing smart screen probe skipped: %s", exc)
-    except OSError as exc:
-        logger.warning("Turing smart screen unavailable: %s", exc)
+    last_error = None
+    while not stopping.is_set():
+        try:
+            with writer() as screen:
+                if stopping.is_set():
+                    return
+                if screen is not None:
+                    _send_logo(screen.write)
+                    last_error = None
+                    if not stopping.wait(0.75) and (host := get_host()) is not None:
+                        _show_dashboard(screen.write, host, stopping, screen.check_connected)
+                    _screen_off(screen.write)
+                    return
+        except ImportError as exc:
+            logger.debug("Turing smart screen probe skipped: %s", exc)
+            return
+        except OSError as exc:
+            error = str(exc)
+            if error != last_error:
+                logger.warning("Turing smart screen unavailable: %s", error)
+                last_error = error
+        stopping.wait(1)
 
 
 @contextmanager
 def startup_screen() -> Iterator[Callable[[VcpiCore], None]]:
-    """Draw the splash off-thread and start polling once the host is ready."""
+    """Run the USB screen worker, retrying discovery until shutdown."""
     stopping = Event()
     ready = Event()
     host: VcpiCore | None = None

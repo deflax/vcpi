@@ -1,5 +1,7 @@
-"""Exercise the startup logo as a Rev A screen receives it."""
+"""Exercise the startup logo, dashboard updates, and screen hotplug."""
 
+import errno
+import os
 import struct
 import sys
 import unittest
@@ -9,7 +11,20 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from vcpi.models import ScreenPages, TrackFocus
-from vcpi.presentation.turing_smart_screen import _run_screen, _send_logo, _show_dashboard
+from vcpi.presentation.turing_smart_screen import (
+    _run_screen,
+    _ScreenConnection,
+    _send_logo,
+    _serial_writer,
+    _show_dashboard,
+)
+
+
+def _deck_host(*tracks):
+    pages = ScreenPages()
+    pages.select("decks")
+    return SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
+                           engine=SimpleNamespace(tracks=tracks, underruns=0))
 
 
 class StartupScreenTests(unittest.TestCase):
@@ -74,7 +89,7 @@ class StartupScreenTests(unittest.TestCase):
 
         @contextmanager
         def open_screen():
-            yield write
+            yield _ScreenConnection(write)
 
         with patch(f"vcpi.presentation.turing_smart_screen.{writer}", open_screen):
             worker = Thread(target=_run_screen, args=(stopping, lambda: None), daemon=True)
@@ -88,17 +103,78 @@ class StartupScreenTests(unittest.TestCase):
         self.assertEqual(len(b"".join(transfers[4:-1])), 480 * 320 * 2)
         self.assertEqual(transfers[-1], b"\x00\x00\x00\x00\x00\x6c")
 
+    def test_discovers_late_screen_and_redraws_after_write_failure(self):
+        stopping = Event()
+        frame_header = ((479 << 10) | 319).to_bytes(5, "big") + b"\xc5"
+        initial_frames = 0
+        transfers = []
+        host = _deck_host()
+
+        def disconnected_write(data):
+            nonlocal initial_frames
+            if data == frame_header:
+                initial_frames += 1
+                if initial_frames == 2:
+                    raise OSError(errno.EIO, "Input/output error")
+            return len(data)
+
+        def reconnected_write(data):
+            transfers.append(bytes(data))
+            return len(data)
+
+        connections = iter((None, _ScreenConnection(disconnected_write),
+                            None, _ScreenConnection(reconnected_write)))
+
+        @contextmanager
+        def open_screen():
+            yield next(connections)
+
+        waits = iter(range(8))
+
+        def wait(_):
+            next(waits)  # Bound the worker loop if the dashboard never redraws.
+            if transfers.count(frame_header) == 2:
+                stopping.set()
+            return stopping.is_set()
+
+        module = "vcpi.presentation.turing_smart_screen"
+        with patch(f"{module}.sys", SimpleNamespace(platform="linux")), \
+                patch(f"{module}._serial_writer", open_screen), \
+                patch.object(stopping, "wait", wait), self.assertLogs(module, level="WARNING"):
+            _run_screen(stopping, lambda: host)
+
+        headers = [i for i, data in enumerate(transfers) if data == frame_header]
+        self.assertEqual(len(headers), 2)  # Splash and fresh full dashboard.
+        self.assertEqual(sum(map(len, transfers[headers[-1] + 1:-1])), 480 * 320 * 2)
+        self.assertEqual(transfers[-1], b"\x00\x00\x00\x00\x00\x6c")
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux serial hangup")
+    def test_idle_dashboard_detects_serial_hangup_without_writing(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, slave)
+        port = SimpleNamespace(vid=0x1A86, pid=0x5722, serial_number="USB35INCHIPSV2",
+                               device=os.ttyname(slave))
+        stopping = Event()
+
+        with os.fdopen(master, "rb", buffering=0) as peer:
+            def unplug(_):
+                self.assertFalse(peer.closed, "worker missed the hangup while idle")
+                peer.close()
+
+            with patch("serial.tools.list_ports.comports", return_value=[port]), \
+                    patch.object(stopping, "wait", unplug), \
+                    self.assertRaisesRegex(OSError, "serial port disconnected"):
+                with _serial_writer() as screen:
+                    _show_dashboard(len, _deck_host(), stopping, screen.check_connected)
+
     def test_stationary_deck_status_still_sends_marquee_bitmaps(self):
         stopping = Event()
         now = 0.0
         transfers = []
-        pages = ScreenPages()
-        pages.select("decks")
         track = SimpleNamespace(name="Deck", source_type="deck", deck={
             "track_title": "An Artist - A title too long for the decks page",
         })
-        host = SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
-                               engine=SimpleNamespace(tracks=[track], underruns=0))
+        host = _deck_host(track)
 
         def wait(delay):
             nonlocal now
