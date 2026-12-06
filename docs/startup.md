@@ -154,8 +154,9 @@ or audio changes; Mixer on mixer adjustments or MIDI Mix bank changes; Playlist
 on song selection; Decks on other deck controls; and Track Focus on instrument
 source controls. Selecting a track brings up Decks for a deck, or Track Focus
 otherwise. Routine beat and playback progress do not switch pages.
-`screen auto` rotates through the pages every 10 seconds, starting from the
-current page. `screen follow` returns to Follow mode.
+`screen auto` rotates through the performance pages every 10 seconds, starting
+from the current page (or Overview if Signal Check was open).
+`screen follow` returns to Follow mode.
 `screen` reports the current page and mode. Selecting a named page or pressing
 a page pad pins the result and leaves Follow or slideshow mode.
 
@@ -180,6 +181,12 @@ column shows the track number, current song, loop length, and state. Armed,
 paused, resizing, and exiting loops stay visible; a chosen loop length alone
 doesn't add a column. If more than six tracks have loops, use track focus to
 choose which group of columns to see. Session doesn't load songs or change loops.
+
+`screen signal` pins **Signal Check** for the focused track. It shows the
+first known issue, if any, plus the cached path from MIDI input through the
+source, track FX, master, and output. A missing MIDI route doesn't prove a track
+is silent, and “No known blocker” doesn't mean a signal was measured. Follow and
+the slideshow never open Signal Check on their own.
 
 On the factory BeatStep Pro CONTROL map, G#/Mixolydian and A# cycle backward
 and forward through the pages. Changing track focus or MIDI Mix banks does

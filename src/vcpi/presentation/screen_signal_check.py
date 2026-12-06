@@ -1,0 +1,79 @@
+"""Focused track eligibility, from published routing and audio caches only."""
+
+from __future__ import annotations
+
+from contextlib import nullcontext
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
+
+from vcpi.controllers.beatstep_pro import SEQUENCE_TRACKS
+from vcpi.presentation.signal_flow import (
+    cached_audio_health, effect_chain, first_solo, plugin_name, track_blockers,
+)
+from vcpi.presentation.status import format_output_device
+
+if TYPE_CHECKING:
+    from vcpi.host import VcpiCore
+
+
+class SignalCheckState(NamedTuple):
+    number: int
+    name: str
+    notice: str
+    severity: str
+    stages: tuple[tuple[str, str], ...]
+
+
+def _midi_path(host: VcpiCore, index: int, is_deck: bool) -> str:
+    channel_map = host.channel_map
+    channels = ",".join(str(ch + 1) for ch in range(16) if channel_map.get(ch) == index)
+    ports = ", ".join(name for ctrl in host.midi_inputs if (name := ctrl.port_name))
+    route = f"Ch {channels}" if channels else "No generic route"
+    port_status = ports or "no generic input open"
+    if is_deck:
+        return f"Internal playback; MIDI optional. {route}; {port_status}"
+    banks = ",".join(str(num) for num, bank in enumerate(host.sequencer.banks, 1)
+                     if bank is not None and bank.linked_track == index)
+    if banks:
+        route += f"; seq bank {banks}"
+    if index in SEQUENCE_TRACKS and host.beatstep.input_port_name:
+        channel = host.beatstep.profile.sequence_channels[SEQUENCE_TRACKS.index(index)]
+        route += f"; BeatStep ch {channel + 1}"
+    return f"{route}; {port_status}"
+
+
+def _source_text(track) -> str:
+    if track is None:
+        return "Empty"
+    if track.source_type == "deck":
+        title = track.deck.get("track_title") or track.deck.get("track_id")
+        return f"Deck: {title}" if title else "Deck"
+    plugin = plugin_name(track.plugin)
+    path = track.vcv_patch_path if track.source_type == "vcv" else track.pd_patch_path
+    patch = f"{Path(path).stem} / " if path else ""
+    return f"{track.source_type.upper()}: {patch}{plugin}"
+
+
+def signal_check_state(host: VcpiCore) -> SignalCheckState:
+    """Describe the focused path, not whether audio or MIDI is passing through it."""
+    index, _ = host.track_focus.snapshot()
+    engine = host.engine
+    with getattr(engine, "state_lock", nullcontext()):
+        tracks = engine.tracks
+        track = tracks[index]
+        running, failure = cached_audio_health(engine)
+        blockers = track_blockers(track, first_solo(tracks), running, failure,
+                                  engine.master_gain, detailed=True)
+        reason, severity = next(blockers, ("no known blocker", "neutral"))
+        notice = " ".join(reason.split())
+        audio = "Failed" if failure else "Running" if running else "Stopped"
+        device = format_output_device(engine.audio_output_name, engine.audio_output_index)
+        stages = (
+            ("MIDI input", _midi_path(host, index, track is not None and track.source_type == "deck")),
+            ("Source", _source_text(track)),
+            ("Track FX", f"{effect_chain(track.effects)}; gain {track.gain:g}" if track else "No track"),
+            ("Master", f"{effect_chain(engine.master_effects)}; gain {engine.master_gain:g}"),
+            ("Output", f"{audio}: {device}"),
+        )
+        return SignalCheckState(index + 1, track.name if track else "Empty", notice[:1].upper() + notice[1:],
+                                severity, stages)

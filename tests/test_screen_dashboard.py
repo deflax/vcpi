@@ -18,6 +18,7 @@ from vcpi.presentation.screen_dashboard import (
     PlaylistState, TrackState, UnderrunMonitor, dashboard_state, mixer_state, rgb565, screen_state,
 )
 from vcpi.presentation.screen_session import SessionState
+from vcpi.presentation.screen_signal_check import SignalCheckState
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
@@ -347,6 +348,37 @@ class ScreenDashboardTests(unittest.TestCase):
         for x, y, tile in ui.updates(empty, paused):
             image.paste(tile, (x, y))
         (_, _, expected), = ui.updates(empty)
+        self.assertEqual(image.tobytes(), expected.tobytes())
+
+    def test_pinned_signal_check_refreshes_the_blocker_without_changing_the_page(self):
+        pages = ScreenPages()
+        pages.select("signal")
+        focus = TrackFocus()
+        focus.select(1)
+        track = InstrumentTrack("Bass", "", PluginSnapshot(1, name="Cardinal"), source_type="vcv", muted=True)
+        engine = SimpleNamespace(tracks=[None, track], _closed=False, _failure=None, _health=[1],
+                                 master_gain=1.0, master_effects=[], audio_output_name="Stage Box",
+                                 audio_output_index=3)
+        host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus, engine=engine,
+                                               channel_map={0: 1}, midi_inputs=[],
+                                               sequencer=SimpleNamespace(banks=[]),
+                                               beatstep=SimpleNamespace(input_port_name=None)))
+        before = screen_state(host)
+        assert isinstance(before, SignalCheckState)
+        self.assertEqual((before.number, before.notice, before.severity), (2, "Muted", "warning"))
+        track.muted = False
+        pages.activity("mixer")
+        after = screen_state(host)
+        assert isinstance(after, SignalCheckState)
+        self.assertEqual((after.notice, after.severity), ("No known blocker", "neutral"))
+        self.assertEqual(pages.snapshot(), ("signal", "pinned"))
+
+        ui = Dashboard((480, 320))
+        (_, _, image), = ui.updates(before)
+        (x, y, tile), = ui.updates(after, before)
+        self.assertEqual((x % 32, tile.width % 32), (0, 0))
+        image.paste(tile, (x, y))
+        (_, _, expected), = ui.updates(after)
         self.assertEqual(image.tobytes(), expected.tobytes())
 
     def test_deck_marquee_moves_only_long_labels_and_resets_after_track_changes(self):

@@ -14,7 +14,8 @@ MIXER_EQ_BANDS = ("eq_low", "eq_mid", "eq_high")
 MIXER_EQ_MIN_DB = -24.0
 MIXER_EQ_MAX_DB = 6.0
 MIXER_TRIM_MAX_DB = 6.0
-SCREEN_PAGES = ("overview", "decks", "mixer", "playlist", "track", "session")
+_AUTO_SCREEN_PAGES = ("overview", "decks", "mixer", "playlist", "track", "session")
+SCREEN_PAGES = (*_AUTO_SCREEN_PAGES, "signal")
 SCREEN_MODES = (*SCREEN_PAGES, "auto", "follow")
 _SCREEN_PAGE_SECONDS = 10
 ScreenMode = Literal["pinned", "auto", "follow"]
@@ -76,7 +77,7 @@ class ScreenPages:
         if self._mode != "auto":
             return self._index
         steps = int((self._clock() - self._auto_since) // _SCREEN_PAGE_SECONDS)
-        return (self._index + steps) % len(SCREEN_PAGES)
+        return (self._index + steps) % len(_AUTO_SCREEN_PAGES)
 
     @property
     def page(self) -> str:

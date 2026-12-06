@@ -140,7 +140,7 @@ class CompletionTests(unittest.TestCase):
                 ("help clock ", {"source", "start", "stop", "continue", "align"}),
                 ("ableton ", {"link", "cut"}),
                 ("debug ", {"on", "off"}),
-                ("screen ", {"overview", "decks", "mixer", "playlist", "track", "session", "auto", "follow"}),
+                ("screen ", {"overview", "decks", "mixer", "playlist", "track", "session", "signal", "auto", "follow"}),
                 ("screen de", {"decks"}),
                 ("screen au", {"auto"}),
                 ("screen fo", {"follow"}),

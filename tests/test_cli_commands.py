@@ -77,7 +77,7 @@ class CLICommandTests(unittest.TestCase):
         pages = self.host.screen_pages = ScreenPages()
         pages.step(1)
         self.assertEqual(self.execute("screen")[1].strip(), "Screen page: decks")
-        for page in ("mixer", "playlist", "track", "session", "overview", "decks"):
+        for page in ("mixer", "playlist", "track", "session", "signal", "overview", "decks"):
             with self.subTest(page=page):
                 self.assertEqual(self.execute(f"screen {page}")[1].strip(), f"Screen page: {page}")
                 self.assertEqual(pages.page, page)
@@ -96,6 +96,11 @@ class CLICommandTests(unittest.TestCase):
         self.assertEqual(self.execute("screen overview")[1].strip(), "Screen page: overview")
         now[0] += 30
         self.assertEqual(self.execute("screen")[1].strip(), "Screen page: overview")
+
+    def test_slideshow_starting_from_signal_check_skips_to_overview(self):
+        self.host.screen_pages = ScreenPages(clock=lambda: 100.0)
+        self.assertEqual(self.execute("screen signal")[1].strip(), "Screen page: signal")
+        self.assertEqual(self.execute("screen auto")[1].strip(), "Screen page: overview (auto)")
 
     def test_screen_page_pad_pins_relative_to_current_slide(self):
         now = [100.0]

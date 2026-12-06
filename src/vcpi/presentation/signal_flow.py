@@ -26,7 +26,7 @@ _BINDING_STATES = {
 _CONTROLLER_NAMES = {"midimix": "MIDI Mix", "beatstep": "BeatStep Pro"}
 
 
-def _plugin_name(plugin) -> str:
+def plugin_name(plugin) -> str:
     if plugin is None:
         return "no instrument"
     return plugin.name or Path(plugin.path_to_plugin_file).stem or "Unknown"
@@ -64,46 +64,65 @@ def _source(track) -> str:
         return "empty"
     if track.source_type == "deck":
         return f"Deck: {track.deck.get('track_title') or track.deck.get('track_id') or 'loading'}"
-    return _plugin_name(track.plugin)
+    return plugin_name(track.plugin)
 
 
 def _chain(track) -> str:
     if track is None:
         return "empty"
-    return " -> ".join([_source(track), *map(_plugin_name, track.effects)])
+    return " -> ".join([_source(track), *map(plugin_name, track.effects)])
 
 
-def _track_status(track, any_solo, running, failure, master_gain) -> tuple[str, str]:
+def effect_chain(effects) -> str:
+    return " -> ".join(map(plugin_name, effects)) or "no FX"
+
+
+def cached_audio_health(engine) -> tuple[bool, str | None]:
+    # Public health getters can detect exits and mutate state; read caches only.
+    failure = engine._failure
+    return not engine._closed and failure is None and bool(engine._health[0]), failure
+
+
+def first_solo(tracks) -> tuple[int, str] | None:
+    return next(((number, track.name) for number, track in enumerate(tracks, 1)
+                 if track is not None and track.solo), None)
+
+
+def track_blockers(track, solo, running, failure, master_gain, *, detailed=False):
+    """Yield known blockers in display priority order (errors before warnings)."""
+    if failure:
+        yield (f"audio owner failed: {failure}" if detailed else "audio owner failed"), "error"
+    if track is not None and track.worker_failure:
+        yield f"worker failed: {track.worker_failure}", "error"
+    if track is not None and track.source_type == "deck" and track.deck.get("error"):
+        yield f"deck error: {track.deck['error']}", "error"
+    if not running and not failure:
+        yield "audio stopped", "warning"
+    if track is None:
+        yield "empty track", "warning"
+        return
+    if not track.enabled:
+        yield "disabled", "warning"
+    if track.source_type != "deck" and track.plugin is None:
+        yield "no instrument", "warning"
+    if track.muted:
+        yield "muted", "warning"
+    if solo is not None and not track.solo:
+        yield (f"solo on track {solo[0]:02d}: {solo[1]}" if detailed else "solo-excluded"), "warning"
+    if track.gain == 0:
+        yield "track gain zero", "warning"
+    if track.source_type == "deck" and not track.deck.get("play", False):
+        yield "deck paused", "warning"
+    if master_gain == 0:
+        yield "master gain zero", "warning"
+
+
+def _track_status(track, solo, running, failure, master_gain) -> tuple[str, str]:
     if track is None:
         return "empty", "neutral"
-    blocked = []
-    if failure:
-        blocked.append("audio owner failed")
-    if track.worker_failure:
-        blocked.append(f"worker failed: {track.worker_failure}")
-    if track.source_type == "deck" and track.deck.get("error"):
-        blocked.append(f"deck error: {track.deck['error']}")
-    if not running and not failure:
-        blocked.append("audio stopped")
-    if not track.enabled:
-        blocked.append("disabled")
-    if track.source_type != "deck" and track.plugin is None:
-        blocked.append("no instrument")
-    if track.muted:
-        blocked.append("muted")
-    if any_solo and not track.solo:
-        blocked.append("solo-excluded")
-    if track.gain == 0:
-        blocked.append("track gain zero")
-    if track.source_type == "deck":
-        if not track.deck.get("play", False):
-            blocked.append("deck paused")
-    if master_gain == 0:
-        blocked.append("master gain zero")
+    blocked = list(track_blockers(track, solo, running, failure, master_gain))
     if blocked:
-        error = bool(failure or track.worker_failure or
-                     (track.source_type == "deck" and track.deck.get("error")))
-        return "; ".join(blocked), "error" if error else "warning"
+        return "; ".join(reason for reason, _ in blocked), blocked[0][1]
     return "eligible", "healthy"
 
 
@@ -141,11 +160,9 @@ def _build_flow_snapshot(host, engine):
     channel_map = dict(host.channel_map)
     master_effects = list(engine.master_effects)
     master_gain = engine.master_gain
-    # Public health getters can detect exits and mutate state; read caches only.
-    failure = engine._failure
-    running = not engine._closed and failure is None and bool(engine._health[0])
-    any_solo = any(track.solo for track in tracks if track is not None)
-    statuses = [_track_status(track, any_solo, running, failure, master_gain) for track in tracks]
+    running, failure = cached_audio_health(engine)
+    solo = first_solo(tracks)
+    statuses = [_track_status(track, solo, running, failure, master_gain) for track in tracks]
     inputs = [(index + 1, ctrl.port_name) for index, ctrl in enumerate(host.midi_inputs)]
     open_names = [name for _, name in inputs if name]
     midimix_input = host.midimix.input_port_name
@@ -166,7 +183,7 @@ def _build_flow_snapshot(host, engine):
     audio_state = "failed" if failure else "running" if running else "stopped"
     audio_token = "error" if failure else "healthy" if running else "warning"
     stream = f"{engine.sample_rate} Hz; {engine.buffer_size} frames; {engine.output_channels} channels"
-    master_chain = " -> ".join(map(_plugin_name, master_effects)) or "no FX"
+    master_chain = effect_chain(master_effects)
     routes = [[channel + 1 for channel in range(16) if channel_map.get(channel) == index]
               for index in range(NUM_TRACKS)]
     linked_banks = [[number + 1 for number, bank in enumerate(banks)

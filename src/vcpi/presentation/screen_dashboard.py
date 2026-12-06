@@ -19,6 +19,7 @@ from vcpi.models import SCREEN_PAGES, SourceControl
 from vcpi.presentation.banner import SHORT_REVISION
 from vcpi.presentation.logo import logo_colour
 from vcpi.presentation.screen_session import SessionColumn, SessionState, session_state
+from vcpi.presentation.screen_signal_check import SignalCheckState, signal_check_state
 from vcpi.timeline import MusicalTimeline, TimelineSnapshot
 
 if TYPE_CHECKING:
@@ -157,7 +158,7 @@ class TrackState(NamedTuple):
     value: str = ""
 
 
-ScreenState = DashboardState | DecksState | MixerState | PlaylistState | TrackState | SessionState
+ScreenState = DashboardState | DecksState | MixerState | PlaylistState | TrackState | SessionState | SignalCheckState
 
 
 class UnderrunMonitor:
@@ -392,6 +393,8 @@ def screen_state(host: VcpiCore, *, recent_underrun: bool = False) -> ScreenStat
         return _track_state(host, target, control)
     if page == "session":
         return session_state(host)
+    if page == "signal":
+        return signal_check_state(host)
     return dashboard_state(host, recent_underrun=recent_underrun)
 
 
@@ -487,7 +490,7 @@ class Dashboard:
         if SHORT_REVISION is not None:
             revision_x = self._wordmark_position[0] + self._wordmark.width + 10
             draw.text((revision_x, 25), SHORT_REVISION, _MUTED, font=self._fonts[11], anchor="lm")
-        name = "TRACK FOCUS" if page == "track" else page.upper()
+        name = "TRACK FOCUS" if page == "track" else "SIGNAL CHECK" if page == "signal" else page.upper()
         label = f"{SCREEN_PAGES.index(page) + 1}/{len(SCREEN_PAGES)}  {name}"
         draw.text((448, 25), label, _MUTED, font=self._fonts[15], anchor="rm")
         draw.line((32, 46, 447, 46), _LINE)
@@ -551,6 +554,10 @@ class Dashboard:
             last_session = previous if isinstance(previous, SessionState) else None
             yield from self._compose("session", self._session_tiles(state, last_session), last_session is None)
             return
+        if isinstance(state, SignalCheckState):
+            last_signal = previous if isinstance(previous, SignalCheckState) else None
+            yield from self._compose("signal", self._signal_tiles(state, last_signal), last_signal is None)
+            return
         previous = previous if isinstance(previous, DashboardState) else None
         full = self._background() if previous is None else None
         for index, ((x, y, width, height, size), value) in enumerate(zip(_TILES, state)):
@@ -602,6 +609,40 @@ class Dashboard:
             yield 0, 0, image
         else:
             yield from tiles
+
+    def _signal_tiles(self, state: SignalCheckState, previous: SignalCheckState | None
+                      ) -> Iterator[tuple[int, int, Image.Image]]:
+        if previous is None or state.number != previous.number or state.name != previous.name:
+            tile = Image.new("RGB", (416, 33), _BACKGROUND)
+            draw = ImageDraw.Draw(tile)
+            draw.text((0, 16), f"TRACK {state.number:02d}", _ACCENT, font=self._fonts[15], anchor="lm")
+            font = self._fonts[20]
+            draw.text((104, 16), _clip(" ".join(state.name.split()), 312, font), _TEXT, font=font, anchor="lm")
+            yield 32, 54, tile
+        if previous is None or state.notice != previous.notice or state.severity != previous.severity:
+            tile = Image.new("RGB", (416, 69), _SURFACE)
+            draw = ImageDraw.Draw(tile)
+            colour = _RED if state.severity == "error" else _AMBER if state.severity == "warning" else _TEXT
+            draw.rectangle((0, 0, 2, 68), fill=colour)
+            label = "KNOWN ISSUE" if state.severity != "neutral" else "CACHED CHECK"
+            draw.text((12, 12), label, _MUTED, font=self._fonts[11], anchor="lm")
+            font = self._fonts[20]
+            for i, line in enumerate(_wrapped_lines(state.notice, 392, font, 2)):
+                draw.text((12, 33 + i * 21), line, colour, font=font, anchor="lm")
+            yield 32, 90, tile
+        for i, (label, text) in enumerate(state.stages):
+            if previous is not None and (label, text) == previous.stages[i]:
+                continue
+            tile = Image.new("RGB", (416, 29), _BACKGROUND)
+            draw = ImageDraw.Draw(tile)
+            draw.text((0, 12), label.upper(), _MUTED, font=self._fonts[11], anchor="lm")
+            font = self._fonts[13]
+            lines = tuple(_wrapped_lines(" ".join(text.split()), 312, font, 2))
+            for line_index, line in enumerate(lines):
+                draw.text((104, (7 + line_index * 13) if len(lines) > 1 else 12), line, _TEXT,
+                          font=font, anchor="lm")
+            draw.line((0, 28, 415, 28), _LINE)
+            yield 32, 165 + i * 29, tile
 
     def _session_tiles(self, state: SessionState, previous: SessionState | None
                        ) -> Iterator[tuple[int, int, Image.Image]]:
