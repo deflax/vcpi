@@ -7,8 +7,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
+from unittest.mock import patch
 
-from PIL import Image, ImageColor
+from PIL import Image, ImageChops, ImageColor
 
 from vcpi.models import ScreenPages, TrackFocus
 from vcpi.presentation.screen_dashboard import (
@@ -336,6 +337,24 @@ class ScreenDashboardTests(unittest.TestCase):
             image.paste(patch, (x, y))
         (_, _, expected), = dashboard.updates(hot)
         self.assertEqual(image.tobytes(), expected.tobytes())
+
+    def test_revision_is_drawn_beside_the_wordmark_only_when_known(self):
+        dashboard = Dashboard((480, 320))
+        state = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open", 1, 0)
+        region = (84, 0, 160, 46)
+        with patch("vcpi.presentation.screen_dashboard.SHORT_REVISION", None):
+            (_, _, unknown), = dashboard.updates(state)
+        blank = unknown.crop(region)
+        background = Image.new("RGB", blank.size, unknown.getpixel((0, 0)))
+        self.assertIsNone(ImageChops.difference(blank, background).getbbox())
+
+        with patch("vcpi.presentation.screen_dashboard.SHORT_REVISION", "0123456"):
+            (_, _, known), = dashboard.updates(state)
+        bounds = ImageChops.difference(known, unknown).getbbox()
+        self.assertIsNotNone(bounds)
+        left, top, right, bottom = bounds
+        self.assertTrue(region[0] <= left < right <= region[2])
+        self.assertTrue(region[1] < top < bottom < region[3])
 
     def test_page_switch_replaces_previous_pixels_and_gain_repaints_controls(self):
         dashboard = Dashboard((480, 320))

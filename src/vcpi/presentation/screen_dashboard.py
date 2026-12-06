@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 from tinytag import TinyTag, TinyTagException
 
 from vcpi.controllers.akai_midimix import STRIPS_PER_BANK
+from vcpi.presentation.banner import SHORT_REVISION
 from vcpi.presentation.logo import logo_colour
 from vcpi.timeline import MusicalTimeline, TimelineSnapshot
 
@@ -384,6 +385,9 @@ class Dashboard:
         image = Image.new("RGB", self.size, _BACKGROUND)
         draw = ImageDraw.Draw(image)
         image.paste(self._wordmark, self._wordmark_position)
+        if SHORT_REVISION is not None:
+            revision_x = self._wordmark_position[0] + self._wordmark.width + 10
+            draw.text((revision_x, 25), SHORT_REVISION, _MUTED, font=self._fonts[11], anchor="lm")
         draw.text((448, 25), page, _MUTED, font=self._fonts[15], anchor="rm")
         draw.line((32, 46, 447, 46), _LINE)
         return image

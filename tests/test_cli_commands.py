@@ -13,7 +13,7 @@ from vcpi.commands.cli import HostCLI
 from vcpi.commands.context import parse_named_source, source_args
 from vcpi.link import LinkSync
 from vcpi.models import NUM_TRACKS, InstrumentTrack, ScreenPages
-from vcpi.presentation.banner import _build_startup_banner
+from vcpi.presentation.banner import _build_startup_info
 from vcpi.timeline import MusicalTimeline
 
 
@@ -57,15 +57,16 @@ class CLICommandTests(unittest.TestCase):
         revision = "0123456789abcdef0123456789abcdef01234567"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for expected, marker in (
-                ("unknown", None),
-                ("unknown", "not-a-revision"),
-                (f"{revision} (image snapshot; may include local changes)", revision),
+            for expected, marker, expected_short in (
+                ("unknown", None, None),
+                ("unknown", "not-a-revision", None),
+                (f"{revision} (image snapshot; may include local changes)", revision, "0123456"),
             ):
                 if marker is not None:
                     (root / ".vcpi-revision").write_text(f"{marker}\n", encoding="ascii")
-                text = _build_startup_banner(root)
+                text, short_revision = _build_startup_info(root)
                 self.assertIn(f"Revision: {expected}", text.splitlines())
+                self.assertEqual(short_revision, expected_short)
 
     def assert_rejected(self, command):
         _, text = self.execute(command)

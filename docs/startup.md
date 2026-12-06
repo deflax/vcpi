@@ -136,6 +136,8 @@ drive the screen at a time.
 The logo gives way to **Overview**: tempo, clock, transport, running beat count,
 four-beat bar phase, and audio output. The beat and phase follow the shared
 transport and freeze when it stops.
+Each dashboard page shows the daemon's seven-character commit ID beside the vcpi
+wordmark when the revision is known.
 Clock health shows Link peer count, BeatStep Pro lock, or waiting/holdover
 status. The warning line stays blank when healthy. An audio output or owner
 failure takes priority over a failed track, then a recent underrun. An
