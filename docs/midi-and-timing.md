@@ -259,11 +259,12 @@ vcpi> seq cut 5             # stop sequence on track 5
 vcpi> seq clear 1           # remove bank 1
 ```
 
-Linking a bank does not start a stopped transport. All banks obey `transport`:
-Stop releases held notes, Continue resumes without replaying a played step,
-and Start resets to beat one. A Start after linking launches linked banks from
-their first step. Source handover does not turn pending launches into mid-bar
-starts. There is no separate sequencer freewheel clock.
+Linking a bank does not start a stopped transport. All banks obey `clock`
+transport actions: `clock stop` releases held notes, `clock continue` resumes
+without replaying a played step, and `clock start` resets to beat one and
+launches linked banks from their first step. Source handover does not turn
+pending launches into mid-bar starts. There is no separate sequencer freewheel
+clock.
 
 ## Ableton Link Commands
 
@@ -273,23 +274,21 @@ All Ableton Link operations are subcommands of `ableton`:
 |---|---|
 | `ableton link [bpm]` | Enable Ableton Link (optionally set BPM) |
 | `ableton cut` | Disable Ableton Link |
-| `tempo [bpm]` | Get or set current BPM |
 
-Tempo must be positive and finite for startup, `tempo`, and `ableton link`.
-Omitting BPM reads the current tempo with `tempo`, or preserves it when enabling
-Link with `ableton link`.
+Link BPM must be positive and finite. Omitting it when enabling Link preserves
+the current tempo.
 
 ## Shared Clock and Transport
 
 | Command | Meaning |
 |---|---|
-| `clock` | Show selected/active authority, BPM, sync status and position confidence |
-| `clock source auto|internal|link|beatstep` | Select timing authority |
-| `transport` | Show running/stopped state and musical beat position |
-| `transport start` | Reset shared position to beat one and run |
-| `transport stop` | Freeze built-in sequence position and release held notes |
-| `transport continue` | Resume from the stopped sequence position |
-| `transport align` | Declare the current instant beat one without changing running/stopped state |
+| `clock` | Show BPM, selected/active authority, sync status, running/stopped state, beat, bar phase, and position confidence |
+| `clock tempo <bpm>` | Set the shared tempo to a positive finite BPM |
+| `clock source auto\|internal\|link\|beatstep` | Select timing authority |
+| `clock start` | Reset shared position to beat one and run |
+| `clock stop` | Freeze built-in sequence position and release held notes |
+| `clock continue` | Resume from the stopped sequence position |
+| `clock align` | Declare the current instant beat one without changing running/stopped state |
 
 The shared timeline defines a four-quarter-note bar. It runs internally on a
 fresh startup. Source choice and tempo are saved; live position and transport
@@ -305,7 +304,7 @@ device disconnects. Merely connecting USB never resets or starts transport.
 MIDI Clock supplies 24 pulses per quarter note, not a downbeat. Connecting to
 an already-playing device can acquire tempo with **position unconfirmed**.
 Received MIDI Start resets to beat one; Continue resumes; Song Position Pointer
-sets location in sixteenth-note units. `transport align` supplies a manual
+sets location in sixteenth-note units. `clock align` supplies a manual
 downbeat when no position message is available. MMC Play/Deferred Play resumes
 without claiming a known downbeat; MMC Stop/Pause stops the shared transport.
 
@@ -317,5 +316,5 @@ Pointer still apply immediately.
 Link is a collaborative tempo/phase session, not a hardware master/slave bus.
 With Link selected, vcpi follows peer phase and shared transport changes. With
 BeatStep Pro selected and Link enabled, vcpi publishes received tempo, phase and
-transport to Link. `tempo` changes the timeline, but an external authority may
-subsequently replace that tempo; select `internal` for independent tempo control.
+transport to Link. `clock tempo` changes the timeline, but an external authority
+may replace that tempo; select `internal` for independent tempo control.

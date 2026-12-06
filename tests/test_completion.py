@@ -102,13 +102,13 @@ class CompletionTests(unittest.TestCase):
         self.assertIn("master", self.matches("  get\t"))
         self.assertEqual(self.matches("foc"), ["focus"])
         self.assertEqual(self.matches("help foc"), ["focus"])
-        for before in ("deps", "about", "gain", "solo", "mute", "midimix", "beatstep"):
+        for before in ("deps", "about", "gain", "solo", "mute", "midimix", "beatstep", "tempo", "transport"):
             self.assertNotIn(before, self.matches(""))
             self.assertNotIn(before, self.matches("help "))
         for before in ("unknown ", "status ",
                        "audio stop ", "audio devices ", "audio diagnose ",
                        "debug on ", "mute 1 on ", "solo 1 off ", "note 1 ",
-                       "gain master ", "tempo ", "ableton cut ", "ableton link "):
+                       "gain master ", "clock tempo ", "clock stop ", "ableton cut ", "ableton link "):
             with self.subTest(before=before):
                 self.assertEqual(self.matches(before), [])
 
@@ -132,6 +132,9 @@ class CompletionTests(unittest.TestCase):
                 ("midi ports ", {"input", "output"}),
                 ("midi input ", {"generic", "beatstep", "midimix"}),
                 ("midi output ", {"midimix"}),
+                ("clock ", {"tempo", "source", "start", "stop", "continue", "align"}),
+                ("clock source ", {"auto", "internal", "link", "beatstep"}),
+                ("help clock ", {"tempo", "source", "start", "stop", "continue", "align"}),
                 ("ableton ", {"link", "cut"}),
                 ("debug ", {"on", "off"}),
                 ("track master ", {"fx"}),

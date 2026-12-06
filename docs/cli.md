@@ -26,8 +26,8 @@ The separator appears in both plain and interactive output.
 Commands follow an explicit order within each group: `save`, `load`; `status`,
 `ps`, `debug`; `help`, `quit`, `shutdown`; `show`; `track`, `get`,
 `set`, `focus`; `audio`; `midi`, `note`; and
-`tempo`, `clock`, `transport`, `ableton`, `seq`. The `exit` alias appears in the description of `quit`, not as a
-separate row; it remains available as a command and completion.
+`clock`, `ableton`, `seq`. The `exit` alias appears in the description of `quit`,
+not as a separate row; it remains available as a command and completion.
 Use `help <command>` for detailed syntax, defaults, and usage. Nested topics
 such as `help track deck`, `help audio start`, and `help midi input generic close`
 focus on one operation; Tab completes valid topics. Unknown topics are errors.
@@ -64,7 +64,7 @@ parameters.
 | `midi` | Port directions, input/output templates, hardware ports, and active generic input numbers |
 | `seq` | Actions, sequence banks, and target tracks |
 | `ableton` / `debug` | Link actions and debug on/off |
-| `clock` / `transport` | Timing authority and transport actions |
+| `clock` / `clock source` | Tempo and transport subcommands, and timing sources |
 | `note` | Track targets and note option flags |
 | `track` | Track types, installed plugins, patch names, sample packs/samples, and loaded effect indexes for `fx clear` |
 | `show` / `get` / `set` | View or parameter targets and loaded effect indexes |

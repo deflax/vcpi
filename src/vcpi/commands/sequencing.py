@@ -177,59 +177,40 @@ def ableton(ctx, arg):
         ctx.emit(f"Unknown ableton subcommand: {sub}")
 
 
-def tempo(ctx, arg):
-    """Get/set tempo: tempo [bpm]"""
-    parts = ctx.tokens(arg, "tempo [bpm]")
-    if parts is None:
-        return
-    if len(parts) > 1:
-        ctx.emit("Usage: tempo [bpm]")
-        return
-    if parts:
-        try:
-            ctx.host.timeline.bpm = validate_bpm(parts[0])
-        except (ValueError, RuntimeError) as error:
-            ctx.emit(f"Error: {error}")
-            return
-    ctx.emit(f"  {ctx.host.timeline.bpm:.1f} BPM")
-
-
 def clock(ctx, arg):
-    """Inspect timing authority or select auto, internal, Link, or BeatStep Pro."""
-    usage = "clock [source auto|internal|link|beatstep]"
+    """Inspect or control the shared musical timeline."""
+    usage = "clock [tempo <bpm> | source <auto|internal|link|beatstep> | start | stop | continue | align]"
     parts = ctx.tokens(arg, usage)
     if parts is None:
         return
+
+    timeline = ctx.host.timeline
     try:
-        if parts:
-            if len(parts) != 2 or parts[0] != "source":
-                raise ValueError(usage)
-            ctx.host.timeline.select_source(parts[1])
-        timeline = ctx.host.timeline
+        match parts:
+            case []:
+                pass
+            case ["tempo", bpm]:
+                timeline.bpm = bpm
+            case ["source", source]:
+                timeline.select_source(source)
+            case ["start"]:
+                timeline.start()
+            case ["stop"]:
+                timeline.stop()
+            case ["continue"]:
+                timeline.resume()
+            case ["align"]:
+                timeline.align()
+            case _:
+                ctx.emit(f"Usage: {usage}")
+                return
         sample = timeline.snapshot()
-        ctx.emit(f"  Clock: selected={sample.source} active={sample.active_source} "
-                 f"status={sample.status} tempo={sample.bpm:.2f} BPM")
-        ctx.emit(f"  Beat={sample.beat:.3f} bar phase={sample.beat % timeline.BAR:.3f}/{timeline.BAR:g} "
-                 f"position={'confirmed' if sample.position_confirmed else 'unconfirmed'}")
     except (ValueError, RuntimeError) as error:
         ctx.emit(f"Error: {error}")
-
-
-def transport(ctx, arg):
-    """Read or change the shared sequencer transport, independently of decks."""
-    usage = "transport [start|stop|continue|align]"
-    parts = ctx.tokens(arg, usage)
-    if parts is None:
         return
-    actions = {"start": ctx.host.timeline.start, "stop": ctx.host.timeline.stop,
-               "continue": ctx.host.timeline.resume, "align": ctx.host.timeline.align}
-    try:
-        if parts:
-            if len(parts) != 1 or parts[0] not in actions:
-                raise ValueError(usage)
-            actions[parts[0]]()
-        sample = ctx.host.timeline.snapshot()
-        ctx.emit(f"  Transport: {'running' if sample.running else 'stopped'} "
-                 f"beat={sample.beat:.3f}")
-    except (ValueError, RuntimeError) as error:
-        ctx.emit(f"Error: {error}")
+
+    ctx.emit(f"  Clock: selected={sample.source} active={sample.active_source} "
+             f"status={sample.status} tempo={sample.bpm:.2f} BPM")
+    ctx.emit(f"  Transport: {'running' if sample.running else 'stopped'} beat={sample.beat:.3f} "
+             f"bar phase={sample.beat % timeline.BAR:.3f}/{timeline.BAR:g} "
+             f"position={'confirmed' if sample.position_confirmed else 'unconfirmed'}")

@@ -469,7 +469,7 @@ A fresh analysis can still return “No reliable beat grid”; that result is ca
 again. Set `XDG_CACHE_HOME` before daemon startup to choose a different cache root;
 relative values are ignored.
 
-Set the target with `tempo 128`; enable Link normally to follow its shared
+Set the target with `clock tempo 128`; enable Link normally to follow its shared
 timeline instead. Local tempo changes preserve beat continuity. Sync matches
 tempo and gradually corrects beat phase, rather than jumping the source cursor;
 allow a few seconds to settle after starting, seeking or changing tempo.

@@ -132,12 +132,8 @@ class HostCLI(cmd.Cmd):
         return devices.midi(CommandContext(self.host, self._print), arg)
 
     def do_clock(self, arg):
-        """Inspect or select the shared musical timing source."""
+        """Inspect or control tempo, timing source, and sequencer transport."""
         return sequencing.clock(CommandContext(self.host, self._print), arg)
-
-    def do_transport(self, arg):
-        """Control built-in sequencer transport independently of deck playback."""
-        return sequencing.transport(CommandContext(self.host, self._print), arg)
 
     def do_note(self, arg):
         """Send a timed MIDI test note."""
@@ -150,10 +146,6 @@ class HostCLI(cmd.Cmd):
     def do_ableton(self, arg):
         """Ableton Link commands: ableton link [bpm] | ableton cut"""
         return sequencing.ableton(CommandContext(self.host, self._print), arg)
-
-    def do_tempo(self, arg):
-        """Get/set tempo: tempo [bpm]"""
-        return sequencing.tempo(CommandContext(self.host, self._print), arg)
 
     def do_save(self, arg):
         """Save session: save [<name>]"""

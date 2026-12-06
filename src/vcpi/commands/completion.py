@@ -241,10 +241,8 @@ def _complete_sequencing(ctx):
     empty = {"start_position": 0, "matches": []}
     if command == "clock":
         if not args:
-            return choices(("source",))
+            return choices(("tempo", "source", "start", "stop", "continue", "align"))
         return choices(("auto", "internal", "link", "beatstep")) if args == ["source"] else empty
-    if command == "transport":
-        return choices(("start", "stop", "continue", "align")) if not args else empty
     if command == "ableton":
         return choices(("link", "cut")) if not args else empty
     if command == "seq":
@@ -433,7 +431,7 @@ _GROUP_HANDLERS = {
     "note": _complete_note,
     **dict.fromkeys(("show", "audio"), _complete_inspection),
     "midi": _complete_midi,
-    **dict.fromkeys(("seq", "ableton", "clock", "transport"), _complete_sequencing),
+    **dict.fromkeys(("seq", "ableton", "clock"), _complete_sequencing),
     "track": _complete_track,
     **dict.fromkeys(("get", "set"), _complete_parameters),
 }
