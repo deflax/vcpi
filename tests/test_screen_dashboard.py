@@ -40,8 +40,9 @@ class ScreenDashboardTests(unittest.TestCase):
         host = cast("VcpiCore", SimpleNamespace(timeline=SimpleNamespace(cached_snapshot=sample),
                                                 engine=SimpleNamespace(audio_output_name=None,
                                                                        running=False, failure=None, tracks=())))
-        for beat, expected in ((-0.25, (0, 15)), (0.0, (1, 0)), (0.99, (1, 3)),
-                               (1.0, (2, 4)), (3.99, (4, 15)), (4.0, (5, 0)),
+        for beat, expected in ((-0.25, (0, 3)), (0.0, (1, 0)), (0.99, (1, 0)),
+                               (1.0, (2, 1)), (1.75, (2, 1)), (2.0, (3, 2)),
+                               (3.0, (4, 3)), (3.99, (4, 3)), (4.0, (5, 0)),
                                (float("inf"), (None, None))):
             with self.subTest(beat=beat):
                 sample.beat = beat
@@ -123,9 +124,9 @@ class ScreenDashboardTests(unittest.TestCase):
 
     def test_bar_phase_and_beat_updates_use_small_aligned_tiles(self):
         ui = Dashboard((480, 320))
-        before = DashboardState("170.0", "Internal", "RUNNING", "STOPPED", "No device open", 4, 14)
-        for after, tile_count in ((before._replace(bar_phase=15), 1),
-                                  (before._replace(beat=5, bar_phase=0), 2)):
+        before = DashboardState("170.0", "Internal", "RUNNING", "STOPPED", "No device open", 4, 3)
+        for beat, phase, tile_count in ((8, 3, 1), (5, 0, 2), (6, 1, 2), (7, 2, 2), (None, None, 2)):
+            after = before._replace(beat=beat, bar_phase=phase)
             patches = list(ui.updates(after, before))
             self.assertEqual(len(patches), tile_count)
             (_, _, initial), = ui.updates(before)
@@ -135,6 +136,11 @@ class ScreenDashboardTests(unittest.TestCase):
             self.assertLess(sum(tile.width * tile.height for _, _, tile in patches), 8000)
             (_, _, expected), = ui.updates(after)
             self.assertEqual(initial.tobytes(), expected.tobytes())
+            for marker in range(4):
+                left = 160 + marker * 72
+                outline = initial.getpixel((left + 36, 194))
+                for offset in (4, 36, 64):
+                    self.assertEqual(initial.getpixel((left + offset, 202)) == outline, marker == phase)
 
     def test_partial_updates_match_a_fresh_dashboard(self):
         dashboard = Dashboard((480, 320))

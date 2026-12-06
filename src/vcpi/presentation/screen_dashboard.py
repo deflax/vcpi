@@ -33,7 +33,6 @@ _SURFACE = "#1a2734"
 _LINE = "#36485a"
 _CLOCKS = {"internal": "Internal", "link": "Ableton Link", "beatstep": "BeatStep Pro"}
 _BAR_BEATS = int(MusicalTimeline.BAR)
-_PHASE_STEPS_PER_BEAT = 4
 _PHASE_TILE = (160, 194, 288, 16)
 _CLOCK_HEALTH_TILE = (320, 101, 128, 19, 13)
 _WARNING_TILE = (32, 291, 416, 25, 17)
@@ -82,7 +81,7 @@ class DashboardState(NamedTuple):
     audio: str
     output: str
     beat: int | None
-    bar_phase: int | None  # Quarter-beat steps within the bar
+    bar_phase: int | None  # Zero-based beat within the bar
     clock_health: Notice | None = None
     warning: Notice | None = None
 
@@ -192,9 +191,9 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> Dashboa
             warning = Notice("Recent audio underrun", _AMBER)
     beat = bar_phase = None
     if isfinite(sample.beat):
-        beat = floor(sample.beat) + 1
-        bar_phase = min(_BAR_BEATS * _PHASE_STEPS_PER_BEAT - 1,
-                        int((sample.beat % _BAR_BEATS) * _PHASE_STEPS_PER_BEAT))
+        whole_beat = floor(sample.beat)
+        beat = whole_beat + 1
+        bar_phase = whole_beat % _BAR_BEATS
     return DashboardState(tempo, _CLOCKS[sample.active_source],
                           "RUNNING" if sample.running else "STOPPED", audio, output, beat, bar_phase,
                           _clock_health(host, sample), warning)
@@ -410,13 +409,9 @@ class Dashboard:
         cell_width = width // _BAR_BEATS
         for beat in range(_BAR_BEATS):
             x = beat * cell_width
-            progress = phase - beat * _PHASE_STEPS_PER_BEAT if phase is not None else -1
-            active = 0 <= progress < _PHASE_STEPS_PER_BEAT
+            active = beat == phase
             draw.rounded_rectangle((x, 0, x + cell_width - 5, height - 1), radius=3,
-                                   fill=_SURFACE, outline=_ACCENT if active else _LINE)
-            if progress > 0:
-                filled = (cell_width - 8) * min(progress, _PHASE_STEPS_PER_BEAT) // _PHASE_STEPS_PER_BEAT
-                draw.rectangle((x + 2, 3, x + 1 + filled, height - 4), fill=_ACCENT)
+                                   fill=_ACCENT if active else _SURFACE, outline=_ACCENT if active else _LINE)
         return tile
 
 

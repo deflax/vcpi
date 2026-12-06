@@ -134,8 +134,9 @@ daemon user needs read/write access to the panel's `/dev/ttyACM*` device
 drive the screen at a time.
 
 The logo gives way to **Overview**: tempo, clock, transport, running beat count,
-four-beat bar phase, and audio output. The beat and phase follow the shared
-transport and freeze when it stops.
+four-beat bar phase, and audio output. The bar phase lights one marker at a
+time and jumps to the next on each beat. The beat count and marker follow the
+shared transport and freeze when it stops.
 Each dashboard page shows the daemon's seven-character commit ID beside the vcpi
 wordmark when the revision is known.
 Clock health shows Link peer count, BeatStep Pro lock, or waiting/holdover
