@@ -17,6 +17,7 @@ from vcpi.presentation.screen_dashboard import (
     Dashboard, DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip, Notice,
     PlaylistState, TrackState, UnderrunMonitor, dashboard_state, mixer_state, rgb565, screen_state,
 )
+from vcpi.presentation.screen_session import SessionState
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
@@ -317,6 +318,36 @@ class ScreenDashboardTests(unittest.TestCase):
         self.assertEqual(screen_state(host), after)
         track.generation += 1
         self.assertEqual(screen_state(host), TrackState(2, "Bass", "PURE DATA", "1, 6"))
+
+    def test_pinned_session_repaints_a_changed_loop_and_clears_departed_columns(self):
+        pages = ScreenPages()
+        pages.select("session")
+        tracks = []
+        for name in ("Night Bus", "Pocket Drums"):
+            tracks.append(InstrumentTrack(name, "", None, source_type="deck", deck={
+                "track_title": name, "loop_state": "looping", "loop_bars": 4,
+                "active_loop_bars": 4, "play": True,
+            }))
+        host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
+                                               engine=SimpleNamespace(tracks=tracks)))
+        ui = Dashboard((480, 320))
+        before = screen_state(host)
+        assert isinstance(before, SessionState)
+        self.assertEqual([col.title for col in before.columns], ["Night Bus", "Pocket Drums"])
+        (_, _, image), = ui.updates(before)
+        tracks[1].deck["play"] = False
+        paused = screen_state(host)
+        (x, y, tile), = ui.updates(paused, before)
+        self.assertEqual((x % 32, tile.width % 32), (0, 0))
+        self.assertLess(tile.width, image.width // 2)
+        image.paste(tile, (x, y))
+        for track in tracks:
+            track.deck["loop_state"] = "off"
+        empty = screen_state(host)
+        for x, y, tile in ui.updates(empty, paused):
+            image.paste(tile, (x, y))
+        (_, _, expected), = ui.updates(empty)
+        self.assertEqual(image.tobytes(), expected.tobytes())
 
     def test_deck_marquee_moves_only_long_labels_and_resets_after_track_changes(self):
         dashboard = Dashboard((480, 320))

@@ -18,6 +18,7 @@ from vcpi.deck_bank import playlist_by_bpm
 from vcpi.models import SCREEN_PAGES, SourceControl
 from vcpi.presentation.banner import SHORT_REVISION
 from vcpi.presentation.logo import logo_colour
+from vcpi.presentation.screen_session import SessionColumn, SessionState, session_state
 from vcpi.timeline import MusicalTimeline, TimelineSnapshot
 
 if TYPE_CHECKING:
@@ -156,7 +157,7 @@ class TrackState(NamedTuple):
     value: str = ""
 
 
-ScreenState = DashboardState | DecksState | MixerState | PlaylistState | TrackState
+ScreenState = DashboardState | DecksState | MixerState | PlaylistState | TrackState | SessionState
 
 
 class UnderrunMonitor:
@@ -389,6 +390,8 @@ def screen_state(host: VcpiCore, *, recent_underrun: bool = False) -> ScreenStat
         return _playlist_state(host, target)
     if page == "track":
         return _track_state(host, target, control)
+    if page == "session":
+        return session_state(host)
     return dashboard_state(host, recent_underrun=recent_underrun)
 
 
@@ -397,17 +400,37 @@ def _time_label(seconds: int) -> str:
     return f"{minutes}:{seconds:02d}"
 
 
-def _clip(text: str, width: int, font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> str:
-    if font.getlength(text) <= width:
-        return text
+def _fitting_prefix(text: str, width: int, font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+                    suffix: str) -> int:
     lo, hi = 0, len(text)
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        if font.getlength(text[:mid] + "...") <= width:
+        if font.getlength(text[:mid] + suffix) <= width:
             lo = mid
         else:
             hi = mid - 1
-    return text[:lo] + "..."
+    return lo
+
+
+def _clip(text: str, width: int, font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> str:
+    if font.getlength(text) <= width:
+        return text
+    return text[:_fitting_prefix(text, width, font, "...")] + "..."
+
+
+def _wrapped_lines(text: str, width: int, font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+                   limit: int) -> Iterator[str]:
+    for _ in range(limit - 1):
+        if font.getlength(text) <= width:
+            yield text
+            return
+        end = max(1, _fitting_prefix(text, width, font, ""))
+        space = text.rfind(" ", 0, end + 1)
+        if space > 0:
+            end = space
+        yield text[:end]
+        text = text[end:].lstrip()
+    yield _clip(text, width, font)
 
 
 def _wordmark(font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> tuple[Image.Image, tuple[int, int]]:
@@ -524,6 +547,10 @@ class Dashboard:
             last_track = previous if isinstance(previous, TrackState) else None
             yield from self._compose("track", self._track_tiles(state, last_track), last_track is None)
             return
+        if isinstance(state, SessionState):
+            last_session = previous if isinstance(previous, SessionState) else None
+            yield from self._compose("session", self._session_tiles(state, last_session), last_session is None)
+            return
         previous = previous if isinstance(previous, DashboardState) else None
         full = self._background() if previous is None else None
         for index, ((x, y, width, height, size), value) in enumerate(zip(_TILES, state)):
@@ -575,6 +602,58 @@ class Dashboard:
             yield 0, 0, image
         else:
             yield from tiles
+
+    def _session_tiles(self, state: SessionState, previous: SessionState | None
+                       ) -> Iterator[tuple[int, int, Image.Image]]:
+        count = len(state.columns)
+        old = previous.columns if previous is not None else ()
+        if previous is None or state.total != previous.total or state.start != previous.start:
+            tile = Image.new("RGB", (416, 28), _BACKGROUND)
+            draw = ImageDraw.Draw(tile)
+            draw.text((0, 14), "DECK LOOPS", _MUTED, font=self._fonts[15], anchor="lm")
+            label = (f"{state.start + 1}-{state.start + count} / {state.total}" if state.total > count
+                     else str(state.total))
+            draw.text((415, 14), label, _TEXT, font=self._fonts[15], anchor="rm")
+            yield 32, 54, tile
+
+        if count == 0:
+            if previous is None or old:
+                tile = Image.new("RGB", (416, 215), _BACKGROUND)
+                draw = ImageDraw.Draw(tile)
+                draw.text((0, 77), "No loops set", _TEXT, font=self._fonts[34], anchor="lm")
+                draw.text((0, 118), "Arm a deck loop to see it here.", _MUTED, font=self._fonts[17], anchor="lm")
+                yield 32, 86, tile
+            return
+
+        width = min(192, (416 // count // 32) * 32)
+        if count != len(old):
+            tile = Image.new("RGB", (416, 215), _BACKGROUND)
+            for i, column in enumerate(state.columns):
+                tile.paste(self._session_column(column, width), (i * width, 0))
+            yield 32, 86, tile
+        else:
+            for i, column in enumerate(state.columns):
+                if column != old[i]:
+                    yield 32 + i * width, 86, self._session_column(column, width)
+
+    def _session_column(self, column: SessionColumn, width: int) -> Image.Image:
+        tile = Image.new("RGB", (width, 215), _BACKGROUND)
+        draw = ImageDraw.Draw(tile)
+        colour = _GREEN if column.status == "LOOPING" else _AMBER
+        draw.rounded_rectangle((0, 0, width - 5, 210), radius=5, fill=_SURFACE,
+                               outline=_ACCENT if column.focused else _LINE)
+        draw.text((7, 23), f"{column.number:02d}", _ACCENT if column.focused else _TEXT,
+                  font=self._fonts[20], anchor="lm")
+        draw.text((7, 53), column.length, _TEXT, font=self._fonts[13], anchor="lm")
+        draw.line((7, 71, width - 12, 71), _LINE)
+        font = self._fonts[13 if width == 64 else 15]
+        for i, line in enumerate(_wrapped_lines(column.title, width - 12, font, 3)):
+            draw.text((6, 92 + i * 19), line, _TEXT, font=font, anchor="lm")
+        font = self._fonts[10]
+        status = "NEXT BAR" if column.status == "NEXT DOWNBEAT" else column.status.replace(" / ", " ")
+        for i, line in enumerate(_wrapped_lines(status, width - 10, font, 3)):
+            draw.text((5, 166 + i * 14), line, colour, font=font, anchor="lm")
+        return tile
 
     def _track_tiles(self, state: TrackState, previous: TrackState | None
                      ) -> Iterator[tuple[int, int, Image.Image]]:

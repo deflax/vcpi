@@ -175,6 +175,12 @@ assigned generic MIDI channels, and the last instrument source control you
 touched, with its applied value. Mixer, deck transport, and playlist controls
 retain their own pages.
 
+`screen session` pins **Session**, a live map of decks with loops set. Each
+column shows the track number, current song, loop length, and state. Armed,
+paused, resizing, and exiting loops stay visible; a chosen loop length alone
+doesn't add a column. If more than six tracks have loops, use track focus to
+choose which group of columns to see. Session doesn't load songs or change loops.
+
 On the factory BeatStep Pro CONTROL map, G#/Mixolydian and A# cycle backward
 and forward through the pages. Changing track focus or MIDI Mix banks does
 not change the pinned page. The mixer follows the connected MIDI Mix's bank, or
