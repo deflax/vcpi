@@ -39,7 +39,7 @@ class VcpiCore:
         self.loaded_session_path: Optional[Path] = None
         self.patches_dir = configured_patches_root()
         self.track_focus = TrackFocus()
-        self.screen_pages = ScreenPages()
+        self.screen_pages = pages = ScreenPages()
         self.midi_inputs: list[MidiInputController] = []
         self.preferred_beatstep_input: str | None = None
         self._beatstep_discovery_at = 0.0
@@ -53,11 +53,15 @@ class VcpiCore:
         self._deck_clock_thread: threading.Thread | None = None
         self.engine = RemoteAudioEngine(sample_rate, buffer_size)
         try:
+            self.engine.on_control_activity = pages.activity
             self.link = LinkSync()
             self.timeline = MusicalTimeline(self.link)
+            self.timeline.on_clock_activity = lambda: pages.activity("overview")
             self.beatstep = BeatStepProController(
                 self.engine, self.timeline, self.track_focus, self.screen_pages)
-            self.midimix = MidiMixController(self.engine, self.track_focus)
+            self.midimix = MidiMixController(
+                self.engine, self.track_focus, on_bank_change=lambda: pages.activity("mixer"))
+            self.track_focus.add_listener(self._follow_track_focus)
             self.engine.add_state_listener(self.midimix.refresh_leds)
             sequencer_module = importlib.import_module("vcpi.sequencer")
             self.sequencer = sequencer_module.Sequencer(self)
@@ -68,6 +72,11 @@ class VcpiCore:
             self._shutdown = True
             self._close_resources()
             raise
+
+    def _follow_track_focus(self):
+        index, _ = self.track_focus.snapshot()
+        track = self.engine.tracks[index]
+        self.screen_pages.activity("decks" if track is not None and track.source_type == "deck" else "mixer")
 
     def _feed_deck_clock(self, bpm, beat, sampled_at):
         decks = [(index, track.generation)
@@ -556,10 +565,12 @@ class VcpiCore:
         if self.timeline.active_source == "internal":
             beat += (time.monotonic() - sampled_at) * bpm_now / 60.0
             self.link.seed(bpm_now, beat, self.timeline.running)
+        self.screen_pages.activity("overview")
         logger.info("[Link] Enabled at %.1f BPM", self.link.bpm)
 
     def stop_link(self):
         self.link.disable()
+        self.screen_pages.activity("overview")
         logger.info("[Link] Disabled")
 
     # -- session persistence -------------------------------------------------
@@ -597,6 +608,9 @@ class VcpiCore:
     def _close_resources(self):
         """Try every cleanup even when another subsystem has failed."""
         actions = [self._stop_deck_clock, self._cancel_note_timers]
+        focus = getattr(self, "track_focus", None)
+        if focus is not None:
+            actions.append(lambda: focus.remove_listener(self._follow_track_focus))
         sequencer = getattr(self, "sequencer", None)
         if sequencer is not None:
             actions.append(sequencer.stop)

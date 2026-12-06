@@ -96,9 +96,10 @@ HELP_TOPICS = {
               "Omit the track number to read the current selection. Empty tracks are selectable.",
               "Focus is shared with MIDI controllers and saved with sessions. Changing focus does not change routing, "
               "playback or transport. Use get <track> .focus to check a particular track."),
-    "screen": ("Show or select the Turing LCD page or slideshow mode", f"screen [{'|'.join(SCREEN_MODES)}]",
+    "screen": ("Show or select the Turing LCD page or mode", f"screen [{'|'.join(SCREEN_MODES)}]",
                "Omit the argument to show the current page and mode. Auto rotates every 10 seconds.",
-               "Select a page or use the BeatStep Pro page pads to leave auto mode and pin a page."),
+               "Follow is the startup default and switches pages as you use clock, audio, mixer, and deck controls. "
+               "Select a page or use the BeatStep Pro page pads to pin a page again."),
     "show": ("Inspect cached routing and controls",
              "show [all|midi|audio|1-16|master]\nshow midi [midimix|beatstep]\n"
              "show <1-16> playlist\nshow <1-16|master> fx <fx_index>",

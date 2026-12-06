@@ -140,9 +140,10 @@ class CompletionTests(unittest.TestCase):
                 ("help clock ", {"source", "start", "stop", "continue", "align"}),
                 ("ableton ", {"link", "cut"}),
                 ("debug ", {"on", "off"}),
-                ("screen ", {"overview", "decks", "mixer", "auto"}),
+                ("screen ", {"overview", "decks", "mixer", "auto", "follow"}),
                 ("screen de", {"decks"}),
                 ("screen au", {"auto"}),
+                ("screen fo", {"follow"}),
                 ("track master ", {"fx"}),
                 ("track 16 ", {"deck", "vcv", "pd", "fx", "clear"})):
             self.assertEqual(set(self.matches(before)), expected)

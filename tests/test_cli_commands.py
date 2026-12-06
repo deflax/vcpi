@@ -105,6 +105,31 @@ class CLICommandTests(unittest.TestCase):
         now[0] += 10
         self.assertEqual(self.execute("screen")[1].strip(), "Screen page: decks")
 
+    def test_follow_switches_on_activity_and_manual_controls_pin(self):
+        now = [100.0]
+        pages = self.host.screen_pages = ScreenPages(clock=lambda: now[0])
+        self.execute("screen auto")
+        now[0] += 11
+        self.assertEqual(self.execute("screen follow")[1].strip(), "Screen page: decks (follow)")
+        now[0] += 30
+        self.assertEqual(pages.page, "decks")
+        for page in ("mixer", "overview", "decks"):
+            pages.activity(page)
+            self.assertEqual(self.execute("screen")[1].strip(), f"Screen page: {page} (follow)")
+        pages.step(1)
+        pages.activity("overview")
+        self.assertEqual(self.execute("screen")[1].strip(), "Screen page: mixer")
+        self.execute("screen follow")
+        self.execute("screen overview")
+        pages.activity("decks")
+        self.assertEqual(self.execute("screen")[1].strip(), "Screen page: overview")
+
+    def test_slideshow_ignores_control_activity(self):
+        pages = self.host.screen_pages = ScreenPages(clock=lambda: 100.0)
+        self.execute("screen auto")
+        pages.activity("mixer")
+        self.assertEqual(self.execute("screen")[1].strip(), "Screen page: overview (auto)")
+
     def test_screen_rejects_bad_arguments_without_changing_page(self):
         pages = self.host.screen_pages = ScreenPages()
         pages.select("mixer")

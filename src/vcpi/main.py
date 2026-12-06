@@ -152,6 +152,8 @@ def _boot_host(args) -> "VcpiCore":
                 logger.warning("BeatStep Pro startup failed: %s", e)
         host.controller_discovery_enabled = True
         host._discover_beatstep()
+        # Startup controls and restored focus must not replace the first Overview.
+        host.screen_pages.enable_follow()
 
         return host
     except BaseException:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from itertools import islice
 from threading import RLock
 from typing import Optional
@@ -122,9 +123,10 @@ def midimix_bindings(engine, input_name, output_name, focused_index, bank_offset
 class MidiMixController:
     """Handle Akai MIDI Mix events and apply them to the vcpi core state."""
 
-    def __init__(self, engine, track_focus):
+    def __init__(self, engine, track_focus, *, on_bank_change: Callable[[], None] | None = None):
         self._engine = engine
         self._track_focus = track_focus
+        self._on_bank_change = on_bank_change
         self._in_port = MidiInPort()
         self._out_port = MidiOutPort()
         self._cc_to_fader, self._cc_to_knob = build_cc_lookups()
@@ -224,6 +226,8 @@ class MidiMixController:
                 self._set_track_leds(index)
             self._refresh_focus_leds()
             self._refresh_bank_leds()
+        if self._on_bank_change is not None:
+            self._on_bank_change()
 
     def _set_track_leds(self, track_index: int):
         with self._led_lock:

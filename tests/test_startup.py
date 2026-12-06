@@ -14,6 +14,7 @@ from vcpi.commands.cli import HostCLI
 from vcpi.host import VcpiCore
 from vcpi.link import LinkSync, validate_bpm
 from vcpi.main import _boot_host, _build_parser
+from vcpi.models import InstrumentTrack
 
 
 class DeviceEngine(AudioEngine):
@@ -126,6 +127,23 @@ class StartupTests(unittest.TestCase):
         host = _boot_host(args)
         self.addCleanup(host.shutdown, save=False)
         return host
+
+    def test_follow_starts_on_overview_after_restore_then_tracks_live_controls(self):
+        self.session(focus=3)
+        host = self.boot()
+        host._stop_deck_clock()
+        self.assertEqual(host.track_focus.snapshot()[0], 2)
+        self.assertEqual(host.screen_pages.snapshot(), ("overview", "follow"))
+        tracks = host.engine.tracks.copy()
+        tracks[1] = InstrumentTrack("Deck", "/deck", object(), source_type="deck")
+        with patch.object(host.engine, "tracks", tracks):
+            host.track_focus.select(1)
+            self.assertEqual(host.screen_pages.page, "decks")
+            host.midimix.on_midi(([0x90, 26, 127], 0))
+            self.assertEqual((host.screen_pages.page, host.midimix.bank_offset), ("mixer", 8))
+            self.assertEqual(host.track_focus.snapshot()[0], 1)
+            host.timeline.bpm = 170
+            self.assertEqual(host.screen_pages.page, "overview")
 
     def test_restore_preserves_setup_and_reopens_saved_audio(self):
         self.session(bpm=93, link_enabled=True, master_gain=0.45,

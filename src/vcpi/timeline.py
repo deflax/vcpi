@@ -8,6 +8,7 @@ to the next local bar, except explicit transport/position commands.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 import math
 import statistics
@@ -39,11 +40,13 @@ class MusicalTimeline:
     CLOCK_TEMPO_SMOOTH_SECONDS = 0.55
     CLOCK_TEMPO_STEP_SECONDS = 0.12
     CLOCK_PHASE_SMOOTH_SECONDS = 0.25
+    CLOCK_ACTIVITY_BPM = 2.0  # Ignore filtered BeatStep jitter between meaningful tempo changes.
 
     def __init__(self, link: LinkSync, *, clock=None):
         self.link = link
         self._clock = clock or time.monotonic
         self._lock = threading.RLock()
+        self.on_clock_activity: Callable[[], None] | None = None
         self._bpm = validate_bpm(link.bpm)
         self._beat = 0.0
         self._time = self._clock()
@@ -60,6 +63,7 @@ class MusicalTimeline:
         self._intervals = deque(maxlen=self.CLOCK_WINDOW)
         self._last_pulse = None
         self._midi_bpm = self._bpm
+        self._activity_midi_bpm = self._midi_bpm
         self._midi_beat = 0.0
         self._midi_time = self._time
         self._midi_running = True
@@ -185,7 +189,9 @@ class MusicalTimeline:
         elif self._active == "link":
             bpm, beat, sampled = self.link.timeline()
             playing = self.link.playing
-            if playing is not None and self._link_playing is not None and playing != self._link_playing:
+            transport_changed = (playing is not None and self._link_playing is not None
+                                 and playing != self._link_playing)
+            if transport_changed:
                 self._anchor(now)
                 self._running = playing
                 if playing:
@@ -199,6 +205,8 @@ class MusicalTimeline:
                 self._anchor(now, target, bpm)
             else:
                 self._anchor(now, bpm=bpm)
+            return transport_changed
+        return False
 
     def _make_snapshot(self, now):
         if self._active == "beatstep":
@@ -213,12 +221,27 @@ class MusicalTimeline:
                                 self._revision, self._confirmed, self._source,
                                 self._active, status, self._reset_revision)
 
+    def _cache_snapshot(self, now, *, activity=False):
+        previous = self._cached
+        current = self._cached = self._make_snapshot(now)
+        observer = self.on_clock_activity
+        if observer is None:
+            self._activity_midi_bpm = self._midi_bpm  # Baseline if an observer is attached later.
+        elif (
+            activity or current.active_source != previous.active_source
+            or (current.active_source == "link" and not math.isclose(current.bpm, previous.bpm))
+            or (current.active_source == "beatstep"
+                and abs(self._midi_bpm - self._activity_midi_bpm) >= self.CLOCK_ACTIVITY_BPM)
+        ):
+            self._activity_midi_bpm = self._midi_bpm
+            observer()
+        return current
+
     def snapshot(self):
         with self._lock:
             now = self._clock()
-            self._advance(now)
-            self._cached = self._make_snapshot(now)
-            return self._cached
+            transport_changed = self._advance(now)
+            return self._cache_snapshot(now, activity=transport_changed)
 
     @property
     def cached_snapshot(self):
@@ -246,7 +269,7 @@ class MusicalTimeline:
             self._advance(now)
             self._anchor(now, bpm=value)
             self.link.bpm = value
-            self._cached = self._make_snapshot(now)
+            self._cache_snapshot(now, activity=True)
 
     @property
     def running(self):
@@ -278,7 +301,9 @@ class MusicalTimeline:
         with self._lock:
             self._source = name
             self._pending = None
-            self.snapshot()
+            now = self._clock()
+            self._advance(now)
+            self._cache_snapshot(now, activity=True)
 
     def _transport(self, *, running=None, beat=None, midi=False, timestamp=None):
         now = self._clock() if timestamp is None else timestamp
@@ -309,7 +334,7 @@ class MusicalTimeline:
                 self._link_playing = self._running
         self.link.publish(self._bpm, self._beat, self._running,
                           phase=beat is not None, transport=True)
-        self._cached = self._make_snapshot(now)
+        self._cache_snapshot(now, activity=True)
 
     def start(self):
         with self._lock:

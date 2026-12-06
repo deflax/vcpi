@@ -197,8 +197,8 @@ load leaves the current song playing, and the newest selection wins.
 
 G#/Mixolydian (note 48) and A# (note 49) select the previous and next USB screen
 page in CONTROL mode, even when a non-deck track is focused. Custom mappings
-of these notes take precedence. In slideshow mode, a page pad stops rotation
-and pins the page it selects. Page switching does not affect playback,
+of these notes take precedence. In slideshow or Follow mode, a page pad
+leaves that mode and pins the page it selects. Page switching does not affect playback,
 track focus, or MIDI Mix banking.
 Pad aftertouch does not trigger actions.
 Rotary 7 (CC 73) selects one of six loop lengths in equal zones in absolute mode,

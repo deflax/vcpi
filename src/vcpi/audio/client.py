@@ -10,12 +10,13 @@ import queue
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from itertools import islice
 from multiprocessing.connection import wait as wait_connections
 
 from vcpi.audio_state import apply_deck_status, hydrate_tracks
 from vcpi.deck_bank import encode_deck_message
-from vcpi.models import NUM_TRACKS
+from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS
 from vcpi.native_output import output_destination
 from vcpi.state_transport import (
     encode_native_message, receive_frame, send_frame, validate_native_state,
@@ -29,10 +30,13 @@ from .protocol import (
 )
 
 logger = logging.getLogger(__name__)
+_MIXER_FIELDS = frozenset(("gain", "trim_db", "muted", "solo", *MIXER_EQ_BANDS))
 
 
 class RemoteAudioEngine:
     """Control-process facade: local snapshots, bounded inputs, explicit RPCs."""
+
+    on_control_activity: Callable[[str], None] | None = None
 
     def __init__(self, sample_rate=44100, buffer_size=512):
         self.sample_rate = sample_rate
@@ -298,7 +302,7 @@ class RemoteAudioEngine:
         if not self._closing:
             self._fail(f"audio owner exited (code {self._process.exitcode})")
 
-    def _enqueue(self, kind, index, payload, generation=None):
+    def _enqueue(self, kind, index, payload, generation=None, *, activity=None):
         with self._input_lock:
             self._check_owner()
             timing = kind == "deck_clock"
@@ -319,29 +323,42 @@ class RemoteAudioEngine:
                 self._fail("audio input queue overflow; owner stopped instead of dropping MIDI", terminate=True)
                 raise AudioProcessError(self._failure)
             self._last_input = sequence
-            return True
+        # Queue acceptance, not later state echoes, represents a MIDI gesture.
+        # The owner remains authoritative if a source changes while in flight.
+        if activity is not None and (notify := self.on_control_activity) is not None:
+            if kind == "master_gain":
+                notify(activity)
+            elif index is not None and 0 <= index < len(self.tracks):
+                track = self.tracks[index]
+                if (track is not None and track.generation == generation
+                        and (activity != "decks" or
+                             (track.source_type == "deck" and track.worker_failure is None))):
+                    notify(activity)
+        return True
 
     def enqueue_midi(self, track_index, message, generation=None):
         self._enqueue("midi", track_index, message.dict(), generation)
 
     def enqueue_param_change(self, track_index, name, value, generation=None, *,
                              fx_index=None, fx_token=None):
-        self._enqueue("parameter", track_index, (name, value, fx_index, fx_token), generation)
+        self._enqueue("parameter", track_index, (name, value, fx_index, fx_token), generation,
+                      activity="decks" if fx_index is None and fx_token is None else None)
 
     def enqueue_deck_command(self, track_index, action, value=0, generation=None):
-        return self._enqueue("deck", track_index, (action, value), generation)
+        return self._enqueue("deck", track_index, (action, value), generation, activity="decks")
 
     def enqueue_deck_selection(self, track_index, slot, song_id, *, generation):
-        return self._enqueue("deck_select", track_index, (slot, song_id), generation)
+        return self._enqueue("deck_select", track_index, (slot, song_id), generation, activity="decks")
 
     def enqueue_deck_clock(self, track_index, bpm, beat, sampled_at, generation=None):
         return self._enqueue("deck_clock", track_index, (bpm, beat, sampled_at), generation)
 
     def enqueue_track_change(self, track_index, generation=None, **fields):
-        self._enqueue("track", track_index, fields, generation)
+        self._enqueue("track", track_index, fields, generation,
+                      activity=None if _MIXER_FIELDS.isdisjoint(fields) else "mixer")
 
     def enqueue_master_gain(self, value):
-        self._enqueue("master_gain", None, value)
+        self._enqueue("master_gain", None, value, activity="mixer")
 
     def _rpc(self, operation, arguments, timeout):
         self._check_owner(allow_closing=operation == "shutdown")
@@ -444,6 +461,21 @@ class RemoteAudioEngine:
                 for index, track in enumerate(self.tracks):
                     if track is not None:
                         track.midi_channels = {channel for channel, target in result.items() if target == index}
+        if (notify := self.on_control_activity) is not None:
+            if operation in {"start_audio", "stop_audio"}:
+                notify("overview")
+            elif (operation == "set_master_gain" or
+                  (operation == "set_track_state" and not _MIXER_FIELDS.isdisjoint(arguments))):
+                notify("mixer")
+            elif operation in {"load_deck", "update_deck_catalog", "sort_deck", "deck_command"}:
+                notify("decks")
+            elif (operation in {"set_parameter", "set_parameters"}
+                  and arguments.get("fx_index") is None
+                  and (operation == "set_parameter" or result["values"])):
+                index = arguments.get("track_index")
+                track = self.tracks[index] if index is not None else None
+                if track is not None and track.source_type == "deck":
+                    notify("decks")
         return result
 
     def set_parameter(self, track_index, name, value, fx_index=None):

@@ -143,9 +143,14 @@ underrun warning clears five seconds after the last increase in the counter.
 
 Use `screen decks` for the focused deck and other playing decks, or `screen mixer`
 for eight track strips and master gain. `screen overview` returns to the first
-page. `screen auto` rotates through the three pages every 10 seconds, starting
-from the current page. `screen` reports the current page and marks it `(auto)`
-when rotating. Selecting a named page or pressing a page pad pins the result.
+page. **Follow** is the startup default: it switches to Overview on clock,
+transport, or audio changes; Mixer on mixer adjustments or MIDI Mix bank
+changes; and Decks on deck controls. Track focus selects Decks for a deck, or
+Mixer otherwise. Routine beat and playback progress do not switch pages.
+`screen auto` rotates through the three pages every 10 seconds, starting from
+the current page. `screen follow` returns to Follow mode.
+`screen` reports the current page and mode. Selecting a named page or pressing
+a page pad pins the result and leaves Follow or slideshow mode.
 
 On the factory BeatStep Pro CONTROL map, G#/Mixolydian and A# cycle backward
 and forward through the pages. Changing track focus or MIDI Mix banks does

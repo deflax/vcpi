@@ -32,17 +32,19 @@ def screen(ctx, arg):
     if parts is None:
         return
     if parts and (len(parts) != 1 or parts[0] not in SCREEN_MODES):
-        ctx.emit("Error: expected a single page name or auto")
+        ctx.emit("Error: expected a single page or mode")
         ctx.emit(f"Usage: {usage}")
         return
     pages = ctx.host.screen_pages
     if parts:
         if parts[0] == "auto":
             pages.enable_auto()
+        elif parts[0] == "follow":
+            pages.enable_follow()
         else:
             pages.select(parts[0])
-    page, auto = pages.snapshot()
-    ctx.emit(f"Screen page: {page}" + (" (auto)" if auto else ""))
+    page, mode = pages.snapshot()
+    ctx.emit(f"Screen page: {page}" + (f" ({mode})" if mode != "pinned" else ""))
 
 
 def debug(ctx, arg):

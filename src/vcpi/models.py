@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 from time import monotonic
+from typing import Literal
 
 NUM_TRACKS = 16
 MIXER_EQ_BANDS = ("eq_low", "eq_mid", "eq_high")
@@ -14,8 +15,9 @@ MIXER_EQ_MIN_DB = -24.0
 MIXER_EQ_MAX_DB = 6.0
 MIXER_TRIM_MAX_DB = 6.0
 SCREEN_PAGES = ("overview", "decks", "mixer")
-SCREEN_MODES = (*SCREEN_PAGES, "auto")
+SCREEN_MODES = (*SCREEN_PAGES, "auto", "follow")
 _SCREEN_PAGE_SECONDS = 10
+ScreenMode = Literal["pinned", "auto", "follow"]
 
 
 class TrackFocus:
@@ -59,11 +61,12 @@ class ScreenPages:
     def __init__(self, *, clock: Callable[[], float] = monotonic) -> None:
         self._index = 0
         self._clock = clock
-        self._auto_since: float | None = None
+        self._mode: ScreenMode = "pinned"
+        self._auto_since = 0.0
         self._lock = Lock()
 
     def _current_index(self) -> int:
-        if self._auto_since is None:
+        if self._mode != "auto":
             return self._index
         steps = int((self._clock() - self._auto_since) // _SCREEN_PAGE_SECONDS)
         return (self._index + steps) % len(SCREEN_PAGES)
@@ -73,27 +76,39 @@ class ScreenPages:
         with self._lock:
             return SCREEN_PAGES[self._current_index()]
 
-    def snapshot(self) -> tuple[str, bool]:
-        """Return the current page and whether it is rotating."""
+    def snapshot(self) -> tuple[str, ScreenMode]:
+        """Return the current page and its selection mode."""
         with self._lock:
-            return SCREEN_PAGES[self._current_index()], self._auto_since is not None
+            return SCREEN_PAGES[self._current_index()], self._mode
 
     def enable_auto(self) -> None:
         with self._lock:
-            if self._auto_since is None:
+            if self._mode != "auto":
                 self._auto_since = self._clock()
+                self._mode = "auto"
+
+    def enable_follow(self) -> None:
+        with self._lock:
+            self._index = self._current_index()
+            self._mode = "follow"
+
+    def activity(self, page: str) -> None:
+        """Follow a control action only when the user has enabled Follow mode."""
+        with self._lock:
+            if self._mode == "follow":
+                self._index = SCREEN_PAGES.index(page)
 
     def select(self, page: str) -> str:
         index = SCREEN_PAGES.index(page)
         with self._lock:
             self._index = index
-            self._auto_since = None
+            self._mode = "pinned"
         return page
 
     def step(self, offset: int) -> str:
         with self._lock:
             self._index = (self._current_index() + offset) % len(SCREEN_PAGES)
-            self._auto_since = None
+            self._mode = "pinned"
             return SCREEN_PAGES[self._index]
 
 

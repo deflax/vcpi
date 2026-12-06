@@ -50,6 +50,62 @@ class TimelineTests(unittest.TestCase):
             self.clock.now += 60 / bpm / 24
             self.timeline.midi_message([0xF8], self.clock.now)
 
+    def test_explicit_clock_and_transport_actions_report_activity(self):
+        activity = self.timeline.on_clock_activity = Mock()
+        for action in (lambda: setattr(self.timeline, "bpm", 100),
+                       lambda: self.timeline.select_source("auto"),
+                       self.timeline.start, self.timeline.stop, self.timeline.resume,
+                       self.timeline.align):
+            action()
+            activity.assert_called_once_with()
+            activity.reset_mock()
+        for message in ([0xFA], [0xFC], [0xFB], [0xF2, 8, 0]):
+            self.timeline.midi_message(message)
+            activity.assert_called_once_with()
+            activity.reset_mock()
+        self.timeline.select_source("internal")
+        activity.reset_mock()
+        for message in ([0xFA], [0xFC], [0xFB], [0xF2, 8, 0]):
+            self.timeline.midi_message(message)
+        activity.assert_not_called()
+
+    def test_link_activity_distinguishes_peer_actions_from_phase_updates(self):
+        activity = self.timeline.on_clock_activity = Mock()
+        self.link.enabled = True
+        self.link.num_peers = 1
+        self.timeline.snapshot()
+        activity.assert_not_called()  # Pending, not authoritative yet.
+        self.clock.now = 2
+        self.timeline.snapshot()
+        activity.assert_called_once_with()
+        activity.reset_mock()
+        self.link.origin += 8
+        for _ in range(10):
+            self.clock.now += 0.25
+            self.timeline.clock_timeline()
+        activity.assert_not_called()
+        for field, value in (("bpm", 120.5), ("playing", False), ("playing", True), ("num_peers", 0)):
+            setattr(self.link, field, value)
+            self.timeline.snapshot()
+            self.timeline.snapshot()
+            activity.assert_called_once_with()
+            activity.reset_mock()
+
+    def test_beatstep_activity_uses_cumulative_tempo_change_not_tick_jitter(self):
+        activity = self.timeline.on_clock_activity = Mock()
+        self.pulse(150)
+        activity.assert_called_once_with()  # Authority acquired.
+        activity.reset_mock()
+        for tick in range(150):
+            self.pulse(bpm=120.5 if tick % 2 else 119.5)
+            self.timeline.clock_timeline()
+        activity.assert_not_called()
+        self.pulse(240, bpm=123)
+        activity.assert_called_once_with()  # Filtered tempo crossed the 2 BPM threshold.
+        activity.reset_mock()
+        self.pulse(100, bpm=123)
+        activity.assert_not_called()
+
     def test_tempo_changes_preserve_beat_and_sample_time(self):
         self.clock.now = 2
         self.assertEqual(self.timeline.timeline(), (120, 4, 2))
@@ -373,6 +429,7 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(cached.beat, 0)
 
     def test_invalid_source_tempo_and_malformed_position_leave_state_intact(self):
+        activity = self.timeline.on_clock_activity = Mock()
         for value in (0, -1, float("nan"), float("inf")):
             with self.assertRaises(ValueError):
                 self.timeline.bpm = value
@@ -381,6 +438,7 @@ class TimelineTests(unittest.TestCase):
         for raw in ([0xF2], [0xF2, 1], [0xF2, 128, 0]):
             self.timeline.midi_message(raw)
         self.assertEqual(self.timeline.timeline(), (120, 0, 0))
+        activity.assert_not_called()
 
 
 class LinkPublicationTests(unittest.TestCase):
