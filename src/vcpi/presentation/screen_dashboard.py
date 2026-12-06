@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import dataclass
+from functools import lru_cache
 from itertools import islice
 from math import floor, isfinite, log10
+from time import monotonic
 from typing import TYPE_CHECKING, NamedTuple
 
 from PIL import Image, ImageDraw, ImageFont
+from tinytag import TinyTag, TinyTagException
 
 from vcpi.controllers.akai_midimix import STRIPS_PER_BANK
 from vcpi.timeline import MusicalTimeline, TimelineSnapshot
@@ -32,6 +36,12 @@ _PHASE_TILE = (160, 194, 288, 16)
 _CLOCK_HEALTH_TILE = (320, 101, 128, 19, 13)
 _WARNING_TILE = (32, 291, 416, 25, 17)
 _UNDERRUN_NOTICE_SECONDS = 5.0
+_DECK_TITLE_Y = 84
+_OTHER_DECK_FIRST_ROW_Y = 246
+_OTHER_DECK_ROW_HEIGHT = 21
+_MARQUEE_SPEED = 32  # Pixels per second
+_MARQUEE_PAUSE = 1.0
+_MARQUEE_GAP = 32
 _MIXER_COLUMN_WIDTH = 52
 _MIXER_TRACKS_WIDTH = STRIPS_PER_BANK * _MIXER_COLUMN_WIDTH
 _MIXER_MASTER_X = _MIXER_TRACKS_WIDTH
@@ -188,6 +198,35 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> Dashboa
                           _clock_health(host, sample), warning)
 
 
+@lru_cache(maxsize=256)
+def _tagged_title(path: str, fallback: str) -> str:
+    # This runs on the screen thread, only for visible songs. Don't read audio
+    # properties or artwork, or reopen a song at every screen refresh.
+    try:
+        tags = TinyTag.get(path, duration=False)
+    except (OSError, TinyTagException):
+        return fallback
+    artist = " ".join((tags.artist or "").split())
+    title = " ".join((tags.title or "").split()) or fallback
+    return f"{artist} - {title}" if artist else title
+
+
+def _deck_title(status: dict, name: str) -> str:
+    song_id = status.get("track_id")
+    fallback = " ".join((status.get("track_title") or song_id or name).split())
+    if not song_id:
+        return fallback
+    tracks = status.get("tracks", ())
+    index = status.get("index", 0)
+    if 1 <= index <= len(tracks) and tracks[index - 1]["id"] == song_id:
+        return _tagged_title(tracks[index - 1]["path"], fallback)
+    # A cached catalog edit can move the song before the next status arrives.
+    for entry in tracks:
+        if entry["id"] == song_id:
+            return _tagged_title(entry["path"], fallback)
+    return fallback
+
+
 def decks_state(host: VcpiCore) -> DecksState:
     focus = host.track_focus.snapshot()[0] + 1
     decks = [(number, track.deck, track.name) for number, track in enumerate(host.engine.tracks, 1)
@@ -198,12 +237,9 @@ def decks_state(host: VcpiCore) -> DecksState:
     number, deck, name = next((entry for entry in decks if entry[0] == focus),
                               playing[0] if playing else decks[0])
 
-    def title(status: dict, fallback: str) -> str:
-        return " ".join((status.get("track_title") or status.get("track_id") or fallback).split())
-
     loop = deck.get("loop_state") or "off"
     featured = FeaturedDeck(
-        number, title(deck, name), bool(deck.get("play")),
+        number, _deck_title(deck, name), bool(deck.get("play")),
         "ACTIVE" if deck.get("sync_active") else "ARMED" if deck.get("sync") else "OFF",
         "ACTIVE" if loop == "looping" else loop.upper(),
     )
@@ -213,7 +249,7 @@ def decks_state(host: VcpiCore) -> DecksState:
         elapsed = min(elapsed, duration)
     others = [(n, status, fallback) for n, status, fallback in playing if n != number]
     return DecksState(featured, (elapsed, duration),
-                      tuple((n, title(status, fallback)) for n, status, fallback in others[:3]),
+                      tuple((n, _deck_title(status, fallback)) for n, status, fallback in others[:3]),
                       max(0, len(others) - 3))
 
 
@@ -296,12 +332,38 @@ def _clip(text: str, width: int, font: ImageFont.FreeTypeFont | ImageFont.ImageF
     return text[:lo] + "..."
 
 
+@dataclass(slots=True)
+class _Marquee:
+    image: Image.Image
+    started: float
+    offset: int = -1
+
+    def frame(self, now: float, width: int, repaint: bool) -> Image.Image | None:
+        span = self.image.width + _MARQUEE_GAP
+        period = _MARQUEE_PAUSE + span / _MARQUEE_SPEED
+        phase = (now - self.started) % period
+        offset = int(max(0.0, phase - _MARQUEE_PAUSE) * _MARQUEE_SPEED)
+        if not repaint and offset == self.offset:
+            return None
+        self.offset = offset
+        tile = Image.new("RGB", (width, self.image.height), _BACKGROUND)
+        tile.paste(self.image, (-offset, 0))
+        if span - offset < width:
+            tile.paste(self.image, (span - offset, 0))
+        return tile
+
+
 class Dashboard:
     def __init__(self, size: tuple[int, int]):
         self.size: tuple[int, int] = size
         self._fonts: dict[int, ImageFont.FreeTypeFont | ImageFont.ImageFont] = {
             size: ImageFont.load_default(size) for size in (10, 11, 13, 15, 17, 20, 26, 34, 44, 82)
         }
+        self._marquees: dict[int, _Marquee] = {}
+
+    @property
+    def animating(self) -> bool:
+        return bool(self._marquees)
 
     def _header(self, page: str) -> Image.Image:
         image = Image.new("RGB", self.size, _BACKGROUND)
@@ -339,13 +401,19 @@ class Dashboard:
         return tile
 
 
-    def updates(self, state: ScreenState, previous: ScreenState | None = None
+    def updates(self, state: ScreenState, previous: ScreenState | None = None, *, now: float | None = None
                 ) -> Iterator[tuple[int, int, Image.Image]]:
         """Render a full page on selection, then only its changed regions."""
         if isinstance(state, DecksState):
             last_decks = previous if isinstance(previous, DecksState) else None
-            yield from self._compose("2/3  DECKS", self._deck_tiles(state, last_decks), last_decks is None)
+            if last_decks is None:
+                self._marquees.clear()
+            yield from self._compose(
+                "2/3  DECKS", self._deck_tiles(state, last_decks, monotonic() if now is None else now),
+                last_decks is None,
+            )
             return
+        self._marquees.clear()
         if isinstance(state, MixerState):
             last_mixer = previous if isinstance(previous, MixerState) else None
             yield from self._compose("3/3  MIXER", self._mixer_tiles(state, last_mixer), last_mixer is None)
@@ -402,12 +470,42 @@ class Dashboard:
         else:
             yield from tiles
 
-    def _deck_tiles(self, state: DecksState, previous: DecksState | None
+    def _deck_text(self, *, y: int, width: int, height: int, size: int,
+                   label: tuple[int, str], old: tuple[int, str] | None,
+                   now: float, repaint: bool) -> Image.Image | None:
+        marquee = self._marquees.get(y) if label == old else None
+        if marquee is None:
+            if not repaint:
+                return None
+            self._marquees.pop(y, None)
+            font = self._fonts[size]
+            text = label[1]
+            left, _, right, _ = font.getbbox(text, anchor="lm")
+            left = min(left, 0)
+            image = Image.new("RGB", (max(width, right - left), height), _BACKGROUND)
+            ImageDraw.Draw(image).text((-left, height // 2), text, _TEXT, font=font, anchor="lm")
+            if image.width == width:
+                return image
+            marquee = self._marquees[y] = _Marquee(image, now)
+        return marquee.frame(now, width, repaint)
+
+    def _deck_tiles(self, state: DecksState, previous: DecksState | None, now: float
                     ) -> Iterator[tuple[int, int, Image.Image]]:
-        if previous is None or state.featured != previous.featured:
+        deck = state.featured
+        old_deck = previous.featured if previous is not None else None
+        repaint = previous is None or deck != old_deck
+        title = None
+        if deck is None:
+            self._marquees.pop(_DECK_TITLE_Y, None)
+        else:
+            title = self._deck_text(
+                y=_DECK_TITLE_Y, width=416, height=48, size=34, label=(deck.number, deck.title),
+                old=(old_deck.number, old_deck.title) if old_deck is not None else None,
+                now=now, repaint=repaint,
+            )
+        if repaint:
             tile = Image.new("RGB", (416, 106), _BACKGROUND)
             draw = ImageDraw.Draw(tile)
-            deck = state.featured
             if deck is None:
                 draw.text((0, 42), "No deck loaded", _TEXT, font=self._fonts[34], anchor="lm")
                 draw.text((0, 79), "Load a deck to see playback here", _MUTED, font=self._fonts[17], anchor="lm")
@@ -415,13 +513,15 @@ class Dashboard:
                 draw.text((0, 15), f"TRACK {deck.number:02d}", _ACCENT, font=self._fonts[17], anchor="lm")
                 draw.text((415, 15), "PLAYING" if deck.playing else "PAUSED",
                           _GREEN if deck.playing else _AMBER, font=self._fonts[17], anchor="rm")
-                title = _clip(deck.title, 416, self._fonts[34])
-                draw.text((0, 54), title, _TEXT, font=self._fonts[34], anchor="lm")
                 draw.text((0, 92), f"SYNC {deck.sync}", _GREEN if deck.sync == "ACTIVE" else _MUTED,
                           font=self._fonts[15], anchor="lm")
                 draw.text((415, 92), f"LOOP {deck.loop}", _GREEN if deck.loop != "OFF" else _MUTED,
                           font=self._fonts[15], anchor="rm")
+                if title is not None:
+                    tile.paste(title, (0, _DECK_TITLE_Y - 54))
             yield 32, 54, tile
+        elif title is not None:
+            yield 32, _DECK_TITLE_Y, title
         if previous is None or state.timing != previous.timing:
             tile = Image.new("RGB", (416, 47), _BACKGROUND)
             draw = ImageDraw.Draw(tile)
@@ -435,7 +535,10 @@ class Dashboard:
                 if filled:
                     draw.rectangle((0, 34, filled - 1, 39), fill=_ACCENT)
             yield 32, 162, tile
-        if previous is None or (state.others, state.hidden) != (previous.others, previous.hidden):
+        old_others = previous.others if previous is not None else ()
+        repaint = previous is None or (state.others, state.hidden) != (old_others, previous.hidden)
+        tile = None
+        if repaint:
             tile = Image.new("RGB", (416, 96), _BACKGROUND)
             draw = ImageDraw.Draw(tile)
             draw.line((0, 0, 415, 0), _LINE)
@@ -444,10 +547,22 @@ class Dashboard:
                 draw.text((415, 16), f"+{state.hidden} more", _MUTED, font=self._fonts[15], anchor="rm")
             if not state.others:
                 draw.text((0, 44), "None", _MUTED, font=self._fonts[17], anchor="lm")
-            for row, (number, title) in enumerate(state.others):
-                y = 41 + row * 21
-                draw.text((0, y), f"{number:02d}", _ACCENT, font=self._fonts[17], anchor="lm")
-                draw.text((32, y), _clip(title, 384, self._fonts[17]), _TEXT, font=self._fonts[17], anchor="lm")
+        for row, label in enumerate(state.others):
+            y = _OTHER_DECK_FIRST_ROW_Y + row * _OTHER_DECK_ROW_HEIGHT
+            title = self._deck_text(
+                y=y, width=384, height=_OTHER_DECK_ROW_HEIGHT, size=17, label=label,
+                old=old_others[row] if row < len(old_others) else None, now=now, repaint=repaint,
+            )
+            if tile is not None:
+                draw.text((0, y - 215 + _OTHER_DECK_ROW_HEIGHT // 2), f"{label[0]:02d}", _ACCENT,
+                          font=self._fonts[17], anchor="lm")
+                if title is not None:
+                    tile.paste(title, (32, y - 215))
+            elif title is not None:
+                yield 64, y, title
+        for row in range(len(state.others), len(old_others)):
+            self._marquees.pop(_OTHER_DECK_FIRST_ROW_Y + row * _OTHER_DECK_ROW_HEIGHT, None)
+        if tile is not None:
             yield 32, 215, tile
 
     def _mixer_tiles(self, state: MixerState, previous: MixerState | None

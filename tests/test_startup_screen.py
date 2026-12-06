@@ -5,9 +5,11 @@ import sys
 import unittest
 from contextlib import contextmanager
 from threading import Event, Thread
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from vcpi.presentation.turing_smart_screen import _run_screen, _send_logo
+from vcpi.models import ScreenPages, TrackFocus
+from vcpi.presentation.turing_smart_screen import _run_screen, _send_logo, _show_dashboard
 
 
 class StartupScreenTests(unittest.TestCase):
@@ -85,3 +87,35 @@ class StartupScreenTests(unittest.TestCase):
 
         self.assertEqual(len(b"".join(transfers[4:-1])), 480 * 320 * 2)
         self.assertEqual(transfers[-1], b"\x00\x00\x00\x00\x00\x6c")
+
+    def test_stationary_deck_status_still_sends_marquee_bitmaps(self):
+        stopping = Event()
+        now = 0.0
+        transfers = []
+        pages = ScreenPages()
+        pages.select("decks")
+        track = SimpleNamespace(name="Deck", source_type="deck", deck={
+            "track_title": "An Artist - A title too long for the decks page",
+        })
+        host = SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
+                               engine=SimpleNamespace(tracks=[track], underruns=0))
+
+        def wait(delay):
+            nonlocal now
+            now += delay
+            if now >= 1.4:
+                stopping.set()
+
+        def write(data):
+            transfers.append(bytes(data))
+            return len(data)
+
+        clock = SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None)
+        with patch.object(stopping, "wait", wait), patch("vcpi.presentation.turing_smart_screen.time", clock):
+            _show_dashboard(write, host, stopping)
+
+        # Decode the Rev A bitmap headers; animation must not resend a full page.
+        frames = [int.from_bytes(data[:5], "big") for data in transfers if len(data) == 6 and data[-1] == 197]
+        self.assertEqual(frames[0], (479 << 10) | 319)
+        self.assertGreaterEqual(len(frames), 3)
+        self.assertEqual(set(frames[1:]), {(32 << 30) | (84 << 20) | (447 << 10) | 131})

@@ -1,6 +1,10 @@
 """Check dashboard state and the image sent to a Rev A panel."""
 
+import struct
 import unittest
+import wave
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
@@ -8,8 +12,8 @@ from PIL import Image, ImageColor
 
 from vcpi.models import ScreenPages, TrackFocus
 from vcpi.presentation.screen_dashboard import (
-    Dashboard, DashboardState, DecksState, MasterStrip, MixerControls, MixerState, MixerStrip, Notice, UnderrunMonitor,
-    dashboard_state, mixer_state, rgb565, screen_state,
+    Dashboard, DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip, Notice,
+    UnderrunMonitor, dashboard_state, mixer_state, rgb565, screen_state,
 )
 
 if TYPE_CHECKING:
@@ -172,6 +176,91 @@ class ScreenDashboardTests(unittest.TestCase):
         self.assertEqual((playing.featured.number, playing.featured.sync, playing.featured.loop, playing.timing),
                          (1, "ACTIVE", "ACTIVE", (9, 120)))
         self.assertEqual(pages.page, "decks")
+
+    def test_decks_use_tags_from_the_current_song_and_fall_back_without_them(self):
+        def chunk(name: bytes, data: bytes) -> bytes:
+            return name + struct.pack("<I", len(data)) + data + b"\0" * (len(data) % 2)
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, info in (
+                ("both", chunk(b"IART", b"The  Artist\0") + chunk(b"INAM", b"The Song\0")),
+                ("title", chunk(b"INAM", b"Live Cut\0")),
+                ("artist", chunk(b"IART", b"The Band\0")),
+                ("untagged", b""),
+            ):
+                path = root / f"{name}.wav"
+                with wave.open(str(path), "wb") as wav:
+                    wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                    wav.writeframes(b"\0" * 64)
+                if info:
+                    body = path.read_bytes()[8:] + chunk(b"LIST", b"INFO" + info)
+                    path.write_bytes(chunk(b"RIFF", body))
+
+            expected = {
+                "both": "The Artist - The Song", "title": "Live Cut", "artist": "The Band - artist-file",
+                "untagged": "untagged-file", "unreadable": "unreadable-file",
+            }
+            entries = [{"id": name, "path": str(root / f"{name}.wav")} for name in expected]
+
+            def deck(name, index):
+                return SimpleNamespace(name="Deck", source_type="deck", deck={
+                    "track_id": name, "track_title": f"{name}-file", "index": index,
+                    "requested_track_id": "artist", "tracks": entries, "play": True,
+                })
+
+            pages = ScreenPages()
+            pages.select("decks")
+            tracks = [deck("both", 2), deck("both", 1)]
+            host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
+                                                   engine=SimpleNamespace(tracks=tracks)))
+            for index, (name, label) in enumerate(expected.items(), 1):
+                with self.subTest(name=name):
+                    # The first snapshot's slot no longer matches its ID; the active song still wins.
+                    tracks[0] = deck(name, 2 if name == "both" else index)
+                    state = screen_state(host)
+                    assert isinstance(state, DecksState) and state.featured is not None
+                    self.assertEqual(state.featured.title, label)
+                    self.assertEqual(state.others, ((2, "The Artist - The Song"),))
+
+    def test_deck_marquee_moves_only_long_labels_and_resets_after_track_changes(self):
+        dashboard = Dashboard((480, 320))
+        featured = FeaturedDeck(1, "Artist - A song title that cannot fit on the featured deck", False, "OFF", "OFF")
+        others = ((2, "Second Artist - A long song title in the playing decks list"), (3, "Short - Song"))
+        state = DecksState(featured, (0, 120), others, 0)
+        (_, _, image), = dashboard.updates(state, now=0)
+        initial = image.copy()
+        self.assertEqual(list(dashboard.updates(state, state, now=0.5)), [])
+
+        patches = list(dashboard.updates(state, state, now=1.5))
+        self.assertEqual([(x, y, patch.size) for x, y, patch in patches],
+                         [(32, 84, (416, 48)), (64, 246, (384, 21))])
+        for x, y, patch in patches:
+            self.assertNotEqual(patch.tobytes(), initial.crop((x, y, x + patch.width, y + patch.height)).tobytes())
+            image.paste(patch, (x, y))
+
+        # The featured title comes back to its beginning without a playback update.
+        title_bounds = (32, 84, 448, 132)
+        initial_title = initial.crop(title_bounds).tobytes()
+        for tick in range(16, 600):
+            for x, y, patch in dashboard.updates(state, state, now=tick / 10):
+                image.paste(patch, (x, y))
+            if image.crop(title_bounds).tobytes() == initial_title:
+                break
+        else:
+            self.fail("the marquee never looped back to the start")
+
+        short = DecksState(featured._replace(title="New Artist - New Song"), state.timing, others[1:], 0)
+        for x, y, patch in dashboard.updates(short, state, now=60):
+            image.paste(patch, (x, y))
+        (_, _, expected), = Dashboard((480, 320)).updates(short, now=60)
+        self.assertEqual(image.tobytes(), expected.tobytes())
+        self.assertEqual(list(dashboard.updates(short, short, now=62)), [])
+
+        for x, y, patch in dashboard.updates(state, short, now=63):
+            image.paste(patch, (x, y))
+        self.assertEqual(image.tobytes(), initial.tobytes())
+        self.assertEqual(list(dashboard.updates(state, state, now=63.5)), [])
 
     def test_mixer_uses_controller_bank_or_focus_and_reads_cached_levels_and_eq(self):
         pages = ScreenPages()

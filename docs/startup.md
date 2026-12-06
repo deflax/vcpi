@@ -152,6 +152,10 @@ the current page. `screen follow` returns to Follow mode.
 `screen` reports the current page and mode. Selecting a named page or pressing
 a page pad pins the result and leaves Follow or slideshow mode.
 
+The Decks page displays the song’s embedded artist and title when available.
+If the title is missing, it uses the playlist title (normally the filename).
+Long labels scroll so you can read the full text.
+
 On the factory BeatStep Pro CONTROL map, G#/Mixolydian and A# cycle backward
 and forward through the pages. Changing track focus or MIDI Mix banks does
 not change the pinned page. The mixer follows the connected MIDI Mix's bank, or

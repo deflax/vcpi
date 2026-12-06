@@ -136,15 +136,15 @@ def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event) -> None:
     previous = None
     while not stopping.is_set():
         now = time.monotonic()
-        next_poll = now + 0.25
         recent_underrun = underruns.observe(host.engine.underruns, now)
         state = screen_state(host, recent_underrun=recent_underrun)
-        if state != previous:
-            for x, y, image in dashboard.updates(state, previous):
+        if state != previous or dashboard.animating:
+            for x, y, image in dashboard.updates(state, previous, now=now):
                 if stopping.is_set():
                     return
                 _send_bitmap(write, x, y, image.width, image.height, rgb565(image))
             previous = state
+        next_poll = now + (0.1 if dashboard.animating else 0.25)
         stopping.wait(max(0.0, next_poll - time.monotonic()))
 
 
