@@ -11,7 +11,7 @@ from rich.console import Console
 
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.commands.cli import HostCLI
-from vcpi.models import NUM_TRACKS, InstrumentTrack, TrackFocus
+from vcpi.models import NUM_TRACKS, InstrumentTrack, ScreenPages, TrackFocus
 from vcpi.sequencer import SequenceBank
 from vcpi.presentation.signal_flow import build_flow_snapshot, render_flow_snapshot
 from vcpi.presentation import flow_display
@@ -69,8 +69,9 @@ class FlowTests(unittest.TestCase):
         )
         self.host.timeline = MusicalTimeline(self.host.link)
         self.host.track_focus = TrackFocus()
+        self.host.screen_pages = ScreenPages()
         self.host.beatstep = BeatStepProController(
-            self.engine, self.host.timeline, self.host.track_focus)
+            self.engine, self.host.timeline, self.host.track_focus, self.host.screen_pages)
 
     def section(self, section_id):
         return next(section for section in build_flow_snapshot(self.host)["sections"]

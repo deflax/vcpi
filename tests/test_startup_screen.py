@@ -75,7 +75,7 @@ class StartupScreenTests(unittest.TestCase):
             yield write
 
         with patch(f"vcpi.presentation.turing_smart_screen.{writer}", open_screen):
-            worker = Thread(target=_run_screen, args=(stopping,), daemon=True)
+            worker = Thread(target=_run_screen, args=(stopping, lambda: None), daemon=True)
             worker.start()
             try:
                 worker.join(timeout=2)

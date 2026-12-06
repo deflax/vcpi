@@ -3,10 +3,13 @@
 import logging
 
 from vcpi.logging_setup import set_log_level
+from vcpi.models import SCREEN_MODES
 from vcpi.processes import render_processes
 from vcpi.presentation.signal_flow import build_flow_snapshot, render_flow_snapshot
 from vcpi.presentation.show_request import parse_show
 from vcpi.presentation.status import render_status
+
+from .help import HELP_TOPICS
 
 
 def show(ctx, arg):
@@ -20,6 +23,26 @@ def show(ctx, arg):
         ctx.emit(render_flow_snapshot(snapshot, None if view == "all" else view))
     except ValueError as error:
         ctx.emit(f"Error: {error}")
+
+
+def screen(ctx, arg):
+    """Report the selected LCD page, optionally changing it first."""
+    usage = HELP_TOPICS["screen"][1]
+    parts = ctx.tokens(arg, usage)
+    if parts is None:
+        return
+    if parts and (len(parts) != 1 or parts[0] not in SCREEN_MODES):
+        ctx.emit("Error: expected a single page name or auto")
+        ctx.emit(f"Usage: {usage}")
+        return
+    pages = ctx.host.screen_pages
+    if parts:
+        if parts[0] == "auto":
+            pages.enable_auto()
+        else:
+            pages.select(parts[0])
+    page, auto = pages.snapshot()
+    ctx.emit(f"Screen page: {page}" + (" (auto)" if auto else ""))
 
 
 def debug(ctx, arg):

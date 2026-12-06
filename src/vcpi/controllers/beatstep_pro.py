@@ -17,7 +17,7 @@ from threading import RLock
 
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.midi import MidiInPort
-from vcpi.models import MIXER_TRIM_MAX_DB
+from vcpi.models import MIXER_TRIM_MAX_DB, ScreenPages
 from vcpi.controllers.bindings import (
     ControlBinding, cached_value, deck_loop_bars_from_cc,
     input_availability, parameter_range, parameter_value, supported_parameter,
@@ -106,7 +106,8 @@ def _effect_binding(track, ordinal):
 
 
 class BeatStepProController:
-    def __init__(self, engine, timeline, track_focus, *, profile: BeatStepProProfile = DEFAULT_PROFILE):
+    def __init__(self, engine, timeline, track_focus, screen_pages: ScreenPages, *,
+                 profile: BeatStepProProfile = DEFAULT_PROFILE):
         self._engine = engine
         self._timeline = timeline
         self.profile = profile
@@ -116,6 +117,14 @@ class BeatStepProController:
         self._buttons = {number: index for index, number in enumerate(profile.button_numbers)}
         self._rotaries = {number: index for index, number in enumerate(profile.rotary_ccs)}
         self._pads = {number: index for index, number in enumerate(profile.pad_numbers)}
+        self._screen_pages = screen_pages
+        self._page_pads = {
+            note: (label, offset)
+            for note, label, offset in ((48, "G#/Mixolydian", -1), (49, "A#", 1))
+            if not (profile.pad_type == "note" and note in self._pads
+                    or profile.button_type == "note" and note in self._buttons)
+        }
+        self._held_page_pads = set()
         self._track_focus = track_focus
         self._focus_revision = -1
         self._banks = {}  # track index -> (generation, bank)
@@ -203,6 +212,13 @@ class BeatStepProController:
                 f"Track {index + 1}: {action}", value, *state,
                 index + 1, mode="Gate: press/release" if pad in (4, 5) or pad >= FIRST_SLICE_PAD else "Gate: press",
             ))
+        page = self._screen_pages.page
+        for note, (label, offset) in self._page_pads.items():
+            bindings.append(ControlBinding(
+                "beatstep", f"Pad {label}", f"ch {channel} NOTE {note}",
+                "Previous screen page" if offset < 0 else "Next screen page",
+                page, *connected, mode="Gate: press",
+            ))
         for rotary, number in enumerate(self.profile.rotary_ccs):
             state, value, bounds = base, "", ""
             target = "unassigned"
@@ -263,6 +279,7 @@ class BeatStepProController:
     def close(self):
         self._port.close()
         self.clear_deck_holds()
+        self._held_page_pads.clear()
         self._last_transport = None
         self._timeline.disconnect_midi()
 
@@ -423,6 +440,13 @@ class BeatStepProController:
             rotary = self._rotaries.get(message.control)
             if rotary is not None:
                 self._rotary(rotary, message.value)
+        elif message.type in ("note_on", "note_off") and message.note in self._page_pads:
+            note = message.note
+            if message.type == "note_off" or message.velocity == 0:
+                self._held_page_pads.discard(note)
+            elif note not in self._held_page_pads:
+                self._held_page_pads.add(note)
+                self._screen_pages.step(self._page_pads[note][1])
 
     def _track(self, index):
         track = self._engine.tracks[index]

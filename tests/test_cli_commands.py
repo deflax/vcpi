@@ -12,7 +12,7 @@ from vcpi.audio_state import PluginSnapshot
 from vcpi.commands.cli import HostCLI
 from vcpi.commands.context import parse_named_source, source_args
 from vcpi.link import LinkSync
-from vcpi.models import NUM_TRACKS, InstrumentTrack
+from vcpi.models import NUM_TRACKS, InstrumentTrack, ScreenPages
 from vcpi.presentation.banner import _build_startup_banner
 from vcpi.timeline import MusicalTimeline
 
@@ -71,6 +71,47 @@ class CLICommandTests(unittest.TestCase):
         _, text = self.execute(command)
         self.assertIn("Error:", text)
         self.assertIn("Usage:", text)
+
+    def test_screen_reads_and_changes_the_shared_page(self):
+        pages = self.host.screen_pages = ScreenPages()
+        pages.step(1)
+        self.assertEqual(self.execute("screen")[1].strip(), "Screen page: decks")
+        for page in ("mixer", "overview", "decks"):
+            with self.subTest(page=page):
+                self.assertEqual(self.execute(f"screen {page}")[1].strip(), f"Screen page: {page}")
+                self.assertEqual(pages.page, page)
+
+    def test_screen_slideshow_cycles_and_named_selection_pins(self):
+        now = [100.0]
+        self.host.screen_pages = ScreenPages(clock=lambda: now[0])
+        self.execute("screen decks")
+        self.assertEqual(self.execute("screen auto")[1].strip(), "Screen page: decks (auto)")
+        now[0] += 9.5
+        self.assertEqual(self.execute("screen auto")[1].strip(), "Screen page: decks (auto)")
+        now[0] += 0.5
+        for page in ("mixer", "overview", "decks"):
+            self.assertEqual(self.execute("screen")[1].strip(), f"Screen page: {page} (auto)")
+            now[0] += 10
+        self.assertEqual(self.execute("screen overview")[1].strip(), "Screen page: overview")
+        now[0] += 30
+        self.assertEqual(self.execute("screen")[1].strip(), "Screen page: overview")
+
+    def test_screen_page_pad_pins_relative_to_current_slide(self):
+        now = [100.0]
+        pages = self.host.screen_pages = ScreenPages(clock=lambda: now[0])
+        self.execute("screen auto")
+        now[0] += 21
+        self.assertEqual(pages.step(-1), "decks")
+        now[0] += 10
+        self.assertEqual(self.execute("screen")[1].strip(), "Screen page: decks")
+
+    def test_screen_rejects_bad_arguments_without_changing_page(self):
+        pages = self.host.screen_pages = ScreenPages()
+        pages.select("mixer")
+        for args in ("unknown", "overview decks", '""', '"decks'):
+            with self.subTest(args=args):
+                self.assert_rejected(f"screen {args}")
+                self.assertEqual(pages.page, "mixer")
 
     def test_track_and_master_gain_with_no_effects_loaded(self):
         for target, initial in (("1", 0.5), ("master", 0.75)):

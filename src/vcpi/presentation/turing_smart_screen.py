@@ -1,4 +1,6 @@
-"""Startup logo and shutdown blanking for the Turing 3.5-inch Rev A screen."""
+"""Boot splash and live dashboard for the Turing 3.5-inch Rev A screen."""
+
+from __future__ import annotations
 
 import logging
 import struct
@@ -7,8 +9,12 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from threading import Event, Thread
+from typing import TYPE_CHECKING
 
 from vcpi.presentation.logo import LOGO, logo_colour
+
+if TYPE_CHECKING:
+    from vcpi.host import VcpiCore
 
 logger = logging.getLogger(__name__)
 
@@ -57,8 +63,18 @@ def _send(write: _Write, data: bytes | memoryview) -> None:
         raise OSError("short write to the Turing smart screen")
 
 
+def _send_bitmap(write: _Write, x: int, y: int, width: int, height: int,
+                 pixels: bytes | memoryview) -> None:
+    # Four packed 10-bit coordinates, then DISPLAY_BITMAP. Send the header alone.
+    bounds = (x << 30) | (y << 20) | ((x + width - 1) << 10) | (y + height - 1)
+    _send(write, bounds.to_bytes(5, "big") + b"\xc5")
+    time.sleep(0.01)
+    frame = memoryview(pixels)
+    for offset in range(0, len(frame), _CHUNK_SIZE):
+        _send(write, frame[offset:offset + _CHUNK_SIZE])
+
+
 def _send_logo(write: _Write) -> None:
-    frame = memoryview(_logo_frame())
     commands = (
         b"\x00\x00\x00\x00\x00\x6d",  # Screen on.
         (178 << 30).to_bytes(5, "big") + b"\x6e",  # Backlight at 30%, inverted scale.
@@ -68,11 +84,7 @@ def _send_logo(write: _Write) -> None:
     for command in commands:
         _send(write, command)
     time.sleep(0.05)
-    # Four packed 10-bit coordinates, then DISPLAY_BITMAP. Send the header alone.
-    _send(write, (((_WIDTH - 1) << 10) | (_HEIGHT - 1)).to_bytes(5, "big") + b"\xc5")
-    time.sleep(0.01)
-    for offset in range(0, len(frame), _CHUNK_SIZE):
-        _send(write, frame[offset:offset + _CHUNK_SIZE])
+    _send_bitmap(write, 0, 0, _WIDTH, _HEIGHT, _logo_frame())
 
 
 def _screen_off(write: _Write) -> None:
@@ -116,44 +128,70 @@ def _usb_writer() -> Iterator[_Write | None]:
         usb.util.dispose_resources(device)
 
 
-def _update_screen(update: Callable[[_Write], None]) -> bool:
+def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event) -> None:
+    from vcpi.presentation.screen_dashboard import Dashboard, rgb565, screen_state
+
+    dashboard = Dashboard((_WIDTH, _HEIGHT))
+    previous = None
+    while not stopping.is_set():
+        state = screen_state(host)
+        if state != previous:
+            for x, y, image in dashboard.updates(state, previous):
+                if stopping.is_set():
+                    return
+                _send_bitmap(write, x, y, image.width, image.height, rgb565(image))
+            previous = state
+        stopping.wait(0.25)
+
+
+def _run_screen(stopping: Event, get_host: Callable[[], VcpiCore | None]) -> None:
+    if stopping.is_set():
+        return
     if sys.platform == "darwin":
         writer = _usb_writer
     elif sys.platform == "linux":
         writer = _serial_writer
     else:
-        return False
+        return
 
     try:
         with writer() as write:
-            if write is None:
-                return False
-            update(write)
-        return True
+            if write is None or stopping.is_set():
+                return
+            _send_logo(write)
+            if not stopping.wait(0.75) and (host := get_host()) is not None:
+                _show_dashboard(write, host, stopping)
+            _screen_off(write)
     except ImportError as exc:
         logger.debug("Turing smart screen probe skipped: %s", exc)
     except OSError as exc:
         logger.warning("Turing smart screen unavailable: %s", exc)
-    return False
-
-
-def _run_screen(stopping: Event) -> None:
-    if not stopping.is_set() and _update_screen(_send_logo):
-        # Reopen the display only after the bitmap transfer has finished.
-        stopping.wait()
-        _update_screen(_screen_off)
 
 
 @contextmanager
-def startup_screen() -> Iterator[None]:
-    """Draw without delaying startup and turn off the screen on clean exit."""
+def startup_screen() -> Iterator[Callable[[VcpiCore], None]]:
+    """Draw the splash off-thread and start polling once the host is ready."""
     stopping = Event()
-    worker = Thread(target=_run_screen, args=(stopping,), name="turing-smart-screen", daemon=True)
+    ready = Event()
+    host: VcpiCore | None = None
+
+    def show_dashboard(value: VcpiCore) -> None:
+        nonlocal host
+        host = value
+        ready.set()
+
+    def get_host() -> VcpiCore | None:
+        ready.wait()
+        return None if stopping.is_set() else host
+
+    worker = Thread(target=_run_screen, args=(stopping, get_host),
+                    name="turing-smart-screen", daemon=True)
     worker.start()
     try:
-        yield
+        yield show_dashboard
     finally:
         stopping.set()
+        ready.set()
         worker.join(timeout=5)
         if worker.is_alive():
             logger.warning("Turing smart screen did not finish shutting down")

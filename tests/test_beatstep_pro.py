@@ -9,7 +9,7 @@ from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.commands.cli import HostCLI
 from vcpi.controllers.beatstep_pro import BeatStepProController, BeatStepProProfile
 from vcpi.deps import HAS_MIDO
-from vcpi.models import NUM_TRACKS, InstrumentTrack, TrackFocus
+from vcpi.models import NUM_TRACKS, InstrumentTrack, ScreenPages, TrackFocus
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
 
@@ -78,8 +78,9 @@ class BeatStepProTests(unittest.TestCase):
         self.now = 10.0
         self.timeline = MusicalTimeline(LinkSync(), clock=lambda: self.now)
         self.track_focus = TrackFocus()
+        self.screen_pages = ScreenPages()
         self.controller = BeatStepProController(
-            self.engine, self.timeline, self.track_focus)
+            self.engine, self.timeline, self.track_focus, self.screen_pages)
         self.addCleanup(self.controller.close)
         self.output = io.StringIO()
         self.cli = HostCLI(SimpleNamespace(track_focus=self.track_focus, engine=self.engine),
@@ -119,7 +120,7 @@ class BeatStepProTests(unittest.TestCase):
     def configure(self, **fields):
         self.controller.close()
         self.controller = BeatStepProController(
-            self.engine, self.timeline, self.track_focus,
+            self.engine, self.timeline, self.track_focus, self.screen_pages,
             profile=replace(BeatStepProProfile(), **fields))
         self.addCleanup(self.controller.close)
 
@@ -212,6 +213,53 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual([(index, message.type, message.note)
                           for index, message, _ in self.engine.midi],
                          [(0, "note_on", 44), (0, "note_off", 44)])
+
+    def test_page_pads_wrap_once_per_press_without_changing_the_focused_track(self):
+        for index, note, expected in ((15, 48, "mixer"), (2, 49, "overview"),
+                                      (0, 49, "decks"), (0, 48, "overview")):
+            self.press(index)
+            focus = self.track_focus.snapshot()
+            self.send(0x9F, note, 100)
+            self.assertEqual(self.screen_pages.page, expected)
+            self.send(0x9F, note, 110)
+            self.send(0xAF, note, 127)
+            self.send(0x9F if note == 49 else 0x8F, note, 0)
+            self.assertEqual(self.screen_pages.page, expected)
+            self.assertEqual(self.track_focus.snapshot(), focus)
+        self.assertEqual(self.engine.commands, [])
+        self.assertEqual(self.engine.midi, [])
+
+    def test_page_pads_only_handle_notes_on_the_configured_control_channel(self):
+        self.configure(control_channel=14)
+        self.load_sequence_sources()
+        self.send(0xBE, 48, 127)
+        self.send(0x9F, 49, 100)
+        self.send(0xAE, 49, 100)
+        self.send(0x90, 48, 100)
+        self.send(0x80, 48, 64)
+        self.assertEqual(self.screen_pages.page, "overview")
+        self.assertEqual([(index, message.type, message.note)
+                          for index, message, _ in self.engine.midi],
+                         [(0, "note_on", 48), (0, "note_off", 48)])
+        self.send(0x9E, 49, 100)
+        self.assertEqual(self.screen_pages.page, "decks")
+        rows = {b.message: (b.target, b.value, b.track) for b in self.controller.control_bindings()}
+        self.assertEqual(rows["ch 15 NOTE 48"], ("Previous screen page", "decks", None))
+        self.assertEqual(rows["ch 15 NOTE 49"], ("Next screen page", "decks", None))
+
+    def test_custom_note_pads_and_steps_keep_priority_over_page_controls(self):
+        profile = self.controller.profile
+        self.configure(button_type="note", button_numbers=(49, *profile.button_numbers[1:]),
+                       pad_numbers=(48, *profile.pad_numbers[1:]))
+        self.track_focus.select(3)
+        self.send(0x9F, 49, 100)
+        self.send(0x9F, 48, 100)
+        self.assertEqual(self.track_focus.snapshot()[0], 0)
+        self.assertEqual(self.engine.commands, [(0, "play_toggle", 0, None, 7)])
+        self.assertEqual(self.screen_pages.page, "overview")
+        targets = [b.target for b in self.controller.control_bindings()
+                   if b.message in ("ch 16 NOTE 48", "ch 16 NOTE 49")]
+        self.assertCountEqual(targets, ["Focus track 1", "Track 1: play_toggle"])
 
     def test_slice_edges_follow_the_original_deck_and_ignore_duplicate_edges(self):
         self.press(3)

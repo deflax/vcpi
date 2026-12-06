@@ -198,10 +198,11 @@ def _cmd_serve(args):
 
         write_pidfile()
         try:
-            with startup_screen():
+            with startup_screen() as show_dashboard:
                 host = None
                 try:
                     host = _boot_host(args)
+                    show_dashboard(host)
                     run_server(host, args.socket)
                 finally:
                     if host is not None:

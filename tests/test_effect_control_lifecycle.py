@@ -14,7 +14,7 @@ from vcpi.audio.owner import _OwnerRuntime
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot, capture_plugin
 from vcpi.controllers.beatstep_pro import BeatStepProController
 from vcpi.deps import HAS_MIDO
-from vcpi.models import InstrumentTrack, TrackFocus
+from vcpi.models import InstrumentTrack, ScreenPages, TrackFocus
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
 
@@ -90,7 +90,7 @@ class EffectControlLifecycleTests(unittest.TestCase):
         self.client._last_input = 0
         self.client.tracks = [replace(self.output.tracks[0])] + [None] * 7
         self.controller = BeatStepProController(
-            self.client, MusicalTimeline(LinkSync()), TrackFocus())
+            self.client, MusicalTimeline(LinkSync()), TrackFocus(), ScreenPages())
         self.addCleanup(self.controller.close)
         clock = patch("vcpi.audio.owner.time.monotonic", return_value=10.0)
         clock.start()

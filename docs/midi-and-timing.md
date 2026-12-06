@@ -195,14 +195,18 @@ load leaves the current song playing, and the newest selection wins.
 | Oct+/User | 51 | `nudge_down`: slower while held |
 | C/1/32 | 43 | `nudge_up`: faster while held |
 
-G#/Mixolydian (note 48) and A# (note 49) are unassigned.
+G#/Mixolydian (note 48) and A# (note 49) select the previous and next USB screen
+page in CONTROL mode, even when a non-deck track is focused. Custom mappings
+of these notes take precedence. In slideshow mode, a page pad stops rotation
+and pins the page it selects. Page switching does not affect playback,
+track focus, or MIDI Mix banking.
 Pad aftertouch does not trigger actions.
 Rotary 7 (CC 73) selects one of six loop lengths in equal zones in absolute mode,
 or steps through them in a relative mode. On a focused deck, `show midi beatstep`
 shows the selected length and the Oct−/Blues pad's loop state.
 With an active loop, `show midi beatstep` also shows which slice pads are ready.
 
-Performance pads do nothing on non-decks. A deck on tracks 1–3 responds to
+Deck performance pads do nothing on non-decks. A deck on tracks 1–3 responds to
 CONTROL pads but still ignores sequencer notes. A held nudge belongs to the
 original track generation: changing focus does not redirect its release to
 another deck or a replacement source. Disconnect, close and lifecycle clearing

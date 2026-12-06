@@ -1,5 +1,8 @@
 """Command help metadata, introspection, and rendering."""
 
+from vcpi.models import SCREEN_MODES
+
+
 # Purpose, usage lines, arguments/options, and behavior. The same topic keys
 # drive help completion, so nested help cannot drift into an unrelated topic.
 HELP_TOPICS = {
@@ -93,6 +96,9 @@ HELP_TOPICS = {
               "Omit the track number to read the current selection. Empty tracks are selectable.",
               "Focus is shared with MIDI controllers and saved with sessions. Changing focus does not change routing, "
               "playback or transport. Use get <track> .focus to check a particular track."),
+    "screen": ("Show or select the Turing LCD page or slideshow mode", f"screen [{'|'.join(SCREEN_MODES)}]",
+               "Omit the argument to show the current page and mode. Auto rotates every 10 seconds.",
+               "Select a page or use the BeatStep Pro page pads to leave auto mode and pin a page."),
     "show": ("Inspect cached routing and controls",
              "show [all|midi|audio|1-16|master]\nshow midi [midimix|beatstep]\n"
              "show <1-16> playlist\nshow <1-16|master> fx <fx_index>",
@@ -285,7 +291,7 @@ def show_help(ctx, arg, entries):
         ("Status, signal & logging", ("status", "ps", "debug")),
         ("Help, exit & shutdown", ("help", "quit", "shutdown")),
         None,
-        ("Overview", ("show",)),
+        ("Overview", ("show", "screen")),
         ("Instruments & effects", ("track", "get", "set", "focus")),
         ("Audio devices & output", ("audio",)),
         ("MIDI ports & routing", ("midi", "note")),

@@ -12,7 +12,7 @@ import shlex
 from typing import TYPE_CHECKING
 
 from vcpi import midi
-from vcpi.models import NUM_TRACKS
+from vcpi.models import NUM_TRACKS, SCREEN_MODES
 from vcpi.sequencer import NUM_SEQ_BANKS
 from vcpi.presentation.show_request import SHOW_CONTROLLERS, SHOW_TARGETS
 from vcpi.deck_bank import selectable_indexes
@@ -153,6 +153,8 @@ def _complete_general(ctx):
         return choices(("on", "off")) if not args else empty
     if command == "focus":
         return choices(_TRACKS) if not args else empty
+    if command == "screen":
+        return choices(SCREEN_MODES) if not args else empty
     if command == "ps":
         valid = ("--all", "--cpu", "--mem")
         if (any(arg not in valid for arg in args) or len(args) != len(set(args))
@@ -427,7 +429,7 @@ def _complete_parameters(ctx):
 
 
 _GROUP_HANDLERS = {
-    **dict.fromkeys(("save", "load", "help", "debug", "ps", "focus"), _complete_general),
+    **dict.fromkeys(("save", "load", "help", "debug", "ps", "focus", "screen"), _complete_general),
     "note": _complete_note,
     **dict.fromkeys(("show", "audio"), _complete_inspection),
     "midi": _complete_midi,

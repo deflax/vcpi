@@ -133,11 +133,23 @@ daemon user needs read/write access to the panel's `/dev/ttyACM*` device
 (usually through the `dialout` group or a udev rule). Only one program should
 drive the screen at a time.
 
-The daemon draws once, leaves the logo visible, and releases the device.
-On a clean shutdown, it turns off the display.
-It skips a missing screen without warning; a screen it cannot access does not
-hold up the server. If a previous program left the screen garbled, unplug it
-and plug it back in before starting vcpi.
+The logo gives way to **Overview** (tempo, clock, transport, and audio output).
+Use `screen decks` for the focused deck and other playing decks, or `screen mixer`
+for eight track strips and master gain. `screen overview` returns to the first
+page. `screen auto` rotates through the three pages every 10 seconds, starting
+from the current page. `screen` reports the current page and marks it `(auto)`
+when rotating. Selecting a named page or pressing a page pad pins the result.
+
+On the factory BeatStep Pro CONTROL map, G#/Mixolydian and A# cycle backward
+and forward through the pages. Changing track focus or MIDI Mix banks does
+not change the pinned page. The mixer follows the connected MIDI Mix's bank, or
+the focused track's bank when no MIDI Mix input is open. Its bars show fader
+gain, not the measured audio signal.
+
+The daemon turns off the display on clean shutdown. A missing screen is skipped
+quietly, and an inaccessible screen does not block startup. If a previous
+program left the screen garbled, unplug it and plug it back in before starting
+vcpi.
 
 ## Server and client socket flags
 

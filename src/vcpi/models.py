@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
+from time import monotonic
 
 NUM_TRACKS = 16
 MIXER_EQ_BANDS = ("eq_low", "eq_mid", "eq_high")
 MIXER_EQ_MIN_DB = -24.0
 MIXER_EQ_MAX_DB = 6.0
 MIXER_TRIM_MAX_DB = 6.0
+SCREEN_PAGES = ("overview", "decks", "mixer")
+SCREEN_MODES = (*SCREEN_PAGES, "auto")
+_SCREEN_PAGE_SECONDS = 10
 
 
 class TrackFocus:
@@ -46,6 +51,50 @@ class TrackFocus:
             listeners = tuple(self._listeners)
         for callback in listeners:
             callback()
+
+
+class ScreenPages:
+    """Daemon-local display selection, independent of track focus and MIDI banks."""
+
+    def __init__(self, *, clock: Callable[[], float] = monotonic) -> None:
+        self._index = 0
+        self._clock = clock
+        self._auto_since: float | None = None
+        self._lock = Lock()
+
+    def _current_index(self) -> int:
+        if self._auto_since is None:
+            return self._index
+        steps = int((self._clock() - self._auto_since) // _SCREEN_PAGE_SECONDS)
+        return (self._index + steps) % len(SCREEN_PAGES)
+
+    @property
+    def page(self) -> str:
+        with self._lock:
+            return SCREEN_PAGES[self._current_index()]
+
+    def snapshot(self) -> tuple[str, bool]:
+        """Return the current page and whether it is rotating."""
+        with self._lock:
+            return SCREEN_PAGES[self._current_index()], self._auto_since is not None
+
+    def enable_auto(self) -> None:
+        with self._lock:
+            if self._auto_since is None:
+                self._auto_since = self._clock()
+
+    def select(self, page: str) -> str:
+        index = SCREEN_PAGES.index(page)
+        with self._lock:
+            self._index = index
+            self._auto_since = None
+        return page
+
+    def step(self, offset: int) -> str:
+        with self._lock:
+            self._index = (self._current_index() + offset) % len(SCREEN_PAGES)
+            self._auto_since = None
+            return SCREEN_PAGES[self._index]
 
 
 @dataclass

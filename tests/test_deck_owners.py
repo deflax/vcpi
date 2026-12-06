@@ -23,7 +23,7 @@ from vcpi.audio_state import PluginSnapshot
 from vcpi.deck_bank import make_catalog
 from vcpi.audio.control import AudioEngine
 from vcpi.host import VcpiCore
-from vcpi.models import InstrumentTrack, NUM_TRACKS, TrackFocus
+from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
 from vcpi.plugin_host import PluginHost
 from vcpi.audio.track_client import TrackWorker
 
@@ -155,9 +155,10 @@ class DeckOwnerTests(unittest.TestCase):
         host.engine = engine
         host.midi_inputs = []
         host.track_focus = TrackFocus()
+        host.screen_pages = ScreenPages()
         host.midimix = MidiMixController(engine, host.track_focus)
         host.timeline = MusicalTimeline(LinkSync())
-        host.beatstep = BeatStepProController(engine, host.timeline, host.track_focus)
+        host.beatstep = BeatStepProController(engine, host.timeline, host.track_focus, host.screen_pages)
         self.addCleanup(host.beatstep.close)
         self.addCleanup(host.midimix.close)
         folder = self.root / "playlist"

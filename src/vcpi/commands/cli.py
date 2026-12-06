@@ -159,6 +159,10 @@ class HostCLI(cmd.Cmd):
         """Inspect routing and plugin metadata: show [target]"""
         return inspection.show(CommandContext(self.host, self._print), arg)
 
+    def do_screen(self, arg):
+        """Show or select the Turing LCD page or slideshow mode."""
+        return inspection.screen(CommandContext(self.host, self._print), arg)
+
     def do_debug(self, arg):
         """Show or toggle daemon debug logging: debug [on|off]"""
         return inspection.debug(CommandContext(self.host, self._print), arg)

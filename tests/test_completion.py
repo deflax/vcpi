@@ -102,11 +102,13 @@ class CompletionTests(unittest.TestCase):
         self.assertIn("master", self.matches("  get\t"))
         self.assertEqual(self.matches("foc"), ["focus"])
         self.assertEqual(self.matches("help foc"), ["focus"])
+        self.assertEqual(self.matches("scr"), ["screen"])
+        self.assertEqual(self.matches("help scr"), ["screen"])
         for before in ("deps", "about", "gain", "solo", "mute", "midimix", "beatstep", "tempo", "transport"):
             self.assertNotIn(before, self.matches(""))
             self.assertNotIn(before, self.matches("help "))
         for before in ("unknown ", "status ",
-                       "audio stop ", "audio devices ", "audio diagnose ",
+                       "audio stop ", "audio devices ", "audio diagnose ", "screen mixer ",
                        "debug on ", "mute 1 on ", "solo 1 off ", "note 1 ",
                        "gain master ", "clock 12", "clock 128 ", "clock stop ",
                        "ableton cut ", "ableton link "):
@@ -138,6 +140,9 @@ class CompletionTests(unittest.TestCase):
                 ("help clock ", {"source", "start", "stop", "continue", "align"}),
                 ("ableton ", {"link", "cut"}),
                 ("debug ", {"on", "off"}),
+                ("screen ", {"overview", "decks", "mixer", "auto"}),
+                ("screen de", {"decks"}),
+                ("screen au", {"auto"}),
                 ("track master ", {"fx"}),
                 ("track 16 ", {"deck", "vcv", "pd", "fx", "clear"})):
             self.assertEqual(set(self.matches(before)), expected)
