@@ -6,8 +6,9 @@ import pickle
 
 from vcpi.models import NUM_TRACKS
 
-# The shared double array starts with nine output/callback health fields.
-TRACK_PEAKS_OFFSET = 9
+# Nine output/callback health fields, then the live master peak and per-track peaks.
+MASTER_PEAK_INDEX = 9
+TRACK_PEAKS_OFFSET = MASTER_PEAK_INDEX + 1
 SILENT_TRACK_PEAKS = (0.0,) * NUM_TRACKS
 
 INPUT_CAPACITY = 4096

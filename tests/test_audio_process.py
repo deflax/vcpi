@@ -54,21 +54,31 @@ class MeterCacheTests(unittest.TestCase):
         levels = [0.0] * NUM_TRACKS
         levels[0], levels[-1] = 0.125, 1.25
         device.track_peaks.return_value = levels
+        device.master_peak.return_value = 1.5
         engine.start()
         owner.publish_track_health()
         self.assertSequenceEqual(client.track_peaks, levels)
+        self.assertEqual(engine.master_peak, 1.5)
+        self.assertEqual(client.master_peak, 1.5)
 
         silence = [0.0] * NUM_TRACKS
         engine.stop()
         self.assertSequenceEqual(engine.track_peaks, silence)
         self.assertSequenceEqual(client.track_peaks, silence)
+        self.assertEqual(engine.master_peak, 0.0)
+        self.assertEqual(client.master_peak, 0.0)
         engine.start()
         self.assertSequenceEqual(client.track_peaks, silence)
+        self.assertEqual(client.master_peak, 0.0)
 
         engine.refresh_health(include_peaks=True)
         self.assertSequenceEqual(client.track_peaks, levels)
+        self.assertEqual(client.master_peak, 1.5)
         client._failure = "owner unavailable"
         self.assertSequenceEqual(client.track_peaks, silence)
+        self.assertEqual(client.master_peak, 0.0)
+        engine.stream_error = RuntimeError("output unavailable")
+        self.assertEqual(engine.master_peak, 0.0)
 
 
 class AudioProcessTests(unittest.TestCase):

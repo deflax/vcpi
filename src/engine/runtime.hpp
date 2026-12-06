@@ -76,6 +76,7 @@ public:
     void barrier();
     EngineStats stats();
     std::array<float, trackCount> trackPeaks() const noexcept;
+    float masterPeak() const noexcept;
     std::vector<float> renderBlock();
 private:
     static constexpr std::size_t commandCapacity = 128;
@@ -110,18 +111,23 @@ private:
         std::array<MixerTrack, trackCount> mixerTracks{};
         Eq attachEq{};
     };
+    struct PeakWindow {
+        // Only the render owner advances the two sample-clock buckets.
+        int elapsed = 0;
+        float current = 0, previous = 0;
+        static_assert(std::atomic<float>::is_always_lock_free, "Live meters must be lock free");
+        std::atomic<float> published{0};
+        template<typename Process> void accumulate(int frames, int bucketFrames, Process process) noexcept;
+        void publish() noexcept;
+        void reset() noexcept;
+    };
     struct Track {
         Transport* transport = nullptr;
         float gain = 1.0f;
         bool muted = false, solo = false;
         bool failureReported = false;
         bool eligible = false;
-        // Render-owner history; readers see only the latest block's held peak.
-        int peakFrames = 0;
-        float currentPeak = 0, previousPeak = 0;
-        static_assert(std::atomic<float>::is_always_lock_free, "Track meters must be lock free");
-        std::atomic<float> publishedPeak{0};
-        void resetPeak() noexcept;
+        PeakWindow meter;
         Eq eq{};
         std::array<std::array<EqMemory, 2>, 3> eqMemory{};
         void applyEq(const Eq& next) noexcept;
@@ -130,6 +136,7 @@ private:
     void submitControl(const Command& command);
     void applyControls() noexcept;
     void updateEligibility() noexcept;
+    void resetPeaks() noexcept;
     void reconcileRetained();
     void render(float* output) noexcept;
     void stopUnlocked();
@@ -154,6 +161,7 @@ private:
     std::atomic<std::uint64_t> acknowledged{0};
     std::uint64_t nextTicket = 0;
     float masterGain = 1.0f;
+    PeakWindow masterMeter;
     std::vector<float> left, right, trackLeft, trackRight;
     juce::MidiBuffer masterMidi;
     PaStream* stream = nullptr;

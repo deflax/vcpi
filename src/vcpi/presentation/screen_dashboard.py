@@ -32,9 +32,12 @@ _PHASE_TILE = (160, 194, 288, 16)
 _CLOCK_HEALTH_TILE = (320, 101, 128, 19, 13)
 _WARNING_TILE = (32, 291, 416, 25, 17)
 _UNDERRUN_NOTICE_SECONDS = 5.0
-_MIXER_LEFT = 32
-_MIXER_WIDTH = 448
-_MIXER_COLUMN_WIDTH = 54
+_MIXER_COLUMN_WIDTH = 52
+_MIXER_TRACKS_WIDTH = STRIPS_PER_BANK * _MIXER_COLUMN_WIDTH
+_MIXER_MASTER_X = _MIXER_TRACKS_WIDTH
+_MIXER_MASTER_WIDTH = 64
+_MIXER_MASTER_CENTER = 38
+_MIXER_MASTER_BAR_WIDTH = 12
 _MIXER_PEAK_TOP = 86
 _MIXER_PEAK_BAR_WIDTH = 18
 _MIXER_PEAK_LABEL_MIN_DB = -60
@@ -101,9 +104,14 @@ class MixerStrip(NamedTuple):
     peak_db: float | None = None
 
 
+class MasterStrip(NamedTuple):
+    gain_db: float | None
+    peak_db: float | None
+
+
 class MixerState(NamedTuple):
     bank: int
-    master_db: float | None
+    master: MasterStrip
     running: bool
     strips: tuple[MixerStrip, ...]
 
@@ -257,7 +265,8 @@ def mixer_state(host: VcpiCore) -> MixerState:
         )
         peak = _peak_db(peaks[index]) if running and track is not None else None
         strips.append(MixerStrip(index + 1, index == focus, controls, peak))
-    return MixerState(offset, _gain_db(engine.master_gain), running, tuple(strips))
+    master = MasterStrip(_gain_db(engine.master_gain), _peak_db(engine.master_peak) if running else None)
+    return MixerState(offset, master, running, tuple(strips))
 
 
 def screen_state(host: VcpiCore, *, recent_underrun: bool = False) -> ScreenState:
@@ -291,7 +300,7 @@ class Dashboard:
     def __init__(self, size: tuple[int, int]):
         self.size: tuple[int, int] = size
         self._fonts: dict[int, ImageFont.FreeTypeFont | ImageFont.ImageFont] = {
-            size: ImageFont.load_default(size) for size in (11, 13, 15, 17, 20, 26, 34, 44, 82)
+            size: ImageFont.load_default(size) for size in (10, 11, 13, 15, 17, 20, 26, 34, 44, 82)
         }
 
     def _header(self, page: str) -> Image.Image:
@@ -444,38 +453,59 @@ class Dashboard:
     def _mixer_tiles(self, state: MixerState, previous: MixerState | None
                      ) -> Iterator[tuple[int, int, Image.Image]]:
         running_changed = previous is not None and state.running != previous.running
-        if previous is None or running_changed or (state.bank, state.master_db) != (previous.bank, previous.master_db):
-            tile = Image.new("RGB", (416, 28), _BACKGROUND)
+        if previous is None or running_changed or state.bank != previous.bank:
+            tile = Image.new("RGB", (_MIXER_TRACKS_WIDTH - 32, 28), _BACKGROUND)
             draw = ImageDraw.Draw(tile)
             end = state.bank + STRIPS_PER_BANK
             draw.text((0, 14), f"TRACKS {state.bank + 1:02d}-{end:02d}", _MUTED,
                       font=self._fonts[15], anchor="lm")
             draw.text((208, 14), "LIVE" if state.running else "AUDIO OFF",
                       _GREEN if state.running else _AMBER, font=self._fonts[13], anchor="mm")
-            draw.text((415, 14), f"MASTER  {_db_label(state.master_db)} dB", _TEXT,
-                      font=self._fonts[15], anchor="rm")
             yield 32, 53, tile
         if previous is None:
-            yield 0, _MIXER_PEAK_TOP, self._mixer_scale()
+            title = Image.new("RGB", (_MIXER_MASTER_WIDTH, 28), _BACKGROUND)
+            ImageDraw.Draw(title).text((_MIXER_MASTER_CENTER, 14), "MASTER", _ACCENT,
+                                       font=self._fonts[13], anchor="mm")
+            yield _MIXER_MASTER_X, 53, title
+            yield _MIXER_MASTER_X, _MIXER_PEAK_TOP, self._mixer_scale()
             legend = Image.new("RGB", (416, 14), _BACKGROUND)
             draw = ImageDraw.Draw(legend)
-            draw.text((0, 7), "PEAK dBFS  /  EQ & FADER dB", _MUTED, font=self._fonts[11], anchor="lm")
+            draw.text((0, 7), "PEAK dBFS  /  EQ & F (FADER) dB", _MUTED, font=self._fonts[11], anchor="lm")
             draw.text((415, 7), "M  MUTE    S  SOLO", _MUTED, font=self._fonts[11], anchor="rm")
             yield 32, 306, legend
 
         if previous is None or any(
                 strip.number != old.number or strip.focused != old.focused or strip.controls != old.controls
                 for strip, old in zip(state.strips, previous.strips)):
-            yield _MIXER_LEFT, _MIXER_CONTROLS_TOP, self._mixer_controls(state.strips)
+            yield 0, _MIXER_CONTROLS_TOP, self._mixer_controls(state.strips)
         if previous is None or running_changed or any(
                 strip.peak_db != old.peak_db or (strip.controls is None) != (old.controls is None)
                 for strip, old in zip(state.strips, previous.strips)):
-            yield _MIXER_LEFT, _MIXER_READOUT_TOP, self._mixer_readouts(state)
+            yield 0, _MIXER_READOUT_TOP, self._mixer_readouts(state)
         for i, strip in enumerate(state.strips):
             old = previous.strips[i] if previous is not None else None
-            meter = self._mixer_meter(i, strip, old)
+            empty = strip.controls is None
+            left = i * _MIXER_COLUMN_WIDTH + (_MIXER_COLUMN_WIDTH - _MIXER_PEAK_BAR_WIDTH) // 2
+            meter = self._mixer_meter(left, strip.peak_db, old.peak_db if old is not None else None,
+                                      reset=old is None or empty != (old.controls is None), empty=empty)
             if meter is not None:
                 yield meter
+
+        old_master = previous.master if previous is not None else None
+        if old_master is None or old_master.gain_db != state.master.gain_db:
+            yield _MIXER_MASTER_X, _MIXER_CONTROLS_TOP, self._mixer_master_gain(state.master.gain_db)
+        if old_master is None or running_changed or old_master.peak_db != state.master.peak_db:
+            tile = Image.new("RGB", (_MIXER_MASTER_WIDTH, 18), _BACKGROUND)
+            self._draw_mixer_readout(ImageDraw.Draw(tile), _MIXER_MASTER_CENTER - 24, 48,
+                                     state.master.peak_db, state.running)
+            yield _MIXER_MASTER_X, _MIXER_READOUT_TOP, tile
+        meter = self._mixer_meter(
+            _MIXER_MASTER_X + _MIXER_MASTER_CENTER - _MIXER_MASTER_BAR_WIDTH // 2,
+            state.master.peak_db, old_master.peak_db if old_master is not None else None,
+            reset=old_master is None, width=_MIXER_MASTER_BAR_WIDTH,
+        )
+        if meter is not None:
+            yield meter
 
     def _mixer_scale(self) -> Image.Image:
         tile = Image.new("RGB", (32, _MIXER_PEAK_BAR_HEIGHT), _BACKGROUND)
@@ -488,12 +518,12 @@ class Dashboard:
         return tile
 
     def _mixer_controls(self, strips: tuple[MixerStrip, ...]) -> Image.Image:
-        tile = Image.new("RGB", (_MIXER_WIDTH, 64), _BACKGROUND)
+        tile = Image.new("RGB", (_MIXER_TRACKS_WIDTH, 64), _BACKGROUND)
         draw = ImageDraw.Draw(tile)
         small = self._fonts[11]
         for i, strip in enumerate(strips):
             x = i * _MIXER_COLUMN_WIDTH
-            draw.rounded_rectangle((x + 1, 0, x + 51, 63), 4, fill=_SURFACE,
+            draw.rounded_rectangle((x + 2, 0, x + 49, 63), 4, fill=_SURFACE,
                                    outline=_ACCENT if strip.focused else _LINE)
             draw.text((x + 5, 9), f"{strip.number:02d}", _ACCENT if strip.focused else _TEXT,
                       font=self._fonts[15], anchor="lm")
@@ -502,64 +532,77 @@ class Dashboard:
                 draw.text((x + 26, 34), "EMPTY", _MUTED, font=small, anchor="mm")
                 continue
             for dx, label, active, colour in ((31, "M", controls.mute, _RED),
-                                               (44, "S", controls.solo, _AMBER)):
+                                               (42, "S", controls.solo, _AMBER)):
                 if active:
                     draw.rounded_rectangle((x + dx - 5, 3, x + dx + 5, 15), 2, fill=colour)
                 draw.text((x + dx, 9), label, _BACKGROUND if active else _MUTED, font=small, anchor="mm")
             for y, label, band in zip((22, 33, 44), "LMH", controls.eq):
                 colour = _ACCENT if band > 0 else _AMBER if band < 0 else _TEXT
                 draw.text((x + 5, y), label, _MUTED, font=small, anchor="lm")
-                draw.text((x + 47, y), _db_label(band), colour, font=small, anchor="rm")
-            draw.line((x + 5, 50, x + 47, 50), _LINE)
-            draw.text((x + 5, 57), "FDR", _MUTED, font=small, anchor="lm")
-            draw.text((x + 47, 57), _db_label(controls.fader_db), _TEXT, font=small, anchor="rm")
+                draw.text((x + 45, y), _db_label(band), colour, font=small, anchor="rm")
+            draw.line((x + 5, 50, x + 45, 50), _LINE)
+            draw.text((x + 5, 57), "F", _MUTED, font=small, anchor="lm")
+            draw.text((x + 45, 57), _db_label(controls.fader_db), _TEXT, font=small, anchor="rm")
+        return tile
+
+    def _mixer_master_gain(self, db: float | None) -> Image.Image:
+        tile = Image.new("RGB", (_MIXER_MASTER_WIDTH, 64), _BACKGROUND)
+        draw = ImageDraw.Draw(tile)
+        center = _MIXER_MASTER_CENTER
+        draw.rounded_rectangle((center - 22, 0, center + 21, 63), 4, fill=_SURFACE, outline=_ACCENT)
+        draw.text((center, 18), "FADER dB", _MUTED, font=self._fonts[10], anchor="mm")
+        font = self._fonts[13]
+        draw.text((center, 40), _clip(_db_label(db), 38, font), _TEXT, font=font, anchor="mm")
         return tile
 
     def _mixer_readouts(self, state: MixerState) -> Image.Image:
-        tile = Image.new("RGB", (_MIXER_WIDTH, 18), _BACKGROUND)
+        tile = Image.new("RGB", (_MIXER_TRACKS_WIDTH, 18), _BACKGROUND)
         draw = ImageDraw.Draw(tile)
-        small = self._fonts[11]
         for i, strip in enumerate(state.strips):
-            if strip.controls is None:
-                continue
-            x = i * _MIXER_COLUMN_WIDTH
-            level = strip.peak_db
-            if not state.running:
-                label = "--"
-            elif level is not None and level < _MIXER_PEAK_LABEL_MIN_DB:
-                label = f"<{_MIXER_PEAK_LABEL_MIN_DB}"
-            else:
-                label = _db_label(level)
-            if level is not None and level >= 0:
-                draw.text((x + 2, 9), _clip(label, 25, small), _RED, font=small, anchor="lm")
-                draw.rounded_rectangle((x + 27, 3, x + 52, 14), 2, fill=_RED)
-                draw.text((x + 40, 9), "OVER", _BACKGROUND, font=small, anchor="mm")
-            else:
-                draw.text((x + 27, 9), label, _TEXT if level is not None else _MUTED,
-                          font=self._fonts[13], anchor="mm")
+            if strip.controls is not None:
+                self._draw_mixer_readout(draw, i * _MIXER_COLUMN_WIDTH, _MIXER_COLUMN_WIDTH,
+                                         strip.peak_db, state.running)
         return tile
 
-    def _mixer_meter(self, column: int, strip: MixerStrip, old: MixerStrip | None
+    def _draw_mixer_readout(self, draw: ImageDraw.ImageDraw, x: int, width: int,
+                            level: float | None, running: bool) -> None:
+        if not running:
+            label = "--"
+        elif level is not None and level < _MIXER_PEAK_LABEL_MIN_DB:
+            label = f"<{_MIXER_PEAK_LABEL_MIN_DB}"
+        else:
+            label = _db_label(level)
+        if level is not None and level >= 0:
+            badge = x + width - 24
+            font = self._fonts[10]
+            draw.text((x + 1, 9), _clip(label, badge - x - 2, font), _RED, font=font, anchor="lm")
+            draw.rounded_rectangle((badge, 3, x + width - 1, 14), 2, fill=_RED)
+            draw.text((badge + 12, 9), "OVER", _BACKGROUND, font=font, anchor="mm")
+        else:
+            draw.text((x + width // 2, 9), label, _TEXT if level is not None else _MUTED,
+                      font=self._fonts[13], anchor="mm")
+
+    def _mixer_meter(self, left: int, level: float | None, old_level: float | None, *,
+                     reset: bool, empty: bool = False, width: int = _MIXER_PEAK_BAR_WIDTH
                      ) -> tuple[int, int, Image.Image] | None:
-        if old is not None and strip.peak_db == old.peak_db and (strip.controls is None) == (old.controls is None):
+        if not reset and level == old_level:
             return None
-        filled = _peak_bar_pixels(strip.peak_db)
-        if old is None or (strip.controls is None) != (old.controls is None):
+        filled = _peak_bar_pixels(level)
+        if reset:
             low, high = 0, _MIXER_PEAK_BAR_HEIGHT
         else:
             # Only send rows whose fill changes. The scale and readout are separate tiles.
-            previous = _peak_bar_pixels(old.peak_db)
+            previous = _peak_bar_pixels(old_level)
             low, high = min(previous, filled), max(previous, filled)
             if low == high:
                 return None
-        left = _MIXER_LEFT + column * _MIXER_COLUMN_WIDTH + (_MIXER_COLUMN_WIDTH - _MIXER_PEAK_BAR_WIDTH) // 2
         x = left // 32 * 32
         start = left - x
-        end = start + _MIXER_PEAK_BAR_WIDTH - 1
+        end = start + width - 1
         # A patch can cross an alignment boundary, but never reaches the next meter.
         tile = Image.new("RGB", ((end // 32 + 1) * 32, high - low), _BACKGROUND)
         draw = ImageDraw.Draw(tile)
-        draw.rectangle((start, 0, end, tile.height - 1), fill=_SURFACE if strip.controls is None else _LINE)
+        draw.rectangle((start, 0, end, tile.height - 1), fill=_SURFACE if empty else _LINE)
         bottom = 0
         for top, colour in _MIXER_PEAK_ZONES:
             first, last = max(bottom, low), min(top, high, filled)

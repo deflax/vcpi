@@ -16,7 +16,7 @@ from vcpi.models import (
     InstrumentTrack, NUM_TRACKS,
 )
 
-from .protocol import SILENT_TRACK_PEAKS, TRACK_PEAKS_OFFSET
+from .protocol import MASTER_PEAK_INDEX, SILENT_TRACK_PEAKS, TRACK_PEAKS_OFFSET
 
 logger = logging.getLogger(__name__)
 
@@ -542,6 +542,13 @@ class AudioEngine:
             return SILENT_TRACK_PEAKS
         return self._native.track_peaks()
 
+    @property
+    def master_peak(self):
+        """Recent pre-clamp linear peak of the running master output."""
+        if not self._running or self.stream_error is not None:
+            return 0.0
+        return self._native.master_peak()
+
     def refresh_health(self, *, include_peaks=False):
         """Copy native counters on the control tick, never from an audio callback."""
         if self._native is not None:
@@ -559,6 +566,7 @@ class AudioEngine:
     def _publish_health(self, *, include_peaks=False):
         if self.health_buffer is not None:
             if include_peaks:
+                self.health_buffer[MASTER_PEAK_INDEX] = self.master_peak
                 self.health_buffer[TRACK_PEAKS_OFFSET:] = self.track_peaks
             for index, value in enumerate((self._running, self.eligible_tracks, self.underruns,
                     self.render_errors, self.callback_count, self.last_callback_ms,

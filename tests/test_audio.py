@@ -101,6 +101,7 @@ class NativeAudioTests(unittest.TestCase):
         self.track(15)
         self.block()
         np.testing.assert_allclose(self.block(), self.level * 2, atol=1e-6)
+        self.assertAlmostEqual(self.engine._native.master_peak(), self.level * 2)
         self.engine.set_track_state(0, gain=0.5)
         np.testing.assert_allclose(self.block(), self.level * 1.5, atol=1e-6)
         self.engine.set_track_state(15, solo=True)
@@ -110,6 +111,7 @@ class NativeAudioTests(unittest.TestCase):
         self.engine.set_track_state(15, muted=False, solo=False)
         self.engine.set_master_gain(8)
         np.testing.assert_allclose(self.block(), 1, atol=1e-6)
+        self.assertAlmostEqual(self.engine._native.master_peak(), self.level * 1.5 * 8, places=5)
         self.assertAlmostEqual(self.engine.stats()["output_peak"], 1.0)
 
     def test_trim_boosts_audio_independently_of_fader_and_other_tracks(self):
@@ -206,6 +208,7 @@ class NativeAudioTests(unittest.TestCase):
         self.assertGreater(peak, 1)
         self.assertLess(float(np.abs(audio).max()), 1)
         np.testing.assert_allclose(self.engine._native.track_peaks(), [0] * 15 + [peak], atol=1e-6)
+        self.assertAlmostEqual(self.engine._native.master_peak(), peak * 0.125)
 
     def test_track_peaks_hold_and_expire_on_rendered_silence(self):
         track = self.track(3)
@@ -219,9 +222,11 @@ class NativeAudioTests(unittest.TestCase):
         for _ in range(171):  # just under 250 ms at 64 frames / 44.1 kHz
             native.render_block()
         self.assertAlmostEqual(native.track_peaks()[3], self.level)
+        self.assertAlmostEqual(native.master_peak(), self.level)
         for _ in range(175):  # now more than 500 ms of silence
             native.render_block()
         np.testing.assert_array_equal(native.track_peaks(), np.zeros(16))
+        self.assertEqual(native.master_peak(), 0)
         self.assertAlmostEqual(self.engine.stats()["output_peak"], self.level)
         self.assertAlmostEqual(track.render_owner.transport.stats()["audio_peak"], self.level)
 
@@ -243,10 +248,14 @@ class NativeAudioTests(unittest.TestCase):
         self.engine.set_track_state(0, solo=False, muted=False)
         self.block()
         np.testing.assert_allclose(native.track_peaks(), active, atol=1e-6)
+        self.assertAlmostEqual(native.master_peak(), self.level * 2)
         self.engine.stop()
         np.testing.assert_array_equal(native.track_peaks(), np.zeros(16))
+        self.assertEqual(native.master_peak(), 0)
+        self.engine.set_master_gain(0)
         self.block()
         np.testing.assert_allclose(native.track_peaks(), active, atol=1e-6)
+        self.assertEqual(native.master_peak(), 0)
         native.attach(0, self.backend.Transport(str(self.root / "replacement.mmap"), 64, True))
         np.testing.assert_allclose(native.track_peaks(), [0] * 15 + [self.level], atol=1e-6)
         self.engine.clear_track(15)

@@ -25,7 +25,7 @@ from vcpi.state_transport import (
 from .owner import _audio_owner
 from .protocol import (
     AudioProcessError, CALLBACK_STALL_TIMEOUT, CONTROL_LIMIT, INPUT_CAPACITY,
-    INPUT_LIMIT, LIFECYCLE_OPERATIONS, OWNER_SHUTDOWN_TIMEOUT, REMOTE_ERRORS,
+    INPUT_LIMIT, LIFECYCLE_OPERATIONS, MASTER_PEAK_INDEX, OWNER_SHUTDOWN_TIMEOUT, REMOTE_ERRORS,
     SILENT_TRACK_PEAKS, STATE_LIMIT, TRACK_PEAKS_OFFSET, UPDATE_LIMIT, _encode,
 )
 
@@ -129,6 +129,13 @@ class RemoteAudioEngine:
         if self._closing or not self.running:
             return SILENT_TRACK_PEAKS
         return self._health[TRACK_PEAKS_OFFSET:]
+
+    @property
+    def master_peak(self):
+        """Latest pre-clamp master peak from the shared meter cache."""
+        if self._closing or not self.running:
+            return 0.0
+        return self._health[MASTER_PEAK_INDEX]
 
     @property
     def underruns(self):

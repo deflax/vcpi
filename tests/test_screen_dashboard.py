@@ -8,7 +8,7 @@ from PIL import Image, ImageColor
 
 from vcpi.models import ScreenPages, TrackFocus
 from vcpi.presentation.screen_dashboard import (
-    Dashboard, DashboardState, DecksState, MixerControls, MixerState, MixerStrip, Notice, UnderrunMonitor,
+    Dashboard, DashboardState, DecksState, MasterStrip, MixerControls, MixerState, MixerStrip, Notice, UnderrunMonitor,
     dashboard_state, mixer_state, rgb565, screen_state,
 )
 
@@ -182,7 +182,7 @@ class ScreenDashboardTests(unittest.TestCase):
         tracks[9] = SimpleNamespace(gain=0.46, eq_low=-12, eq_mid=2.5, eq_high=0, muted=False, solo=True)
         peaks = [0.0] * 16
         peaks[9] = 0.25
-        engine = SimpleNamespace(tracks=tracks, master_gain=0.72, running=True, track_peaks=peaks)
+        engine = SimpleNamespace(tracks=tracks, master_gain=0.72, master_peak=0.5, running=True, track_peaks=peaks)
         controller = SimpleNamespace(input_port_name="MIDI Mix", bank_offset=0)
         host = cast("VcpiCore", SimpleNamespace(
             screen_pages=pages, track_focus=focus, midimix=controller,
@@ -195,8 +195,9 @@ class ScreenDashboardTests(unittest.TestCase):
         controller.bank_offset = 8
         second = screen_state(host)
         assert isinstance(second, MixerState)
-        self.assertEqual((second.bank, second.master_db, second.strips[1]),
-                         (8, -2.9, MixerStrip(10, True, MixerControls(-6.7, (-12, 2.5, 0), False, True), -12.0)))
+        self.assertEqual((second.bank, second.master, second.strips[1]),
+                         (8, MasterStrip(-2.9, -6.0),
+                          MixerStrip(10, True, MixerControls(-6.7, (-12, 2.5, 0), False, True), -12.0)))
         controller.input_port_name = None
         controller.bank_offset = 0
         self.assertEqual(screen_state(host), second)
@@ -208,13 +209,51 @@ class ScreenDashboardTests(unittest.TestCase):
         peaks[9] = 2.0
         engine.running = False
         self.assertIsNone(mixer_state(host).strips[1].peak_db)
+        self.assertIsNone(mixer_state(host).master.peak_db)
+
+    def test_master_is_pinned_when_focus_moves_from_track_one_to_sixteen(self):
+        dashboard = Dashboard((480, 320))
+        focus = TrackFocus()
+        track = SimpleNamespace(gain=1.0, eq_low=0, eq_mid=0, eq_high=0, muted=False, solo=False)
+        engine = SimpleNamespace(tracks=[track, *([None] * 14), track], master_gain=0.5,
+                                 master_peak=0.25, running=True, track_peaks=[0.25] * 16)
+        host = cast("VcpiCore", SimpleNamespace(track_focus=focus, engine=engine,
+                                              midimix=SimpleNamespace(input_port_name=None)))
+        focus.select(0)
+        first = mixer_state(host)
+        focus.select(15)
+        last = mixer_state(host)
+        self.assertEqual((first.bank, last.bank, last.strips[-1].number, last.strips[-1].focused), (0, 8, 16, True))
+        self.assertEqual(first.master, MasterStrip(-6.0, -12.0))
+        self.assertEqual(last.master, first.master)
+        (_, _, image), = dashboard.updates(first)
+        for x, y, patch in dashboard.updates(last, first):
+            self.assertLessEqual(x + patch.width, 416)
+            image.paste(patch, (x, y))
+        (_, _, expected), = dashboard.updates(last)
+        self.assertEqual(image.tobytes(), expected.tobytes())
+
+        engine.master_peak = 1.25
+        hot = mixer_state(host)
+        self.assertEqual(hot.master.peak_db, 1.9)
+        red = ImageColor.getrgb("#ff8b89")
+        patches = list(dashboard.updates(hot, last))
+        self.assertEqual(len(patches), 2)
+        badge = patches[0][2].crop((40, 0, 64, 18))
+        self.assertIn(red, (colour for _, colour in badge.getcolors(24 * 18)))
+        for x, y, patch in patches:
+            self.assertGreaterEqual(x, 416)
+            self.assertLessEqual(x + patch.width, 480)
+            image.paste(patch, (x, y))
+        (_, _, expected), = dashboard.updates(hot)
+        self.assertEqual(image.tobytes(), expected.tobytes())
 
     def test_page_switch_replaces_previous_pixels_and_gain_repaints_controls(self):
         dashboard = Dashboard((480, 320))
         overview = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open", 1, 0)
         decks = DecksState(None, None, (), 0)
         controls = MixerControls(-6.0, (0, 0, 0), False, False)
-        mixer = MixerState(0, -1.9, True, tuple(MixerStrip(i, i == 1, controls) for i in range(1, 9)))
+        mixer = MixerState(0, MasterStrip(-1.9, None), True, tuple(MixerStrip(i, i == 1, controls) for i in range(1, 9)))
         for state, previous in ((decks, overview), (mixer, decks), (overview, mixer)):
             (x, y, image), = dashboard.updates(state, previous)
             self.assertEqual((x, y, image.size), (0, 0, (480, 320)))
@@ -233,7 +272,7 @@ class ScreenDashboardTests(unittest.TestCase):
         dashboard = Dashboard((480, 320))
         controls = MixerControls(-6.0, (-24.0, 0, 6.0), False, False)
         strips = (MixerStrip(1, True, controls, -18.4), *(MixerStrip(i, False) for i in range(2, 9)))
-        quiet = MixerState(0, 0, True, strips)
+        quiet = MixerState(0, MasterStrip(0, None), True, strips)
         hot = quiet._replace(strips=(strips[0]._replace(peak_db=0), *strips[1:]))
         stopped = quiet._replace(running=False, strips=(strips[0]._replace(peak_db=None), *strips[1:]))
         (_, _, image), = dashboard.updates(quiet)
@@ -256,14 +295,14 @@ class ScreenDashboardTests(unittest.TestCase):
         dashboard = Dashboard((480, 320))
         controls = MixerControls(0, (0, 0, 0), False, False)
         strips = (MixerStrip(1, True, controls), *(MixerStrip(i, False) for i in range(2, 9)))
-        silent = MixerState(0, 0, True, strips)
+        silent = MixerState(0, MasterStrip(0, None), True, strips)
         colours = {ImageColor.getrgb(colour) for colour in ("#77e4ab", "#ffc673", "#ff8b89")}
 
         def filled(db):
             state = silent._replace(strips=(strips[0]._replace(peak_db=db), *strips[1:]))
             (_, _, image), = dashboard.updates(state)
             # Scan a column through the bar, above the readout and controls.
-            return [y for y in range(84, 224) if image.getpixel((59, y)) in colours]
+            return [y for y in range(84, 224) if image.getpixel((26, y)) in colours]
 
         full = filled(0)
         self.assertGreater(len(full), 120)

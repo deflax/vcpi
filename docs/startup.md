@@ -142,8 +142,8 @@ failure takes priority over a failed track, then a recent underrun. An
 underrun warning clears five seconds after the last increase in the counter.
 
 Use `screen decks` for the focused deck and other playing decks, or `screen mixer`
-for eight track strips and master gain. `screen overview` returns to the first
-page. **Follow** is the startup default: it switches to Overview on clock,
+for eight track strips and a dedicated master strip. `screen overview` returns to
+the first page. **Follow** is the startup default: it switches to Overview on clock,
 transport, or audio changes; Mixer on mixer adjustments or MIDI Mix bank
 changes; and Decks on deck controls. Track focus selects Decks for a deck, or
 Mixer otherwise. Routine beat and playback progress do not switch pages.
@@ -157,12 +157,14 @@ and forward through the pages. Changing track focus or MIDI Mix banks does
 not change the pinned page. The mixer follows the connected MIDI Mix's bank, or
 the focused track's bank when no MIDI Mix input is open. The eight strips sit
 side by side, with a tall peak meter and dBFS readout above each strip's controls.
-The meter reads after track EQ, fader, mute and solo, but before the master bus.
-The vertical bar rises from −30 to 0 dBFS; the numeric readout still shows quieter
-peaks. `OVER` means the track reached 0 dBFS; it
-warns about headroom, not necessarily clipping at the output. `-inf` means silence, and
-`--` means audio is off. L, M and H show the low, mid and high EQ settings in
-dB. Track and master fader gains are shown separately in dB.
+Track meters read after EQ, fader, mute and solo, but before the master bus.
+The master strip stays on the right in either bank. It shows master fader gain
+and peaks after master effects and gain, before output clipping.
+The bars rise from −30 to 0 dBFS; the numeric readouts still show quieter
+peaks. `OVER` means the signal reached 0 dBFS. On a track it warns about
+headroom, not necessarily clipping at the output. `-inf` means silence, and
+`--` means audio is off. L, M and H are the track EQ bands; EQ and fader gain
+are shown in dB.
 
 The daemon turns off the display on clean shutdown. A missing screen is skipped
 quietly, and an inaccessible screen does not block startup. If a previous
