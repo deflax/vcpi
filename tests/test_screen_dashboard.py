@@ -14,7 +14,7 @@ from PIL import Image, ImageChops, ImageColor
 from vcpi.models import ScreenPages, TrackFocus
 from vcpi.presentation.screen_dashboard import (
     Dashboard, DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip, Notice,
-    UnderrunMonitor, dashboard_state, mixer_state, rgb565, screen_state,
+    PlaylistState, UnderrunMonitor, dashboard_state, mixer_state, rgb565, screen_state,
 )
 
 if TYPE_CHECKING:
@@ -209,6 +209,8 @@ class ScreenDashboardTests(unittest.TestCase):
                 "untagged": "untagged-file", "unreadable": "unreadable-file",
             }
             entries = [{"id": name, "path": str(root / f"{name}.wav")} for name in expected]
+            for entry in entries:
+                entry["title"] = f'{entry["id"]}-file'
 
             def deck(name, index):
                 return SimpleNamespace(name="Deck", source_type="deck", deck={
@@ -229,6 +231,61 @@ class ScreenDashboardTests(unittest.TestCase):
                     assert isinstance(state, DecksState) and state.featured is not None
                     self.assertEqual(state.featured.title, label)
                     self.assertEqual(state.others, ((2, "The Artist - The Song"),))
+
+            tracks[0].deck["sync_filter"] = False
+            pages.select("playlist")
+            playlist = screen_state(host)
+            assert isinstance(playlist, PlaylistState)
+            self.assertEqual([row.title for row in playlist.rows], list(expected.values()))
+
+    def test_playlist_follows_the_requested_window_without_marking_it_loaded(self):
+        songs = [{"id": str(i), "title": f"Song {i}", "path": f"/missing/{i}.wav"} for i in range(1, 13)]
+        bpms = {str(i): 140 - i for i in range(1, 13)}
+        bpms["11"] = 0  # The hardware index control skips this song under the sync filter.
+        deck = {"tracks": songs, "song_bpms": bpms, "track_id": "1", "index": 1}
+        tracks = [None, SimpleNamespace(source_type="deck", deck=deck)]
+        pages = ScreenPages()
+        pages.enable_follow()
+        pages.activity("playlist", 1)
+        focus = TrackFocus()
+        host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus,
+                                               engine=SimpleNamespace(tracks=tracks)))
+
+        loaded = screen_state(host)
+        assert isinstance(loaded, PlaylistState)
+        self.assertEqual((loaded.number, loaded.loaded), (2, 1))
+        self.assertEqual([row.slot for row in loaded.rows], [7, 6, 5, 4, 3, 2, 1])
+        self.assertEqual((loaded.rows[-1].title, loaded.rows[-1].status), ("Song 1", "LOADED"))
+
+        deck.update(loading=True, requested_track_id="10")
+        requested = screen_state(host)
+        assert isinstance(requested, PlaylistState)
+        self.assertEqual((requested.number, requested.loaded), (2, 1))
+        self.assertEqual([row.slot for row in requested.rows], [12, 10, 9, 8, 7, 6, 5])
+        self.assertEqual((requested.rows[1].title, requested.rows[1].status), ("Song 10", "LOADING"))
+
+        ui = Dashboard((480, 320))
+        (_, _, image), = ui.updates(loaded)
+        for x, y, tile in ui.updates(requested, loaded):
+            self.assertEqual((x % 32, tile.width % 32), (0, 0))
+            image.paste(tile, (x, y))
+        (_, _, fresh), = ui.updates(requested)
+        self.assertEqual(image.tobytes(), fresh.tobytes())
+
+        deck["loading"] = False  # An unsuccessful request leaves the loaded song selected.
+        self.assertEqual(screen_state(host), loaded)
+
+        deck.update(track_id="10", index=10)
+        applied = screen_state(host)
+        assert isinstance(applied, PlaylistState)
+        self.assertEqual((applied.loaded, applied.rows[1].status), (10, "LOADED"))
+        pages.select("playlist")
+        pages.activity("playlist", 1)
+        pinned = screen_state(host)
+        assert isinstance(pinned, PlaylistState)
+        self.assertIsNone(pinned.number)
+        focus.select(1)
+        self.assertEqual(screen_state(host), applied)
 
     def test_deck_marquee_moves_only_long_labels_and_resets_after_track_changes(self):
         dashboard = Dashboard((480, 320))

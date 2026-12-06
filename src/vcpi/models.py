@@ -14,7 +14,7 @@ MIXER_EQ_BANDS = ("eq_low", "eq_mid", "eq_high")
 MIXER_EQ_MIN_DB = -24.0
 MIXER_EQ_MAX_DB = 6.0
 MIXER_TRIM_MAX_DB = 6.0
-SCREEN_PAGES = ("overview", "decks", "mixer")
+SCREEN_PAGES = ("overview", "decks", "mixer", "playlist")
 SCREEN_MODES = (*SCREEN_PAGES, "auto", "follow")
 _SCREEN_PAGE_SECONDS = 10
 ScreenMode = Literal["pinned", "auto", "follow"]
@@ -63,6 +63,7 @@ class ScreenPages:
         self._clock = clock
         self._mode: ScreenMode = "pinned"
         self._auto_since = 0.0
+        self._activity_track: int | None = None
         self._lock = Lock()
 
     def _current_index(self) -> int:
@@ -81,6 +82,12 @@ class ScreenPages:
         with self._lock:
             return SCREEN_PAGES[self._current_index()], self._mode
 
+    def display(self) -> tuple[str, int | None]:
+        """Return the visible page and any track targeted by Follow activity."""
+        with self._lock:
+            track = self._activity_track if self._mode == "follow" else None
+            return SCREEN_PAGES[self._current_index()], track
+
     def enable_auto(self) -> None:
         with self._lock:
             if self._mode != "auto":
@@ -90,13 +97,16 @@ class ScreenPages:
     def enable_follow(self) -> None:
         with self._lock:
             self._index = self._current_index()
+            if self._mode != "follow":
+                self._activity_track = None
             self._mode = "follow"
 
-    def activity(self, page: str) -> None:
+    def activity(self, page: str, track: int | None = None) -> None:
         """Follow a control action only when the user has enabled Follow mode."""
         with self._lock:
             if self._mode == "follow":
                 self._index = SCREEN_PAGES.index(page)
+                self._activity_track = track
 
     def select(self, page: str) -> str:
         index = SCREEN_PAGES.index(page)

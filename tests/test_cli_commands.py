@@ -77,7 +77,7 @@ class CLICommandTests(unittest.TestCase):
         pages = self.host.screen_pages = ScreenPages()
         pages.step(1)
         self.assertEqual(self.execute("screen")[1].strip(), "Screen page: decks")
-        for page in ("mixer", "overview", "decks"):
+        for page in ("mixer", "playlist", "overview", "decks"):
             with self.subTest(page=page):
                 self.assertEqual(self.execute(f"screen {page}")[1].strip(), f"Screen page: {page}")
                 self.assertEqual(pages.page, page)
@@ -90,7 +90,7 @@ class CLICommandTests(unittest.TestCase):
         now[0] += 9.5
         self.assertEqual(self.execute("screen auto")[1].strip(), "Screen page: decks (auto)")
         now[0] += 0.5
-        for page in ("mixer", "overview", "decks"):
+        for page in ("mixer", "playlist", "overview", "decks"):
             self.assertEqual(self.execute("screen")[1].strip(), f"Screen page: {page} (auto)")
             now[0] += 10
         self.assertEqual(self.execute("screen overview")[1].strip(), "Screen page: overview")

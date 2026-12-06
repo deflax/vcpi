@@ -215,7 +215,7 @@ class BeatStepProTests(unittest.TestCase):
                          [(0, "note_on", 44), (0, "note_off", 44)])
 
     def test_page_pads_wrap_once_per_press_without_changing_the_focused_track(self):
-        for index, note, expected in ((15, 48, "mixer"), (2, 49, "overview"),
+        for index, note, expected in ((15, 48, "playlist"), (2, 49, "overview"),
                                       (0, 49, "decks"), (0, 48, "overview")):
             self.press(index)
             focus = self.track_focus.snapshot()

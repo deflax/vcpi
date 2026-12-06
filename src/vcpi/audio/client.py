@@ -36,7 +36,7 @@ _MIXER_FIELDS = frozenset(("gain", "trim_db", "muted", "solo", *MIXER_EQ_BANDS))
 class RemoteAudioEngine:
     """Control-process facade: local snapshots, bounded inputs, explicit RPCs."""
 
-    on_control_activity: Callable[[str], None] | None = None
+    on_control_activity: Callable[[str, int | None], None] | None = None
 
     def __init__(self, sample_rate=44100, buffer_size=512):
         self.sample_rate = sample_rate
@@ -341,13 +341,13 @@ class RemoteAudioEngine:
         # The owner remains authoritative if a source changes while in flight.
         if activity is not None and (notify := self.on_control_activity) is not None:
             if kind == "master_gain":
-                notify(activity)
+                notify(activity, None)
             elif index is not None and 0 <= index < len(self.tracks):
                 track = self.tracks[index]
                 if (track is not None and track.generation == generation
-                        and (activity != "decks" or
+                        and (activity == "mixer" or
                              (track.source_type == "deck" and track.worker_failure is None))):
-                    notify(activity)
+                    notify(activity, index if activity == "playlist" else None)
         return True
 
     def enqueue_midi(self, track_index, message, generation=None):
@@ -362,7 +362,7 @@ class RemoteAudioEngine:
         return self._enqueue("deck", track_index, (action, value), generation, activity="decks")
 
     def enqueue_deck_selection(self, track_index, slot, song_id, *, generation):
-        return self._enqueue("deck_select", track_index, (slot, song_id), generation, activity="decks")
+        return self._enqueue("deck_select", track_index, (slot, song_id), generation, activity="playlist")
 
     def enqueue_deck_clock(self, track_index, bpm, beat, sampled_at, generation=None):
         return self._enqueue("deck_clock", track_index, (bpm, beat, sampled_at), generation)
@@ -477,19 +477,22 @@ class RemoteAudioEngine:
                         track.midi_channels = {channel for channel, target in result.items() if target == index}
         if (notify := self.on_control_activity) is not None:
             if operation in {"start_audio", "stop_audio"}:
-                notify("overview")
+                notify("overview", None)
             elif (operation == "set_master_gain" or
                   (operation == "set_track_state" and not _MIXER_FIELDS.isdisjoint(arguments))):
-                notify("mixer")
+                notify("mixer", None)
             elif operation in {"load_deck", "update_deck_catalog", "sort_deck", "deck_command"}:
-                notify("decks")
+                notify("decks", None)
             elif (operation in {"set_parameter", "set_parameters"}
                   and arguments.get("fx_index") is None
                   and (operation == "set_parameter" or result["values"])):
                 index = arguments.get("track_index")
                 track = self.tracks[index] if index is not None else None
                 if track is not None and track.source_type == "deck":
-                    notify("decks")
+                    if operation == "set_parameter" and arguments["name"] == "index":
+                        notify("playlist", index)
+                    else:
+                        notify("decks", None)
         return result
 
     def set_parameter(self, track_index, name, value, fx_index=None):

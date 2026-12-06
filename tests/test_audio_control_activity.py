@@ -27,10 +27,10 @@ class AudioControlActivityTests(unittest.TestCase):
         engine._exchange = Mock(return_value=None)  # No owner process or hardware.
         self.pages = []
 
-        def activity(page):
+        def activity(page, track):
             self.assertFalse(engine._rpc_lock.locked())
             self.assertFalse(engine._input_lock.locked())
-            self.pages.append(page)
+            self.pages.append(page if track is None else (page, track))
 
         engine.on_control_activity = activity
 
@@ -46,7 +46,7 @@ class AudioControlActivityTests(unittest.TestCase):
         engine.request("sort_deck", track_index=0)
         engine.deck_command(0, "cue")
         engine.set_parameter(0, "index", 2)
-        self.assertEqual(self.pages, ["overview"] * 2 + ["mixer"] * 8 + ["decks"] * 5)
+        self.assertEqual(self.pages, ["overview"] * 2 + ["mixer"] * 8 + ["decks"] * 4 + [("playlist", 0)])
 
     def test_failed_requests_and_unrelated_edits_do_not_follow(self):
         engine = self.engine
@@ -81,7 +81,8 @@ class AudioControlActivityTests(unittest.TestCase):
         engine.enqueue_track_change(0, name="Deck A")
         engine.tracks[0].worker_failure = "worker exited"
         engine.enqueue_param_change(0, "pitch", 2)
-        self.assertEqual(self.pages, ["decks", "decks", "decks", "mixer", "mixer"])
+        engine.enqueue_deck_selection(0, 1, "song", generation=2)
+        self.assertEqual(self.pages, ["decks", ("playlist", 0), "decks", "mixer", "mixer"])
 
     def test_full_queue_does_not_report_discarded_control(self):
         engine = self.engine

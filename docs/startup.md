@@ -147,12 +147,13 @@ failure takes priority over a failed track, then a recent underrun. An
 underrun warning clears five seconds after the last increase in the counter.
 
 Use `screen decks` for the focused deck and other playing decks, or `screen mixer`
-for eight track strips and a dedicated master strip. `screen overview` returns to
-the first page. **Follow** is the startup default: it switches to Overview on clock,
-transport, or audio changes; Mixer on mixer adjustments or MIDI Mix bank
-changes; and Decks on deck controls. Track focus selects Decks for a deck, or
-Mixer otherwise. Routine beat and playback progress do not switch pages.
-`screen auto` rotates through the three pages every 10 seconds, starting from
+for eight track strips and a dedicated master strip. `screen playlist` pins the
+focused deck's playlist, and `screen overview` returns to the first page.
+**Follow** is the startup default: it switches to Overview on clock, transport,
+or audio changes; Mixer on mixer adjustments or MIDI Mix bank changes; Playlist
+on song selection; and Decks on other deck controls. Track focus selects Decks
+for a deck, or Mixer otherwise. Routine beat and playback progress do not switch
+pages. `screen auto` rotates through the pages every 10 seconds, starting from
 the current page. `screen follow` returns to Follow mode.
 `screen` reports the current page and mode. Selecting a named page or pressing
 a page pad pins the result and leaves Follow or slideshow mode.
@@ -160,6 +161,13 @@ a page pad pins the result and leaves Follow or slideshow mode.
 The Decks page displays the song’s embedded artist and title when available.
 If the title is missing, it uses the playlist title (normally the filename).
 Long labels scroll so you can read the full text.
+
+Playlist shows up to seven nearby songs in the controller's tempo order, with
+their original slot numbers, artist and title (falling back to the playlist
+title), and detected BPM. It centers on the requested song while it loads and
+marks it as loaded only after the deck confirms it. Turning the index control
+still requests a load immediately; displaying the playlist does not change
+playback or add a confirmation step.
 
 On the factory BeatStep Pro CONTROL map, G#/Mixolydian and A# cycle backward
 and forward through the pages. Changing track focus or MIDI Mix banks does

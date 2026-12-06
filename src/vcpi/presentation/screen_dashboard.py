@@ -14,6 +14,8 @@ from PIL import Image, ImageDraw, ImageFont
 from tinytag import TinyTag, TinyTagException
 
 from vcpi.controllers.akai_midimix import STRIPS_PER_BANK
+from vcpi.deck_bank import playlist_by_bpm
+from vcpi.models import SCREEN_PAGES
 from vcpi.presentation.banner import SHORT_REVISION
 from vcpi.presentation.logo import logo_colour
 from vcpi.timeline import MusicalTimeline, TimelineSnapshot
@@ -43,6 +45,11 @@ _OTHER_DECK_ROW_HEIGHT = 21
 _MARQUEE_SPEED = 32  # Pixels per second
 _MARQUEE_PAUSE = 1.0
 _MARQUEE_GAP = 32
+_PLAYLIST_ROWS = 7
+_PLAYLIST_ROW_Y = 80
+_PLAYLIST_ROW_HEIGHT = 32
+_PLAYLIST_TITLE_X = 96
+_PLAYLIST_TITLE_WIDTH = 256
 _MIXER_COLUMN_WIDTH = 52
 _MIXER_TRACKS_WIDTH = STRIPS_PER_BANK * _MIXER_COLUMN_WIDTH
 _MIXER_MASTER_X = _MIXER_TRACKS_WIDTH
@@ -127,7 +134,20 @@ class MixerState(NamedTuple):
     strips: tuple[MixerStrip, ...]
 
 
-ScreenState = DashboardState | DecksState | MixerState
+class PlaylistRow(NamedTuple):
+    slot: int
+    title: str
+    bpm: float | None
+    status: str
+
+
+class PlaylistState(NamedTuple):
+    number: int | None
+    loaded: int | None = None
+    rows: tuple[PlaylistRow, ...] = ()
+
+
+ScreenState = DashboardState | DecksState | MixerState | PlaylistState
 
 
 class UnderrunMonitor:
@@ -254,6 +274,29 @@ def decks_state(host: VcpiCore) -> DecksState:
                       max(0, len(others) - 3))
 
 
+def _playlist_state(host: VcpiCore, index: int | None) -> PlaylistState:
+    if index is None:
+        index = host.track_focus.snapshot()[0]
+    track = host.engine.tracks[index]
+    if track is None or track.source_type != "deck":
+        return PlaylistState(None)
+    deck = track.deck
+    current = deck.get("track_id")
+    pending = deck.get("requested_track_id") if deck.get("loading") else None
+    songs = playlist_by_bpm(deck, selectable_only=True)
+    target = pending or current
+    position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == target), 0)
+    start = max(0, min(position - _PLAYLIST_ROWS // 2, len(songs) - _PLAYLIST_ROWS))
+    rows = []
+    for i in range(start, min(start + _PLAYLIST_ROWS, len(songs))):
+        slot, entry, bpm = songs[i]
+        song_id = entry["id"]
+        status = "LOADED" if song_id == current else "LOADING" if song_id == pending else ""
+        title = _tagged_title(entry["path"], " ".join(entry["title"].split()))
+        rows.append(PlaylistRow(slot, title, round(bpm, 1) if bpm and bpm > 0 else None, status))
+    return PlaylistState(index + 1, deck.get("index"), tuple(rows))
+
+
 def _gain_db(amplitude: float) -> float | None:
     return round(20 * log10(amplitude), 1) if amplitude > 0 else None
 
@@ -307,11 +350,13 @@ def mixer_state(host: VcpiCore) -> MixerState:
 
 
 def screen_state(host: VcpiCore, *, recent_underrun: bool = False) -> ScreenState:
-    page = host.screen_pages.page
+    page, target = host.screen_pages.display()
     if page == "decks":
         return decks_state(host)
     if page == "mixer":
         return mixer_state(host)
+    if page == "playlist":
+        return _playlist_state(host, target)
     return dashboard_state(host, recent_underrun=recent_underrun)
 
 
@@ -387,12 +432,13 @@ class Dashboard:
         if SHORT_REVISION is not None:
             revision_x = self._wordmark_position[0] + self._wordmark.width + 10
             draw.text((revision_x, 25), SHORT_REVISION, _MUTED, font=self._fonts[11], anchor="lm")
-        draw.text((448, 25), page, _MUTED, font=self._fonts[15], anchor="rm")
+        label = f"{SCREEN_PAGES.index(page) + 1}/{len(SCREEN_PAGES)}  {page.upper()}"
+        draw.text((448, 25), label, _MUTED, font=self._fonts[15], anchor="rm")
         draw.line((32, 46, 447, 46), _LINE)
         return image
 
     def _background(self) -> Image.Image:
-        image = self._header("1/3  OVERVIEW")
+        image = self._header("overview")
         draw = ImageDraw.Draw(image)
         draw.line((296, 62, 296, 165), _LINE)
         draw.line((32, 223, 447, 223), _LINE)
@@ -423,14 +469,23 @@ class Dashboard:
             if last_decks is None:
                 self._marquees.clear()
             yield from self._compose(
-                "2/3  DECKS", self._deck_tiles(state, last_decks, monotonic() if now is None else now),
+                "decks", self._deck_tiles(state, last_decks, monotonic() if now is None else now),
                 last_decks is None,
+            )
+            return
+        if isinstance(state, PlaylistState):
+            last_playlist = previous if isinstance(previous, PlaylistState) else None
+            if last_playlist is None:
+                self._marquees.clear()
+            yield from self._compose(
+                "playlist", self._playlist_tiles(state, last_playlist, monotonic() if now is None else now),
+                last_playlist is None,
             )
             return
         self._marquees.clear()
         if isinstance(state, MixerState):
             last_mixer = previous if isinstance(previous, MixerState) else None
-            yield from self._compose("3/3  MIXER", self._mixer_tiles(state, last_mixer), last_mixer is None)
+            yield from self._compose("mixer", self._mixer_tiles(state, last_mixer), last_mixer is None)
             return
         previous = previous if isinstance(previous, DashboardState) else None
         full = self._background() if previous is None else None
@@ -484,7 +539,54 @@ class Dashboard:
         else:
             yield from tiles
 
-    def _deck_text(self, *, y: int, width: int, height: int, size: int,
+    def _playlist_tiles(self, state: PlaylistState, previous: PlaylistState | None, now: float
+                        ) -> Iterator[tuple[int, int, Image.Image]]:
+        old_rows = previous.rows if previous is not None else ()
+        if (previous is None or state.number != previous.number or state.loaded != previous.loaded
+                or bool(state.rows) != bool(old_rows)):
+            heading = Image.new("RGB", (416, 28), _BACKGROUND)
+            draw = ImageDraw.Draw(heading)
+            label = ("SELECT A DECK TRACK" if state.number is None else
+                     f"TRACK {state.number:02d}" if state.rows else
+                     f"TRACK {state.number:02d}  /  NO SELECTABLE SONGS")
+            draw.text((0, 14), label, _TEXT, font=self._fonts[15], anchor="lm")
+            if state.loaded:
+                draw.text((416, 14), f"LOADED  #{state.loaded}", _GREEN, font=self._fonts[13], anchor="rm")
+            yield 32, 49, heading
+
+        for i in range(max(len(state.rows), len(old_rows))):
+            y = _PLAYLIST_ROW_Y + i * _PLAYLIST_ROW_HEIGHT
+            row = state.rows[i] if i < len(state.rows) else None
+            old = old_rows[i] if i < len(old_rows) else None
+            height = _PLAYLIST_ROW_HEIGHT
+            if row is None:
+                self._marquees.pop(y, None)
+                yield 32, y, Image.new("RGB", (416, height), _BACKGROUND)
+                continue
+            changed = row != old
+            title = self._scrolling_text(
+                y=y, width=_PLAYLIST_TITLE_WIDTH, height=height - 1, size=17,
+                label=(row.slot, row.title), old=(old.slot, old.title) if old else None, now=now,
+                repaint=changed,
+            )
+            if not changed:
+                if title is not None:
+                    yield _PLAYLIST_TITLE_X, y, title
+                continue
+            tile = Image.new("RGB", (416, height), _BACKGROUND)
+            if title is not None:
+                tile.paste(title, (_PLAYLIST_TITLE_X - 32, 0))
+            draw = ImageDraw.Draw(tile)
+            draw.line((0, height - 1, 415, height - 1), _LINE)
+            draw.text((0, 15), f"#{row.slot}", _MUTED, font=self._fonts[13], anchor="lm")
+            bpm = f"{row.bpm:.1f} BPM" if row.bpm is not None else "-- BPM"
+            draw.text((416, 9 if row.status else 15), bpm, _TEXT, font=self._fonts[13], anchor="rm")
+            if row.status:
+                colour = _GREEN if row.status == "LOADED" else _AMBER
+                draw.text((416, 23), row.status, colour, font=self._fonts[10], anchor="rm")
+            yield 32, y, tile
+
+    def _scrolling_text(self, *, y: int, width: int, height: int, size: int,
                    label: tuple[int, str], old: tuple[int, str] | None,
                    now: float, repaint: bool) -> Image.Image | None:
         marquee = self._marquees.get(y) if label == old else None
@@ -512,7 +614,7 @@ class Dashboard:
         if deck is None:
             self._marquees.pop(_DECK_TITLE_Y, None)
         else:
-            title = self._deck_text(
+            title = self._scrolling_text(
                 y=_DECK_TITLE_Y, width=416, height=48, size=34, label=(deck.number, deck.title),
                 old=(old_deck.number, old_deck.title) if old_deck is not None else None,
                 now=now, repaint=repaint,
@@ -563,7 +665,7 @@ class Dashboard:
                 draw.text((0, 44), "None", _MUTED, font=self._fonts[17], anchor="lm")
         for row, label in enumerate(state.others):
             y = _OTHER_DECK_FIRST_ROW_Y + row * _OTHER_DECK_ROW_HEIGHT
-            title = self._deck_text(
+            title = self._scrolling_text(
                 y=y, width=384, height=_OTHER_DECK_ROW_HEIGHT, size=17, label=label,
                 old=old_others[row] if row < len(old_others) else None, now=now, repaint=repaint,
             )
