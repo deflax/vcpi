@@ -239,13 +239,13 @@ class ScreenDashboardTests(unittest.TestCase):
         (_, _, image), = dashboard.updates(quiet)
         (x, y, patch), = dashboard.updates(hot, quiet)
         self.assertEqual((x % 32, patch.width % 32), (0, 0))
-        self.assertLess(patch.height, 40)
-        readout = patch.crop((0, 0, patch.width, patch.height // 2))
+        self.assertEqual(patch.width, 32)
+        readout = patch.crop((0, patch.height - 18, patch.width, patch.height))
         red = ImageColor.getrgb("#ff8b89")
         self.assertIn(red, (colour for _, colour in readout.getcolors(readout.width * readout.height)))
         near = quiet._replace(strips=(strips[0]._replace(peak_db=-0.1), *strips[1:]))
         (_, _, patch), = dashboard.updates(near, quiet)
-        readout = patch.crop((0, 0, patch.width, patch.height // 2))
+        readout = patch.crop((0, patch.height - 18, patch.width, patch.height))
         self.assertNotIn(red, (colour for _, colour in readout.getcolors(readout.width * readout.height)))
         for state, previous in ((hot, quiet), (quiet, hot), (stopped, quiet)):
             for x, y, patch in dashboard.updates(state, previous):
@@ -263,16 +263,20 @@ class ScreenDashboardTests(unittest.TestCase):
         def filled(db):
             state = silent._replace(strips=(strips[0]._replace(peak_db=db), *strips[1:]))
             (_, _, patch), = dashboard.updates(state, silent)
-            # Count the coloured fill along a scan line through the meter.
-            row = patch.crop((0, 25, patch.width, 26))
-            return sum(count for count, colour in row.getcolors(row.width) if colour in colours)
+            # Scan a column through the bar, above the readout.
+            column = patch.crop((15, 0, 16, patch.height - 18))
+            return [y for y in range(column.height) if column.getpixel((0, y)) in colours]
 
         full = filled(0)
         before, after = filled(-10), filled(-24)
-        self.assertGreater(after, 0)
-        self.assertAlmostEqual((before - after) / full, 14 / 30, delta=0.02)
-        self.assertEqual(filled(-30), 0)
-        self.assertEqual(filled(-40), 0)
+        self.assertTrue(after)
+        self.assertEqual(before[-1], full[-1])
+        self.assertEqual(after[-1], full[-1])
+        self.assertLess(full[0], before[0])
+        self.assertLess(before[0], after[0])
+        self.assertAlmostEqual((len(before) - len(after)) / len(full), 14 / 30, delta=0.02)
+        self.assertFalse(filled(-30))
+        self.assertFalse(filled(-40))
 
     def test_rgb565_preserves_channel_order_and_byte_order(self):
         image = Image.new("RGB", (3, 1))

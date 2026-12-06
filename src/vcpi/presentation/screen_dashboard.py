@@ -35,11 +35,11 @@ _UNDERRUN_NOTICE_SECONDS = 5.0
 _MIXER_TOP = 87
 _MIXER_ROW = 107
 _MIXER_STRIP_HEIGHT = 102
-_MIXER_PEAK_TOP = 25
-_MIXER_PEAK_HEIGHT = 32
+_MIXER_PEAK_TOP = 6
+_MIXER_PEAK_HEIGHT = 90
 _MIXER_PEAK_LABEL_MIN_DB = -60
 _MIXER_PEAK_BAR_MIN_DB = -30
-_MIXER_PEAK_BAR_WIDTH = 80
+_MIXER_PEAK_BAR_HEIGHT = 70
 
 # Rev A expects entire 64-byte pixel packets. Each update starts on a
 # 32-pixel boundary and has a width divisible by 32 (RGB565).
@@ -224,11 +224,11 @@ def _peak_db(amplitude: float) -> float | None:
 
 def _peak_bar_pixels(db: float) -> int:
     minimum = _MIXER_PEAK_BAR_MIN_DB
-    return round(_MIXER_PEAK_BAR_WIDTH * (min(max(db, minimum), 0) - minimum) / -minimum)
+    return round(_MIXER_PEAK_BAR_HEIGHT * (min(max(db, minimum), 0) - minimum) / -minimum)
 
 
 _MIXER_PEAK_ZONES = ((_peak_bar_pixels(-12), _GREEN), (_peak_bar_pixels(-3), _AMBER),
-                     (_MIXER_PEAK_BAR_WIDTH, _RED))
+                     (_MIXER_PEAK_BAR_HEIGHT, _RED))
 
 
 def _db_label(level: float | None) -> str:
@@ -452,12 +452,6 @@ class Dashboard:
                       font=self._fonts[15], anchor="rm")
             yield 32, 53, tile
         if previous is None:
-            rail = Image.new("RGB", (32, _MIXER_ROW + _MIXER_STRIP_HEIGHT), _BACKGROUND)
-            draw = ImageDraw.Draw(rail)
-            for top in (0, _MIXER_ROW):
-                for y, label in ((36, "PEAK"), (71, "EQ"), (92, "FDR")):
-                    draw.text((0, top + y), label, _MUTED, font=self._fonts[11], anchor="lm")
-            yield 32, _MIXER_TOP, rail
             legend = Image.new("RGB", (416, 18), _BACKGROUND)
             draw = ImageDraw.Draw(legend)
             draw.text((0, 8), f"PEAK BAR {_MIXER_PEAK_BAR_MIN_DB}..0 dBFS  /  EQ & FADER dB", _MUTED,
@@ -465,13 +459,13 @@ class Dashboard:
             draw.text((415, 8), "M  MUTE    S  SOLO", _MUTED, font=self._fonts[11], anchor="rm")
             yield 32, 302, legend
         for i, strip in enumerate(state.strips):
-            x, y = 64 + i % 4 * 96, _MIXER_TOP + i // 4 * _MIXER_ROW
+            x, y = (32, 128, 256, 352)[i % 4], _MIXER_TOP + i // 4 * _MIXER_ROW
             old = previous.strips[i] if previous is not None else None
             if (old is None or old.number != strip.number or old.focused != strip.focused
                     or old.controls != strip.controls):
                 yield x, y, self._mixer_strip(strip, state.running)
             elif strip.controls is not None and (old.peak_db != strip.peak_db or running_changed):
-                yield x, y + _MIXER_PEAK_TOP, self._mixer_peak(strip, state.running)
+                yield x + 64, y + _MIXER_PEAK_TOP, self._mixer_peak(strip, state.running)
 
     def _mixer_strip(self, strip: MixerStrip, running: bool) -> Image.Image:
         tile = Image.new("RGB", (96, _MIXER_STRIP_HEIGHT), _BACKGROUND)
@@ -484,28 +478,28 @@ class Dashboard:
         if controls is None:
             draw.text((48, 56), "EMPTY", _MUTED, font=self._fonts[13], anchor="mm")
             return tile
-        for x, label, active, colour in ((67, "M", controls.mute, _RED),
-                                         (82, "S", controls.solo, _AMBER)):
+        for x, label, active, colour in ((43, "M", controls.mute, _RED),
+                                         (57, "S", controls.solo, _AMBER)):
             if active:
                 draw.rounded_rectangle((x - 6, 6, x + 6, 20), 2, fill=colour)
             draw.text((x, 13), label, _BACKGROUND if active else _MUTED,
                       font=self._fonts[11], anchor="mm")
-        tile.paste(self._mixer_peak(strip, running), (0, _MIXER_PEAK_TOP))
-        for x, label, band in zip((19, 48, 77), "LMH", controls.eq):
-            draw.text((x, 64), label, _MUTED, font=self._fonts[11], anchor="mm")
-            draw.text((x, 77), _db_label(band), _ACCENT if band > 0 else _AMBER if band < 0 else _TEXT,
-                      font=self._fonts[11], anchor="mm")
-        draw.line((8, 86, 87, 86), _LINE)
-        draw.text((48, 94), _db_label(controls.fader_db), _MUTED, font=self._fonts[13], anchor="mm")
+        tile.paste(self._mixer_peak(strip, running), (64, _MIXER_PEAK_TOP))
+        draw.line((8, 24, 60, 24), _LINE)
+        for y, label, band in zip((36, 52, 68), ("LOW", "MID", "HIGH"), controls.eq):
+            draw.text((8, y), label, _MUTED, font=self._fonts[11], anchor="lm")
+            draw.text((60, y), _db_label(band), _ACCENT if band > 0 else _AMBER if band < 0 else _TEXT,
+                      font=self._fonts[11], anchor="rm")
+        draw.line((8, 80, 60, 80), _LINE)
+        draw.text((8, 92), "FDR", _MUTED, font=self._fonts[11], anchor="lm")
+        draw.text((60, 92), _db_label(controls.fader_db), _TEXT, font=self._fonts[11], anchor="rm")
         return tile
 
     def _mixer_peak(self, strip: MixerStrip, running: bool) -> Image.Image:
-        tile = Image.new("RGB", (96, _MIXER_PEAK_HEIGHT), _BACKGROUND)
+        tile = Image.new("RGB", (32, _MIXER_PEAK_HEIGHT), _BACKGROUND)
         draw = ImageDraw.Draw(tile)
-        draw.rectangle((2, 0, 93, _MIXER_PEAK_HEIGHT - 1), fill=_SURFACE)
-        border = _ACCENT if strip.focused else _LINE
-        for x in (2, 93):
-            draw.line((x, 0, x, _MIXER_PEAK_HEIGHT - 1), border)
+        draw.rectangle((0, 0, 29, _MIXER_PEAK_HEIGHT - 1), fill=_SURFACE)
+        draw.line((29, 0, 29, _MIXER_PEAK_HEIGHT - 1), _ACCENT if strip.focused else _LINE)
         level = strip.peak_db
         over = level is not None and level >= 0
         if not running:
@@ -514,11 +508,14 @@ class Dashboard:
             label = f"<{_MIXER_PEAK_LABEL_MIN_DB}"
         else:
             label = _db_label(level)
-        draw.text((8, 10), label, _RED if over else _TEXT if level is not None else _MUTED,
-                  font=self._fonts[17], anchor="lm")
+        font = self._fonts[11]
+        draw.text((15, 76), _clip(label, 28, font),
+                  _RED if over else _TEXT if level is not None else _MUTED, font=font, anchor="mm")
         if over:
-            draw.text((88, 10), "OVER", _RED, font=self._fonts[11], anchor="rm")
-        draw.rectangle((8, 22, 7 + _MIXER_PEAK_BAR_WIDTH, 28), fill=_LINE)
+            draw.rounded_rectangle((2, 81, 28, 89), radius=2, fill=_RED)
+            draw.text((15, 85), "OVER", _BACKGROUND, font=font, anchor="mm")
+        bottom = _MIXER_PEAK_BAR_HEIGHT
+        draw.rectangle((7, 1, 23, bottom), fill=_LINE)
         if level is not None:
             filled = _peak_bar_pixels(level)
             start = 0
@@ -526,7 +523,7 @@ class Dashboard:
                 stop = min(filled, end)
                 if stop == start:
                     break
-                draw.rectangle((8 + start, 22, 7 + stop, 28), fill=colour)
+                draw.rectangle((7, bottom - stop + 1, 23, bottom - start), fill=colour)
                 start = stop
         return tile
 
