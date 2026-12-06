@@ -31,7 +31,13 @@ class StartupScreenTests(unittest.TestCase):
         background = pixels[0]
         artwork = [divmod(i, width) for i, pixel in enumerate(pixels) if pixel != background]
         colors = {pixels[y * width + x] for y, x in artwork}
-        self.assertEqual(len(colors), 2)
+        self.assertIn(0xFF06, colors)  # Yellow at the left.
+        self.assertIn(0x803B, colors)  # Purple at the right.
+        self.assertTrue(
+            any((pixel >> 11) <= 2 and ((pixel >> 5) & 63) >= 44 and (pixel & 31) <= 4
+                for pixel in colors),
+            "expected green in the middle of the logo gradient",
+        )
         ys, xs = zip(*artwork)
         self.assertAlmostEqual(min(xs), width - 1 - max(xs), delta=1)
         self.assertAlmostEqual(min(ys), height - 1 - max(ys), delta=1)

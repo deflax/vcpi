@@ -9,27 +9,8 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from vcpi.presentation.logo import logo_colour
 from vcpi.presentation.terminal_text import is_binary_values, switch_text
-
-
-def _logo_colour(column: int, row: int, width: int, height: int) -> str:
-    """Diagonal blend with broad yellow/purple ends and a narrow green centre."""
-    position = (0.8 * column / max(width - 1, 1)
-                + 0.2 * row / max(height - 1, 1) - 0.1) / 0.8
-    yellow, green, purple = (255, 224, 55), (0, 198, 0), (132, 4, 217)
-    if position <= 0.28:
-        return "#ffe037"
-    if position >= 0.72:
-        return "#8404d9"
-    if position <= 0.5:
-        start, end = yellow, green
-        fraction = (position - 0.28) / 0.22
-    else:
-        start, end = green, purple
-        fraction = (position - 0.5) / 0.22
-    return "#{:02x}{:02x}{:02x}".format(
-        *(int(a + (b - a) * fraction) for a, b in zip(start, end))
-    )
 
 
 def _table(title: str, *columns: str) -> Table:
@@ -156,8 +137,8 @@ def display_response(console: Console, command: str, lines: list[str]) -> None:
             text = Text(line)
             for column, char in enumerate(line):
                 if char in "█░":
-                    colour = _logo_colour(column, logo_row, logo_width, len(logo_lines))
-                    text.stylize(colour, column, column + 1)
+                    rgb = logo_colour(column, logo_row, logo_width, len(logo_lines))
+                    text.stylize("#{:02x}{:02x}{:02x}".format(*rgb), column, column + 1)
             logo_row += 1
         else:
             field, separator, value = line.partition(" = ") if name in ("get", "set") else ("", "", line)

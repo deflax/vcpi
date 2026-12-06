@@ -4,21 +4,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from vcpi.presentation.logo import LOGO
 from vcpi.resources import repo_root
-
-LOGO = r"""
-                                 ███
-                                ░░░
- █████ █████  ██████  ████████  ████
-░░███ ░░███  ███░░███░░███░░███░░███
- ░███  ░███ ░███ ░░░  ░███ ░███ ░███
- ░░███ ███  ░███  ███ ░███ ░███ ░███
-  ░░█████   ░░██████  ░███████  █████
-   ░░░░░     ░░░░░░   ░███░░░  ░░░░░
-                      ░███
-                      █████
-                     ░░░░░
-""".strip("\n")
 
 
 def _read_build_revision(root: Path) -> str:

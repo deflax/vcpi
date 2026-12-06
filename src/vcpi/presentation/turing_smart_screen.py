@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
-from vcpi.presentation.banner import LOGO
+from vcpi.presentation.logo import LOGO, logo_colour
 
 logger = logging.getLogger(__name__)
 
@@ -18,8 +18,8 @@ _CHUNK_SIZE = 4096  # Whole 64-byte USB packets for the Rev A firmware.
 _Write = Callable[[bytes | memoryview], int | None]
 
 
-def _rgb565(rgb: int) -> bytes:
-    return struct.pack("<H", ((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F))
+def _rgb565(red: int, green: int, blue: int) -> bytes:
+    return struct.pack("<H", ((red >> 3) << 11) | ((green >> 2) << 5) | (blue >> 3))
 
 
 def _logo_frame() -> bytes:
@@ -28,14 +28,25 @@ def _logo_frame() -> bytes:
     scale = (_WIDTH - 48) // columns
     left = (_WIDTH - columns * scale) // 2
     top = (_HEIGHT - len(logo) * scale) // 2
-    background = _rgb565(0x101822)
-    palette = {"█": _rgb565(0xE8F4FF) * scale, "░": _rgb565(0x37728D) * scale}
+    bg_red, bg_green, bg_blue = 16, 24, 34
+    background = _rgb565(bg_red, bg_green, bg_blue)
     blank_cell = background * scale
     blank_row = background * _WIDTH
     rows = [blank_row] * top
-    for line in logo:
-        row = b"".join(palette.get(cell, blank_cell) for cell in line)
-        rows.extend([background * left + row + background * (_WIDTH - left - len(line) * scale)] * scale)
+    left_pad = background * left
+    for y, line in enumerate(logo):
+        row = [left_pad]
+        for x, cell in enumerate(line):
+            if cell == " ":
+                row.append(blank_cell)
+                continue
+            red, green, blue = logo_colour(x, y, columns, len(logo))
+            if cell == "░":
+                # Blend the terminal's shaded blocks into the LCD background.
+                red, green, blue = (red + bg_red) // 2, (green + bg_green) // 2, (blue + bg_blue) // 2
+            row.append(_rgb565(red, green, blue) * scale)
+        row.append(background * (_WIDTH - left - len(line) * scale))
+        rows.extend([b"".join(row)] * scale)
     rows.extend([blank_row] * (_HEIGHT - len(rows)))
     return b"".join(rows)
 
