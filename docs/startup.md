@@ -124,6 +124,20 @@ Only one server instance per user is allowed. If a server is already running
 print the existing PID. Connect to the running instance with `./vcpi` instead.
 The PID file is stored at `~/.config/vcpi/vcpi.pid`.
 
+## USB startup screen
+
+On macOS and Linux, the daemon automatically draws the vcpi logo when it finds
+a Turing/TURZX 3.5-inch Rev A screen (`1a86:5722`, `USB35INCHIPSV2`) at startup.
+No flag or separate driver setup is needed. On Linux, the
+daemon user needs read/write access to the panel's `/dev/ttyACM*` device
+(usually through the `dialout` group or a udev rule). Only one program should
+drive the screen at a time.
+
+The daemon draws once, leaves the logo visible, and releases the device.
+It skips a missing screen without warning; a screen it cannot access does not
+hold up the server. If a previous program left the screen garbled, unplug it
+and plug it back in before starting vcpi.
+
 ## Server and client socket flags
 
 | Mode | Flag | Default | Description |

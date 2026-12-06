@@ -6,7 +6,7 @@ import subprocess
 
 from vcpi.resources import repo_root
 
-_LOGO = r"""
+LOGO = r"""
                                  ███
                                 ░░░
  █████ █████  ██████  ████████  ████
@@ -40,7 +40,7 @@ def _read_build_revision(root: Path) -> str:
 
 def _build_startup_banner(root: Path) -> str:
     return (
-        f"{_LOGO}\n\n"
+        f"{LOGO}\n\n"
         "vcpi - Native VST3 host with Ableton Link tempo sync\n"
         f"Revision: {_read_build_revision(root)}\n"
         "License: AGPL-3.0 (see LICENSE); no warranty.\n"

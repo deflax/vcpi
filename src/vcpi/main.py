@@ -12,6 +12,7 @@ import argparse
 import logging
 import signal
 import sys
+from threading import Thread
 from typing import TYPE_CHECKING
 
 from vcpi.logging_setup import configure_logging
@@ -167,6 +168,7 @@ def _boot_host(args) -> "VcpiCore":
 def _cmd_serve(args):
     """Run the host as a headless server."""
     from vcpi.presentation.banner import STARTUP_BANNER
+    from vcpi.presentation.turing_smart_screen import show_startup_logo
     from vcpi.server import run_server
 
     # Prevent accidental duplicate instances.
@@ -198,6 +200,7 @@ def _cmd_serve(args):
         write_pidfile()
         host = None
         try:
+            Thread(target=show_startup_logo, name="turing-smart-screen", daemon=True).start()
             host = _boot_host(args)
             run_server(host, args.socket)
         finally:
