@@ -26,7 +26,7 @@ from .owner import _audio_owner
 from .protocol import (
     AudioProcessError, CALLBACK_STALL_TIMEOUT, CONTROL_LIMIT, INPUT_CAPACITY,
     INPUT_LIMIT, LIFECYCLE_OPERATIONS, OWNER_SHUTDOWN_TIMEOUT, REMOTE_ERRORS,
-    STATE_LIMIT, UPDATE_LIMIT, _encode,
+    SILENT_TRACK_PEAKS, STATE_LIMIT, TRACK_PEAKS_OFFSET, UPDATE_LIMIT, _encode,
 )
 
 logger = logging.getLogger(__name__)
@@ -67,7 +67,7 @@ class RemoteAudioEngine:
         self._received_update = 0
         self._threads = []
         context = mp.get_context("spawn")
-        self._health = context.RawArray("d", 9)
+        self._health = context.RawArray("d", TRACK_PEAKS_OFFSET + NUM_TRACKS)
         self._cancelled = context.RawValue("b", 0)
         self._health[8] = buffer_size / sample_rate * 1000
         self._control, child_control = context.Pipe(duplex=True)
@@ -122,6 +122,13 @@ class RemoteAudioEngine:
     @property
     def render_tracks(self):
         return int(self._health[1]) if self.running else 0
+
+    @property
+    def track_peaks(self):
+        """Latest post-fader linear peaks, indexed by track; no owner request."""
+        if self._closing or not self.running:
+            return SILENT_TRACK_PEAKS
+        return self._health[TRACK_PEAKS_OFFSET:]
 
     @property
     def underruns(self):

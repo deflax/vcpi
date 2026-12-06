@@ -301,6 +301,7 @@ PYBIND11_MODULE(_vcpi_native, module) {
         .def("stop", &Engine::stop, py::call_guard<py::gil_scoped_release>())
         .def("shutdown", &Engine::shutdown, py::call_guard<py::gil_scoped_release>())
         .def("barrier", &Engine::barrier, py::call_guard<py::gil_scoped_release>())
+        .def("track_peaks", &Engine::trackPeaks, "Recent post-fader stereo sample peaks, before master processing.")
         .def("stats", [](Engine& engine) {
             EngineStats result;
             { py::gil_scoped_release release; result = engine.stats(); }

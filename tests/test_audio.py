@@ -190,6 +190,68 @@ class NativeAudioTests(unittest.TestCase):
         self.assertGreater(track.plugin.native.deck_status()["position"], position)
         self.assertEqual(track.render_owner.transport.stats()["midi_consumed"], 1)
 
+    def test_track_peaks_measure_post_eq_stereo_contribution_before_master(self):
+        with wave.open(str(self.sample), "wb") as sample:
+            sample.setnchannels(2)
+            sample.setsampwidth(2)
+            sample.setframerate(44100)
+            sample.writeframes(struct.pack("<hh", 2048, -16384) * 65536)
+        self.track(15, trim_db=3)
+        self.engine.set_track_state(15, gain=1.5, eq_low=6)
+        self.engine.set_master_gain(0.125)
+        audio = np.concatenate([self.block() for _ in range(8)])
+        # The louder, negative right channel overloads this track, but the
+        # attenuated master output does not clip. Include the EQ startup ramp.
+        peak = float(-audio[:, 1].min()) / 0.125
+        self.assertGreater(peak, 1)
+        self.assertLess(float(np.abs(audio).max()), 1)
+        np.testing.assert_allclose(self.engine._native.track_peaks(), [0] * 15 + [peak], atol=1e-6)
+
+    def test_track_peaks_hold_and_expire_on_rendered_silence(self):
+        track = self.track(3)
+        self.block()
+        self.block()
+        native = self.engine._native
+        self.assertAlmostEqual(native.track_peaks()[3], self.level)
+        self.engine.set_track_state(3, gain=0)
+        # A zero fader gives silence regardless of worker scheduling: advance
+        # the offline sample clock, without waiting for wall time or the worker.
+        for _ in range(171):  # just under 250 ms at 64 frames / 44.1 kHz
+            native.render_block()
+        self.assertAlmostEqual(native.track_peaks()[3], self.level)
+        for _ in range(175):  # now more than 500 ms of silence
+            native.render_block()
+        np.testing.assert_array_equal(native.track_peaks(), np.zeros(16))
+        self.assertAlmostEqual(self.engine.stats()["output_peak"], self.level)
+        self.assertAlmostEqual(track.render_owner.transport.stats()["audio_peak"], self.level)
+
+    def test_track_peaks_reset_on_gating_stop_replacement_and_clear(self):
+        self.track(0)
+        self.track(15)
+        native = self.engine._native
+        self.block()
+        self.block()
+        active = [self.level] + [0] * 14 + [self.level]
+        np.testing.assert_allclose(native.track_peaks(), active, atol=1e-6)
+        native.set_track(0, 1.0, False, True)
+        np.testing.assert_allclose(native.track_peaks(), [self.level] + [0] * 15, atol=1e-6)
+        native.set_track(0, 1.0, True, True)
+        np.testing.assert_array_equal(native.track_peaks(), np.zeros(16))
+        self.block()
+        np.testing.assert_array_equal(native.track_peaks(), np.zeros(16))
+
+        self.engine.set_track_state(0, solo=False, muted=False)
+        self.block()
+        np.testing.assert_allclose(native.track_peaks(), active, atol=1e-6)
+        self.engine.stop()
+        np.testing.assert_array_equal(native.track_peaks(), np.zeros(16))
+        self.block()
+        np.testing.assert_allclose(native.track_peaks(), active, atol=1e-6)
+        native.attach(0, self.backend.Transport(str(self.root / "replacement.mmap"), 64, True))
+        np.testing.assert_allclose(native.track_peaks(), [0] * 15 + [self.level], atol=1e-6)
+        self.engine.clear_track(15)
+        np.testing.assert_array_equal(native.track_peaks(), np.zeros(16))
+
     def test_brief_negative_signal_peaks_survive_later_silent_blocks(self):
         with wave.open(str(self.sample), "wb") as sample:
             sample.setnchannels(1)

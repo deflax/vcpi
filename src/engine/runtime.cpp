@@ -48,7 +48,8 @@ std::vector<std::string> hostapis() {
     return result;
 }
 Engine::Engine(double rate, int size)
-    : sampleRate(rate), frames((validateAudio(rate, size), size)), left(frames), right(frames), trackLeft(frames), trackRight(frames) {
+    : sampleRate(rate), frames((validateAudio(rate, size), size)), peakBucketFrames(static_cast<int>(std::ceil(rate * 0.25))),
+      left(frames), right(frames), trackLeft(frames), trackRight(frames) {
     masterMidi.ensureSize(midiStorageBytes);
 }
 Engine::~Engine() {
@@ -137,6 +138,21 @@ void Engine::Track::filter(float* left, float* right, int frames) noexcept {
         r.clearTiny();
     }
 }
+void Engine::Track::resetPeak() noexcept {
+    peakFrames = 0;
+    currentPeak = previousPeak = 0;
+    publishedPeak.store(0, std::memory_order_relaxed);
+}
+void Engine::updateEligibility() noexcept {
+    const bool hasSolo = std::any_of(tracks.begin(), tracks.end(), [](const Track& track) {
+        return track.transport && track.solo;
+    });
+    for (auto& track : tracks) {
+        const bool eligible = track.transport && !track.muted && (!hasSolo || track.solo);
+        if (track.eligible && !eligible) track.resetPeak();
+        track.eligible = eligible;
+    }
+}
 void Engine::submitControl(const Command& command) {
     checkOperational();
     const auto write = commandWrite.load(std::memory_order_relaxed);
@@ -174,11 +190,13 @@ void Engine::applyControls() noexcept {
                 tracks[command.index].failureReported = false;
                 tracks[command.index].eqMemory = {};
                 tracks[command.index].applyEq(command.attachEq);
+                tracks[command.index].resetPeak();
                 [[fallthrough]];
             case CommandType::Track:
                 tracks[command.index].gain = command.gain;
                 tracks[command.index].muted = command.muted;
                 tracks[command.index].solo = command.solo;
+                updateEligibility();
                 break;
             case CommandType::MasterGain: masterGain = command.gain; break;
             case CommandType::Mixer:
@@ -189,6 +207,7 @@ void Engine::applyControls() noexcept {
                     tracks[i].applyEq(command.mixerTracks[i].eq);
                 }
                 masterGain = command.gain;
+                updateEligibility();
                 break;
             case CommandType::Barrier: break;
         }
@@ -325,6 +344,7 @@ void Engine::stopUnlocked() {
     running.store(false, std::memory_order_release);
     realtime.reset();
     applyControls();
+    for (auto& track : tracks) track.resetPeak();
     if (failure.load(std::memory_order_acquire) == Failure::None) reconcileRetained();
     if (stopError != paNoError && stopError != paStreamIsStopped)
         checkPa(stopError, "Stop output stream (abort and close succeeded)");
@@ -354,6 +374,7 @@ int Engine::callback(const void*, void* output, unsigned long count, const PaStr
     if (flags & paOutputUnderflow) engine.underruns.fetch_add(1, std::memory_order_relaxed);
     if (count != static_cast<unsigned long>(engine.frames)) {
         engine.applyControls();
+        for (auto& track : engine.tracks) track.resetPeak();
         std::fill_n(static_cast<float*>(output), count * 2, 0.0f);
         engine.renderErrors.fetch_add(1, std::memory_order_relaxed);
         return paContinue;
@@ -367,13 +388,12 @@ void Engine::render(float* output) noexcept {
     if (failure.load(std::memory_order_acquire) != Failure::None) {
         std::fill_n(output, static_cast<std::size_t>(frames) * 2, 0.0f);
         eligibleTracks.store(0, std::memory_order_relaxed);
+        for (auto& track : tracks) track.resetPeak();
         recordTiming(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count()));
         return;
     }
     std::fill(left.begin(), left.end(), 0.0f);
     std::fill(right.begin(), right.end(), 0.0f);
-    bool hasSolo = false;
-    for (const auto& track : tracks) if (track.transport && track.solo) hasSolo = true;
     int eligible = 0;
     for (auto& track : tracks) {
         if (!track.transport) continue;
@@ -383,13 +403,31 @@ void Engine::render(float* output) noexcept {
         }
         track.transport->consumePrevious(trackLeft.data(), trackRight.data());
         track.transport->request();
-        if (track.muted || (hasSolo && !track.solo)) continue;
+        if (!track.eligible) continue;
         ++eligible;
         track.filter(trackLeft.data(), trackRight.data(), frames);
-        for (int frame = 0; frame < frames; ++frame) {
-            left[frame] += trackLeft[frame] * track.gain;
-            right[frame] += trackRight[frame] * track.gain;
+        // Split at sample-clock boundaries, even when a block spans several
+        // buckets. A transient survives the rest of its bucket plus the next.
+        for (int first = 0; first < frames;) {
+            const int count = std::min(frames - first, peakBucketFrames - track.peakFrames);
+            const int end = first + count;
+            auto peak = track.currentPeak;
+            for (int frame = first; frame < end; ++frame) {
+                const auto l = trackLeft[frame] * track.gain, r = trackRight[frame] * track.gain;
+                left[frame] += l;
+                right[frame] += r;
+                peak = detail::peakSample(detail::peakSample(peak, l), r);
+            }
+            track.currentPeak = peak;
+            track.peakFrames += count;
+            if (track.peakFrames == peakBucketFrames) {
+                track.previousPeak = peak;
+                track.currentPeak = 0;
+                track.peakFrames = 0;
+            }
+            first = end;
         }
+        track.publishedPeak.store(std::max(track.currentPeak, track.previousPeak), std::memory_order_relaxed);
     }
     eligibleTracks.store(eligible, std::memory_order_relaxed);
     masterMidi.clear();
@@ -437,6 +475,12 @@ std::vector<float> Engine::renderBlock() {
     if (running.load(std::memory_order_acquire)) throw std::runtime_error("Offline rendering requires stopped output");
     std::vector<float> result(static_cast<std::size_t>(frames) * 2);
     render(result.data());
+    return result;
+}
+std::array<float, Engine::trackCount> Engine::trackPeaks() const noexcept {
+    std::array<float, trackCount> result;
+    for (std::size_t i = 0; i < tracks.size(); ++i)
+        result[i] = tracks[i].publishedPeak.load(std::memory_order_relaxed);
     return result;
 }
 EngineStats Engine::stats() {

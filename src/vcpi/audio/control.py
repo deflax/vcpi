@@ -16,6 +16,7 @@ from vcpi.models import (
     InstrumentTrack, NUM_TRACKS,
 )
 
+from .protocol import SILENT_TRACK_PEAKS, TRACK_PEAKS_OFFSET
 
 logger = logging.getLogger(__name__)
 
@@ -532,9 +533,16 @@ class AudioEngine:
             except BaseException as error:
                 self.stream_error = error
                 raise
-            self.refresh_health()
+            self.refresh_health(include_peaks=True)
 
-    def refresh_health(self):
+    @property
+    def track_peaks(self):
+        """Recent post-fader linear peaks for the running output stream."""
+        if not self._running or self.stream_error is not None:
+            return SILENT_TRACK_PEAKS
+        return self._native.track_peaks()
+
+    def refresh_health(self, *, include_peaks=False):
         """Copy native counters on the control tick, never from an audio callback."""
         if self._native is not None:
             stats = self._native.stats()
@@ -546,10 +554,12 @@ class AudioEngine:
                     setattr(self, name, stats[name])
             self.output_realtime = stats["realtime"]
         self.render_tracks = sum(track is not None for track in self.tracks)
-        self._publish_health()
+        self._publish_health(include_peaks=include_peaks)
 
-    def _publish_health(self):
+    def _publish_health(self, *, include_peaks=False):
         if self.health_buffer is not None:
+            if include_peaks:
+                self.health_buffer[TRACK_PEAKS_OFFSET:] = self.track_peaks
             for index, value in enumerate((self._running, self.eligible_tracks, self.underruns,
                     self.render_errors, self.callback_count, self.last_callback_ms,
                     self.peak_callback_ms, self.deadline_misses, self.block_period_ms)):
@@ -594,7 +604,7 @@ class AudioEngine:
             self.parameter_values.clear()
             self.parameter_readers.clear()
             self.channel_map.clear()
-            self._publish_health()
+            self._publish_health(include_peaks=True)
 
     @property
     def running(self):

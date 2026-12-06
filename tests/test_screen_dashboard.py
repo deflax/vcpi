@@ -4,12 +4,12 @@ import unittest
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
-from PIL import Image
+from PIL import Image, ImageColor
 
 from vcpi.models import ScreenPages, TrackFocus
 from vcpi.presentation.screen_dashboard import (
-    Dashboard, DashboardState, DecksState, MixerState, MixerStrip, Notice, UnderrunMonitor,
-    dashboard_state, rgb565, screen_state,
+    Dashboard, DashboardState, DecksState, MixerControls, MixerState, MixerStrip, Notice, UnderrunMonitor,
+    dashboard_state, mixer_state, rgb565, screen_state,
 )
 
 if TYPE_CHECKING:
@@ -173,17 +173,20 @@ class ScreenDashboardTests(unittest.TestCase):
                          (1, "ACTIVE", "ACTIVE", (9, 120)))
         self.assertEqual(pages.page, "decks")
 
-    def test_mixer_uses_controller_bank_or_focus_and_actual_applied_gain(self):
+    def test_mixer_uses_controller_bank_or_focus_and_reads_cached_levels_and_eq(self):
         pages = ScreenPages()
         pages.select("mixer")
         focus = TrackFocus()
         focus.select(9)
         tracks: list[SimpleNamespace | None] = [None] * 16
-        tracks[9] = SimpleNamespace(gain=0.46, muted=True, solo=False)
+        tracks[9] = SimpleNamespace(gain=0.46, eq_low=-12, eq_mid=2.5, eq_high=0, muted=False, solo=True)
+        peaks = [0.0] * 16
+        peaks[9] = 0.25
+        engine = SimpleNamespace(tracks=tracks, master_gain=0.72, running=True, track_peaks=peaks)
         controller = SimpleNamespace(input_port_name="MIDI Mix", bank_offset=0)
         host = cast("VcpiCore", SimpleNamespace(
             screen_pages=pages, track_focus=focus, midimix=controller,
-            engine=SimpleNamespace(tracks=tracks, master_gain=0.72),
+            engine=engine,
         ))
         first = screen_state(host)
         assert isinstance(first, MixerState)
@@ -192,29 +195,63 @@ class ScreenDashboardTests(unittest.TestCase):
         controller.bank_offset = 8
         second = screen_state(host)
         assert isinstance(second, MixerState)
-        self.assertEqual((second.bank, second.master, second.strips[1]),
-                         (8, 72, MixerStrip(10, 46, True, False, True)))
+        self.assertEqual((second.bank, second.master_db, second.strips[1]),
+                         (8, -2.9, MixerStrip(10, True, MixerControls(-6.7, (-12, 2.5, 0), False, True), -12.0)))
         controller.input_port_name = None
         controller.bank_offset = 0
         self.assertEqual(screen_state(host), second)
+
+        for amplitude, expected in ((0.9999, -0.1), (1.0, 0), (2.0, 6), (0, None)):
+            with self.subTest(amplitude=amplitude):
+                peaks[9] = amplitude
+                self.assertEqual(mixer_state(host).strips[1].peak_db, expected)
+        peaks[9] = 2.0
+        engine.running = False
+        self.assertIsNone(mixer_state(host).strips[1].peak_db)
 
     def test_page_switch_replaces_previous_pixels_and_gain_change_repaints_one_strip(self):
         dashboard = Dashboard((480, 320))
         overview = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open", 1, 0)
         decks = DecksState(None, None, (), 0)
-        mixer = MixerState(0, 80, tuple(MixerStrip(i, 50, False, False, i == 1) for i in range(1, 9)))
+        controls = MixerControls(-6.0, (0, 0, 0), False, False)
+        mixer = MixerState(0, -1.9, True, tuple(MixerStrip(i, i == 1, controls) for i in range(1, 9)))
         for state, previous in ((decks, overview), (mixer, decks), (overview, mixer)):
             (x, y, image), = dashboard.updates(state, previous)
             self.assertEqual((x, y, image.size), (0, 0, (480, 320)))
             (_, _, initial), = dashboard.updates(state)
             self.assertEqual(image.tobytes(), initial.tobytes())
-        edited = mixer._replace(strips=(mixer.strips[0]._replace(gain=72), *mixer.strips[1:]))
+        edited = mixer._replace(strips=(mixer.strips[0]._replace(controls=controls._replace(fader_db=-2.9)),
+                                       *mixer.strips[1:]))
         (x, y, patch), = dashboard.updates(edited, mixer)
         self.assertEqual((x % 32, patch.width % 32), (0, 0))
         (_, _, image), = dashboard.updates(mixer)
         image.paste(patch, (x, y))
         (_, _, expected), = dashboard.updates(edited)
         self.assertEqual(image.tobytes(), expected.tobytes())
+
+    def test_track_peak_patch_adds_and_clears_overload_without_redrawing_controls(self):
+        dashboard = Dashboard((480, 320))
+        controls = MixerControls(-6.0, (-24.0, 0, 6.0), False, False)
+        strips = (MixerStrip(1, True, controls, -18.4), *(MixerStrip(i, False) for i in range(2, 9)))
+        quiet = MixerState(0, 0, True, strips)
+        hot = quiet._replace(strips=(strips[0]._replace(peak_db=0), *strips[1:]))
+        stopped = quiet._replace(running=False, strips=(strips[0]._replace(peak_db=None), *strips[1:]))
+        (_, _, image), = dashboard.updates(quiet)
+        (x, y, patch), = dashboard.updates(hot, quiet)
+        self.assertEqual((x % 32, patch.width % 32), (0, 0))
+        self.assertLess(patch.height, 40)
+        readout = patch.crop((0, 0, patch.width, patch.height // 2))
+        red = ImageColor.getrgb("#ff8b89")
+        self.assertIn(red, (colour for _, colour in readout.getcolors(readout.width * readout.height)))
+        near = quiet._replace(strips=(strips[0]._replace(peak_db=-0.1), *strips[1:]))
+        (_, _, patch), = dashboard.updates(near, quiet)
+        readout = patch.crop((0, 0, patch.width, patch.height // 2))
+        self.assertNotIn(red, (colour for _, colour in readout.getcolors(readout.width * readout.height)))
+        for state, previous in ((hot, quiet), (quiet, hot), (stopped, quiet)):
+            for x, y, patch in dashboard.updates(state, previous):
+                image.paste(patch, (x, y))
+            (_, _, expected), = dashboard.updates(state)
+            self.assertEqual(image.tobytes(), expected.tobytes())
 
     def test_rgb565_preserves_channel_order_and_byte_order(self):
         image = Image.new("RGB", (3, 1))

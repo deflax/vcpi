@@ -15,16 +15,60 @@ import threading
 import unittest
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 
+from vcpi.audio.client import RemoteAudioEngine
+from vcpi.audio.control import AudioEngine
+from vcpi.audio.owner import _OwnerRuntime
+from vcpi.audio.protocol import AudioProcessError, TRACK_PEAKS_OFFSET
 from vcpi.audio_deps import require_native
-from vcpi.audio.protocol import AudioProcessError
 from vcpi.commands.cli import HostCLI
 from vcpi.deck_bank import make_catalog
 from vcpi.host import VcpiCore
+from vcpi.models import NUM_TRACKS
 from vcpi.plugin_host import NativePlugin
+
+
+class MeterCacheTests(unittest.TestCase):
+    def test_running_peaks_do_not_survive_stop_restart_or_owner_failure(self):
+        health = multiprocessing.RawArray("d", TRACK_PEAKS_OFFSET + NUM_TRACKS)
+        client = RemoteAudioEngine.__new__(RemoteAudioEngine)
+        client._health = health
+        client._closing = client._closed = False
+        client._failure = None
+        client._process = SimpleNamespace(exitcode=None)
+        with patch("vcpi.audio.control.require_native") as backend:
+            device = backend.return_value.Engine.return_value
+            stats = {"running": False, "realtime": {}}
+            device.stats.return_value = stats
+            device.stop.side_effect = lambda: stats.update(running=False)
+            device.start.side_effect = lambda _: stats.update(running=True)
+            engine = AudioEngine(health_buffer=health)
+        self.addCleanup(engine.shutdown)
+        with patch("vcpi.audio.owner._discover_devices", return_value=[]):
+            owner = _OwnerRuntime(SimpleNamespace(engine=engine), None, None, None, None)
+
+        levels = [0.0] * NUM_TRACKS
+        levels[0], levels[-1] = 0.125, 1.25
+        device.track_peaks.return_value = levels
+        engine.start()
+        owner.publish_track_health()
+        self.assertSequenceEqual(client.track_peaks, levels)
+
+        silence = [0.0] * NUM_TRACKS
+        engine.stop()
+        self.assertSequenceEqual(engine.track_peaks, silence)
+        self.assertSequenceEqual(client.track_peaks, silence)
+        engine.start()
+        self.assertSequenceEqual(client.track_peaks, silence)
+
+        engine.refresh_health(include_peaks=True)
+        self.assertSequenceEqual(client.track_peaks, levels)
+        client._failure = "owner unavailable"
+        self.assertSequenceEqual(client.track_peaks, silence)
 
 
 class AudioProcessTests(unittest.TestCase):

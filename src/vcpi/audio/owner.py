@@ -352,10 +352,10 @@ class _OwnerRuntime:
 
     def publish_track_health(self):
         now = time.monotonic()
-        self.engine.refresh_health()
         if now - self._last_track_health < 0.1:
             return
         self._last_track_health = now
+        self.engine.refresh_health(include_peaks=True)
         realtime = self.engine.output_realtime
         if realtime != self._last_output_realtime:
             self._last_output_realtime = realtime

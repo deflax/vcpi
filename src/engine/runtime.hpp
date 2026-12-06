@@ -75,6 +75,7 @@ public:
     void shutdown();
     void barrier();
     EngineStats stats();
+    std::array<float, trackCount> trackPeaks() const noexcept;
     std::vector<float> renderBlock();
 private:
     static constexpr std::size_t commandCapacity = 128;
@@ -114,6 +115,13 @@ private:
         float gain = 1.0f;
         bool muted = false, solo = false;
         bool failureReported = false;
+        bool eligible = false;
+        // Render-owner history; readers see only the latest block's held peak.
+        int peakFrames = 0;
+        float currentPeak = 0, previousPeak = 0;
+        static_assert(std::atomic<float>::is_always_lock_free, "Track meters must be lock free");
+        std::atomic<float> publishedPeak{0};
+        void resetPeak() noexcept;
         Eq eq{};
         std::array<std::array<EqMemory, 2>, 3> eqMemory{};
         void applyEq(const Eq& next) noexcept;
@@ -121,6 +129,7 @@ private:
     };
     void submitControl(const Command& command);
     void applyControls() noexcept;
+    void updateEligibility() noexcept;
     void reconcileRetained();
     void render(float* output) noexcept;
     void stopUnlocked();
@@ -133,6 +142,7 @@ private:
     Eq prepareEq(const EqGains& gains, const Eq& previous) const;
     const double sampleRate;
     const int frames;
+    const int peakBucketFrames;
     std::mutex controls;
     std::array<Track, trackCount> tracks{};
     // Lifetimes retained/reclaimed only by the control thread after callback ACK.

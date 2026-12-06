@@ -155,8 +155,12 @@ a page pad pins the result and leaves Follow or slideshow mode.
 On the factory BeatStep Pro CONTROL map, G#/Mixolydian and A# cycle backward
 and forward through the pages. Changing track focus or MIDI Mix banks does
 not change the pinned page. The mixer follows the connected MIDI Mix's bank, or
-the focused track's bank when no MIDI Mix input is open. Its bars show fader
-gain, not the measured audio signal.
+the focused track's bank when no MIDI Mix input is open. Each strip shows a
+live peak meter and readout in dBFS after track EQ, fader, mute and solo, but
+before the master bus. `OVER` means the track reached 0 dBFS; it warns about
+headroom, not necessarily clipping at the output. `-inf` means silence, and
+`--` means audio is off. L, M and H show the low, mid and high EQ settings in
+dB. Track and master fader gains are shown separately in dB.
 
 The daemon turns off the display on clean shutdown. A missing screen is skipped
 quietly, and an inaccessible screen does not block startup. If a previous

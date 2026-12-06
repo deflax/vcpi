@@ -4,6 +4,12 @@ from __future__ import annotations
 
 import pickle
 
+from vcpi.models import NUM_TRACKS
+
+# The shared double array starts with nine output/callback health fields.
+TRACK_PEAKS_OFFSET = 9
+SILENT_TRACK_PEAKS = (0.0,) * NUM_TRACKS
+
 INPUT_CAPACITY = 4096
 CONTROL_LIMIT = 64 * 1024
 STATE_LIMIT = 16 * 1024 * 1024
