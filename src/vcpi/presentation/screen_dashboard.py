@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 from tinytag import TinyTag, TinyTagException
 
 from vcpi.controllers.akai_midimix import STRIPS_PER_BANK
+from vcpi.presentation.logo import logo_colour
 from vcpi.timeline import MusicalTimeline, TimelineSnapshot
 
 if TYPE_CHECKING:
@@ -332,6 +333,19 @@ def _clip(text: str, width: int, font: ImageFont.FreeTypeFont | ImageFont.ImageF
     return text[:lo] + "..."
 
 
+def _wordmark(font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> tuple[Image.Image, tuple[int, int]]:
+    text = "vcpi"
+    left, top, right, bottom = font.getbbox(text, anchor="lm")
+    width, height = right - left, bottom - top
+    mask = Image.new("L", (width, height))
+    ImageDraw.Draw(mask).text((-left, -top), text, 255, font=font, anchor="lm")
+    gradient = Image.new("RGB", mask.size)
+    gradient.putdata([logo_colour(x, y, width, height) for y in range(height) for x in range(width)])
+    tile = Image.new("RGB", mask.size, _BACKGROUND)
+    tile.paste(gradient, mask=mask)
+    return tile, (32 + left, 24 + top)
+
+
 @dataclass(slots=True)
 class _Marquee:
     image: Image.Image
@@ -359,6 +373,7 @@ class Dashboard:
         self._fonts: dict[int, ImageFont.FreeTypeFont | ImageFont.ImageFont] = {
             size: ImageFont.load_default(size) for size in (10, 11, 13, 15, 17, 20, 26, 34, 44, 82)
         }
+        self._wordmark, self._wordmark_position = _wordmark(self._fonts[26])
         self._marquees: dict[int, _Marquee] = {}
 
     @property
@@ -368,7 +383,7 @@ class Dashboard:
     def _header(self, page: str) -> Image.Image:
         image = Image.new("RGB", self.size, _BACKGROUND)
         draw = ImageDraw.Draw(image)
-        draw.text((32, 24), "vcpi", _ACCENT, font=self._fonts[26], anchor="lm")
+        image.paste(self._wordmark, self._wordmark_position)
         draw.text((448, 25), page, _MUTED, font=self._fonts[15], anchor="rm")
         draw.line((32, 46, 447, 46), _LINE)
         return image

@@ -348,6 +348,15 @@ class ScreenDashboardTests(unittest.TestCase):
             self.assertEqual((x, y, image.size), (0, 0, (480, 320)))
             (_, _, initial), = dashboard.updates(state)
             self.assertEqual(image.tobytes(), initial.tobytes())
+            wordmark = image.crop((32, 0, 112, 46))
+            colours = {pixel for (pixel,) in struct.iter_unpack("<H", rgb565(wordmark))}
+            self.assertIn(0xFF06, colours)  # Logo yellow.
+            self.assertIn(0x803B, colours)  # Logo purple.
+            self.assertTrue(
+                any(pixel >> 11 <= 3 and ((pixel >> 5) & 63) >= 44 and (pixel & 31) <= 4
+                    for pixel in colours),
+                "expected green in the middle of the logo gradient",
+            )
         edited = mixer._replace(strips=(mixer.strips[0]._replace(controls=controls._replace(fader_db=-2.9)),
                                        *mixer.strips[1:]))
         (x, y, patch), = dashboard.updates(edited, mixer)
