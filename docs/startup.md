@@ -134,6 +134,7 @@ daemon user needs read/write access to the panel's `/dev/ttyACM*` device
 drive the screen at a time.
 
 The daemon draws once, leaves the logo visible, and releases the device.
+On a clean shutdown, it turns off the display.
 It skips a missing screen without warning; a screen it cannot access does not
 hold up the server. If a previous program left the screen garbled, unplug it
 and plug it back in before starting vcpi.

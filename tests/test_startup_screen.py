@@ -1,9 +1,13 @@
 """Exercise the startup logo as a Rev A screen receives it."""
 
 import struct
+import sys
 import unittest
+from contextlib import contextmanager
+from threading import Event, Thread
+from unittest.mock import patch
 
-from vcpi.presentation.turing_smart_screen import _send_logo
+from vcpi.presentation.turing_smart_screen import _run_screen, _send_logo
 
 
 class StartupScreenTests(unittest.TestCase):
@@ -52,3 +56,32 @@ class StartupScreenTests(unittest.TestCase):
         with self.assertRaisesRegex(OSError, "short write"):
             _send_logo(write)
         self.assertEqual(sum(size >= 64 for size in transfers), 1)
+
+    def test_shutdown_mid_frame_sends_screen_off_after_all_pixels(self):
+        writer = {"linux": "_serial_writer", "darwin": "_usb_writer"}.get(sys.platform)
+        if writer is None:
+            self.skipTest("Turing screen transport is unavailable on this platform")
+        stopping = Event()
+        transfers = []
+
+        def write(data):
+            transfers.append(bytes(data))
+            if len(data) >= 64:
+                stopping.set()
+            return len(data)
+
+        @contextmanager
+        def open_screen():
+            yield write
+
+        with patch(f"vcpi.presentation.turing_smart_screen.{writer}", open_screen):
+            worker = Thread(target=_run_screen, args=(stopping,), daemon=True)
+            worker.start()
+            try:
+                worker.join(timeout=2)
+                self.assertFalse(worker.is_alive(), "screen worker did not finish")
+            finally:
+                stopping.set()
+
+        self.assertEqual(len(b"".join(transfers[4:-1])), 480 * 320 * 2)
+        self.assertEqual(transfers[-1], b"\x00\x00\x00\x00\x00\x6c")

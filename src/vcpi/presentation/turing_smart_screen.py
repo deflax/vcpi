@@ -1,4 +1,4 @@
-"""One-shot logo for the Turing 3.5-inch Rev A USB smart screen."""
+"""Startup logo and shutdown blanking for the Turing 3.5-inch Rev A screen."""
 
 import logging
 import struct
@@ -6,6 +6,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from threading import Event, Thread
 
 from vcpi.presentation.logo import LOGO, logo_colour
 
@@ -51,6 +52,11 @@ def _logo_frame() -> bytes:
     return b"".join(rows)
 
 
+def _send(write: _Write, data: bytes | memoryview) -> None:
+    if write(data) != len(data):
+        raise OSError("short write to the Turing smart screen")
+
+
 def _send_logo(write: _Write) -> None:
     frame = memoryview(_logo_frame())
     commands = (
@@ -59,18 +65,18 @@ def _send_logo(write: _Write) -> None:
         struct.pack(">5xBBHH", 121, 102, _WIDTH, _HEIGHT),  # Landscape orientation.
     )
 
-    def send(data: bytes | memoryview) -> None:
-        if write(data) != len(data):
-            raise OSError("short write to the startup screen")
-
     for command in commands:
-        send(command)
+        _send(write, command)
     time.sleep(0.05)
     # Four packed 10-bit coordinates, then DISPLAY_BITMAP. Send the header alone.
-    send((((_WIDTH - 1) << 10) | (_HEIGHT - 1)).to_bytes(5, "big") + b"\xc5")
+    _send(write, (((_WIDTH - 1) << 10) | (_HEIGHT - 1)).to_bytes(5, "big") + b"\xc5")
     time.sleep(0.01)
     for offset in range(0, len(frame), _CHUNK_SIZE):
-        send(frame[offset:offset + _CHUNK_SIZE])
+        _send(write, frame[offset:offset + _CHUNK_SIZE])
+
+
+def _screen_off(write: _Write) -> None:
+    _send(write, b"\x00\x00\x00\x00\x00\x6c")
 
 
 @contextmanager
@@ -110,20 +116,44 @@ def _usb_writer() -> Iterator[_Write | None]:
         usb.util.dispose_resources(device)
 
 
-def show_startup_logo() -> None:
-    """Draw once if the panel is present, leaving the image visible."""
+def _update_screen(update: Callable[[_Write], None]) -> bool:
     if sys.platform == "darwin":
         writer = _usb_writer
     elif sys.platform == "linux":
         writer = _serial_writer
     else:
-        return
+        return False
 
     try:
         with writer() as write:
-            if write is not None:
-                _send_logo(write)
+            if write is None:
+                return False
+            update(write)
+        return True
     except ImportError as exc:
         logger.debug("Turing smart screen probe skipped: %s", exc)
     except OSError as exc:
         logger.warning("Turing smart screen unavailable: %s", exc)
+    return False
+
+
+def _run_screen(stopping: Event) -> None:
+    if not stopping.is_set() and _update_screen(_send_logo):
+        # Reopen the display only after the bitmap transfer has finished.
+        stopping.wait()
+        _update_screen(_screen_off)
+
+
+@contextmanager
+def startup_screen() -> Iterator[None]:
+    """Draw without delaying startup and turn off the screen on clean exit."""
+    stopping = Event()
+    worker = Thread(target=_run_screen, args=(stopping,), name="turing-smart-screen", daemon=True)
+    worker.start()
+    try:
+        yield
+    finally:
+        stopping.set()
+        worker.join(timeout=5)
+        if worker.is_alive():
+            logger.warning("Turing smart screen did not finish shutting down")
