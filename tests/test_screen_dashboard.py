@@ -201,7 +201,7 @@ class ScreenDashboardTests(unittest.TestCase):
         controller.bank_offset = 0
         self.assertEqual(screen_state(host), second)
 
-        for amplitude, expected in ((0.9999, -0.1), (1.0, 0), (2.0, 6), (0, None)):
+        for amplitude, expected in ((0.9999, -0.1), (1.0, 0), (2.0, 6), (0.01, -40), (0, None)):
             with self.subTest(amplitude=amplitude):
                 peaks[9] = amplitude
                 self.assertEqual(mixer_state(host).strips[1].peak_db, expected)
@@ -252,6 +252,27 @@ class ScreenDashboardTests(unittest.TestCase):
                 image.paste(patch, (x, y))
             (_, _, expected), = dashboard.updates(state)
             self.assertEqual(image.tobytes(), expected.tobytes())
+
+    def test_fourteen_db_drop_uses_nearly_half_the_meter(self):
+        dashboard = Dashboard((480, 320))
+        controls = MixerControls(0, (0, 0, 0), False, False)
+        strips = (MixerStrip(1, True, controls), *(MixerStrip(i, False) for i in range(2, 9)))
+        silent = MixerState(0, 0, True, strips)
+        colours = {ImageColor.getrgb(colour) for colour in ("#77e4ab", "#ffc673", "#ff8b89")}
+
+        def filled(db):
+            state = silent._replace(strips=(strips[0]._replace(peak_db=db), *strips[1:]))
+            (_, _, patch), = dashboard.updates(state, silent)
+            # Count the coloured fill along a scan line through the meter.
+            row = patch.crop((0, 25, patch.width, 26))
+            return sum(count for count, colour in row.getcolors(row.width) if colour in colours)
+
+        full = filled(0)
+        before, after = filled(-10), filled(-24)
+        self.assertGreater(after, 0)
+        self.assertAlmostEqual((before - after) / full, 14 / 30, delta=0.02)
+        self.assertEqual(filled(-30), 0)
+        self.assertEqual(filled(-40), 0)
 
     def test_rgb565_preserves_channel_order_and_byte_order(self):
         image = Image.new("RGB", (3, 1))

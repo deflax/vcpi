@@ -37,7 +37,9 @@ _MIXER_ROW = 107
 _MIXER_STRIP_HEIGHT = 102
 _MIXER_PEAK_TOP = 25
 _MIXER_PEAK_HEIGHT = 32
-_MIXER_FLOOR_DB = -60
+_MIXER_PEAK_LABEL_MIN_DB = -60
+_MIXER_PEAK_BAR_MIN_DB = -30
+_MIXER_PEAK_BAR_WIDTH = 80
 
 # Rev A expects entire 64-byte pixel packets. Each update starts on a
 # 32-pixel boundary and has a width divisible by 32 (RGB565).
@@ -213,11 +215,20 @@ def _peak_db(amplitude: float) -> float | None:
     if amplitude <= 0:
         return None
     level = 20 * log10(amplitude)
-    if level < _MIXER_FLOOR_DB:
-        return _MIXER_FLOOR_DB - 0.1
+    if level < _MIXER_PEAK_LABEL_MIN_DB:
+        return _MIXER_PEAK_LABEL_MIN_DB - 0.1
     rounded = round(level, 1)
     # Keep peaks below full scale visibly distinct from overload.
     return min(-0.1, rounded) if amplitude < 1 else rounded
+
+
+def _peak_bar_pixels(db: float) -> int:
+    minimum = _MIXER_PEAK_BAR_MIN_DB
+    return round(_MIXER_PEAK_BAR_WIDTH * (min(max(db, minimum), 0) - minimum) / -minimum)
+
+
+_MIXER_PEAK_ZONES = ((_peak_bar_pixels(-12), _GREEN), (_peak_bar_pixels(-3), _AMBER),
+                     (_MIXER_PEAK_BAR_WIDTH, _RED))
 
 
 def _db_label(level: float | None) -> str:
@@ -449,7 +460,7 @@ class Dashboard:
             yield 32, _MIXER_TOP, rail
             legend = Image.new("RGB", (416, 18), _BACKGROUND)
             draw = ImageDraw.Draw(legend)
-            draw.text((0, 8), "PEAK dBFS  /  EQ & FADER dB", _MUTED,
+            draw.text((0, 8), f"PEAK BAR {_MIXER_PEAK_BAR_MIN_DB}..0 dBFS  /  EQ & FADER dB", _MUTED,
                       font=self._fonts[11], anchor="lm")
             draw.text((415, 8), "M  MUTE    S  SOLO", _MUTED, font=self._fonts[11], anchor="rm")
             yield 32, 302, legend
@@ -499,22 +510,24 @@ class Dashboard:
         over = level is not None and level >= 0
         if not running:
             label = "--"
-        elif level is not None and level < _MIXER_FLOOR_DB:
-            label = f"<{_MIXER_FLOOR_DB}"
+        elif level is not None and level < _MIXER_PEAK_LABEL_MIN_DB:
+            label = f"<{_MIXER_PEAK_LABEL_MIN_DB}"
         else:
             label = _db_label(level)
         draw.text((8, 10), label, _RED if over else _TEXT if level is not None else _MUTED,
                   font=self._fonts[17], anchor="lm")
         if over:
             draw.text((88, 10), "OVER", _RED, font=self._fonts[11], anchor="rm")
-        draw.rectangle((8, 22, 87, 28), fill=_LINE)
+        draw.rectangle((8, 22, 7 + _MIXER_PEAK_BAR_WIDTH, 28), fill=_LINE)
         if level is not None:
-            # -60..0 dBFS with colour boundaries at -12 and -3.
-            filled = round(80 * (min(level, 0) - _MIXER_FLOOR_DB) / -_MIXER_FLOOR_DB)
-            for start, end, colour in ((0, 64, _GREEN), (64, 76, _AMBER), (76, 80, _RED)):
+            filled = _peak_bar_pixels(level)
+            start = 0
+            for end, colour in _MIXER_PEAK_ZONES:
                 stop = min(filled, end)
-                if stop > start:
-                    draw.rectangle((8 + start, 22, 7 + stop, 28), fill=colour)
+                if stop == start:
+                    break
+                draw.rectangle((8 + start, 22, 7 + stop, 28), fill=colour)
+                start = stop
         return tile
 
 
