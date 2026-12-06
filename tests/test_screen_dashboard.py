@@ -18,17 +18,46 @@ if TYPE_CHECKING:
 class ScreenDashboardTests(unittest.TestCase):
     def test_selected_clock_and_last_device_do_not_mask_actual_state(self):
         timeline = SimpleNamespace(cached_snapshot=SimpleNamespace(
-            bpm=127.24, source="beatstep", active_source="internal", running=True,
+            bpm=127.24, source="beatstep", active_source="internal", running=True, beat=0.0,
         ))
         engine = SimpleNamespace(running=False, failure="owner exited", audio_output_name="USB Audio")
         host = SimpleNamespace(timeline=timeline, engine=engine)
         state = dashboard_state(cast("VcpiCore", host))
-        self.assertEqual(state, DashboardState("127.2", "Internal", "RUNNING", "FAILED", "Last: USB Audio"))
+        self.assertEqual(state, DashboardState("127.2", "Internal", "RUNNING", "FAILED",
+                                               "Last: USB Audio", 1, 0))
+
+    def test_running_beat_and_phase_at_170_bpm(self):
+        sample = SimpleNamespace(bpm=170.0, active_source="internal", running=True)
+        host = cast("VcpiCore", SimpleNamespace(timeline=SimpleNamespace(cached_snapshot=sample),
+                                                engine=SimpleNamespace(audio_output_name=None,
+                                                                       running=False, failure=None)))
+        for beat, expected in ((-0.25, (0, 15)), (0.0, (1, 0)), (0.99, (1, 3)),
+                               (1.0, (2, 4)), (3.99, (4, 15)), (4.0, (5, 0)),
+                               (float("inf"), (None, None))):
+            with self.subTest(beat=beat):
+                sample.beat = beat
+                state = dashboard_state(host)
+                self.assertEqual((state.tempo, state.beat, state.bar_phase), ("170.0", *expected))
+
+    def test_bar_phase_and_beat_updates_use_small_aligned_tiles(self):
+        ui = Dashboard((480, 320))
+        before = DashboardState("170.0", "Internal", "RUNNING", "STOPPED", "No device open", 4, 14)
+        for after, tile_count in ((before._replace(bar_phase=15), 1),
+                                  (before._replace(beat=5, bar_phase=0), 2)):
+            patches = list(ui.updates(after, before))
+            self.assertEqual(len(patches), tile_count)
+            (_, _, initial), = ui.updates(before)
+            for x, y, tile in patches:
+                self.assertEqual((x % 32, tile.width % 32), (0, 0))
+                initial.paste(tile, (x, y))
+            self.assertLess(sum(tile.width * tile.height for _, _, tile in patches), 8000)
+            (_, _, expected), = ui.updates(after)
+            self.assertEqual(initial.tobytes(), expected.tobytes())
 
     def test_partial_updates_match_a_fresh_dashboard(self):
         dashboard = Dashboard((480, 320))
-        before = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open")
-        after = DashboardState("128.5", "Internal", "STOPPED", "LIVE", "Studio interface " * 20)
+        before = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open", 1, 0)
+        after = DashboardState("128.5", "Internal", "STOPPED", "LIVE", "Studio interface " * 20, 1, 0)
         (_, _, image), = dashboard.updates(before)
         patches = list(dashboard.updates(after, before))
         for x, y, tile in patches:
@@ -94,7 +123,7 @@ class ScreenDashboardTests(unittest.TestCase):
 
     def test_page_switch_replaces_previous_pixels_and_gain_change_repaints_one_strip(self):
         dashboard = Dashboard((480, 320))
-        overview = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open")
+        overview = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open", 1, 0)
         decks = DecksState(None, None, (), 0)
         mixer = MixerState(0, 80, tuple(MixerStrip(i, 50, False, False, i == 1) for i in range(1, 9)))
         for state, previous in ((decks, overview), (mixer, decks), (overview, mixer)):

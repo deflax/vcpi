@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from itertools import islice
+from math import floor, isfinite
 from typing import TYPE_CHECKING, NamedTuple
 
 from PIL import Image, ImageDraw, ImageFont
 
 from vcpi.controllers.akai_midimix import STRIPS_PER_BANK
+from vcpi.timeline import MusicalTimeline
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
@@ -24,15 +26,19 @@ _RED = _STATES["FAILED"]
 _SURFACE = "#1a2734"
 _LINE = "#36485a"
 _CLOCKS = {"internal": "Internal", "link": "Ableton Link", "beatstep": "BeatStep Pro"}
+_BAR_BEATS = int(MusicalTimeline.BAR)
+_PHASE_STEPS_PER_BEAT = 4
+_PHASE_TILE = (160, 194, 288, 16)
 
 # Rev A expects entire 64-byte pixel packets. Each update starts on a
 # 32-pixel boundary and has a width divisible by 32 (RGB565).
 _TILES = (
-    (32, 83, 256, 111, 82),  # BPM
-    (320, 83, 128, 40, 20),  # Clock
-    (320, 156, 128, 40, 20),  # Transport
-    (320, 218, 128, 38, 20),  # Audio state
+    (32, 82, 256, 83, 82),  # BPM
+    (320, 76, 128, 34, 20),  # Clock
+    (320, 132, 128, 34, 20),  # Transport
+    (320, 226, 128, 31, 20),  # Audio state
     (32, 255, 416, 52, 26),  # Output device
+    (32, 187, 96, 29, 26),  # Running beat number
 )
 
 
@@ -42,6 +48,8 @@ class DashboardState(NamedTuple):
     transport: str
     audio: str
     output: str
+    beat: int | None
+    bar_phase: int | None  # Quarter-beat steps within the bar
 
 
 class FeaturedDeck(NamedTuple):
@@ -88,8 +96,13 @@ def dashboard_state(host: VcpiCore) -> DashboardState:
     output = " ".join(name.split()) if name else "No device open"
     if name and not running:
         output = f"Last: {output}"
+    beat = bar_phase = None
+    if isfinite(sample.beat):
+        beat = floor(sample.beat) + 1
+        bar_phase = min(_BAR_BEATS * _PHASE_STEPS_PER_BEAT - 1,
+                        int((sample.beat % _BAR_BEATS) * _PHASE_STEPS_PER_BEAT))
     return DashboardState(tempo, _CLOCKS[sample.active_source],
-                          "RUNNING" if sample.running else "STOPPED", audio, output)
+                          "RUNNING" if sample.running else "STOPPED", audio, output, beat, bar_phase)
 
 
 def decks_state(host: VcpiCore) -> DecksState:
@@ -178,12 +191,30 @@ class Dashboard:
     def _background(self) -> Image.Image:
         image = self._header("1/3  OVERVIEW")
         draw = ImageDraw.Draw(image)
-        draw.line((296, 62, 296, 194), _LINE)
-        draw.line((32, 209, 447, 209), _LINE)
-        for position, label in (((32, 70), "TEMPO / BPM"), ((320, 70), "CLOCK"),
-                                ((320, 146), "TRANSPORT"), ((32, 237), "AUDIO OUTPUT")):
+        draw.line((296, 62, 296, 165), _LINE)
+        draw.line((32, 223, 447, 223), _LINE)
+        for position, label in (((32, 70), "TEMPO / BPM"), ((320, 66), "CLOCK"),
+                                ((320, 122), "TRANSPORT"), ((32, 179), "BEAT"),
+                                ((160, 179), "BAR PHASE"), ((32, 242), "AUDIO OUTPUT")):
             draw.text(position, label, _MUTED, font=self._fonts[15], anchor="lm")
         return image
+
+    def _phase_tile(self, phase: int | None) -> Image.Image:
+        _, _, width, height = _PHASE_TILE
+        tile = Image.new("RGB", (width, height), _BACKGROUND)
+        draw = ImageDraw.Draw(tile)
+        cell_width = width // _BAR_BEATS
+        for beat in range(_BAR_BEATS):
+            x = beat * cell_width
+            progress = phase - beat * _PHASE_STEPS_PER_BEAT if phase is not None else -1
+            active = 0 <= progress < _PHASE_STEPS_PER_BEAT
+            draw.rounded_rectangle((x, 0, x + cell_width - 5, height - 1), radius=3,
+                                   fill=_SURFACE, outline=_ACCENT if active else _LINE)
+            if progress > 0:
+                filled = (cell_width - 8) * min(progress, _PHASE_STEPS_PER_BEAT) // _PHASE_STEPS_PER_BEAT
+                draw.rectangle((x + 2, 3, x + 1 + filled, height - 4), fill=_ACCENT)
+        return tile
+
 
     def updates(self, state: ScreenState, previous: ScreenState | None = None
                 ) -> Iterator[tuple[int, int, Image.Image]]:
@@ -198,9 +229,10 @@ class Dashboard:
             return
         previous = previous if isinstance(previous, DashboardState) else None
         full = self._background() if previous is None else None
-        for index, ((x, y, width, height, size), text) in enumerate(zip(_TILES, state)):
-            if previous is not None and text == previous[index]:
+        for index, ((x, y, width, height, size), value) in enumerate(zip(_TILES, state)):
+            if previous is not None and value == previous[index]:
                 continue
+            text = "--" if value is None else str(value)
             tile = Image.new("RGB", (width, height), _BACKGROUND)
             font = self._fonts[size]
             if index == 0 and font.getlength(text) > width:
@@ -208,6 +240,13 @@ class Dashboard:
             colour = _STATES[text] if index in (2, 3) else _TEXT
             ImageDraw.Draw(tile).text((0, height // 2), _clip(text, width, font),
                                      colour, font=font, anchor="lm")
+            if full is not None:
+                full.paste(tile, (x, y))
+            else:
+                yield x, y, tile
+        if previous is None or state.bar_phase != previous.bar_phase:
+            x, y, _, _ = _PHASE_TILE
+            tile = self._phase_tile(state.bar_phase)
             if full is not None:
                 full.paste(tile, (x, y))
             else:

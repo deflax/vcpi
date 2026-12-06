@@ -133,7 +133,9 @@ daemon user needs read/write access to the panel's `/dev/ttyACM*` device
 (usually through the `dialout` group or a udev rule). Only one program should
 drive the screen at a time.
 
-The logo gives way to **Overview** (tempo, clock, transport, and audio output).
+The logo gives way to **Overview**: tempo, clock, transport, running beat count,
+four-beat bar phase, and audio output. The beat and phase follow the shared
+transport and freeze when it stops.
 Use `screen decks` for the focused deck and other playing decks, or `screen mixer`
 for eight track strips and master gain. `screen overview` returns to the first
 page. `screen auto` rotates through the three pages every 10 seconds, starting

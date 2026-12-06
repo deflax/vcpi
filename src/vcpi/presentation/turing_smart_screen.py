@@ -134,6 +134,7 @@ def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event) -> None:
     dashboard = Dashboard((_WIDTH, _HEIGHT))
     previous = None
     while not stopping.is_set():
+        next_poll = time.monotonic() + 0.25
         state = screen_state(host)
         if state != previous:
             for x, y, image in dashboard.updates(state, previous):
@@ -141,7 +142,7 @@ def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event) -> None:
                     return
                 _send_bitmap(write, x, y, image.width, image.height, rgb565(image))
             previous = state
-        stopping.wait(0.25)
+        stopping.wait(max(0.0, next_poll - time.monotonic()))
 
 
 def _run_screen(stopping: Event, get_host: Callable[[], VcpiCore | None]) -> None:
