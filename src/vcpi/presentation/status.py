@@ -25,6 +25,23 @@ def format_output_device(name, index) -> str:
     return label
 
 
+def format_headphone_cue(host: VcpiCore) -> str:
+    """Describe the cached headphone output without querying either audio process."""
+    cue = host.cue.snapshot()
+    if cue.index is None:
+        return f"closed | {cue.error}" if cue.error else "closed"
+
+    source = "off"
+    if cue.armed:
+        if cue.mix == 1:
+            source = "on (master)"
+        else:
+            focus, _ = host.track_focus.snapshot()
+            source = f"on (track {focus + 1})"
+    device = format_output_device(cue.name, cue.index)
+    return f"{device} | {source} | level={cue.level:g} | mix={cue.mix:g}"
+
+
 def format_realtime(info: dict) -> str:
     """Describe native scheduling observations with platform-specific semantics."""
     if not info:
@@ -101,6 +118,7 @@ def render_status(host: VcpiCore) -> str:
     rows.append(("Preferred output", str(preferred) if preferred is not None else "(system default)"))
     rows.append(("Backend", engine.backend_label))
     rows.append(("Output realtime", format_realtime(engine.output_realtime)))
+    rows.append(("Headphone cue", format_headphone_cue(host)))
 
     # -- Render capacity and callback health ---------------------------------
     # Capacity is the maximum worker count, not active threads/eligible tracks.
@@ -155,6 +173,8 @@ def render_status(host: VcpiCore) -> str:
     rows.append(("MIDIMix IN", host.mixer_midi_name or "closed"))
     rows.append(("MIDIMix OUT", host.mixer_midi_out_name or "closed"))
     rows.append(("BeatStep Pro IN", host.beatstep.input_port_name or "closed"))
+    rows.append(("Xone:K2 IN", host.xonek2.input_port_name or "closed"))
+    rows.append(("Xone:K2 OUT", host.xonek2.output_port_name or "closed"))
 
     rows.append(("", ""))  # spacer
 

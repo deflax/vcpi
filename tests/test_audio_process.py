@@ -22,6 +22,7 @@ import numpy as np
 
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.control import AudioEngine
+from vcpi.audio.cue import CueStatus
 from vcpi.audio.owner import _OwnerRuntime
 from vcpi.audio.protocol import AudioProcessError, TRACK_PEAKS_OFFSET
 from vcpi.audio_deps import require_native
@@ -126,6 +127,46 @@ class AudioProcessTests(unittest.TestCase):
         # Exercise replacement of the worker, not an in-place playlist edit.
         self.host.engine.request("load_deck", track_index=index, catalog=catalog, name=name)
         return self.host.engine.tracks[index]
+
+    def command_output(self, command):
+        output = io.StringIO()
+        HostCLI(self.host, stdout=output, owns_host=False).onecmd(command)
+        return output.getvalue()
+
+    def test_status_and_diagnose_report_headphone_cue_state(self):
+        self.host.track_focus.select(3)
+        for cue, expected in (
+            (CueStatus(), "closed"),
+            (CueStatus(0, "USB Phones", True, 0.25, 0.5),
+             "[0] USB Phones | on (track 4) | level=0.25 | mix=0.5"),
+            (CueStatus(0, "USB Phones", True, 0.25, 1),
+             "[0] USB Phones | on (master) | level=0.25 | mix=1"),
+            (CueStatus(0, "USB Phones", False, 0.25, 0.5),
+             "[0] USB Phones | off | level=0.25 | mix=0.5"),
+            (CueStatus(error="cue device disconnected"), "closed | cue device disconnected"),
+        ):
+            with self.subTest(cue=cue), patch.object(self.host.cue, "snapshot", return_value=cue):
+                self.assertIn(f": {expected}", next(
+                    line for line in self.command_output("status").splitlines() if "Headphone cue" in line))
+                diagnose = self.command_output("audio diagnose")
+                self.assertIn(f"Headphone cue: {expected}\n", diagnose)
+                self.assertIn("Output peak since audio-owner creation", diagnose)
+
+        with patch.object(self.host.engine, "request", side_effect=AudioProcessError("owner unavailable")):
+            diagnose = self.command_output("audio diagnose")
+        self.assertIn("Headphone cue: closed\n", diagnose)
+        self.assertIn("Error: owner unavailable", diagnose)
+
+    def test_status_reports_xonek2_midi_ports_independently(self):
+        self.host._stop_deck_clock()
+        for input_name, output_name in (
+            (None, None), ("K2 input port", "K2 LED port"), (None, "K2 LED port"),
+        ):
+            ports = SimpleNamespace(input_port_name=input_name, output_port_name=output_name)
+            with self.subTest(ports=ports), patch.object(self.host, "xonek2", ports):
+                status = self.command_output("status")
+                self.assertRegex(status, rf"Xone:K2 IN\s+: {input_name or 'closed'} +\|")
+                self.assertRegex(status, rf"Xone:K2 OUT\s+: {output_name or 'closed'} +\|")
 
     def test_rejected_queued_loop_does_not_block_cli_play(self):
         track = self.load_track(4, "paused")

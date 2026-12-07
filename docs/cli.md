@@ -250,7 +250,7 @@ Choice parameters list available choices instead of a numeric range:
 
 | Command | Description |
 |---|---|
-| `status` | Print combined system status, including availability of native audio, aalink, python-rtmidi, and mido |
+| `status` | Show system status, including master output, headphone cue, MIDI connections (including Xone:K2 input and output), and dependency availability |
 | `ps [--all] [--cpu\|--mem]` | Show daemon/child processes and threads; optionally sort by descending CPU or resident memory |
 | `debug [on\|off]` | Show current logging level; enable DEBUG or return to INFO |
 | `shutdown` | Shut down the vcpi daemon process |

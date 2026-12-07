@@ -11,7 +11,7 @@ All audio operations are subcommands of `audio`:
 | `audio start [device]` | Start audio using the preferred/restored output, or select an index or quoted full name; report opened device/backend |
 | `audio stop` | Stop audio engine |
 | `audio devices` | List audio devices, channel capacities, and backend; mark the active or last-opened entry |
-| `audio diagnose` | Show opened output, mixer controls, realtime scheduling, MIDI delivery counters, and lifetime signal peaks |
+| `audio diagnose` | Show opened output, headphone cue state, mixer controls, realtime scheduling, MIDI delivery counters, and lifetime signal peaks |
 | `audio cue` | Show the headphone device, source, volume and cue/master mix, or a cue failure |
 | `audio cue devices` | Refresh the headphone device list without stopping or reconfiguring master audio |
 | `audio cue start <device>` / `audio cue stop` | Start focused-track preview on a separate headphone output, or close it without changing the master |
@@ -91,8 +91,10 @@ preview on or off. The focused strip button above the fader blinks on clipping;
 `audio cue off` silences headphones; `audio cue on` resumes preview;
 `audio cue stop` releases the device.
 Explicit master stop/start also closes cue. If the K2 stops delivering audio,
-preview closes without changing the Pi DAC; inspect `audio cue` for the
-failure. After reconnecting, use `audio cue devices` to get fresh indexes,
+preview closes without changing the Pi DAC. `audio cue`, `status`, and
+`audio diagnose` all show the headphone device, source, level and mix when
+open, or the failure when it closes unexpectedly. After reconnecting, use
+`audio cue devices` to get fresh indexes,
 then start cue on the K2 again. Until you request a fresh cue list,
 `audio cue start` uses the master's cached `audio devices` catalog. Device,
 level, mix and arm state are not saved in sessions.

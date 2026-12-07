@@ -2,7 +2,7 @@
 
 import math
 from vcpi.midi import list_midi_input_ports, list_midi_output_ports
-from vcpi.presentation.status import format_output_device, format_realtime
+from vcpi.presentation.status import format_headphone_cue, format_output_device, format_realtime
 from .context import track_index
 
 
@@ -39,15 +39,7 @@ def _audio_cue(ctx, args):
     except (ValueError, RuntimeError, OSError) as error:
         ctx.emit(f"Error: {error}")
         return
-    cue = ctx.host.cue.snapshot()
-    if cue.index is None:
-        detail = f" | {cue.error}" if cue.error else ""
-        ctx.emit(f"  Headphone cue: closed{detail}")
-    else:
-        source = "off"
-        if cue.armed:
-            source = "on (master)" if cue.mix == 1 else f"on (track {ctx.host.track_focus.snapshot()[0] + 1})"
-        ctx.emit(f"  Headphone cue: [{cue.index}] {cue.name} | {source} | level={cue.level:g} | mix={cue.mix:g}")
+    ctx.emit(f"  Headphone cue: {format_headphone_cue(ctx.host)}")
 
 
 def audio(ctx, arg):
@@ -57,7 +49,7 @@ def audio(ctx, arg):
       audio start [device]  -- start audio engine
       audio stop            -- stop audio engine
       audio devices         -- list available output devices
-      audio diagnose        -- inspect MIDI delivery and lifetime signal peaks
+      audio diagnose        -- inspect cue state, MIDI delivery and lifetime signal peaks
       audio cue             -- inspect or control a separate focused-track headphone output
     """
     parts = ctx.tokens(arg, _AUDIO_USAGE)
@@ -105,6 +97,7 @@ def audio(ctx, arg):
             )
 
     elif sub == "diagnose":
+        ctx.emit(f"  Headphone cue: {format_headphone_cue(ctx.host)}")
         try:
             diagnosis = ctx.host.engine.request("diagnose")
         except Exception as e:
