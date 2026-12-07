@@ -30,10 +30,14 @@ _TEXT = "#ffffff"
 _MUTED = "#c2bacb"
 _ACCENT = "#b050f1"  # Logo purple, lightened just enough for small LCD labels.
 _TIMING = "#ffe037"
-_STATES = {"RUNNING": "#00c600", "LIVE": "#00c600", "STOPPED": "#ffc673", "FAILED": "#ff8b89"}
-_GREEN = _STATES["LIVE"]
-_AMBER = _STATES["STOPPED"]
-_RED = _STATES["FAILED"]
+_GREEN = "#00c600"
+_AMBER = "#ffc673"
+_RED = "#ff8b89"
+_STATES = {
+    "RUNNING": _GREEN, "LIVE": _GREEN, "ARMED": _GREEN,
+    "STOPPED": _AMBER, "WAITING": _AMBER, "FAILED": _RED,
+    "OFF": _MUTED, "CLOSED": _MUTED,
+}
 _SURFACE = "#16111f"
 _LINE = "#51445f"
 _CLOCKS = {"internal": "Internal", "link": "Ableton Link", "beatstep": "BeatStep Pro"}
@@ -43,7 +47,9 @@ _CPU_TILE = (160, 12, 64, 26)
 _MEM_TILE = (224, 12, 96, 26)
 _PHASE_TILE = (160, 194, 288, 16)
 _CLOCK_HEALTH_TILE = (320, 101, 128, 19, 13)
-_CUE_TILE = (160, 230, 192, 24)
+_MASTER_OUTPUT_TILE = (32, 228, 416, 21)
+_CUE_OUTPUT_TILE = (32, 249, 416, 21)
+_CUE_SETTINGS_TILE = (128, 270, 160, 20)
 _WARNING_TILE = (32, 291, 416, 25, 17)
 _UNDERRUN_NOTICE_SECONDS = 5.0
 _DECK_TITLE_Y = 84
@@ -74,12 +80,10 @@ _MIXER_CONTROLS_TOP = _MIXER_READOUT_TOP + 18
 
 # Rev A expects entire 64-byte pixel packets. Each update starts on a
 # 32-pixel boundary and has a width divisible by 32 (RGB565).
-_TILES = (
+_TIMING_TILES = (
     (32, 82, 256, 83, 82),  # BPM
     (320, 75, 128, 26, 20),  # Clock
     (320, 137, 128, 32, 20),  # Transport
-    (352, 226, 96, 31, 20),  # Audio state
-    (32, 255, 416, 34, 26),  # Output device
     (32, 187, 96, 29, 26),  # Running beat number
 )
 
@@ -89,14 +93,19 @@ class Notice(NamedTuple):
     colour: str
 
 
+class OutputRow(NamedTuple):
+    device: str
+    status: str
+
+
 class DashboardState(NamedTuple):
     tempo: str
     clock: str
     transport: str
-    audio: str
-    output: str
     beat: int | None
     bar_phase: int | None  # Zero-based beat within the bar
+    master_output: OutputRow
+    cue_output: OutputRow
     cue_volume_percent: int
     cue_mix_percent: int
     clock_health: Notice | None = None
@@ -238,8 +247,19 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False,
         beat = whole_beat + 1
         bar_phase = whole_beat % _BAR_BEATS
     cue = host.cue.snapshot()
+    cue_name = cue.name or cue.preferred_device
+    if cue.error:
+        cue_status = "FAILED"
+    elif cue_name and not running:
+        cue_status = "WAITING"
+    elif cue.index is None:
+        cue_status = "CLOSED"
+    else:
+        cue_status = "ARMED" if cue.armed else "OFF"
+    cue_device = " ".join(cue_name.split()) if cue_name else "No device open"
     return DashboardState(tempo, _CLOCKS[sample.active_source],
-                          "RUNNING" if sample.running else "STOPPED", audio, output, beat, bar_phase,
+                          "RUNNING" if sample.running else "STOPPED", beat, bar_phase,
+                          OutputRow(output, audio), OutputRow(cue_device, cue_status),
                           round(cue.level * 100), round(cue.mix * 100),
                           _clock_health(host, sample), warning, cpu_percent, mem_percent)
 
@@ -529,7 +549,7 @@ class Dashboard:
         draw.line((32, 223, 447, 223), _LINE)
         for position, label in (((32, 70), "TEMPO / BPM"), ((320, 66), "CLOCK"),
                                 ((320, 128), "TRANSPORT"), ((32, 179), "BEAT"),
-                                ((160, 179), "BAR PHASE"), ((32, 242), "AUDIO OUTPUT")):
+                                ((160, 179), "BAR PHASE")):
             draw.text(position, label, _MUTED, font=self._fonts[15], anchor="lm")
         return image
 
@@ -603,7 +623,7 @@ class Dashboard:
                 full.paste(tile, (x, y))
             else:
                 yield x, y, tile
-        for index, ((x, y, width, height, size), value) in enumerate(zip(_TILES, state)):
+        for index, ((x, y, width, height, size), value) in enumerate(zip(_TIMING_TILES, state)):
             if previous is not None and value == previous[index]:
                 continue
             text = "--" if value is None else str(value)
@@ -611,24 +631,41 @@ class Dashboard:
             font = self._fonts[size]
             if index == 0 and font.getlength(text) > width:
                 font = self._fonts[44]
-            if index in (2, 3):
+            if index == 2:
                 colour = _STATES[text]
             else:
-                colour = _TIMING if index in (0, 5) and value is not None else _TEXT
+                colour = _TIMING if index in (0, 3) and value is not None else _TEXT
             ImageDraw.Draw(tile).text((0, height // 2), _clip(text, width, font),
                                      colour, font=font, anchor="lm")
             if full is not None:
                 full.paste(tile, (x, y))
             else:
                 yield x, y, tile
+        for (x, y, width, height), label, row, old in (
+            (_MASTER_OUTPUT_TILE, "MASTER OUT", state.master_output, previous.master_output if previous else None),
+            (_CUE_OUTPUT_TILE, "CUE OUT", state.cue_output, previous.cue_output if previous else None),
+        ):
+            if row == old:
+                continue
+            tile = Image.new("RGB", (width, height), _BACKGROUND)
+            draw = ImageDraw.Draw(tile)
+            draw.text((0, height // 2), label, _MUTED, font=self._fonts[13], anchor="lm")
+            font = self._fonts[17]
+            draw.text((96, height // 2), _clip(row.device, 240, font), _TEXT, font=font, anchor="lm")
+            draw.text((width - 1, height // 2), row.status, _STATES[row.status],
+                      font=self._fonts[15], anchor="rm")
+            if full is not None:
+                full.paste(tile, (x, y))
+            else:
+                yield x, y, tile
         if (previous is None or state.cue_volume_percent != previous.cue_volume_percent
                 or state.cue_mix_percent != previous.cue_mix_percent):
-            x, y, width, height = _CUE_TILE
+            x, y, width, height = _CUE_SETTINGS_TILE
             tile = Image.new("RGB", (width, height), _BACKGROUND)
             draw = ImageDraw.Draw(tile)
             font = self._fonts[13]
-            for left, right, label, value in ((0, 95, "CUE VOL", state.cue_volume_percent),
-                                              (108, 173, "MIX", state.cue_mix_percent)):
+            for left, right, label, value in ((0, 63, "VOL", state.cue_volume_percent),
+                                              (80, 144, "MIX", state.cue_mix_percent)):
                 draw.text((left, height // 2), label, _MUTED, font=font, anchor="lm")
                 draw.text((right, height // 2), f"{value}%", _TEXT, font=font, anchor="rm")
             if full is not None:

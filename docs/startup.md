@@ -141,13 +141,14 @@ the `dialout` group or a udev rule). Only one program should drive the screen at
 a time.
 
 The logo gives way to **Overview**: tempo, clock, transport, running beat count,
-four-beat bar phase, audio output, and system-wide CPU and memory usage (shown
+four-beat bar phase, master and cue outputs, and system-wide CPU and memory usage (shown
 as **CPU** and **MEM** percentages). Both refresh about once a second; CPU usage
 is averaged across all cores. The bar phase lights one marker at a time and
 jumps to the next on each beat. The beat count and marker follow the shared
 transport and freeze when it stops.
-**CUE VOL** and **MIX** show the headphone settings as percentages, even when
-cue is off. A mix of 100% is master-only.
+**MASTER OUT** and **CUE OUT** each show the device name and its status.
+Below **CUE OUT**, **VOL** and **MIX** show the headphone settings as percentages,
+even when cue is off. A mix of 100% is master-only.
 Each dashboard page shows the daemon's seven-character commit ID beside the vcpi
 wordmark when the revision is known.
 Clock health shows Link peer count, BeatStep Pro lock, or waiting/holdover

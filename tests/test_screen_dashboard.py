@@ -17,13 +17,17 @@ from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.models import InstrumentTrack, ScreenPages, SourceControl, TrackFocus
 from vcpi.presentation.screen_dashboard import (
     Dashboard, DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip, Notice,
-    PlaylistState, TrackState, UnderrunMonitor, dashboard_state, mixer_state, rgb565, screen_state,
+    OutputRow, PlaylistState, TrackState, UnderrunMonitor, dashboard_state, mixer_state, rgb565, screen_state,
 )
 from vcpi.presentation.screen_session import SessionState
 from vcpi.presentation.screen_signal_check import SignalCheckState
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
+
+
+_STOPPED_MASTER = OutputRow("No device open", "STOPPED")
+_CLOSED_CUE = OutputRow("No device open", "CLOSED")
 
 
 class ScreenDashboardTests(unittest.TestCase):
@@ -35,7 +39,7 @@ class ScreenDashboardTests(unittest.TestCase):
         engine = SimpleNamespace(running=False, failure="owner exited", audio_output_name="USB Audio")
         host = SimpleNamespace(timeline=timeline, engine=engine, cue=SimpleNamespace(snapshot=CueStatus))
         state = dashboard_state(cast("VcpiCore", host))
-        self.assertEqual((state.clock, state.audio, state.output), ("Internal", "FAILED", "Last: USB Audio"))
+        self.assertEqual((state.clock, state.master_output), ("Internal", OutputRow("Last: USB Audio", "FAILED")))
         assert state.clock_health is not None and state.warning is not None
         self.assertEqual((state.clock_health.text, state.warning.text), ("WAITING", "Audio: owner exited"))
 
@@ -116,7 +120,8 @@ class ScreenDashboardTests(unittest.TestCase):
 
     def test_clock_health_and_warning_can_be_painted_and_erased_independently(self):
         ui = Dashboard((480, 320))
-        healthy = DashboardState("170.0", "Internal", "RUNNING", "LIVE", "Studio USB", 5, 0, 10, 0)
+        healthy = DashboardState("170.0", "Internal", "RUNNING", 5, 0,
+                                 OutputRow("Studio USB", "LIVE"), _CLOSED_CUE, 10, 0)
         alert = healthy._replace(clock_health=Notice("HOLDOVER", "#ffc673"),
                                  warning=Notice("Recent audio underrun", "#ffc673"))
         for before, after in ((healthy, alert), (alert, healthy)):
@@ -131,7 +136,7 @@ class ScreenDashboardTests(unittest.TestCase):
 
     def test_bar_phase_and_beat_updates_use_small_aligned_tiles(self):
         ui = Dashboard((480, 320))
-        before = DashboardState("170.0", "Internal", "RUNNING", "STOPPED", "No device open", 4, 3, 10, 0)
+        before = DashboardState("170.0", "Internal", "RUNNING", 4, 3, _STOPPED_MASTER, _CLOSED_CUE, 10, 0)
         for beat, phase, tile_count in ((8, 3, 1), (5, 0, 2), (6, 1, 2), (7, 2, 2), (None, None, 2)):
             after = before._replace(beat=beat, bar_phase=phase)
             patches = list(ui.updates(after, before))
@@ -151,9 +156,10 @@ class ScreenDashboardTests(unittest.TestCase):
 
     def test_partial_updates_match_a_fresh_dashboard(self):
         dashboard = Dashboard((480, 320))
-        before = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open", 1, 0, 10, 0,
+        before = DashboardState("120.0", "Internal", "STOPPED", 1, 0, _STOPPED_MASTER, _CLOSED_CUE, 10, 0,
                                 cpu_percent=0, mem_percent=100)
-        after = DashboardState("128.5", "Internal", "STOPPED", "LIVE", "Studio interface " * 20, 1, 0, 10, 0,
+        after = DashboardState("128.5", "Internal", "STOPPED", 1, 0,
+                               OutputRow("Studio interface " * 20, "LIVE"), _CLOSED_CUE, 10, 0,
                                cpu_percent=100, mem_percent=0)
         (_, _, image), = dashboard.updates(before)
         patches = list(dashboard.updates(after, before))
@@ -164,6 +170,39 @@ class ScreenDashboardTests(unittest.TestCase):
         self.assertEqual(image.tobytes(), expected.tobytes())
         self.assertLess(sum(tile.width * tile.height for _, _, tile in patches), 480 * 320)
         self.assertEqual(list(dashboard.updates(after, after)), [])
+
+    def test_overview_repaints_cue_status_separately_from_master_output(self):
+        sample = SimpleNamespace(bpm=120.0, active_source="internal", source="internal",
+                                 status="internal", running=False, beat=0.0)
+        cue = CueStatus()
+        engine = SimpleNamespace(running=True, failure=None, audio_output_name="Master DAC", tracks=())
+        host = cast("VcpiCore", SimpleNamespace(timeline=SimpleNamespace(cached_snapshot=sample),
+                                                engine=engine, cue=SimpleNamespace(snapshot=lambda: cue)))
+        ui = Dashboard((480, 320))
+        before = dashboard_state(host)
+        self.assertEqual(before.cue_output, _CLOSED_CUE)
+        (_, _, image), = ui.updates(before)
+
+        for cue, status in (
+            (CueStatus(index=2, name="USB Headphones", armed=True), "ARMED"),
+            (CueStatus(index=2, name="USB Headphones"), "OFF"),
+            (CueStatus(preferred_device="USB Headphones", error="disconnected"), "FAILED"),
+        ):
+            with self.subTest(status=status):
+                after = dashboard_state(host)
+                self.assertEqual(after.master_output, OutputRow("Master DAC", "LIVE"))
+                self.assertEqual(after.cue_output, OutputRow("USB Headphones", status))
+                (x, y, tile), = ui.updates(after, before)
+                image.paste(tile, (x, y))
+                (_, _, expected), = ui.updates(after)
+                self.assertEqual(image.tobytes(), expected.tobytes())
+                before = after
+
+        engine.running = False
+        cue = CueStatus(preferred_device="USB Headphones", preferred_armed=True)
+        waiting = dashboard_state(host)
+        self.assertEqual(waiting.master_output, OutputRow("Last: Master DAC", "STOPPED"))
+        self.assertEqual(waiting.cue_output, OutputRow("USB Headphones", "WAITING"))
 
     def test_overview_repaints_each_cue_value_even_with_the_device_closed(self):
         sample = SimpleNamespace(bpm=120.0, active_source="internal", source="internal",
@@ -570,7 +609,7 @@ class ScreenDashboardTests(unittest.TestCase):
 
     def test_revision_is_drawn_beside_the_wordmark_only_when_known(self):
         dashboard = Dashboard((480, 320))
-        state = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open", 1, 0, 10, 0)
+        state = DashboardState("120.0", "Internal", "STOPPED", 1, 0, _STOPPED_MASTER, _CLOSED_CUE, 10, 0)
         region = (84, 0, 160, 46)
         with patch("vcpi.presentation.screen_dashboard.SHORT_REVISION", None):
             (_, _, unknown), = dashboard.updates(state)
@@ -588,7 +627,7 @@ class ScreenDashboardTests(unittest.TestCase):
 
     def test_page_switch_replaces_previous_pixels_and_gain_repaints_controls(self):
         dashboard = Dashboard((480, 320))
-        overview = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open", 1, 0, 10, 0)
+        overview = DashboardState("120.0", "Internal", "STOPPED", 1, 0, _STOPPED_MASTER, _CLOSED_CUE, 10, 0)
         decks = DecksState(None, None, None, (), 0)
         controls = MixerControls(-6.0, (0, 0, 0), False, False)
         mixer = MixerState(0, MasterStrip(-1.9, None), True, tuple(MixerStrip(i, i == 1, controls) for i in range(1, 9)))
