@@ -10,6 +10,7 @@ from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from vcpi.audio.cue import CueStatus
 from vcpi.models import ScreenPages, TrackFocus
 from vcpi.presentation.logo import LOGO
 from vcpi.presentation.turing_smart_screen import (
@@ -180,6 +181,7 @@ class StartupScreenTests(unittest.TestCase):
         mem_samples = (100.0, 99.9, 76.8, OSError(), 61.2, 61.0, 58.2)
         host = SimpleNamespace(
             screen_pages=ScreenPages(), track_focus=TrackFocus(),
+            cue=SimpleNamespace(snapshot=CueStatus),
             engine=SimpleNamespace(underruns=0, running=False, failure=None, audio_output_name=None, tracks=()),
             timeline=SimpleNamespace(cached_snapshot=SimpleNamespace(
                 bpm=120.0, active_source="internal", source="internal", running=False, beat=0.0, status="internal",

@@ -1,5 +1,6 @@
 """Exercise the cue lifeline and real mmap/spawn with only the device edges faked."""
 
+import json
 import multiprocessing as mp
 from multiprocessing.connection import wait
 from multiprocessing.reduction import DupFd
@@ -17,6 +18,7 @@ from vcpi.audio.cue import _probe_child as run_probe
 from vcpi.commands.context import CommandContext
 from vcpi.commands.devices import audio
 from vcpi.host import VcpiCore
+from vcpi.main import _boot_host, _build_parser
 from vcpi.models import InstrumentTrack, NUM_TRACKS
 
 
@@ -71,6 +73,11 @@ class MasterOwner:
         self.sample_rate = 44100
         self.buffer_size = 512
         self.tracks = [None] * NUM_TRACKS
+        self.master_effects = []
+        self.master_gain = 1.0
+        self.channel_map = {}
+        self.state_lock = threading.RLock()
+        self.sync_state = Mock()
         self.add_state_listener = Mock()
         self.remove_state_listener = Mock()
         self.enqueue_cue = Mock()
@@ -87,11 +94,21 @@ class MasterOwner:
         else:
             self.cue_detached.clear()
 
+    def set_master_gain(self, gain):
+        self.master_gain = gain
+
     def track_peak(self, index):
         return 0.0
 
     def request(self, operation, **kwargs):
         self.requests.append(operation)
+        if operation == 'start_audio' and (target := kwargs['output_device']) is not None:
+            key = 'index' if isinstance(target, int) else 'name'
+            device = next((entry for entry in self.audio_devices if entry[key] == target), None)
+            if device is None:
+                raise ValueError(f'unknown output {target!r}')
+            self.audio_output_index = device['index']
+            self.audio_output_name = device['name']
         self.running = operation == 'start_audio'
 
     def shutdown(self):
@@ -130,6 +147,15 @@ class HeadphoneCueTests(unittest.TestCase):
         audio(CommandContext(self.host, lines.append), args)
         return '\n'.join(lines)
 
+    def boot(self, path, engine, *flags):
+        engine.running = False
+        args = _build_parser().parse_args(['serve', '--session', str(path), *flags])
+        with patch('vcpi.host.RemoteAudioEngine', return_value=engine):
+            host = _boot_host(args)
+        self.addCleanup(host.shutdown, save=False)
+        host._stop_deck_clock()
+        return host
+
     def test_start_follows_shared_focus_until_disarm_and_reopen(self):
         self.host.track_focus.select(3)
         self.assertIn('on (track 4) | level=0.1 | mix=0', self.command('cue start "Xone K2"'))
@@ -151,9 +177,107 @@ class HeadphoneCueTests(unittest.TestCase):
         self.engine.enqueue_cue.assert_not_called()
         self.assertIn('on (track 1)', self.command('cue on'))
         self.engine.enqueue_cue.assert_called_once_with(0, 0.05, 0.5)
-        self.assertIn('on (track 1) | level=0.1 | mix=0', self.command('cue start 1'))
-        self.engine.enqueue_cue.assert_called_with(0, 0.1, 0)
+        self.assertIn('on (track 1) | level=0.05 | mix=0.5', self.command('cue start 1'))
+        self.engine.enqueue_cue.assert_called_with(0, 0.05, 0.5)
         self.assertEqual(self.engine.requests, [])
+
+    def test_explicit_cue_stop_persists_controls_without_reopening_the_device(self):
+        self.command('cue start 1')
+        self.command('cue level 0.35')
+        self.command('cue mix 0.75')
+        self.command('cue stop')
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            self.host.save_session(str(path))
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved['headphone_cue'],
+                             {'device': None, 'armed': False, 'level': 0.35, 'mix': 0.75})
+
+            engine = MasterOwner()
+            engine.running = False
+            with patch('vcpi.host.RemoteAudioEngine', return_value=engine):
+                restored = VcpiCore(session_path=str(path))
+            self.addCleanup(restored.shutdown, save=False)
+            restored._stop_deck_clock()
+            restored.restore_session(start_audio=False)
+            self.assertIsNone(engine.buffer)
+            engine.enqueue_cue.assert_not_called()
+            restored.start_audio()
+            self.assertIsNone(engine.buffer)
+            restored.start_cue(1)
+            engine.enqueue_cue.assert_called_once_with(0, 0.35, 0.75)
+
+            # Existing format-3 snapshots without cue settings use the defaults.
+            del saved['headphone_cue']
+            path.write_text(json.dumps(saved))
+            restored.restore_session()
+            self.assertIsNone(engine.buffer)
+            restored.start_cue(1)
+            engine.enqueue_cue.assert_called_with(0, 0.1, 0)
+
+    def test_session_reopens_named_cue_with_saved_arm_state(self):
+        self.host.track_focus.select(5)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            for armed in (True, False):
+                with self.subTest(armed=armed):
+                    self.command('cue start 1')
+                    self.command('cue level 0.35')
+                    self.command('cue mix 0.75')
+                    if not armed:
+                        self.command('cue off')
+                    self.host.save_session(str(path))
+                    self.assertEqual(json.loads(path.read_text())['headphone_cue'], {
+                        'device': 'Xone K2', 'armed': armed, 'level': 0.35, 'mix': 0.75,
+                    })
+
+                    engine = MasterOwner()
+                    engine.audio_devices[1]['index'] = 8
+                    engine.audio_devices[2]['index'] = 1  # The old cue index is no longer the K2.
+                    engine.audio_devices.append(dict(index=9, name='Alternate DAC', max_output_channels=2))
+                    flags = ('--output', 'Alternate DAC') if armed else ()
+                    restored = self.boot(path, engine, *flags)
+                    self.assertEqual(engine.requests, ['start_audio'])
+                    self.assertEqual(engine.audio_output_name, 'Alternate DAC' if armed else 'Pi DAC')
+                    self.assertEqual(restored.cue.snapshot().index, 8)
+                    engine.enqueue_cue.assert_called_once_with(5 if armed else -1, 0.35, 0.75)
+
+                    if armed:
+                        skipped_engine = MasterOwner()
+                        skipped = self.boot(path, skipped_engine, '--no-restore', '--output', 'Pi DAC')
+                        self.assertTrue(skipped_engine.running)
+                        self.assertIsNone(skipped.cue.snapshot().index)
+                        skipped_engine.enqueue_cue.assert_not_called()
+
+    def test_unavailable_saved_cue_leaves_master_running_and_keeps_selection(self):
+        self.host.start_cue(1)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            self.host.save_session(str(path))
+            engine = MasterOwner()
+            device = engine.audio_devices.pop(1)
+            with self.assertLogs('vcpi.audio.cue', level='WARNING'):
+                restored = self.boot(path, engine)
+            self.assertTrue(engine.running)
+            self.assertIsNone(engine.buffer)
+            self.assertIn('Xone K2', restored.cue.snapshot().error)
+            restored.save_session()
+            self.assertEqual(json.loads(path.read_text())['headphone_cue']['device'], 'Xone K2')
+
+            engine.audio_devices.append(device)
+            with self.assertLogs('vcpi.audio.cue', level='WARNING'):
+                restored.start_audio('Xone K2')
+            self.assertTrue(engine.running)
+            self.assertIsNone(engine.buffer)
+            self.assertIn('different audio devices', restored.cue.snapshot().error)
+            engine.enqueue_cue.assert_not_called()
+
+            restored.restore_session(start_audio=False)
+            self.assertIsNone(engine.buffer)
+            engine.enqueue_cue.assert_not_called()
+            restored.start_audio('Pi DAC')
+            engine.enqueue_cue.assert_called_once_with(0, 0.1, 0)
 
     def test_k2_phones_shift_adjusts_headphones_and_keeps_all_strip_eq(self):
         self.engine.enqueue_track_change = Mock()
@@ -221,15 +345,20 @@ class HeadphoneCueTests(unittest.TestCase):
         self.assertEqual(self.engine.audio_devices[0]['name'], 'Pi DAC')
         self.assertEqual(self.engine.requests, [])
 
-    def test_master_stop_and_restart_release_cue(self):
-        for action in (self.host.start_audio, self.host.stop_audio):
-            self.host.start_cue(1)
-            pid = self.host.cue._worker.process.pid
-            action()
-            self.assertIn('closed', self.command('cue'))
-            self.assertIsNone(self.engine.buffer)
-            self.assertNotIn(pid, [p.pid for p in mp.active_children()])
-        self.assertEqual(self.engine.requests, ['start_audio', 'stop_audio'])
+    def test_master_stop_and_restart_reopen_cue_without_leaking_workers(self):
+        self.host.start_cue(1)
+        pid = self.host.cue._worker.process.pid
+        self.host.stop_audio()
+        self.assertIn('closed', self.command('cue'))
+        self.assertIsNone(self.engine.buffer)
+        self.assertNotIn(pid, [p.pid for p in mp.active_children()])
+        self.host.start_audio()
+        self.assertIn('[1] Xone K2 | on (track 1)', self.command('cue'))
+        pid = self.host.cue._worker.process.pid
+        self.host.start_audio()
+        self.assertIn('[1] Xone K2 | on (track 1)', self.command('cue'))
+        self.assertNotIn(pid, [p.pid for p in mp.active_children()])
+        self.assertEqual(self.engine.requests, ['stop_audio', 'start_audio', 'start_audio'])
 
     def test_driver_start_failure_is_bounded_and_leaves_master_running(self):
         self.assertIn('device is busy', self.command('cue start 2'))

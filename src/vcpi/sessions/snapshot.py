@@ -110,6 +110,7 @@ def _snapshot_cached(host: VcpiCore) -> dict:
         "xonek2_out": host.preferred_xonek2_ports["output"],
     }
 
+    cue = host.cue.snapshot()
     return {
         "version": 3,
         "focus": host.track_focus.snapshot()[0] + 1,
@@ -119,6 +120,8 @@ def _snapshot_cached(host: VcpiCore) -> dict:
         "link_enabled": host.link.enabled,
         "clock_source": host.timeline.source,
         "master_gain": host.engine.master_gain,
+        "headphone_cue": {"device": cue.preferred_device, "armed": cue.preferred_armed,
+                          "level": cue.level, "mix": cue.mix},
         "routing": routing,
         "tracks": tracks_data,
         "master_effects": master_fx_data,

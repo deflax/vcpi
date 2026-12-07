@@ -108,6 +108,11 @@ without a saved or explicit output stays stopped; use `audio start [device]`.
 This restores the previous saved-output behavior: no separate running/stopped
 flag is stored, so even an output stopped before saving is reopened on restart.
 
+A saved headphone output reopens only after the master starts, including when
+`--output` overrides the master. It keeps its saved on/off state. If the
+headphone device is missing or matches the master, only the cue stays closed.
+`--no-restore` skips the saved cue as well.
+
 Precedence for tempo, timing source, Link, and device connections is **defaults → restored
 session → explicit startup options**. Overridden saved connections are not
 opened first. Explicit `--midi-input` replaces the saved input selection; use
@@ -141,6 +146,8 @@ as **CPU** and **MEM** percentages). Both refresh about once a second; CPU usage
 is averaged across all cores. The bar phase lights one marker at a time and
 jumps to the next on each beat. The beat count and marker follow the shared
 transport and freeze when it stops.
+**CUE VOL** and **MIX** show the headphone settings as percentages, even when
+cue is off. A mix of 100% is master-only.
 Each dashboard page shows the daemon's seven-character commit ID beside the vcpi
 wordmark when the revision is known.
 Clock health shows Link peer count, BeatStep Pro lock, or waiting/holdover

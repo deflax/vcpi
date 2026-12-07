@@ -10,6 +10,7 @@ Saved state includes:
     no derived analysis, transient nudge or VST chunk
   - Shared track focus (one-based)
   - Master gain
+  - Headphone cue device, arm state, level and cue/master mix
   - MIDI channel -> track routing
   - Shared timeline BPM and source selection, Link enabled state
   - Audio/MIDI device connection targets
@@ -24,6 +25,7 @@ import logging
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING
 
+from vcpi.audio.cue import DEFAULT_CUE_STATUS
 from vcpi.link import validate_bpm
 from vcpi.models import NUM_TRACKS
 
@@ -78,6 +80,20 @@ def restore(host: VcpiCore, path: Optional[Path] = None, *,
     clock_source = data.get("clock_source", "auto")
     if "clock_source" not in skip_settings and clock_source not in ("auto", "internal", "link", "beatstep"):
         raise ValueError("clock_source must be auto, internal, link, or beatstep")
+    cue = data.get("headphone_cue", {})
+    if not isinstance(cue, dict):
+        raise ValueError("headphone_cue must be an object")
+    cue_level = cue.get("level", DEFAULT_CUE_STATUS.level)
+    cue_mix = cue.get("mix", DEFAULT_CUE_STATUS.mix)
+    for name, value in (("level", cue_level), ("mix", cue_mix)):
+        if type(value) not in (int, float) or not 0 <= value <= 1:
+            raise ValueError(f"headphone_cue.{name} must be a number between 0 and 1")
+    cue_device = cue.get("device")
+    if cue_device is not None and (not isinstance(cue_device, str) or not cue_device.strip()):
+        raise ValueError("headphone_cue.device must be a full device name or null")
+    cue_armed = cue.get("armed", False)
+    if type(cue_armed) is not bool or (cue_armed and cue_device is None):
+        raise ValueError("headphone_cue.armed must be a boolean and needs a device when true")
     for track in data.get("tracks", []):
         if track is not None and track.get("kind") == "deck":
             deck = track.get("deck", {})
@@ -111,6 +127,7 @@ def restore(host: VcpiCore, path: Optional[Path] = None, *,
     mg = data.get("master_gain")
     if mg is not None:
         host.engine.set_master_gain(mg)
+    host.cue.restore_settings(level=cue_level, mix=cue_mix, device=cue_device, armed=cue_armed)
 
     _restore_phases._restore_tracks(host, data, errors)
     _restore_phases._restore_master_effects(host, data, errors)

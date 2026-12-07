@@ -625,13 +625,14 @@ class VcpiCore:
         if isinstance(selected, str) and selected.strip().isdigit():
             selected = int(selected.strip())
         with self._audio_device_lock:
-            self.cue.stop()
+            self.cue.stop(forget=False)
             self.engine.request("start_audio", output_device=selected)
             self.preferred_output_device = self.engine.audio_output_name or selected
+            self.cue.resume()
 
     def stop_audio(self):
         with self._audio_device_lock:
-            self.cue.stop()
+            self.cue.stop(forget=False)
             self.engine.request("stop_audio")
 
     def start_link(self, bpm: Optional[float] = None):

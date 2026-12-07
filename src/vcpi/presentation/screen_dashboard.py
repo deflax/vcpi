@@ -43,6 +43,7 @@ _CPU_TILE = (160, 12, 64, 26)
 _MEM_TILE = (224, 12, 96, 26)
 _PHASE_TILE = (160, 194, 288, 16)
 _CLOCK_HEALTH_TILE = (320, 101, 128, 19, 13)
+_CUE_TILE = (160, 230, 192, 24)
 _WARNING_TILE = (32, 291, 416, 25, 17)
 _UNDERRUN_NOTICE_SECONDS = 5.0
 _DECK_TITLE_Y = 84
@@ -77,7 +78,7 @@ _TILES = (
     (32, 82, 256, 83, 82),  # BPM
     (320, 75, 128, 26, 20),  # Clock
     (320, 137, 128, 32, 20),  # Transport
-    (320, 226, 128, 31, 20),  # Audio state
+    (352, 226, 96, 31, 20),  # Audio state
     (32, 255, 416, 34, 26),  # Output device
     (32, 187, 96, 29, 26),  # Running beat number
 )
@@ -96,6 +97,8 @@ class DashboardState(NamedTuple):
     output: str
     beat: int | None
     bar_phase: int | None  # Zero-based beat within the bar
+    cue_volume_percent: int
+    cue_mix_percent: int
     clock_health: Notice | None = None
     warning: Notice | None = None
     cpu_percent: int | None = None
@@ -234,8 +237,10 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False,
         whole_beat = floor(sample.beat)
         beat = whole_beat + 1
         bar_phase = whole_beat % _BAR_BEATS
+    cue = host.cue.snapshot()
     return DashboardState(tempo, _CLOCKS[sample.active_source],
                           "RUNNING" if sample.running else "STOPPED", audio, output, beat, bar_phase,
+                          round(cue.level * 100), round(cue.mix * 100),
                           _clock_health(host, sample), warning, cpu_percent, mem_percent)
 
 
@@ -612,6 +617,20 @@ class Dashboard:
                 colour = _TIMING if index in (0, 5) and value is not None else _TEXT
             ImageDraw.Draw(tile).text((0, height // 2), _clip(text, width, font),
                                      colour, font=font, anchor="lm")
+            if full is not None:
+                full.paste(tile, (x, y))
+            else:
+                yield x, y, tile
+        if (previous is None or state.cue_volume_percent != previous.cue_volume_percent
+                or state.cue_mix_percent != previous.cue_mix_percent):
+            x, y, width, height = _CUE_TILE
+            tile = Image.new("RGB", (width, height), _BACKGROUND)
+            draw = ImageDraw.Draw(tile)
+            font = self._fonts[13]
+            for left, right, label, value in ((0, 95, "CUE VOL", state.cue_volume_percent),
+                                              (108, 173, "MIX", state.cue_mix_percent)):
+                draw.text((left, height // 2), label, _MUTED, font=font, anchor="lm")
+                draw.text((right, height // 2), f"{value}%", _TEXT, font=font, anchor="rm")
             if full is not None:
                 full.paste(tile, (x, y))
             else:

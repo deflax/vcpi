@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 from rich.console import Console
 
+from vcpi.audio.cue import HeadphoneCue
 from vcpi.controllers.akai_midimix import KNOB_CCS, MUTE_NOTES, MidiMixController
 from vcpi.controllers.midi_input import MidiInputController
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot, apply_deck_status
@@ -231,6 +232,7 @@ class DeckCLITests(unittest.TestCase):
         self.host.timeline = SimpleNamespace(bpm=120, source="auto")
         self.host.sequencer = SimpleNamespace(snapshot=lambda: [])
         self.host.track_focus = TrackFocus()
+        self.host.cue = HeadphoneCue(self.engine, self.host.track_focus)
         saved = snapshot(self.host)["tracks"][0]
         self.assertNotIn("native_state", saved)
         self.assertEqual(base64.b64decode(saved["effects"][0]["native_state"]), b"effect-state")

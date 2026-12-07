@@ -74,9 +74,9 @@ for the same physical output.
 Plug headphones into the K2's front jack: preview uses USB playback **1–2**;
 the rear RCA pair **3–4** stays silent. Start with a low software cue level.
 
-Opening the cue starts preview of the focused track at level **0.1** with the
-mix set to focused cue only. Preview follows focus across all tracks. The cue side hears the
-stereo track after inserts and EQ but before trim, fader, mute and solo. The
+Opening the cue uses the current level and mix. With no saved settings, the
+level starts at **0.1** and the mix is focused cue only. Preview follows focus
+across all tracks. The cue side hears the stereo track after inserts and EQ but before trim, fader, mute and solo. The
 master side hears the finished master output, including master FX and gain.
 Mixing the two in headphones never changes the house mix. An empty focused
 track contributes silence.
@@ -88,16 +88,21 @@ blend. Tap P again to restore normal encoder controls. Neither tap switches
 preview on or off. The focused strip button above the fader blinks on clipping;
 **O** only resets deck phase.
 
-`audio cue off` silences headphones; `audio cue on` resumes preview;
-`audio cue stop` releases the device.
-Explicit master stop/start also closes cue. If the K2 stops delivering audio,
-preview closes without changing the Pi DAC. `audio cue`, `status`, and
-`audio diagnose` all show the headphone device, source, level and mix when
-open, or the failure when it closes unexpectedly. After reconnecting, use
-`audio cue devices` to get fresh indexes,
-then start cue on the K2 again. Until you request a fresh cue list,
-`audio cue start` uses the master's cached `audio devices` catalog. Device,
-level, mix and arm state are not saved in sessions.
+`audio cue off` silences headphones without closing the device; `audio cue on`
+resumes preview. `audio cue stop` releases and forgets the device but keeps
+the cue level and mix.
+
+Sessions save the headphone device by name, whether preview was armed, the
+level, and the mix. The device reopens after master audio starts, staying
+silent if it was saved with `audio cue off`. Stopping master audio releases the
+headphone device until the master starts again.
+
+If the saved cue device is unavailable or conflicts with the master, the master
+still runs. `audio cue`, `status`, and `audio diagnose` show the cue failure or
+the device, source, level and mix when open. To reconnect it without restarting
+the master, use `audio cue devices` to get fresh indexes, then `audio cue start`
+to select it. Until you request a fresh cue list, manual cue start uses the
+master's cached `audio devices` catalog.
 
 ### Diagnosing a running but silent engine
 

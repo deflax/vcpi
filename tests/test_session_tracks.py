@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from vcpi.audio.cue import HeadphoneCue
 from vcpi.audio_state import PluginSnapshot
 from vcpi.host import VcpiCore
 from vcpi.models import InstrumentTrack, NUM_TRACKS, TrackFocus
@@ -67,6 +68,7 @@ class TrackSessionTests(unittest.TestCase):
         host.engine.state_lock = nullcontext()
         host.engine.master_effects = []
         host.track_focus = TrackFocus()
+        host.cue = HeadphoneCue(host.engine, host.track_focus)
         for kind in ("vcv", "pd"):
             with self.subTest(kind=kind):
                 track = InstrumentTrack(
@@ -211,3 +213,19 @@ class TrackSessionTests(unittest.TestCase):
                     self.assertTrue(host.engine.running)
                     self.assertEqual(host.timeline.bpm, 123)
                     self.assertEqual(focus.snapshot()[0], 3)
+
+    def test_invalid_headphone_cue_rejects_before_mutating_host(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session.json"
+            for payload in (None, [], {"device": 2}, {"device": " "}, {"armed": True},
+                            {"device": "Headphones", "armed": 1}, *(
+                {name: value}
+                for name in ("level", "mix")
+                for value in (None, True, "0.5", -0.01, 1.01, float("nan"), float("inf"))
+            )):
+                with self.subTest(payload=payload):
+                    path.write_text(json.dumps({"version": 3, "headphone_cue": payload}))
+                    host = Mock()
+                    with self.assertRaisesRegex(ValueError, "headphone_cue"):
+                        restore(host, path)
+                    self.assertEqual(host.mock_calls, [])
