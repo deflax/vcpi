@@ -183,6 +183,40 @@ class AudioProcessTests(unittest.TestCase):
         self.assertIsNone(engine.tracks[4].worker_failure)
         self.assertEqual(engine.tracks[4].worker_pid, track.worker_pid)
 
+    def test_k2_flashes_only_accepted_jumps_from_the_audio_owner(self):
+        rate = 16000
+        audio = np.zeros(16 * rate)
+        t = np.arange(rate // 40) / rate
+        pulse = 0.7 * np.exp(-t * 180) * np.cos(2 * np.pi * 800 * t)
+        for start in range(round(0.137 * rate), len(audio) - len(pulse), rate // 2):
+            audio[start:start + len(pulse)] = pulse
+        with wave.open(str(self.sample), "wb") as sample:
+            sample.setnchannels(1)
+            sample.setsampwidth(2)
+            sample.setframerate(rate)
+            sample.writeframes((audio * 32767).astype("<i2").tobytes())
+        catalog = make_catalog("jumps", [
+            {"id": "audio", "path": str(self.sample), "title": "Audio", "bpm_hint": 120},
+        ], sync=False)
+        self.host.engine.request("load_deck", track_index=0, catalog=catalog, name="Jump Deck")
+        notes = []
+        short_jump = threading.Event()
+
+        def send(message):
+            status, note, _ = message
+            if status == 0x9E and 28 <= note <= 31 and note not in notes:
+                notes.append(note)
+                if note == 30:
+                    short_jump.set()
+
+        k2 = self.host.xonek2
+        with patch.object(k2, "_output", SimpleNamespace(name="K2", send=send)):
+            for note in (28, 31, 30):  # Past the start (rejected), +4 bars, then +1 bar.
+                k2.on_midi(([0x9E, note, 127], 0))
+                k2.on_midi(([0x8E, note, 127], 0))
+            self.assertTrue(short_jump.wait(2), notes)
+            self.assertEqual(notes, [31, 30])
+
     def test_beatstep_resumes_only_decks_paused_by_stop(self):
         self.load_track(0, "playing")
         self.load_track(1, "paused")

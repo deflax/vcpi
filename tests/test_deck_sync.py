@@ -108,23 +108,23 @@ class NativeDeckSyncTests(unittest.TestCase):
         position = before["position"]
         for beats in (-4, -16, 16, 4):
             with self.subTest(beats=beats):
-                plugin.deck_command("beat_jump", beats)
+                self.assertIs(plugin.deck_command("beat_jump", beats), True)
                 position += beats * beat_seconds
                 status = self.settle_request(deck)
                 self.assertAlmostEqual(status["position"], position)
                 self.assertFalse(status["play"])
                 self.assertEqual(status["cue"], 0.25)
         for beats in (4, 4, -4):
-            plugin.deck_command("beat_jump", beats)
+            self.assertIs(plugin.deck_command("beat_jump", beats), True)
         status = self.settle_request(deck)
         self.assertAlmostEqual(status["position"], position + 4 * beat_seconds)
 
         for beats in (-64, 64):
-            plugin.deck_command("beat_jump", beats)
+            self.assertIs(plugin.deck_command("beat_jump", beats), False)
             self.assertEqual(plugin.deck_status()["request_id"], status["request_id"])
         self.clock([deck], 100)
         plugin.set_parameter("loop", True)
-        plugin.deck_command("beat_jump", -4)
+        self.assertIs(plugin.deck_command("beat_jump", -4), False)
         self.assertEqual(plugin.deck_status()["request_id"], status["request_id"])
         self.assertEqual(plugin.deck_status()["loop_state"], "armed")
 
@@ -138,7 +138,7 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.clock([deck], bpm * 1.05, beat=beat - status["phase_offset"])
         self.render([deck], 0.15)
         before = plugin.deck_status()
-        plugin.deck_command("beat_jump", 16)
+        self.assertIs(plugin.deck_command("beat_jump", 16), True)
         status = self.settle_request(deck)
         self.assertTrue(status["play"])
         self.assertTrue(status["sync_active"])
@@ -154,11 +154,11 @@ class NativeDeckSyncTests(unittest.TestCase):
         deck = self.deck(songs, sync_filter=False, position=4)
         plugin, _ = deck
         plugin.set_parameter("index", 2)
-        plugin.deck_command("beat_jump", 4)
+        self.assertIs(plugin.deck_command("beat_jump", 4), False)
         status = self.settle_request(deck)
         self.assertEqual(status["track_id"], "1")
         self.assertEqual(status["bpm"], 0)
-        plugin.deck_command("beat_jump", 4)
+        self.assertIs(plugin.deck_command("beat_jump", 4), False)
         self.assertEqual(plugin.deck_status()["request_id"], status["request_id"])
         self.assertEqual(plugin.deck_status()["position"], status["position"])
 

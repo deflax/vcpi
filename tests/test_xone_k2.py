@@ -79,7 +79,7 @@ class XoneK2Tests(unittest.TestCase):
         self.tap(38)
         self.tap(39)
         self.tap(39)
-        self.tap(26)
+        self.tap(13)
         for note in (32, 33, 34):  # E, F and G no longer issue deck controls.
             self.tap(note)
         self.assertEqual(self.engine.enqueue_param_change.call_args_list, [
@@ -119,6 +119,57 @@ class XoneK2Tests(unittest.TestCase):
             call(1, "beat_jump", beats, generation=3) for beats in (-16, -4, 4, 16)
         ])
 
+    def test_n_cycles_phase_and_left_encoder_press_resets_only_when_unshifted(self):
+        self.tap(41)
+        self.midi(0x9E, 25, 127)
+        self.midi(0x9E, 25, 127)  # One cycle per physical press.
+        self.midi(0x9E, 25, 0)
+        self.tap(25)
+        self.tap(25)
+        self.tap(13)
+        self.tap(27)
+        self.tap(13)
+        self.focus.select(4)
+        self.tap(25)
+        self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
+            call(1, "phase_cycle", generation=3), call(1, "phase_cycle", generation=3),
+            call(1, "phase_cycle", generation=3), call(1, "phase_reset", generation=3),
+        ])
+        self.engine.enqueue_param_change.assert_not_called()
+
+    def test_accepted_navigation_flashes_the_matching_pad_once_or_twice(self):
+        port = Mock(spec=MidiOutPort)
+        port.name = "XONE:K2"
+        self.k2._output = port
+        self.focus.add_listener(self.k2.refresh_leds)
+        self.k2.refresh_leds()
+
+        with patch("vcpi.controllers.xone_k2.monotonic") as clock:
+            for direction, (short, long) in ((-1, (29, 28)), (1, (30, 31))):
+                with self.subTest(direction=direction):
+                    clock.return_value = 10.0
+                    port.send.reset_mock()
+                    self.k2.flash_jump(0, 2, direction * 4)
+                    self.k2.flash_jump(0, 2, direction * 16)
+                    for now in (10.125, 10.25, 10.375, 10.5):
+                        clock.return_value = now
+                        self.k2.poll_flashing_leds()
+                    self.assertEqual(port.send.call_args_list, [
+                        call([0x9E, short, 127]), call([0x9E, long, 127]),
+                        *(call([0x8E, note, 127]) for note in sorted((short, long))),
+                        call([0x9E, long, 127]), call([0x8E, long, 127]),
+                    ])
+
+            clock.return_value = 11.0
+            self.k2.flash_jump(0, 2, 16)
+            self.focus.select(1)
+            self.assertIn(call([0x8E, 31, 127]), port.send.call_args_list)
+            port.send.reset_mock()
+            self.k2.flash_jump(0, 2, 16)  # Reply for the old focus.
+            self.k2.flash_jump(1, 2, 16)  # Reply for a replaced generation.
+            self.k2.poll_flashing_leds()
+            port.send.assert_not_called()
+
     def test_follow_playlist_and_cancel_staged_song_do_not_change_playback(self):
         deck = self.engine.tracks[0].deck
         deck.update(track_id="one", index=1, play=True, sync_filter=False, tracks=[
@@ -145,15 +196,15 @@ class XoneK2Tests(unittest.TestCase):
 
     def test_nudges_release_to_original_generations(self):
         self.midi(0x9E, 24, 127)
-        self.midi(0x9E, 25, 127)  # Opposing held nudges cancel.
-        self.midi(0x9E, 25, 127)  # Duplicate note-on shouldn't retrigger a nudge.
+        self.midi(0x9E, 26, 127)  # Opposing held nudges cancel.
+        self.midi(0x9E, 26, 127)  # Duplicate note-on shouldn't retrigger a nudge.
         self.tap(41)
         self.midi(0x9E, 24, 0)    # Note-on with zero velocity is a release.
         self.midi(0x9E, 24, 127)  # A new nudge belongs to the newly focused deck.
         self.k2.clear_deck_holds(track_index=1)
         self.k2.close_input()
         self.midi(0x8E, 24, 127)  # Stale wire release after clearing is harmless.
-        self.midi(0x8E, 25, 127)
+        self.midi(0x8E, 26, 127)
         self.assertEqual(self.engine.enqueue_param_change.call_args_list, [
             call(0, "nudge", -1.0, generation=2), call(0, "nudge", 0.0, generation=2),
             call(0, "nudge", 1.0, generation=2), call(1, "nudge", -1.0, generation=3),

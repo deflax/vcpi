@@ -253,10 +253,12 @@ class _OwnerRuntime:
             elif action == "loop_toggle":
                 loop = deck["loop_state"] in ("armed", "looping", "resize queued")
                 self._queue_parameter_log(index, None, "loop", loop)
-            elif action in ("phase_reset", "phase_adjust"):
+            elif action in ("phase_reset", "phase_adjust", "phase_cycle"):
                 self._queue_parameter_log(index, None, "phase_offset", deck["phase_offset"])
             elif action == "cue_set":
                 self._queue_parameter_log(index, None, "cue", deck["cue"])
+            elif action == "beat_jump" and result is True:
+                self.engine._applied_updates.append(("deck_jump", index, self.generations[index], arguments["value"]))
         self.engine._applied_updates.extend(reply.get("updates", ()))
         if deck is not None:
             if pending_deck_name is not None:

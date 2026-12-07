@@ -63,7 +63,7 @@ public:
     DeckStatus status() const;
     double parameter(const std::string& key) const;
     double setParameter(const std::string& key, double value);
-    void command(const std::string& action, double value = 0);
+    std::optional<bool> command(const std::string& action, double value = 0);
     void setClock(double bpm, double beat, double sampledAtSeconds);
     void updateCatalog(const std::string& catalog, Ownership& ownership);
     void reorder(const std::vector<int>& slots);
@@ -158,7 +158,7 @@ private:
     void updateSliceLoop(bool replaced = false) noexcept;
     void setSlice(int pad, bool pressed) noexcept;
     void mixSlice(double ratio, float& left, float& right) noexcept;
-    void request(int track, double seconds, Mode mode);
+    bool request(int track, double seconds, Mode mode);
     bool prepare(Stream& stream, const Request& request, Track& track, bool requireGrid = false);
     bool prepareAudio(Stream& stream, double target, bool loopReturn = false);
     bool prepareLoop();

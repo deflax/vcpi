@@ -252,12 +252,13 @@ replug the K2 while vcpi is running, reopen the ports manually. Use
 | Three pot rows, top to bottom | High, mid, and low EQ on all four strips. |
 | Top encoders | Turn to step loop length; press to toggle that strip's deck loop. |
 | Four buttons just above the faders | Focus tracks 1–4. A button flashes red when its strip's post-fader peak reaches 0 dBFS, even if another strip is focused or headphone preview is off. Otherwise, only the focused strip lights. |
-| Lower left encoder | Adjust the focused deck's phase by 1/128 beat per step, from −0.5 to +0.5 beats. With **Phones Shift** on, adjust headphone volume instead. |
+| Lower left encoder | Turn to adjust the focused deck's phase by 1/128 beat per step, from −0.5 to +0.5 beats; press to reset to zero. With **Phones Shift** on, turning adjusts headphone volume and pressing does nothing. |
 | Lower right encoder | Turn to browse songs by BPM in the focused deck; press to load. With **Phones Shift** on, turning adjusts the headphone cue/master blend and pressing cannot load a song. |
 | Exit Setup (bottom right) | Flashes red when the master output peaks at 0 dBFS or higher. |
 
 Phase changes don't move focus or change tempo. They affect beat alignment
-when deck sync is active; **O** resets the correction to zero. Use the strip
+when deck sync is active. **N** cycles phase from 0 to +0.5 to −0.5 beats and
+back to 0; a phase in between returns to 0 on the first press. Use the strip
 buttons to focus tracks 1–4, or `focus <track>` for any track.
 
 The lower grid follows shared focus. Deck actions do nothing on a non-deck
@@ -272,7 +273,7 @@ Songs without a detected BPM use 120 BPM for the warning.
 | 1 | Play/pause | Cue jump | Cue set | Sync |
 | 2 (E–H) | — | — | — | Cancel staged song |
 | 3 (I–L) | Jump back 4 bars | Jump back 1 bar | Jump forward 1 bar | Jump forward 4 bars |
-| 4 (M–P) | Hold nudge slower | Hold nudge faster | Reset phase | Toggle **Phones Shift** (red note 27) |
+| 4 (M–P) | Hold nudge slower | Cycle phase (0, +0.5, −0.5) | Hold nudge faster | Toggle **Phones Shift** (red note 27) |
 
 In **Follow** mode, turning or pressing the lower-right encoder with Phones
 Shift off shows the focused deck's Playlist without moving track focus.
@@ -292,10 +293,12 @@ with sync off, and wait for matching beat phase during synced playback. A jump
 does nothing without a usable grid, while a loop is armed or active, while
 another deck move is loading, or if it would land outside the song. Quick
 presses before a jump lands add together.
+With MIDI output open, the button you pressed flashes once for an accepted
+one-bar jump or twice for an accepted four-bar jump. Rejected jumps stay dark.
 
 Nudge releases go to the deck that was focused when the key was pressed, even
 if focus has since moved. `audio cue start` opens a separate output and
-starts preview of the focused track. **O** resets phase without changing
+starts preview of the focused track. Phase and nudge controls don't change
 preview. The K2 headphone jack uses USB playback 1–2; the rear RCA outputs
 3–4 remain silent.
 See [headphone setup](audio.md#headphone-preview-on-the-xonek2).

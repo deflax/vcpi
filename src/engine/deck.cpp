@@ -351,20 +351,20 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
 bool Deck::cancelled(std::uint64_t id) const noexcept {
     return stopping.load(std::memory_order_acquire) || latestRequest.load(std::memory_order_acquire) != id;
 }
-void Deck::request(int track, double seconds, Mode mode) {
+bool Deck::request(int track, double seconds, Mode mode) {
     std::lock_guard<std::mutex> lock(controlMutex);
     const auto previous = latestRequest.load(std::memory_order_relaxed);
     if (mode == selection && track == appliedTrack.load(std::memory_order_acquire) &&
-        previous == finishedRequest.load(std::memory_order_acquire)) return;
+        previous == finishedRequest.load(std::memory_order_acquire)) return false;
     if (mode == beatJump) {
         const auto& stream = streams[current];
-        if (stream.grid.bpm <= 0 || loopState.load(std::memory_order_relaxed) != loopOff) return;
+        if (stream.grid.bpm <= 0 || loopState.load(std::memory_order_relaxed) != loopOff) return false;
         const bool waiting = previous != finishedRequest.load(std::memory_order_acquire);
-        if (waiting && (requested.mode != beatJump || requested.track != track)) return;
+        if (waiting && (requested.mode != beatJump || requested.track != track)) return false;
         // Stack rapid presses at the pending jump target, not the outgoing playhead.
         const auto origin = waiting ? requested.seconds : cursor / stream.rate;
         seconds = origin + seconds * 60 / stream.grid.bpm;
-        if (seconds < 0 || seconds >= stream.length / stream.rate) return;
+        if (seconds < 0 || seconds >= stream.length / stream.rate) return false;
     }
     if (mode != selection) {
         const auto loop = savedLoop();
@@ -391,6 +391,7 @@ void Deck::request(int track, double seconds, Mode mode) {
     if (mode == selection && track == appliedTrack.load(std::memory_order_acquire))
         finishedRequest.store(requested.id, std::memory_order_release);
     latestRequest.store(requested.id, std::memory_order_release);
+    return true;
 }
 void Deck::setError(std::uint64_t id, const std::string& text) {
     std::lock_guard<std::mutex> lock(controlMutex);
@@ -1542,7 +1543,7 @@ void Deck::setClock(double bpm, double beat, double sampledAtSeconds) {
     clockUpdated = true;
     clockReceived.store(true, std::memory_order_release);
 }
-void Deck::command(const std::string& action, double value) {
+std::optional<bool> Deck::command(const std::string& action, double value) {
     if (!std::isfinite(value)) throw std::invalid_argument("Deck command value must be finite");
     if (action == "slice_press" || action == "slice_release") {
         if (value < 1 || value > deckSliceCount || value != std::floor(value))
@@ -1550,6 +1551,9 @@ void Deck::command(const std::string& action, double value) {
         setSlice(static_cast<int>(value) - 1, action == "slice_press");
     } else if (action == "phase_reset") {
         setPhase(0);
+    } else if (action == "phase_cycle") {
+        const auto phase = phaseOffset.load(std::memory_order_relaxed);
+        setPhase(phase == 0 ? 0.5 : phase == 0.5 ? -0.5 : 0.0);
     } else if (action == "phase_adjust") {
         setPhase(std::clamp(phaseOffset.load(std::memory_order_relaxed) + value, -0.5, 0.5));
     } else if (action == "reanalyze") {
@@ -1563,7 +1567,7 @@ void Deck::command(const std::string& action, double value) {
     else if (action == "play_toggle") {
         setPlaying(!playing.load(std::memory_order_relaxed));
     } else if (action == "beat_jump") {
-        if (value != 0) request(appliedTrack.load(std::memory_order_relaxed), value, beatJump);
+        return value != 0 && request(appliedTrack.load(std::memory_order_relaxed), value, beatJump);
     } else if (action == "seek" || action == "cue_jump" || action == "cue" || action == "restore") {
         const auto mode = action == "cue" ? recall : action == "restore" ? restore
                          : action == "cue_jump" ? cueJump : seek;
@@ -1574,6 +1578,7 @@ void Deck::command(const std::string& action, double value) {
         if (mode == restore) { cueSeconds.store(bounded); nudgeTarget.store(0); }
         request(appliedTrack.load(std::memory_order_acquire), bounded, mode);
     } else throw std::invalid_argument("Unknown deck command: " + action);
+    return std::nullopt;
 }
 DeckStatus Deck::status() const {
     DeckStatus result;

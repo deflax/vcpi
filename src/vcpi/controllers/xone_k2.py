@@ -20,18 +20,21 @@ EQ_ROWS = tuple(zip((4, 8, 12), reversed(MIXER_EQ_BANDS)))
 LOOP_NOTES = range(52, 56)
 FOCUS_NOTES = range(40, 44)
 PHASE_CC, SONG_CC, SONG_LOAD = 20, 21, 14
+PHASE_RESET = 13
 EXIT_SETUP = 15  # Bottom-right switch, red return note D#0.
 CLIP_HZ = 4.0
 PHASE_STEP = 1 / 128  # Beats per detent.
 PLAY = 36
-NUDGE_DOWN, NUDGE_UP = 24, 25
+NUDGE_DOWN, PHASE_CYCLE, NUDGE_UP = 24, 25, 26
 PAD_ACTIONS = {PLAY: "play_toggle", 37: "cue_jump", 38: "cue_set", 39: "sync",
-               NUDGE_DOWN: "nudge_down", NUDGE_UP: "nudge_up", 26: "phase_reset"}
+               NUDGE_DOWN: "nudge_down", PHASE_CYCLE: "phase_cycle", NUDGE_UP: "nudge_up"}
 SONG_CANCEL = 35
 JUMP_BARS = {28: -4, 29: -1, 30: 1, 31: 4}
+JUMP_NOTES = {bars * 4: note for note, bars in JUMP_BARS.items()}
+JUMP_FLASH_PERIOD = 0.25
 PHONES_SHIFT = 27
 HANDLED_NOTES = {*LOOP_NOTES, *FOCUS_NOTES, *PAD_ACTIONS, *JUMP_BARS,
-                 SONG_LOAD, SONG_CANCEL, PHONES_SHIFT}
+                 PHASE_RESET, SONG_LOAD, SONG_CANCEL, PHONES_SHIFT}
 FEEDBACK_NOTES = (*LOOP_NOTES, PLAY, 39, PHONES_SHIFT)
 
 
@@ -61,6 +64,8 @@ class XoneK2Controller:
         self._lock = RLock()
         self._leds = {}
         self._flashes: dict[int, _Flash] = {}
+        self._jump_target: tuple[int, int, int] | None = None
+        self._jump_flashes: dict[int, float] = {}
         self._pressed = set()
         self._phones_shift = False
         self._holds = {}
@@ -107,6 +112,8 @@ class XoneK2Controller:
             finally:
                 self._leds.clear()
                 self._flashes.clear()
+                self._jump_flashes.clear()
+                self._jump_target = None
                 self._output.close()
 
     def _send_led(self, note, enabled):
@@ -154,17 +161,54 @@ class XoneK2Controller:
         clipping = self._engine.master_peak >= 1.0
         self._set_led(EXIT_SETUP, self._warning_led(EXIT_SETUP, False, CLIP_HZ if clipping else 0.0, now))
 
+    def flash_jump(self, index: int, generation: int, beats: float):
+        note = JUMP_NOTES.get(beats)
+        if note is None or self.output_port_name is None:
+            return
+        with self._lock:
+            focused, revision = self._focus.snapshot()
+            track = self._engine.tracks[focused]
+            if (self.output_port_name is None or focused != index
+                    or track is None or track.generation != generation):
+                return
+            target = index, revision, generation
+            if self._jump_target != target:
+                self._jump_flashes.clear()
+                self._jump_target = target
+            now = monotonic()
+            self._jump_flashes[note] = now
+            self._refresh_jump_leds(focused, revision, track, now)
+
+    def _refresh_jump_leds(self, focused, revision, track, now):
+        if self._jump_target is not None and (
+                track is None or self._jump_target != (focused, revision, track.generation)):
+            self._jump_target = None
+            self._jump_flashes.clear()
+        for note, bars in JUMP_BARS.items():
+            enabled = False
+            if (started := self._jump_flashes.get(note)) is not None:
+                elapsed = now - started
+                pulses = 1 if abs(bars) == 1 else 2
+                if elapsed < pulses * JUMP_FLASH_PERIOD:
+                    enabled = elapsed % JUMP_FLASH_PERIOD < JUMP_FLASH_PERIOD / 2
+                else:
+                    del self._jump_flashes[note]
+            self._set_led(note, enabled)
+        if not self._jump_flashes:
+            self._jump_target = None
+
     def poll_flashing_leds(self):
         if self.output_port_name is None:
             return
         with self._lock:
             if self.output_port_name is None:
                 return
-            focused, _ = self._focus.snapshot()
+            focused, revision = self._focus.snapshot()
             tracks = self._engine.tracks
             now = monotonic()
             self._set_led(PLAY, self._play_led(_deck(tracks[focused]), now))
             self._refresh_meter_leds(focused, tracks, now)
+            self._refresh_jump_leds(focused, revision, tracks[focused], now)
 
     def refresh_leds(self, indices=None):
         if self.output_port_name is None:
@@ -172,7 +216,7 @@ class XoneK2Controller:
         with self._lock:
             if self.output_port_name is None:
                 return
-            focused, _ = self._focus.snapshot()
+            focused, revision = self._focus.snapshot()
             if indices is not None and focused not in indices and all(i >= STRIPS for i in indices):
                 return
             tracks = self._engine.tracks
@@ -186,6 +230,7 @@ class XoneK2Controller:
                       self._phones_shift)
             for note, enabled in zip(FEEDBACK_NOTES, states):
                 self._set_led(note, enabled)
+            self._refresh_jump_leds(focused, revision, track, now)
 
     def on_midi(self, event):
         raw, _ = event
@@ -283,9 +328,10 @@ class XoneK2Controller:
         if note in FOCUS_NOTES:
             self._focus.select(note - FOCUS_NOTES.start, reselect=True)
             return
+        if note in (PHASE_RESET, SONG_LOAD) and self._phones_shift:
+            return
         if note == SONG_LOAD:
-            if not self._phones_shift:
-                self._song(0)
+            self._song(0)
             return
         if note == SONG_CANCEL:
             self._browse = None
@@ -305,6 +351,8 @@ class XoneK2Controller:
         elif note in JUMP_BARS:
             self._engine.enqueue_deck_command(index, "beat_jump", JUMP_BARS[note] * 4,
                                               generation=track.generation)
+        elif note == PHASE_RESET:
+            self._engine.enqueue_deck_command(index, "phase_reset", generation=track.generation)
         else:
             action = "loop_toggle" if strip_loop else PAD_ACTIONS[note]
             self._engine.enqueue_deck_command(index, action, generation=track.generation)
@@ -402,9 +450,9 @@ class XoneK2Controller:
         deck = _deck(track)
         deck_available = available if deck is not None else ("unavailable", "focus requires deck")
         label = f"Track {index + 1}"
-        bind("Left lower encoder", f"CC {PHASE_CC}", f"{label} phase offset",
+        bind("Left lower encoder", f"CC {PHASE_CC} / Note {PHASE_RESET}", f"{label} phase offset",
              deck.get("phase_offset", 0.0) if deck is not None else "-", index + 1,
-             deck_available, "relative; 1/128 beat per step; unshifted")
+             deck_available, "turn ±1/128 beat per step; press to reset; unshifted")
         cue = self._cue.snapshot() if self._cue is not None else None
         cue_open = cue is not None and cue.index is not None
         cue_available = available if cue_open else ("unavailable", "open audio cue first")
@@ -425,8 +473,15 @@ class XoneK2Controller:
         bind("Grid H", f"Note {SONG_CANCEL}", "Cancel staged song", candidate, index + 1,
              deck_available, "press")
         for note, action in PAD_ACTIONS.items():
-            bind(f"Grid {action}", f"Note {note}", f"{label}: {action}", "-", index + 1, deck_available,
-                 "hold" if note in (NUDGE_DOWN, NUDGE_UP) else "press")
+            if note == PHASE_CYCLE:
+                bind("Grid N", f"Note {note}", f"{label}: cycle phase",
+                     deck.get("phase_offset", 0.0) if deck is not None else "-", index + 1,
+                     deck_available, "press; 0 → +0.5 → −0.5 beats")
+            elif note in (NUDGE_DOWN, NUDGE_UP):
+                bind(f"Grid {'M' if note == NUDGE_DOWN else 'O'}", f"Note {note}",
+                     f"{label}: {action}", "-", index + 1, deck_available, "hold")
+            else:
+                bind(f"Grid {action}", f"Note {note}", f"{label}: {action}", "-", index + 1, deck_available, "press")
         jump_available = deck_available
         if deck is not None and not deck.get("bpm"):
             jump_available = ("unavailable", "requires beat grid")

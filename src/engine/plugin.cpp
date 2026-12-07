@@ -561,11 +561,11 @@ DeckStatus Plugin::deckStatus() const {
     std::lock_guard<std::mutex> lock(deckMutex);
     return deck->status();
 }
-void Plugin::deckCommand(const std::string& action, double value) {
+std::optional<bool> Plugin::deckCommand(const std::string& action, double value) {
     if (!deck) throw std::invalid_argument("Source is not a deck");
     std::lock_guard<std::mutex> deckLock(deckMutex);
     ControlOwnership lock(ownership);
-    deck->command(action, value);
+    return deck->command(action, value);
 }
 void Plugin::setDeckClock(double bpm, double beat, double sampledAtSeconds) {
     if (!deck) throw std::invalid_argument("Source is not a deck");

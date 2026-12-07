@@ -37,6 +37,7 @@ class RemoteAudioEngine:
     """Control-process facade: local snapshots, bounded inputs, explicit RPCs."""
 
     on_control_activity: Callable[[str, int | None, SourceControl | None], None] | None = None
+    on_deck_jump: Callable[[int, int, float], None] | None = None
 
     def __init__(self, sample_rate=44100, buffer_size=512):
         self.sample_rate = sample_rate
@@ -252,6 +253,8 @@ class RemoteAudioEngine:
 
     def _apply_updates(self, epoch, serial, updates):
         changed_tracks = set()
+        notify_jump = self.on_deck_jump
+        jumps = None
         with self._state_condition:
             if epoch == self._epoch:
                 for update in updates:
@@ -272,6 +275,10 @@ class RemoteAudioEngine:
                         if track is not None and track.generation == generation:
                             apply_deck_status(track, status)
                             changed_tracks.add(index)
+                    elif kind == "deck_jump" and notify_jump is not None:
+                        if jumps is None:
+                            jumps = []
+                        jumps.append(update)
                     elif kind == "track":
                         _, index, fields = update
                         track = self.tracks[index]
@@ -287,6 +294,12 @@ class RemoteAudioEngine:
             self._state_condition.notify_all()
         if changed_tracks:
             self._notify(sorted(changed_tracks))
+        if notify_jump is not None and jumps is not None:
+            for _, index, generation, beats in jumps:
+                try:
+                    notify_jump(index, generation, beats)
+                except Exception:
+                    logger.exception("deck jump feedback failed")
 
     def _read_updates(self):
         try:

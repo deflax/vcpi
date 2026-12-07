@@ -304,7 +304,7 @@ class HeadphoneCueTests(unittest.TestCase):
         self.engine.enqueue_cue.reset_mock()
         self.engine.tracks[0] = InstrumentTrack("Deck", "", None, source_type="deck", generation=3)
         self.engine.enqueue_deck_command = Mock()
-        for note in (26, 27, 27):  # O resets phase; neither O nor P toggles cue.
+        for note in (13, 27, 13, 27):  # Reset only works unshifted; neither button toggles cue.
             k2.on_midi(([0x9E, note, 127], 0))
             k2.on_midi(([0x8E, note, 127], 0))
         self.engine.enqueue_cue.assert_not_called()

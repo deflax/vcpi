@@ -227,6 +227,9 @@ class NativeDeckTests(unittest.TestCase):
                 self.assertEqual(plugin.get_parameter("phase_offset"), 0.125)
                 with self.assertRaises(ValueError):
                     self.backend.Plugin(self.catalog([path], phase_offset=value), 48000, 512, "deck")
+        for phase in (0, 0.5, -0.5, 0, 0.5):
+            plugin.deck_command("phase_cycle")
+            self.assertEqual(plugin.get_parameter("phase_offset"), phase)
         plugin.deck_command("phase_reset")
         self.assertEqual(plugin.get_parameter("phase_offset"), 0)
 
