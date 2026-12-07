@@ -20,12 +20,15 @@ FOCUS_NOTES = range(40, 44)
 FOCUS_CC, SONG_CC, SONG_LOAD = 20, 21, 14
 PAD_ACTIONS = {36: "play_toggle", 37: "cue_jump", 38: "cue_set", 39: "sync",
                32: "nudge_down", 33: "nudge_up", 34: "phase_reset"}
-SLICE_NOTES = {note: number for number, note in enumerate((28, 29, 30, 31, 24, 25), 1)}
+SONG_CANCEL = 35
+JUMP_BARS = {28: -4, 29: -1, 30: 1, 31: 4}
+SCREEN_KEYS = {24: "decks", 25: "playlist"}
 PHONES_SHIFT = 26
 HEADPHONE_PREVIEW = 27
 NUDGE_DOWN, NUDGE_UP = 32, 33
-HANDLED_NOTES = {*LOOP_NOTES, *FOCUS_NOTES, *PAD_ACTIONS, *SLICE_NOTES, SONG_LOAD, PHONES_SHIFT, HEADPHONE_PREVIEW}
-FEEDBACK_NOTES = (*FOCUS_NOTES, *LOOP_NOTES, 36, 39, HEADPHONE_PREVIEW)
+HANDLED_NOTES = {*LOOP_NOTES, *FOCUS_NOTES, *PAD_ACTIONS, *JUMP_BARS, *SCREEN_KEYS,
+                 SONG_LOAD, SONG_CANCEL, PHONES_SHIFT, HEADPHONE_PREVIEW}
+FEEDBACK_NOTES = (*FOCUS_NOTES, *LOOP_NOTES, 36, 39, PHONES_SHIFT, HEADPHONE_PREVIEW)
 
 
 def _clamp_step(position, delta, count):
@@ -47,6 +50,7 @@ class XoneK2Controller:
         self._lock = RLock()
         self._leds = {}
         self._pressed = set()
+        self._phones_shift = False
         self._holds = {}
         self._faders = {}
         self._pending = {}
@@ -78,6 +82,9 @@ class XoneK2Controller:
             self._pressed.clear()
             self._faders.clear()
             self.clear_deck_holds()
+            if self._phones_shift:
+                self._phones_shift = False
+                self.refresh_leds()
 
     def close_output(self):
         with self._lock:
@@ -113,6 +120,7 @@ class XoneK2Controller:
                       *(_deck(tracks[i]) is not None and tracks[i].deck.get("loop_state", "off") != "off"
                         for i in range(STRIPS)),
                       bool(deck and deck.get("play")), bool(deck and deck.get("sync")),
+                      self._phones_shift,
                       self._cue is not None and self._cue.snapshot().armed)
             for note, enabled in zip(FEEDBACK_NOTES, states):
                 if self._leds.get(note) != enabled and self._send_led(note, enabled):
@@ -141,7 +149,7 @@ class XoneK2Controller:
         if cc in (FOCUS_CC, SONG_CC):
             if not delta:
                 return
-            if PHONES_SHIFT in self._pressed:
+            if self._phones_shift:
                 if self._cue is not None:
                     if cc == FOCUS_CC:
                         self._cue.adjust("level", delta * 0.02)
@@ -202,6 +210,8 @@ class XoneK2Controller:
 
     def _press(self, note):
         if note == PHONES_SHIFT:
+            self._phones_shift = not self._phones_shift
+            self.refresh_leds()
             return
         if note == HEADPHONE_PREVIEW:
             if self._cue is not None:
@@ -211,31 +221,33 @@ class XoneK2Controller:
             self._focus.select(note - FOCUS_NOTES.start, reselect=True)
             return
         if note == SONG_LOAD:
-            if PHONES_SHIFT not in self._pressed:
+            if not self._phones_shift:
                 self._song(0)
+            return
+        if note == SONG_CANCEL:
+            self._browse = None
+            return
+        if note in SCREEN_KEYS:
+            self._pages.select(SCREEN_KEYS[note])
             return
         strip_loop = note in LOOP_NOTES
         index = note - LOOP_NOTES.start if strip_loop else self._focus.snapshot()[0]
         track = self._engine.tracks[index]
         if _deck(track) is None:
             return
-        target = index, track.generation
-        if note in SLICE_NOTES:
-            self._holds[note] = target
-            self._slice("slice_press", target, note)
-        elif note in (NUDGE_DOWN, NUDGE_UP):
+        if note in (NUDGE_DOWN, NUDGE_UP):
+            target = index, track.generation
             self._holds[note] = target
             self._nudge(target)
         elif note == 39:
             current, key, observed = self._param_state(index, track, "sync", False)
             self._set_param(key, observed, not current)
+        elif note in JUMP_BARS:
+            self._engine.enqueue_deck_command(index, "beat_jump", JUMP_BARS[note] * 4,
+                                              generation=track.generation)
         else:
             action = "loop_toggle" if strip_loop else PAD_ACTIONS[note]
             self._engine.enqueue_deck_command(index, action, generation=track.generation)
-
-    def _slice(self, action, target, note):
-        index, generation = target
-        self._engine.enqueue_deck_command(index, action, SLICE_NOTES[note], generation=generation)
 
     def _nudge(self, target):
         index, generation = target
@@ -245,10 +257,7 @@ class XoneK2Controller:
     def _release(self, note):
         target = self._holds.pop(note, None)
         if target is not None:
-            if note in SLICE_NOTES:
-                self._slice("slice_release", target, note)
-            else:
-                self._nudge(target)
+            self._nudge(target)
 
     def clear_deck_holds(self, track_index=None):
         with self._lock:
@@ -256,10 +265,7 @@ class XoneK2Controller:
             for note, target in tuple(self._holds.items()):
                 if track_index is None or track_index == target[0]:
                     del self._holds[note]
-                    if note in SLICE_NOTES:
-                        self._slice("slice_release", target, note)
-                    else:
-                        nudges.add(target)
+                    nudges.add(target)
             for target in nudges:
                 self._nudge(target)
             for key in tuple(self._pending):
@@ -339,7 +345,7 @@ class XoneK2Controller:
         cue_open = cue is not None and cue.index is not None
         cue_available = available if cue_open else ("unavailable", "open audio cue first")
         bind("Grid Phones Shift", f"Note {PHONES_SHIFT}", "Shift lower encoders",
-             PHONES_SHIFT in self._pressed, None, mode="hold")
+             self._phones_shift, None, mode="toggle")
         bind("Left lower encoder + Phones Shift", f"CC {FOCUS_CC}", "Headphone volume",
              cue.level if cue_open else "-", None, cue_available, "relative; 2% per step")
         bind("Right lower encoder + Phones Shift", f"CC {SONG_CC}", "Headphone cue/master mix",
@@ -355,10 +361,20 @@ class XoneK2Controller:
                                   if song["id"] == song_id), "-")
         bind("Right lower encoder", f"CC {SONG_CC} / Note {SONG_LOAD}", f"{label} song browse/load",
              candidate, index + 1, deck_available, "unshifted; turn to browse, press to load")
+        bind("Grid H", f"Note {SONG_CANCEL}", "Cancel staged song", candidate, index + 1,
+             deck_available, "press")
         for note, action in PAD_ACTIONS.items():
             bind(f"Grid {action}", f"Note {note}", f"{label}: {action}", "-", index + 1, deck_available,
                  "hold" if note in (NUDGE_DOWN, NUDGE_UP) else "press")
-        for note, number in SLICE_NOTES.items():
-            bind(f"Grid slice {number}", f"Note {note}", f"{label}: loop slice {number}", "-",
-                 index + 1, deck_available, "hold")
+        jump_available = deck_available
+        if deck is not None and not deck.get("bpm"):
+            jump_available = ("unavailable", "requires beat grid")
+        elif deck is not None and deck.get("loop_state", "off") != "off":
+            jump_available = ("unavailable", "exit loop first")
+        for key, (note, bars) in zip("IJKL", JUMP_BARS.items()):
+            unit = "bar" if abs(bars) == 1 else "bars"
+            bind(f"Grid {key}", f"Note {note}", f"{label}: jump {bars:+d} {unit}", "-", index + 1,
+                 jump_available, "press")
+        for key, (note, page) in zip("MN", SCREEN_KEYS.items()):
+            bind(f"Grid {key}", f"Note {note}", f"Pin {page.title()} screen", "-", None, mode="press")
         return bindings

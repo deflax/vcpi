@@ -99,6 +99,69 @@ class NativeDeckSyncTests(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, status)
             time.sleep(0.001)
 
+    def test_beat_jumps_use_song_grid_and_stack_while_pending(self):
+        deck = self.deck([self.percussion("jump-grid", 100, seconds=28)], bpm_hint=100,
+                         position=14, cue=0.25, sync=False)
+        plugin, _ = deck
+        before = plugin.deck_status()
+        beat_seconds = 60 / before["bpm"]
+        position = before["position"]
+        for beats in (-4, -16, 16, 4):
+            with self.subTest(beats=beats):
+                plugin.deck_command("beat_jump", beats)
+                position += beats * beat_seconds
+                status = self.settle_request(deck)
+                self.assertAlmostEqual(status["position"], position)
+                self.assertFalse(status["play"])
+                self.assertEqual(status["cue"], 0.25)
+        for beats in (4, 4, -4):
+            plugin.deck_command("beat_jump", beats)
+        status = self.settle_request(deck)
+        self.assertAlmostEqual(status["position"], position + 4 * beat_seconds)
+
+        for beats in (-64, 64):
+            plugin.deck_command("beat_jump", beats)
+            self.assertEqual(plugin.deck_status()["request_id"], status["request_id"])
+        self.clock([deck], 100)
+        plugin.set_parameter("loop", True)
+        plugin.deck_command("beat_jump", -4)
+        self.assertEqual(plugin.deck_status()["request_id"], status["request_id"])
+        self.assertEqual(plugin.deck_status()["loop_state"], "armed")
+
+    def test_synced_beat_jump_preserves_play_and_phase(self):
+        deck = self.deck([self.percussion("jump-live", seconds=24)], bpm_hint=120,
+                         play=True, position=3.7, cue=0.25, phase_offset=0.125)
+        plugin, _ = deck
+        status = plugin.deck_status()
+        bpm = status["bpm"]
+        beat = (status["position"] - status["beat_offset"]) * bpm / 60
+        self.clock([deck], bpm * 1.05, beat=beat - status["phase_offset"])
+        self.render([deck], 0.15)
+        before = plugin.deck_status()
+        plugin.deck_command("beat_jump", 16)
+        status = self.settle_request(deck)
+        self.assertTrue(status["play"])
+        self.assertTrue(status["sync_active"])
+        self.assertEqual(status["cue"], before["cue"])
+        self.assertEqual(status["phase_offset"], before["phase_offset"])
+        self.assertAlmostEqual(status["position"], before["position"] + 16 * 60 / bpm, delta=0.02)
+        self.assertAlmostEqual(status["playback_speed"], 1.05, delta=0.005)
+        self.assertAlmostEqual(status["beat_phase_error"], 0, delta=0.003)
+
+    def test_beat_jump_leaves_pending_song_load_and_gridless_song_alone(self):
+        songs = [self.percussion("jump-valid", seconds=20),
+                 self.percussion("jump-gridless", bpm=0, seconds=10)]
+        deck = self.deck(songs, sync_filter=False, position=4)
+        plugin, _ = deck
+        plugin.set_parameter("index", 2)
+        plugin.deck_command("beat_jump", 4)
+        status = self.settle_request(deck)
+        self.assertEqual(status["track_id"], "1")
+        self.assertEqual(status["bpm"], 0)
+        plugin.deck_command("beat_jump", 4)
+        self.assertEqual(plugin.deck_status()["request_id"], status["request_id"])
+        self.assertEqual(plugin.deck_status()["position"], status["position"])
+
     def test_active_loop_slices_retrigger_without_moving_the_slip_playhead(self):
         path = self.percussion("auto-chops")
         initial = dict(sync=False, play=True, position=0.29, loop_state="looping",

@@ -9,7 +9,7 @@ from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.host import VcpiCore
 from vcpi.midi import MidiOutPort
 from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
-from vcpi.presentation.screen_dashboard import Dashboard, PlaylistState, screen_state
+from vcpi.presentation.screen_dashboard import Dashboard, DecksState, PlaylistState, screen_state
 
 
 class XoneK2Tests(unittest.TestCase):
@@ -97,25 +97,54 @@ class XoneK2Tests(unittest.TestCase):
         self.cc(20, 64)
         self.assertEqual(self.focus.snapshot()[0], 0)
 
-    def test_nudges_and_slices_release_to_original_generations(self):
+    def test_grid_jumps_target_only_the_focused_deck(self):
+        self.tap(41)
+        for note in (28, 29, 30, 31):
+            self.tap(note)
+        self.focus.select(4)
+        self.tap(28)
+        self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
+            call(1, "beat_jump", beats, generation=3) for beats in (-16, -4, 4, 16)
+        ])
+
+    def test_screen_shortcuts_and_cancel_staged_song_do_not_change_playback(self):
+        deck = self.engine.tracks[0].deck
+        deck.update(track_id="one", index=1, play=True, sync_filter=False, tracks=[
+            {"id": song, "title": song, "path": f"/missing/{song}.wav"} for song in ("one", "two")
+        ])
+        host = cast(VcpiCore, SimpleNamespace(engine=self.engine, screen_pages=self.pages,
+                                              track_focus=self.focus, xonek2=self.k2))
+        self.pages.enable_auto()
+        self.tap(24)
+        self.assertEqual(self.pages.snapshot(), ("decks", "pinned"))
+        self.assertIsInstance(screen_state(host), DecksState)
+        self.pages.enable_follow()
+        self.tap(25)
+        self.assertEqual(self.pages.snapshot(), ("playlist", "pinned"))
+        self.cc(21, 1)
+        self.assertEqual([row.status for row in screen_state(host).rows], ["LOADED", "SELECT"])
+        self.tap(35)
+        self.assertEqual([row.status for row in screen_state(host).rows], ["LOADED", ""])
+        self.tap(14)
+        self.engine.enqueue_deck_command.assert_not_called()
+        self.engine.enqueue_deck_selection.assert_not_called()
+        self.assertEqual(self.focus.snapshot()[0], 0)
+
+    def test_nudges_release_to_original_generations(self):
         self.midi(0x9E, 32, 127)
         self.midi(0x9E, 33, 127)  # Opposing held nudges cancel.
-        self.midi(0x9E, 28, 127)
-        self.midi(0x9E, 28, 127)  # Duplicate note-on shouldn't retrigger a slice.
+        self.midi(0x9E, 33, 127)  # Duplicate note-on shouldn't retrigger a nudge.
         self.tap(41)
         self.midi(0x9E, 32, 0)    # Note-on with zero velocity is a release.
-        self.midi(0x8E, 28, 127)
-        self.midi(0x9E, 25, 127)
+        self.midi(0x9E, 32, 127)  # A new nudge belongs to the newly focused deck.
         self.k2.clear_deck_holds(track_index=1)
         self.k2.close_input()
-        self.midi(0x8E, 25, 127)  # Stale wire release after clearing is harmless.
-        self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
-            call(0, "slice_press", 1, generation=2), call(0, "slice_release", 1, generation=2),
-            call(1, "slice_press", 6, generation=3), call(1, "slice_release", 6, generation=3),
-        ])
+        self.midi(0x8E, 32, 127)  # Stale wire release after clearing is harmless.
+        self.midi(0x8E, 33, 127)
         self.assertEqual(self.engine.enqueue_param_change.call_args_list, [
             call(0, "nudge", -1.0, generation=2), call(0, "nudge", 0.0, generation=2),
-            call(0, "nudge", 1.0, generation=2), call(0, "nudge", 0.0, generation=2),
+            call(0, "nudge", 1.0, generation=2), call(1, "nudge", -1.0, generation=3),
+            call(1, "nudge", 0.0, generation=3), call(0, "nudge", 0.0, generation=2),
         ])
 
     def test_browse_does_not_load_and_tracks_song_identity_through_reorder(self):
@@ -182,10 +211,12 @@ class XoneK2Tests(unittest.TestCase):
         ])
         self.cc(21, 1)  # Stage two.
         self.midi(0x9E, 26, 127)
+        self.midi(0x9E, 26, 127)  # Duplicate note-on does not toggle again.
+        self.midi(0x9E, 26, 0)  # Releasing leaves the mode on.
         self.cc(21, 1)  # Does not browse to three, even without a cue device.
         self.tap(14)
         self.engine.enqueue_deck_selection.assert_not_called()
-        self.midi(0x9E, 26, 0)
+        self.tap(26)  # Return to deck controls.
         self.tap(14)
         self.engine.enqueue_deck_selection.assert_called_once_with(0, 2, "two", generation=track.generation)
 
@@ -210,6 +241,17 @@ class XoneK2Tests(unittest.TestCase):
         messages.clear()
         self.focus.select(4)
         self.assertEqual(messages, [[0x8E, 41, 127], [0x8E, 36, 127], [0x8E, 39, 127]])
+        messages.clear()
+        self.tap(26)
+        self.assertEqual(messages, [[0x9E, 26, 127]])
+        messages.clear()
+        self.tap(26)
+        self.assertEqual(messages, [[0x8E, 26, 127]])
+        messages.clear()
+        self.tap(26)
+        messages.clear()
+        self.k2.close_input()
+        self.assertEqual(messages, [[0x8E, 26, 127]])
         messages.clear()
         self.k2.close_output()
         self.assertEqual(messages, [[0x8E, 52, 127]])

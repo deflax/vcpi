@@ -150,7 +150,8 @@ class HeadphoneCueTests(unittest.TestCase):
         self.engine.enqueue_track_change = Mock()
         self.engine.tracks[3] = InstrumentTrack("Synth", "", None, source_type="pd", generation=4)
         k2 = self.host.xonek2
-        k2.on_midi(([0x9E, 26, 127], 0))  # Hold the pad immediately left of Preview.
+        k2.on_midi(([0x9E, 26, 127], 0))  # Tap the pad immediately left of Preview.
+        k2.on_midi(([0x8E, 26, 127], 0))
         k2.on_midi(([0xBE, 20, 1], 0))  # A closed output cannot open or change focus.
         self.assertIn('closed', self.command('cue'))
         self.assertEqual(self.host.track_focus.snapshot()[0], 0)
@@ -174,7 +175,7 @@ class HeadphoneCueTests(unittest.TestCase):
             k2.on_midi(([0xBE, cc, value], 0))  # Two's complement: -64 and +63.
         self.engine.enqueue_cue.assert_called_with(0, 0, 1)
 
-        k2.close_input()  # A disconnect releases the modifier even without a MIDI note-off.
+        k2.close_input()  # Closing the input resets the latched mode.
         k2.on_midi(([0xBE, 20, 1], 0))
         self.assertEqual(self.host.track_focus.snapshot()[0], 1)
         self.engine.enqueue_cue.assert_called_with(1, 0, 1)

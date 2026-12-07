@@ -76,8 +76,8 @@ private:
     enum State { free, preparing, ready, held, active, retired, loopReady };
     enum LoopError { noLoopError, loopTooLong, loopReadFailed };
     enum LoopStep { loopUnchanged, loopWaiting, loopWrapped };
-    enum Mode { selection, seek, cueJump, restart, recall, restore, reanalysis };
-    static bool liveSeek(Mode mode) noexcept { return mode == seek || mode == cueJump; }
+    enum Mode { selection, seek, cueJump, beatJump, restart, recall, restore, reanalysis };
+    static bool liveSeek(Mode mode) noexcept { return mode == seek || mode == cueJump || mode == beatJump; }
     // Atomic scalars keep concurrent status snapshots race-free. Only the
     // render owner writes remembered state, at successful selection commits.
     struct SongMemory {

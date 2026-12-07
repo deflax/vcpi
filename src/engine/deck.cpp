@@ -357,6 +357,16 @@ void Deck::request(int track, double seconds, Mode mode) {
     const auto previous = latestRequest.load(std::memory_order_relaxed);
     if (mode == selection && track == appliedTrack.load(std::memory_order_acquire) &&
         previous == finishedRequest.load(std::memory_order_acquire)) return;
+    if (mode == beatJump) {
+        const auto& stream = streams[current];
+        if (stream.grid.bpm <= 0 || loopState.load(std::memory_order_relaxed) != loopOff) return;
+        const bool waiting = previous != finishedRequest.load(std::memory_order_acquire);
+        if (waiting && (requested.mode != beatJump || requested.track != track)) return;
+        // Stack rapid presses at the pending jump target, not the outgoing playhead.
+        const auto origin = waiting ? requested.seconds : cursor / stream.rate;
+        seconds = origin + seconds * 60 / stream.grid.bpm;
+        if (seconds < 0 || seconds >= stream.length / stream.rate) return;
+    }
     if (mode != selection) {
         const auto loop = savedLoop();
         if (loop.state == looping || loop.state == loopResizing) {
@@ -1282,16 +1292,17 @@ void Deck::render(float* left, float* right, int frames) noexcept {
                                  cursor < streams[current].length;
         if (pending >= 0) {
             const auto& next = streams[pending];
-            bool cueReady = true;
-            if (next.request.mode == cueJump && playingSeek && clockValid &&
+            bool phaseReady = true;
+            if ((next.request.mode == cueJump || next.request.mode == beatJump) &&
+                playingSeek && clockValid &&
                 syncEnabled.load(std::memory_order_relaxed) && next.grid.bpm > 0 &&
                 validSyncSpeed(tempo / next.grid.bpm)) {
-                const auto cue = next.target < next.length ? next.target : 0;
+                const auto target = next.target < next.length ? next.target : 0;
                 const auto period = loopPhasePeriod(activeLoopBars.load(std::memory_order_relaxed));
-                const auto error = std::remainder(globalBeat + phase - next.beatAt(cue), period);
-                cueReady = error >= 0 && error <= (frame == 0 ? blockStartWindow : beatStep);
+                const auto error = std::remainder(globalBeat + phase - next.beatAt(target), period);
+                phaseReady = error >= 0 && error <= (frame == 0 ? blockStartWindow : beatStep);
             }
-            if (cueReady && (gain <= 0 || (playingSeek && fadeRemaining == 0))) commit(pending, phase);
+            if (phaseReady && (gain <= 0 || (playingSeek && fadeRemaining == 0))) commit(pending, phase);
         }
         double sourceBefore = 0;
         const auto loopStep = processLoop(globalBeat, phase, tempo, speed, sourceBefore);
@@ -1550,6 +1561,8 @@ void Deck::command(const std::string& action, double value) {
     } else if (action == "cue_set") cueSeconds.store(positionSeconds.load(std::memory_order_acquire), std::memory_order_release);
     else if (action == "play_toggle") {
         setPlaying(!playing.load(std::memory_order_relaxed));
+    } else if (action == "beat_jump") {
+        if (value != 0) request(appliedTrack.load(std::memory_order_relaxed), value, beatJump);
     } else if (action == "seek" || action == "cue_jump" || action == "cue" || action == "restore") {
         const auto mode = action == "cue" ? recall : action == "restore" ? restore
                          : action == "cue_jump" ? cueJump : seek;

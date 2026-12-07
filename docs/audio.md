@@ -82,10 +82,14 @@ master side hears the finished master output, including master FX and gain.
 Mixing the two in headphones never changes the house mix. An empty focused
 track contributes silence.
 
-On the K2 red layer, hold **Phones Shift** (the third pad from the left on
-the bottom row of the 4×4 grid). Turn the **lower-left encoder** for headphone
-volume and the **lower-right encoder** for cue/master blend. The bottom-right
-grid pad toggles preview; deck cue-jump and cue-set are separate.
+On the K2 red layer, tap **Phones Shift** (the third pad from the left on
+the bottom row of the 4×4 grid). The pad lights red if MIDI output is open.
+Turn the **lower-left encoder** for headphone volume and the **lower-right
+encoder** for cue/master blend. Tap **Phones Shift** again to restore normal
+encoder controls. The bottom-right grid pad toggles preview; deck cue-jump
+and cue-set are separate. If you don't hear a change, check `audio cue`: the
+cue device must be open for the encoders to adjust it, and preview must be on
+to hear it.
 
 `audio cue off` silences headphones; `audio cue stop` releases the device.
 Explicit master stop/start also closes cue. If the K2 stops delivering audio,
