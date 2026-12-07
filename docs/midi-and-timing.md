@@ -17,9 +17,11 @@ should follow the track MIDI channel assignments.
 | `midi output midimix <port>` / `midi output midimix close` | Open or close the MIDI Mix LED feedback output |
 | `midi input beatstep [port]` | Open BeatStep Pro by port, or discover one unambiguous device |
 | `midi input beatstep close` | Close BeatStep Pro and disable automatic reconnection |
+| `midi input xonek2 [port]` / `midi input xonek2 close` | Open or close Xone:K2 red-layer controls |
+| `midi output xonek2 [port]` / `midi output xonek2 close` | Open or close Xone:K2 LED feedback |
 | `set <track> .midi_in <channels\|off>` | Replace or clear that track's generic input channels |
 | `get <track> .midi_in` | Read that track's generic input channels |
-| `show midi [midimix\|beatstep]` | Inspect open connections, routes and controller mappings |
+| `show midi [midimix\|beatstep\|xonek2]` | Inspect open connections, routes and controller mappings |
 | `note <track> <note> [--velocity <value>] [--duration-ms <value>]` | Send a test MIDI note (0–127); velocity defaults to 100, duration to 300 ms |
 
 Index discovery:
@@ -228,6 +230,40 @@ alone carries no bar position. See [shared timing](#shared-clock-and-transport).
 
 The BeatStep Pro's transport buttons do not pause or resume decks. Use the
 focused deck's CONTROL play/pause pad or `set <track> play true|false`.
+
+## Allen & Heath Xone:K2
+
+Set the K2 to MIDI channel **15** and **All Controls** latching (option 5 in
+the [Xone:K2 User Guide](https://www.allen-heath.com/content/uploads/2023/06/XoneK2_UG_AP8509_3.pdf)).
+Select the **red** layer. Amber and green do not control vcpi.
+
+Run `midi input xonek2` for controls and `midi output xonek2` for LEDs, or
+give each command its own port index or quoted name if more than one device
+matches. Do not open the same K2 input as generic MIDI. These connections are
+manual; reopen the ports after a replug. Use `show midi xonek2` to inspect them.
+
+| Physical control | Red-layer action |
+|---|---|
+| Faders, left to right | Gain for tracks 1–4. Move through the current gain to pick up a fader when connecting or after replacing a source. |
+| Three pot rows, top to bottom | High, mid, and low EQ for each strip. Center is 0 dB. |
+| Top encoders | Turn to step loop length; press to toggle that strip's deck loop. |
+| Four buttons just above the faders | Focus tracks 1–4. The red LED marks the focused strip. |
+| Lower left encoder | Step shared track focus 1–16. |
+| Lower right encoder | Turn to browse songs by BPM in the focused deck; press to load. Browsing alone never changes playback. See `BROWSE` on the playlist screen or the staged song in `show midi xonek2`. |
+
+The lower grid follows shared focus and does nothing on a non-deck track.
+Play, sync, and each strip's loop send red LED feedback when the output is open.
+
+| Grid row, top to bottom | Left | Center-left | Center-right | Right |
+|---|---|---|---|---|
+| 1 | Play/pause | Cue jump | Cue set | Sync |
+| 2 | Hold nudge slower | Hold nudge faster | Reset phase | — |
+| 3 | Hold slice 1 | Hold slice 2 | Hold slice 3 | Hold slice 4 |
+| 4 | Hold slice 5 | Hold slice 6 | — | — |
+
+Nudge and slice releases go to the deck that was focused when pressed, even
+if focus has since moved. This profile handles MIDI only; it does not change
+the audio output.
 
 
 ## Sequencer Commands

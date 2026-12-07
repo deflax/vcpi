@@ -100,6 +100,7 @@ class HostShutdownTests(unittest.TestCase):
         host.midi_inputs.append(self.midi_input)
         wrappers = (
             self.midi_input._port, host.midimix._in_port, host.midimix._out_port,
+            host.xonek2._input, host.xonek2._output,
         )
         self.midi_handles = []
         for wrapper in wrappers:
@@ -124,6 +125,8 @@ class HostShutdownTests(unittest.TestCase):
         self.assertIsNone(self.midi_input.port_name)
         self.assertIsNone(host.midimix.input_port_name)
         self.assertIsNone(host.midimix.output_port_name)
+        self.assertIsNone(host.xonek2.input_port_name)
+        self.assertIsNone(host.xonek2.output_port_name)
         self.assertTrue(all(handle.deleted for handle in self.midi_handles))
         self.assertTrue(all(
             handle.handle.fileno() == -1 for handle in self.midi_handles

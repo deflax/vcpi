@@ -1,0 +1,167 @@
+"""Exercise the K2's red-layer wire map without MIDI or audio hardware."""
+
+import unittest
+from types import SimpleNamespace
+from typing import cast
+from unittest.mock import Mock, call
+
+from vcpi.controllers.xone_k2 import XoneK2Controller
+from vcpi.host import VcpiCore
+from vcpi.midi import MidiOutPort
+from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
+from vcpi.presentation.screen_dashboard import PlaylistState, screen_state
+
+
+class XoneK2Tests(unittest.TestCase):
+    engine: SimpleNamespace
+    focus: TrackFocus
+    pages: ScreenPages
+    k2: XoneK2Controller
+
+    def setUp(self):
+        self.engine = SimpleNamespace(
+            tracks=[None] * NUM_TRACKS, enqueue_track_change=Mock(), enqueue_param_change=Mock(),
+            enqueue_deck_command=Mock(), enqueue_deck_selection=Mock())
+        self.focus = TrackFocus()
+        self.pages = ScreenPages()
+        self.k2 = XoneK2Controller(self.engine, self.focus, self.pages)
+        self.engine.tracks[0] = InstrumentTrack("One", "", None, source_type="deck", generation=2,
+                                                gain=0.5, deck={"loop_bars": 4, "loop_state": "off"})
+        self.engine.tracks[1] = InstrumentTrack("Two", "", None, source_type="deck", generation=3)
+
+    def midi(self, status, number, value):
+        self.k2.on_midi(([status, number, value], 0))
+
+    def cc(self, number, value):
+        self.midi(0xBE, number, value)
+
+    def tap(self, note):
+        self.midi(0x9E, note, 127)
+        self.midi(0x8E, note, 127)
+
+    def test_strips_ignore_focus_other_layers_and_wrong_channel(self):
+        self.tap(41)
+        self.assertEqual(self.focus.snapshot()[0], 1)
+        self.midi(0xBD, 4, 127)  # Wrong MIDI channel.
+        self.cc(26, 127)         # Amber high pot.
+        self.cc(48, 127)         # Green high pot.
+        self.tap(76)            # Amber focus.
+        self.cc(16, 12)          # Below pickup point: no gain jump.
+        self.engine.enqueue_track_change.assert_not_called()
+        self.assertEqual(self.focus.snapshot()[0], 1)
+
+        self.cc(16, 90)          # Cross the saved gain in one move.
+        self.cc(16, 92)
+        self.cc(5, 127)
+        self.cc(9, 0)
+        self.cc(13, 63)
+        self.cc(13, 64)
+        self.assertEqual(self.engine.enqueue_track_change.call_args_list, [
+            call(0, generation=2, gain=90 / 127), call(0, generation=2, gain=92 / 127),
+            call(1, generation=3, eq_high=6.0), call(1, generation=3, eq_mid=-24.0),
+            call(1, generation=3, eq_low=0.0), call(1, generation=3, eq_low=0.0),
+        ])
+        self.engine.enqueue_track_change.reset_mock()
+        self.engine.tracks[0] = InstrumentTrack("Replacement", "", None, source_type="pd", generation=7, gain=0.25)
+        self.cc(16, 40)  # Can't reuse either pickup or the old position across replacement.
+        self.engine.enqueue_track_change.assert_not_called()
+        self.cc(16, 30)
+        self.engine.enqueue_track_change.assert_called_once_with(0, generation=7, gain=30 / 127)
+
+    def test_fixed_strip_loop_and_focused_transport_are_independent(self):
+        self.tap(41)
+        self.cc(0, 1)
+        self.cc(0, 1)  # A second detent before the audio owner publishes the first.
+        self.cc(0, 127)
+        self.tap(52)
+        self.tap(36)
+        self.tap(37)
+        self.tap(38)
+        self.tap(39)
+        self.tap(39)
+        self.tap(34)
+        self.assertEqual(self.engine.enqueue_param_change.call_args_list, [
+            call(0, "loop_bars", 8, generation=2), call(0, "loop_bars", 16, generation=2),
+            call(0, "loop_bars", 8, generation=2), call(1, "sync", True, generation=3),
+            call(1, "sync", False, generation=3),
+        ])
+        self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
+            call(0, "loop_toggle", generation=2), call(1, "play_toggle", generation=3),
+            call(1, "cue_jump", generation=3), call(1, "cue_set", generation=3),
+            call(1, "phase_reset", generation=3),
+        ])
+        self.cc(20, 63)
+        self.assertEqual(self.focus.snapshot()[0], 15)
+        self.tap(36)  # Empty focus doesn't route to another deck.
+        self.assertEqual(self.engine.enqueue_deck_command.call_count, 5)
+        self.cc(20, 64)
+        self.assertEqual(self.focus.snapshot()[0], 0)
+
+    def test_nudges_and_slices_release_to_original_generations(self):
+        self.midi(0x9E, 32, 127)
+        self.midi(0x9E, 33, 127)  # Opposing held nudges cancel.
+        self.midi(0x9E, 28, 127)
+        self.midi(0x9E, 28, 127)  # Duplicate note-on shouldn't retrigger a slice.
+        self.tap(41)
+        self.midi(0x9E, 32, 0)    # Note-on with zero velocity is a release.
+        self.midi(0x8E, 28, 127)
+        self.midi(0x9E, 25, 127)
+        self.k2.clear_deck_holds(track_index=1)
+        self.k2.close_input()
+        self.midi(0x8E, 25, 127)  # Stale wire release after clearing is harmless.
+        self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
+            call(0, "slice_press", 1, generation=2), call(0, "slice_release", 1, generation=2),
+            call(1, "slice_press", 6, generation=3), call(1, "slice_release", 6, generation=3),
+        ])
+        self.assertEqual(self.engine.enqueue_param_change.call_args_list, [
+            call(0, "nudge", -1.0, generation=2), call(0, "nudge", 0.0, generation=2),
+            call(0, "nudge", 1.0, generation=2), call(0, "nudge", 0.0, generation=2),
+        ])
+
+    def test_browse_does_not_load_and_tracks_song_identity_through_reorder(self):
+        deck = self.engine.tracks[0].deck
+        deck.update(track_id="slow", play=True, index=2, song_bpms={"slow": 100, "fast": 140},
+                    tracks=[{"id": song, "title": song, "path": f"/missing/{song}.wav"}
+                            for song in ("unknown", "slow", "fast")])
+        host = cast(VcpiCore, SimpleNamespace(engine=self.engine, screen_pages=self.pages,
+                                              track_focus=self.focus, xonek2=self.k2))
+        self.pages.enable_follow()
+        self.cc(21, 1)
+        self.engine.enqueue_deck_selection.assert_not_called()
+        state = screen_state(host)
+        assert isinstance(state, PlaylistState)
+        self.assertEqual([(row.slot, row.status) for row in state.rows], [(2, "LOADED"), (3, "BROWSE")])
+        self.tap(41)
+        self.tap(40)
+        self.tap(14)  # Returning to the deck doesn't restore an old staged load.
+        self.engine.enqueue_deck_selection.assert_not_called()
+
+        self.cc(21, 1)
+        deck["tracks"].reverse()
+        self.tap(14)
+        self.engine.enqueue_deck_selection.assert_called_once_with(0, 1, "fast", generation=2)
+
+    def test_red_feedback_reflects_applied_state_and_shared_focus(self):
+        messages = []
+        port = Mock(spec=MidiOutPort, name="K2 port")
+        port.name = "XONE:K2"
+        port.send.side_effect = messages.append
+        self.k2._output = port
+        self.focus.add_listener(self.k2.refresh_leds)
+        self.k2.refresh_leds()
+        self.assertIn([0x9E, 40, 127], messages)
+        self.assertIn([0x8E, 41, 127], messages)
+        messages.clear()
+        self.focus.select(1)
+        self.assertEqual(messages, [[0x8E, 40, 127], [0x9E, 41, 127]])
+        messages.clear()
+        self.engine.tracks[0].deck["loop_state"] = "armed"
+        self.engine.tracks[1].deck.update(play=True, sync=True)
+        self.k2.refresh_leds([0, 1])
+        self.assertEqual(messages, [[0x9E, 52, 127], [0x9E, 36, 127], [0x9E, 39, 127]])
+        messages.clear()
+        self.focus.select(4)
+        self.assertEqual(messages, [[0x8E, 41, 127], [0x8E, 36, 127], [0x8E, 39, 127]])
+        messages.clear()
+        self.k2.close_output()
+        self.assertEqual(messages, [[0x8E, 52, 127]])

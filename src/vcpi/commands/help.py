@@ -101,10 +101,10 @@ HELP_TOPICS = {
                "Follow is the startup default and switches pages as you use clock, audio, mixer, and deck controls. "
                "Select a page or use the BeatStep Pro page pads to pin a page again."),
     "show": ("Inspect cached routing and controls",
-             "show [all|midi|audio|1-16|master]\nshow midi [midimix|beatstep]\n"
+             "show [all|midi|audio|1-16|master]\nshow midi [midimix|beatstep|xonek2]\n"
              "show <1-16> playlist\nshow <1-16|master> fx <fx_index>",
              "Bare show prints the system overview. Targeted views include cached metadata, diagnostics and inactive mappings where applicable.\n"
-             "show midi groups general routing and timing, MIDI Mix, and BeatStep Pro. Add a controller name to see just its group. "
+             "show midi groups general routing and timing, MIDI Mix, BeatStep Pro, and Xone:K2. Add a controller name to see just its group. "
              "The MIDI group in show <track> lists only routes and controls for that track.\n"
              "show <track> includes deck transport, detected BPM, requested/active sync, errors, grid confidence and offsets, and the playlist sorted by BPM with source folders and playlist slot numbers. "
              "Use show <track> playlist for full song titles, IDs and paths. "
@@ -126,7 +126,7 @@ HELP_TOPICS = {
     "audio diagnose": ("Inspect audio and MIDI diagnostics", "audio diagnose", "No arguments or options.",
                        "Reports delivery counters and lifetime peak high-water marks, not current levels. Related: status."),
     "midi": ("Manage MIDI ports and controller connections",
-             "midi ports input|output\nmidi input generic|beatstep|midimix ...\nmidi output midimix ...",
+             "midi ports input|output\nmidi input generic|beatstep|midimix|xonek2 ...\nmidi output midimix|xonek2 ...",
              "Ports use a zero-based hardware index or quoted name. See the input and output topics for each template.",
              "Assign generic input channels with set <track> .midi_in. Inspect routes and controller mappings with show midi."),
     "midi ports": ("List MIDI hardware ports", "midi ports input\nmidi ports output",
@@ -134,10 +134,10 @@ HELP_TOPICS = {
     "midi ports input": ("List MIDI input ports", "midi ports input", "No additional arguments or options.",
                          "Lists zero-based hardware input indexes and names. Related: midi input."),
     "midi ports output": ("List MIDI output ports", "midi ports output", "No additional arguments or options.",
-                          "Lists zero-based hardware output indexes and names. Related: midi output midimix."),
+                          "Lists zero-based hardware output indexes and names. Related: midi output."),
     "midi input": ("Open or close MIDI inputs",
-                   "midi input generic|beatstep|midimix ...",
-                   "Choose a template: generic, beatstep or midimix. Tab completes valid choices.",
+                   "midi input generic|beatstep|midimix|xonek2 ...",
+                   "Choose a template: generic, beatstep, midimix or xonek2. Tab completes valid choices.",
                    "Generic inputs follow track .midi_in assignments. Dedicated controllers use their own mappings."),
     "midi input generic": ("Open or close a generic MIDI input",
                            "midi input generic <port>\nmidi input generic close <active-number>",
@@ -156,11 +156,19 @@ HELP_TOPICS = {
                             "port: zero-based input index or quoted name; omit it to discover one matching controller.",
                             "Uses dedicated mappings for notes and controls and receives clock and transport. "
                             "Do not also open the port as generic input. Close releases held controls and disables reconnection."),
-    "midi output": ("Manage controller MIDI outputs", "midi output midimix ...",
-                    "Only the midimix template is supported.", "This output handles MIDI Mix LEDs, not track MIDI."),
+    "midi input xonek2": ("Open or close Xone:K2 controls",
+                           "midi input xonek2 [port]\nmidi input xonek2 close",
+                           "port: zero-based input index or quoted name; omit for one matching K2 port.",
+                           "Set the controller to MIDI channel 15 and All Controls latching, then select red."),
+    "midi output": ("Manage controller MIDI outputs", "midi output midimix|xonek2 ...",
+                    "Choose midimix or xonek2. These outputs send LED feedback, not track MIDI."),
     "midi output midimix": ("Open or close MIDI Mix LED feedback",
                             "midi output midimix <port>\nmidi output midimix close",
                             "port: zero-based output index or quoted name. Use midi ports output to find it.",
+                            "The LED output can be opened or closed independently of the controls input."),
+    "midi output xonek2": ("Open or close Xone:K2 LED feedback",
+                            "midi output xonek2 [port]\nmidi output xonek2 close",
+                            "port: zero-based output index or quoted name; omit for one matching K2 port.",
                             "The LED output can be opened or closed independently of the controls input."),
     "clock": ("Inspect or control shared timing",
               "clock\nclock <bpm>\nclock source auto|internal|link|beatstep\nclock start|stop|continue|align",

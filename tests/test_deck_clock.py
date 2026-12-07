@@ -47,7 +47,9 @@ class DeckClockTests(unittest.TestCase):
         host.timeline = MusicalTimeline(host.link)
         host._controller_lock = threading.RLock()
         host.controller_discovery_enabled = False
-        host._beatstep_discovery_at = 0.0
+        host._controller_check_at = 0.0
+        host.xonek2 = SimpleNamespace(input_port_name=None, output_port_name=None,
+                                     close_input=Mock(), close_output=Mock())
         host._deck_clock_stop = threading.Event()
         host._deck_clock_thread = None
         host.engine = SimpleNamespace(

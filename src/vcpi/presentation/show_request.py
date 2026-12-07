@@ -7,9 +7,9 @@ from vcpi.models import NUM_TRACKS
 
 SHOW_TARGETS = ("all", "midi", "audio",
                 *(str(index) for index in range(1, NUM_TRACKS + 1)), "master")
-SHOW_CONTROLLERS = ("midimix", "beatstep")
+SHOW_CONTROLLERS = ("midimix", "beatstep", "xonek2")
 SHOW_USAGE = ("Usage: show [all|midi|audio|1-16|master] | "
-              "show midi [midimix|beatstep] | "
+              "show midi [midimix|beatstep|xonek2] | "
               "show <1-16> playlist | "
               "show <1-16|master> fx <fx_index>")
 

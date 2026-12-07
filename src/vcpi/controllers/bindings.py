@@ -7,10 +7,17 @@ import math
 from typing import Literal
 
 from vcpi.deck_bank import DECK_LOOP_SIZES
+from vcpi.models import MIXER_EQ_MAX_DB, MIXER_EQ_MIN_DB
 
 
 def deck_loop_bars_from_cc(value: int) -> float:
     return DECK_LOOP_SIZES[value * len(DECK_LOOP_SIZES) // 128]
+
+
+def mixer_eq_from_cc(value: int) -> float:
+    """Map a 7-bit pot to the mixer range, with both middle codes at unity."""
+    return (MIXER_EQ_MIN_DB * (63 - value) / 63 if value < 63
+            else MIXER_EQ_MAX_DB * max(0, value - 64) / 63)
 
 
 @dataclass(frozen=True)

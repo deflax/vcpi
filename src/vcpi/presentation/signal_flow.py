@@ -11,6 +11,7 @@ from vcpi.controllers.beatstep_pro import PROFILE_NOTE, SEQUENCE_TRACKS
 from vcpi.controllers.midi_input import (
     DECK_LOOP_BARS_CC, DECK_NOTE_BINDINGS, DECK_PITCH_CC, DECK_SELECT_CC,
 )
+from vcpi.controllers.xone_k2 import CHANNEL as XONE_K2_CHANNEL
 from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, deck_loop_bars_label, playlist_by_bpm
 from vcpi.models import NUM_TRACKS
 from vcpi.presentation.plugin_info import plugin_metadata_rows
@@ -23,7 +24,7 @@ _BINDING_STATES = {
     "mapped": "healthy", "disconnected": "warning", "unbound": "neutral",
     "unsupported": "warning", "unavailable": "warning",
 }
-_CONTROLLER_NAMES = {"midimix": "MIDI Mix", "beatstep": "BeatStep Pro"}
+_CONTROLLER_NAMES = {"midimix": "MIDI Mix", "beatstep": "BeatStep Pro", "xonek2": "Xone:K2"}
 
 
 def plugin_name(plugin) -> str:
@@ -168,12 +169,15 @@ def _build_flow_snapshot(host, engine):
     midimix_input = host.midimix.input_port_name
     midimix_output = host.midimix.output_port_name
     beatstep_input = host.beatstep.input_port_name
+    xonek2 = host.xonek2
+    xonek2_output = xonek2.output_port_name
     bindings = {
         "midimix": midimix_bindings(engine, midimix_input, midimix_output,
                                    host.track_focus.snapshot()[0], host.midimix.bank_offset),
         "beatstep": host.beatstep.control_bindings(),
+        "xonek2": xonek2.control_bindings(),
     }
-    ports = {"midimix": midimix_input, "beatstep": beatstep_input}
+    ports = {"midimix": midimix_input, "beatstep": beatstep_input, "xonek2": xonek2.input_port_name}
     banks = list(host.sequencer.banks)
     sample = host.timeline.cached_snapshot
     sequencer_running = host.sequencer._running and sample.running
@@ -308,12 +312,18 @@ def _build_flow_snapshot(host, engine):
                          "cached mute / solo / focus / bank",
                          "connected" if midimix_output else "disconnected"])
             states.append("healthy" if midimix_output else "warning")
+        elif key == "xonek2":
+            rows.append(["LED output", f"channel {XONE_K2_CHANNEL}", xonek2_output or "disconnected",
+                         "cached focus / loop / play / sync", "connected" if xonek2_output else "disconnected"])
+            states.append("healthy" if xonek2_output else "warning")
         section = _section(f"midi{key}", name,
                            ["Control", "Message", "Target", "Cached value", "State"], rows,
                            states=states, parent="midi")
-        section["description"] = (
-            "Fixed CC/note map; all input channels. Device template not verified."
-            if key == "midimix" else PROFILE_NOTE)
+        section["description"] = {
+            "midimix": "Fixed CC/note map; all input channels. Device template not verified.",
+            "beatstep": PROFILE_NOTE,
+            "xonek2": "All Controls latching, red only. Device mode not verified.",
+        }[key]
         sections.append(section)
 
     audio_rows = [["Output", output, audio_state], ["Backend", backend, "cached configuration"],

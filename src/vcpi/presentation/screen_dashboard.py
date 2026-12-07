@@ -292,15 +292,21 @@ def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
     deck = track.deck
     current = deck.get("track_id")
     pending = deck.get("requested_track_id") if deck.get("loading") else None
+    browsed = host.xonek2.browsed_song_id(index, track)
     songs = playlist_by_bpm(deck, selectable_only=True)
-    target = pending or current
-    position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == target), 0)
+    target = browsed or pending or current
+    position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == target), None)
+    if position is None:
+        target = pending or current
+        position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == target), 0)
     start = max(0, min(position - _PLAYLIST_ROWS // 2, len(songs) - _PLAYLIST_ROWS))
     rows = []
     for i in range(start, min(start + _PLAYLIST_ROWS, len(songs))):
         slot, entry, bpm = songs[i]
         song_id = entry["id"]
         status = "LOADED" if song_id == current else "LOADING" if song_id == pending else ""
+        if not status and song_id == browsed:
+            status = "BROWSE"
         title = _tagged_title(entry["path"], " ".join(entry["title"].split()))
         rows.append(PlaylistRow(slot, title, round(bpm, 1) if bpm and bpm > 0 else None, status))
     return PlaylistState(index + 1, deck.get("index"), tuple(rows))

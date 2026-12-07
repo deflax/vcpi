@@ -105,14 +105,17 @@ def audio(ctx, arg):
         ctx.emit(f"Unknown audio subcommand: {sub}")
 
 
-MIDI_TEMPLATES = {"input": ("generic", "beatstep", "midimix"), "output": ("midimix",)}
-_MIDI_USAGE = ("midi ports input|output | midi input generic|beatstep|midimix ... | "
-               "midi output midimix ...; see help midi")
+MIDI_TEMPLATES = {"input": ("generic", "beatstep", "midimix", "xonek2"),
+                  "output": ("midimix", "xonek2")}
+_MIDI_USAGE = ("midi ports input|output | midi input generic|beatstep|midimix|xonek2 ... | "
+               "midi output midimix|xonek2 ...; see help midi")
 _MIDI_CONNECTION_USAGE = {
     ("input", "generic"): "midi input generic <port> | midi input generic close <active-number>",
     ("input", "beatstep"): "midi input beatstep [port] | midi input beatstep close",
     ("input", "midimix"): "midi input midimix <port> | midi input midimix close",
     ("output", "midimix"): "midi output midimix <port> | midi output midimix close",
+    ("input", "xonek2"): "midi input xonek2 [port] | midi input xonek2 close",
+    ("output", "xonek2"): "midi output xonek2 [port] | midi output xonek2 close",
 }
 
 
@@ -155,7 +158,7 @@ def _midi_connection(ctx, direction, template, args):
     if closing:
         valid = len(args) == (2 if template == "generic" else 1)
     else:
-        valid = len(args) == 1 or (not args and template == "beatstep")
+        valid = len(args) == 1 or (not args and template in ("beatstep", "xonek2"))
     if not valid:
         ctx.emit(f"Usage: {_MIDI_CONNECTION_USAGE[direction, template]}")
         return
@@ -171,6 +174,9 @@ def _midi_connection(ctx, direction, template, args):
             elif template == "beatstep":
                 host.close_beatstep_midi()
                 ctx.emit("  BeatStep Pro closed; automatic reconnection disabled.")
+            elif template == "xonek2":
+                host.close_xonek2_midi(direction)
+                ctx.emit(f"  Xone:K2 MIDI {direction} closed.")
             elif direction == "input":
                 host.midimix.close_input()
                 ctx.emit("  MIDI Mix input closed.")
@@ -183,6 +189,9 @@ def _midi_connection(ctx, direction, template, args):
         elif template == "beatstep":
             host.open_beatstep_midi(args[0] if args else None)
             ctx.emit(f"  BeatStep Pro opened: {host.beatstep.input_port_name}")
+        elif template == "xonek2":
+            name = host.open_xonek2_midi(direction, args[0] if args else None)
+            ctx.emit(f"  Xone:K2 MIDI {direction} opened: {name}")
         elif direction == "input":
             host.open_mixer_midi(args[0])
             ctx.emit(f"  MIDI Mix input opened: {host.mixer_midi_name}")

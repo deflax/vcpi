@@ -15,7 +15,7 @@ from .help import HELP_TOPICS
 def show(ctx, arg):
     """Inspect cached routing, metadata, and diagnostics: show [target]
 
-    Bare show prints an overview. Use show midi [midimix|beatstep] for routing and mappings.
+    Bare show prints an overview. Use show midi [midimix|beatstep|xonek2] for routing and mappings.
     """
     try:
         view = parse_show(arg)

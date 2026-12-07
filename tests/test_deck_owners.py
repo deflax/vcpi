@@ -15,6 +15,7 @@ import numpy as np
 
 from vcpi.controllers.akai_midimix import MidiMixController
 from vcpi.controllers.beatstep_pro import BeatStepProController
+from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
 
@@ -159,6 +160,7 @@ class DeckOwnerTests(unittest.TestCase):
         host.midimix = MidiMixController(engine, host.track_focus)
         host.timeline = MusicalTimeline(LinkSync())
         host.beatstep = BeatStepProController(engine, host.timeline, host.track_focus, host.screen_pages)
+        host.xonek2 = XoneK2Controller(engine, host.track_focus, host.screen_pages)
         self.addCleanup(host.beatstep.close)
         self.addCleanup(host.midimix.close)
         folder = self.root / "playlist"

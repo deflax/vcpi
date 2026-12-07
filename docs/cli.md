@@ -134,9 +134,10 @@ Inspection is read-only; parameters belong to `get`, not another parameter dump.
 | Command | View |
 |---|---|
 | `show` | Compact whole-system overview |
-| `show midi` | General MIDI inputs, channel and sequencer-bank routes, clock, and deck MIDI bindings, followed by separate MIDI Mix and BeatStep Pro groups |
+| `show midi` | General MIDI inputs, channel and sequencer-bank routes, clock, and deck MIDI bindings, followed by separate controller groups |
 | `show midi midimix` | MIDI Mix input, LED output, and mappings, including ranges, feedback and inactive slots |
 | `show midi beatstep` | BeatStep Pro input, fixed note routes, focus selectors, focused rotaries, performance pads and inactive slots |
+| `show midi xonek2` | Xone:K2 red-layer controls, focused deck and staged song, and LED output |
 | `show audio` | Output device/backend, stream format, master path and audio diagnostics |
 | `show 1` … `show 16` | General track details (chain, mixer, worker, output), then MIDI routes and controller bindings, then source details (deck and playlist, or patch path and plugin metadata) |
 | `show <track> playlist` | Full titles, song IDs and source paths for a deck playlist |

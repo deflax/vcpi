@@ -14,6 +14,7 @@ from vcpi import deps
 from vcpi.controllers.akai_midimix import MidiMixController
 from vcpi.controllers.midi_input import MidiInputController
 from vcpi.controllers.beatstep_pro import BeatStepProController
+from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.link import LinkSync
@@ -42,7 +43,7 @@ class VcpiCore:
         self.screen_pages = pages = ScreenPages()
         self.midi_inputs: list[MidiInputController] = []
         self.preferred_beatstep_input: str | None = None
-        self._beatstep_discovery_at = 0.0
+        self._controller_check_at = 0.0
         self.controller_discovery_enabled = False
         self._controller_lock = threading.RLock()
         self._shutdown_lock = threading.Lock()
@@ -61,8 +62,11 @@ class VcpiCore:
                 self.engine, self.timeline, self.track_focus, self.screen_pages)
             self.midimix = MidiMixController(
                 self.engine, self.track_focus, on_bank_change=lambda: pages.activity("mixer"))
+            self.xonek2 = XoneK2Controller(self.engine, self.track_focus, pages)
             self.track_focus.add_listener(self._follow_track_focus)
             self.engine.add_state_listener(self.midimix.refresh_leds)
+            self.track_focus.add_listener(self.xonek2.refresh_leds)
+            self.engine.add_state_listener(self.xonek2.refresh_leds)
             sequencer_module = importlib.import_module("vcpi.sequencer")
             self.sequencer = sequencer_module.Sequencer(self)
             self._deck_clock_thread = threading.Thread(
@@ -102,9 +106,10 @@ class VcpiCore:
                     self._feed_deck_clock(bpm, beat, sampled_at)
                     last_bpm = bpm
                     next_feed = now + 0.1
-                if now >= self._beatstep_discovery_at:
+                if now >= self._controller_check_at:
                     self._discover_beatstep()
-                    self._beatstep_discovery_at = now + 2.0
+                    self._check_xonek2_ports()
+                    self._controller_check_at = now + 2.0
                 failed = False
             except Exception:
                 if not failed:
@@ -224,6 +229,7 @@ class VcpiCore:
             controller.clear_deck_holds(track_index=track_index, channel=channel)
         if channel is None:
             self.beatstep.clear_deck_holds(track_index=track_index)
+            self.xonek2.clear_deck_holds(track_index=track_index)
 
     def _loaded_track(self, track_index: int) -> InstrumentTrack:
         track = self.engine.tracks[track_index]
@@ -407,6 +413,8 @@ class VcpiCore:
         port_index = self._resolve_midi_input_port(port_index)
         if self.beatstep.input_port_name == ports[port_index]:
             raise ValueError("BeatStep Pro input is already owned by its controller integration")
+        if self.xonek2.input_port_name == ports[port_index]:
+            raise ValueError("Xone:K2 input is already owned by its controller integration")
         ctrl = MidiInputController(self.engine)
         name = ctrl.open(port_index)
         self.midi_inputs.append(ctrl)
@@ -439,6 +447,52 @@ class VcpiCore:
     def refresh_mixer_leds(self, track_indices: Optional[list[int]] = None):
         self.midimix.refresh_leds(track_indices)
 
+    def open_xonek2_midi(self, direction, port=None):
+        with self._controller_lock:
+            is_input = direction == "input"
+            ports = list_midi_input_ports() if is_input else list_midi_output_ports()
+            if port is None:
+                matches = [i for i, name in enumerate(ports)
+                           if "xonek2" in re.sub(r"[^a-z0-9]", "", name.lower())]
+                if len(matches) != 1:
+                    raise ValueError(f"Expected one Xone:K2 {direction}; select a port explicitly")
+                index = matches[0]
+            elif isinstance(port, int) or port.isdigit():
+                index = int(port)
+                if not 0 <= index < len(ports):
+                    raise ValueError(f"MIDI {direction} port index {index} is not available")
+            else:
+                index = self._resolve_port_index_by_name(port, ports, f"MIDI {direction}")
+            name = ports[index]
+            if is_input and (name in self.midi_input_names or
+                             name in (self.beatstep.input_port_name, self.midimix.input_port_name)):
+                raise ValueError("Close the existing MIDI input before opening Xone:K2")
+            current = self.xonek2.input_port_name if is_input else self.xonek2.output_port_name
+            if current == name:
+                return name
+            open_port = self.xonek2.open_input if is_input else self.xonek2.open_output
+            return open_port(index)
+
+    def close_xonek2_midi(self, direction):
+        with self._controller_lock:
+            close = self.xonek2.close_input if direction == "input" else self.xonek2.close_output
+            close()
+
+    def _check_xonek2_ports(self):
+        with self._controller_lock:
+            for name, list_ports, close in (
+                (self.xonek2.input_port_name, list_midi_input_ports, self.xonek2.close_input),
+                (self.xonek2.output_port_name, list_midi_output_ports, self.xonek2.close_output),
+            ):
+                if name is None:
+                    continue
+                try:
+                    ports = list_ports()
+                except Exception:
+                    continue  # The MIDI backend itself may be temporarily unavailable.
+                if name not in ports:
+                    close()
+
     def open_beatstep_midi(self, port: int | str | None = None):
         """Open the dedicated controller, optionally identifying its USB port."""
         with self._controller_lock:
@@ -457,6 +511,8 @@ class VcpiCore:
         name = ports[index]
         if name in self.midi_input_names:
             raise ValueError("Close this generic MIDI input before opening BeatStep Pro")
+        if name == self.xonek2.input_port_name:
+            raise ValueError("Close the Xone:K2 input before opening BeatStep Pro")
         if self.beatstep.input_port_name != name:
             self.beatstep.open_input(index)
         self.preferred_beatstep_input = name
@@ -624,6 +680,11 @@ class VcpiCore:
         beatstep = getattr(self, "beatstep", None)
         if beatstep is not None:
             actions.append(beatstep.close)
+        xonek2 = getattr(self, "xonek2", None)
+        if xonek2 is not None:
+            actions.extend((lambda: focus.remove_listener(xonek2.refresh_leds),
+                            lambda: self.engine.remove_state_listener(xonek2.refresh_leds),
+                            xonek2.close_input, xonek2.close_output))
         link = getattr(self, "link", None)
         if link is not None:
             actions.append(link.disable)

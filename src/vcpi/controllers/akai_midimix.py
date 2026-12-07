@@ -10,7 +10,7 @@ from typing import Optional
 
 from vcpi.models import MIXER_EQ_BANDS, MIXER_EQ_MAX_DB, MIXER_EQ_MIN_DB
 from vcpi.midi import MidiInPort, MidiOutPort
-from vcpi.controllers.bindings import ControlBinding, cached_value, input_availability
+from vcpi.controllers.bindings import ControlBinding, cached_value, input_availability, mixer_eq_from_cc
 
 
 logger = logging.getLogger(__name__)
@@ -315,8 +315,7 @@ class MidiMixController:
             logger.debug("knob on track %d ignored (empty track)", track_idx + 1)
             return
         field = KNOB_EQ_BANDS[knob_idx]
-        db = (MIXER_EQ_MIN_DB * (63 - value) / 63 if value < 63
-              else MIXER_EQ_MAX_DB * max(0, value - 64) / 63)
+        db = mixer_eq_from_cc(value)
         self._engine.enqueue_track_change(track_idx, generation=track.generation, **{field: db})
         logger.debug("track %d %s -> %.2f dB", track_idx + 1, field, db)
 

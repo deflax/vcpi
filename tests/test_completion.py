@@ -133,8 +133,8 @@ class CompletionTests(unittest.TestCase):
                 ("audio ", {"start", "stop", "devices", "diagnose"}),
                 ("midi ", {"ports", "input", "output"}),
                 ("midi ports ", {"input", "output"}),
-                ("midi input ", {"generic", "beatstep", "midimix"}),
-                ("midi output ", {"midimix"}),
+                ("midi input ", {"generic", "beatstep", "midimix", "xonek2"}),
+                ("midi output ", {"midimix", "xonek2"}),
                 ("clock ", {"source", "start", "stop", "continue", "align"}),
                 ("clock source ", {"auto", "internal", "link", "beatstep"}),
                 ("help clock ", {"source", "start", "stop", "continue", "align"}),
@@ -173,7 +173,8 @@ class CompletionTests(unittest.TestCase):
     def test_hardware_ports_and_open_input_indexes_are_distinct_and_current(self):
         with patch("vcpi.midi.list_midi_input_ports", return_value=["Input A", "Input B"]) as inputs, \
                 patch("vcpi.midi.list_midi_output_ports", return_value=["Output Device"]):
-            for before in ("midi input generic In", "midi input midimix 'In", "midi input beatstep In"):
+            for before in ("midi input generic In", "midi input midimix 'In", "midi input beatstep In",
+                           "midi input xonek2 In"):
                 inserted = self.inserted(before, "'Input A'")
                 self.assertEqual(shlex.split(inserted)[-1], "Input A")
             inserted = self.inserted('midi output midimix "Out', "'Output Device'")
@@ -188,9 +189,10 @@ class CompletionTests(unittest.TestCase):
     def test_unavailable_hardware_keeps_non_hardware_midi_choices(self):
         with patch("vcpi.midi.list_midi_input_ports", side_effect=RuntimeError("no sequencer")), \
                 patch("vcpi.midi.list_midi_output_ports", side_effect=RuntimeError("no sequencer")):
-            self.assertEqual(self.matches("midi input "), ["beatstep", "generic", "midimix"])
+            self.assertEqual(self.matches("midi input "), ["beatstep", "generic", "midimix", "xonek2"])
             for before in ("midi input generic ", "midi input midimix ",
-                           "midi input beatstep ", "midi output midimix "):
+                           "midi input beatstep ", "midi output midimix ",
+                           "midi input xonek2 ", "midi output xonek2 "):
                 self.assertEqual(self.matches(before), ["close"])
             self.assertEqual(self.matches("midi input generic 0"), [])
             self.assertEqual(self.matches("midi input generic close "), ["1", "2"])
@@ -205,10 +207,10 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(self.matches("show master fx 2"), ["2"])
         for before in ("show 1 ", "show master "):
             self.assertEqual(self.matches(before), ["fx"])
-        self.assertEqual(set(self.matches("show midi ")), {"midimix", "beatstep"})
+        self.assertEqual(set(self.matches("show midi ")), {"midimix", "beatstep", "xonek2"})
         for before in ("show 2 ", "show 9 ", "show 16 ", "show all ", "show audio ",
                        "show 1 fx 1 ", "show master fx 2 ", "show controls ",
-                       "show midi midimix ", "show midi beatstep "):
+                       "show midi midimix ", "show midi beatstep ", "show midi xonek2 "):
             self.assertEqual(self.matches(before), [], before)
         for before in ("show browse ", "show explore ", "show 0 ", "show 17 ", "show master 1 ",
                        "show 1 fx 0", "show master fx 3", "show 1 fx -1",

@@ -246,7 +246,7 @@ class StartupTests(unittest.TestCase):
             return output.getvalue()
 
         self.assertIn("[2] MIDI Mix", command("midi ports output"))
-        self.assertIn("generic|beatstep|midimix", command("midi input 0"))
+        self.assertIn("generic|beatstep|midimix|xonek2", command("midi input 0"))
         self.assertIn("Usage:", command("midi output generic 2"))
         self.assertEqual(MidiHardware.opened, [])
         self.assertIn("Opened: Live Keyboard", command("midi input generic 1"))
@@ -277,6 +277,31 @@ class StartupTests(unittest.TestCase):
             self.assertIsNone(host.beatstep.input_port_name)
             self.assertIn("BeatStep Pro opened: Arturia BeatStep Pro", command("midi input beatstep"))
         self.assertEqual(host.midi_input_names, ["Saved Keyboard"])
+
+    def test_xonek2_cli_rejects_ambiguous_ports_and_cleans_up_on_unplug(self):
+        host = self.boot("--no-restore")
+        output = io.StringIO()
+        cli = HostCLI(host, stdout=output, owns_host=False)
+
+        def command(text):
+            output.seek(0)
+            output.truncate()
+            cli.onecmd(text)
+            return output.getvalue()
+
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "XONE:K2 A", "Xone K2 B")):
+            self.assertIn("Expected one Xone:K2 input", command("midi input xonek2"))
+            self.assertIn("Xone:K2 MIDI input opened: XONE:K2 A", command("midi input xonek2 3"))
+            self.assertIn("already owned", command('midi input generic "XONE:K2 A"'))
+            self.assertIn("Xone:K2 MIDI output opened: XONE:K2 A",
+                          command('midi output xonek2 "XONE:K2 A"'))
+            self.assertIn("Xone:K2 MIDI output closed", command("midi output xonek2 close"))
+            self.assertEqual(host.xonek2.input_port_name, "XONE:K2 A")
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "Xone K2 B")):
+            host._check_xonek2_ports()
+            self.assertIsNone(host.xonek2.input_port_name)
+            self.assertIn("Xone:K2 MIDI input opened: Xone K2 B", command("midi input xonek2"))
+            self.assertIn("Xone:K2 MIDI input closed", command("midi input xonek2 close"))
 
     def test_loading_disabled_controller_session_closes_current_input(self):
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro")):

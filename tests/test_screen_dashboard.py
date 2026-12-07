@@ -12,6 +12,7 @@ from unittest.mock import patch
 from PIL import Image, ImageChops, ImageColor
 
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
+from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.models import InstrumentTrack, ScreenPages, SourceControl, TrackFocus
 from vcpi.presentation.screen_dashboard import (
     Dashboard, DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip, Notice,
@@ -226,6 +227,7 @@ class ScreenDashboardTests(unittest.TestCase):
             tracks = [deck("both", 2), deck("both", 1)]
             host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
                                                    engine=SimpleNamespace(tracks=tracks)))
+            host.xonek2 = XoneK2Controller(host.engine, host.track_focus, pages)
             for index, (name, label) in enumerate(expected.items(), 1):
                 with self.subTest(name=name):
                     # The first snapshot's slot no longer matches its ID; the active song still wins.
@@ -253,6 +255,7 @@ class ScreenDashboardTests(unittest.TestCase):
         focus = TrackFocus()
         host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus,
                                                engine=SimpleNamespace(tracks=tracks)))
+        host.xonek2 = XoneK2Controller(host.engine, focus, pages)
 
         loaded = screen_state(host)
         assert isinstance(loaded, PlaylistState)

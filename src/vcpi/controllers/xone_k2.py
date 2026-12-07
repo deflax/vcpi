@@ -1,0 +1,331 @@
+"""Xone:K2 All Controls latching, red layer (AP8509, pp. 14–18)."""
+
+import logging
+from threading import RLock
+from typing import Literal
+
+from vcpi.controllers.bindings import ControlBinding, cached_value, input_availability, mixer_eq_from_cc
+from vcpi.deck_bank import DECK_LOOP_SIZES, deck_loop_bars_label, playlist_by_bpm
+from vcpi.midi import MidiInPort, MidiOutPort
+from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS
+
+logger = logging.getLogger(__name__)
+
+CHANNEL = 15
+STRIPS = 4
+GAIN_CCS = range(16, 20)
+EQ_ROWS = tuple(zip((4, 8, 12), reversed(MIXER_EQ_BANDS)))
+LOOP_NOTES = range(52, 56)
+FOCUS_NOTES = range(40, 44)
+FOCUS_CC, SONG_CC, SONG_LOAD = 20, 21, 14
+PAD_ACTIONS = {36: "play_toggle", 37: "cue_jump", 38: "cue_set", 39: "sync",
+               32: "nudge_down", 33: "nudge_up", 34: "phase_reset"}
+SLICE_NOTES = {note: number for number, note in enumerate((28, 29, 30, 31, 24, 25), 1)}
+NUDGE_DOWN, NUDGE_UP = 32, 33
+HANDLED_NOTES = {*LOOP_NOTES, *FOCUS_NOTES, *PAD_ACTIONS, *SLICE_NOTES, SONG_LOAD}
+FEEDBACK_NOTES = (*FOCUS_NOTES, *LOOP_NOTES, 36, 39)
+
+
+def _clamp_step(position, delta, count):
+    return max(0, min(count - 1, position + delta))
+
+
+def _deck(track):
+    return track.deck if track is not None and track.source_type == "deck" else None
+
+
+class XoneK2Controller:
+    def __init__(self, engine, track_focus, screen_pages):
+        self._engine = engine
+        self._focus = track_focus
+        self._pages = screen_pages
+        self._input = MidiInPort()
+        self._output = MidiOutPort()
+        self._lock = RLock()
+        self._leds = {}
+        self._pressed = set()
+        self._holds = {}
+        self._faders = {}
+        self._pending = {}
+        self._browse = None
+
+    @property
+    def input_port_name(self):
+        return self._input.name
+
+    @property
+    def output_port_name(self):
+        return self._output.name
+
+    def open_input(self, index):
+        self.close_input()
+        return self._input.open_input_port(index, self.on_midi)
+
+    def open_output(self, index):
+        with self._lock:
+            self.close_output()
+            name = self._output.open_output_port(index)
+            self.refresh_leds()
+            return name
+
+    def close_input(self):
+        # Joining the reader while holding the callback lock would deadlock.
+        self._input.close()
+        with self._lock:
+            self._pressed.clear()
+            self._faders.clear()
+            self.clear_deck_holds()
+
+    def close_output(self):
+        with self._lock:
+            try:
+                for note, enabled in self._leds.items():
+                    if enabled:
+                        self._send_led(note, False)
+            finally:
+                self._leds.clear()
+                self._output.close()
+
+    def _send_led(self, note, enabled):
+        try:
+            status = (0x90 if enabled else 0x80) | (CHANNEL - 1)
+            self._output.send([status, note, 127])
+        except RuntimeError:
+            logger.debug("Xone:K2 LED output unavailable", exc_info=True)
+            return False
+        return True
+
+    def refresh_leds(self, indices=None):
+        if self.output_port_name is None:
+            return
+        with self._lock:
+            if self.output_port_name is None:
+                return
+            focused, _ = self._focus.snapshot()
+            if indices is not None and focused not in indices and all(i >= STRIPS for i in indices):
+                return
+            tracks = self._engine.tracks
+            deck = _deck(tracks[focused])
+            states = (*(i == focused for i in range(STRIPS)),
+                      *(_deck(tracks[i]) is not None and tracks[i].deck.get("loop_state", "off") != "off"
+                        for i in range(STRIPS)),
+                      bool(deck and deck.get("play")), bool(deck and deck.get("sync")))
+            for note, enabled in zip(FEEDBACK_NOTES, states):
+                if self._leds.get(note) != enabled and self._send_led(note, enabled):
+                    self._leds[note] = enabled
+
+    def on_midi(self, event):
+        raw, _ = event
+        if len(raw) != 3 or (raw[0] & 15) != CHANNEL - 1:
+            return
+        status, number, value = raw
+        kind = status & 0xF0
+        with self._lock:
+            if kind == 0xB0:
+                self._cc(number, value)
+            elif kind in (0x80, 0x90) and number in HANDLED_NOTES:
+                if kind == 0x90 and value:
+                    if number not in self._pressed:
+                        self._pressed.add(number)
+                        self._press(number)
+                else:
+                    self._pressed.discard(number)
+                    self._release(number)
+
+    def _cc(self, cc, value):
+        tracks = self._engine.tracks
+        delta = value - 128 if value >= 64 else value
+        if cc == FOCUS_CC and delta:
+            index, _ = self._focus.snapshot()
+            self._focus.select(_clamp_step(index, delta, NUM_TRACKS))
+        elif cc == SONG_CC and delta:
+            self._song(delta)
+        elif cc < STRIPS:
+            track = tracks[cc]
+            if delta and _deck(track) is not None:
+                current, key, observed = self._param_state(cc, track, "loop_bars", 16)
+                step = DECK_LOOP_SIZES.index(current)
+                target = DECK_LOOP_SIZES[_clamp_step(step, delta, len(DECK_LOOP_SIZES))]
+                if target != current:
+                    self._set_param(key, observed, target)
+        elif cc in GAIN_CCS:
+            index = cc - GAIN_CCS.start
+            track = tracks[index]
+            if track is not None:
+                generation, previous, picked = self._faders.get(index, (track.generation, value, False))
+                if generation != track.generation:
+                    previous, picked = value, False
+                picked = picked or min(previous, value) <= round(track.gain * 127) <= max(previous, value)
+                self._faders[index] = (track.generation, value, picked)
+                if picked:
+                    self._engine.enqueue_track_change(index, generation=track.generation, gain=value / 127)
+        else:
+            for start, field in EQ_ROWS:
+                index = cc - start
+                if 0 <= index < STRIPS:
+                    track = tracks[index]
+                    if track is not None:
+                        self._engine.enqueue_track_change(index, generation=track.generation,
+                                                          **{field: mixer_eq_from_cc(value)})
+                    break
+
+    def _param_state(self, index, track, field, default):
+        key = (index, track.generation, field)
+        observed = track.deck.get(field, default)
+        pending = self._pending.get(key)
+        if pending is None:
+            return observed, key, observed
+        before, requested = pending
+        if observed != before:
+            self._pending.pop(key)
+            return observed, key, observed
+        return requested, key, observed
+
+    def _set_param(self, key, observed, target):
+        index, generation, field = key
+        self._engine.enqueue_param_change(index, field, target, generation=generation)
+        self._pending[key] = (observed, target)
+
+    def _press(self, note):
+        if note in FOCUS_NOTES:
+            self._focus.select(note - FOCUS_NOTES.start)
+            return
+        if note == SONG_LOAD:
+            self._song(0)
+            return
+        strip_loop = note in LOOP_NOTES
+        index = note - LOOP_NOTES.start if strip_loop else self._focus.snapshot()[0]
+        track = self._engine.tracks[index]
+        if _deck(track) is None:
+            return
+        target = index, track.generation
+        if note in SLICE_NOTES:
+            self._holds[note] = target
+            self._slice("slice_press", target, note)
+        elif note in (NUDGE_DOWN, NUDGE_UP):
+            self._holds[note] = target
+            self._nudge(target)
+        elif note == 39:
+            current, key, observed = self._param_state(index, track, "sync", False)
+            self._set_param(key, observed, not current)
+        else:
+            action = "loop_toggle" if strip_loop else PAD_ACTIONS[note]
+            self._engine.enqueue_deck_command(index, action, generation=track.generation)
+
+    def _slice(self, action, target, note):
+        index, generation = target
+        self._engine.enqueue_deck_command(index, action, SLICE_NOTES[note], generation=generation)
+
+    def _nudge(self, target):
+        index, generation = target
+        value = float((self._holds.get(NUDGE_UP) == target) - (self._holds.get(NUDGE_DOWN) == target))
+        self._engine.enqueue_param_change(index, "nudge", value, generation=generation)
+
+    def _release(self, note):
+        target = self._holds.pop(note, None)
+        if target is not None:
+            if note in SLICE_NOTES:
+                self._slice("slice_release", target, note)
+            else:
+                self._nudge(target)
+
+    def clear_deck_holds(self, track_index=None):
+        with self._lock:
+            nudges = set()
+            for note, target in tuple(self._holds.items()):
+                if track_index is None or track_index == target[0]:
+                    del self._holds[note]
+                    if note in SLICE_NOTES:
+                        self._slice("slice_release", target, note)
+                    else:
+                        nudges.add(target)
+            for target in nudges:
+                self._nudge(target)
+            for key in tuple(self._pending):
+                if track_index is None or track_index == key[0]:
+                    del self._pending[key]
+            if self._browse is not None and track_index in (None, self._browse[0]):
+                self._browse = None
+
+    def _song(self, delta):
+        index, revision = self._focus.snapshot()
+        track = self._engine.tracks[index]
+        deck = _deck(track)
+        if deck is None:
+            return
+        key = index, revision, track.generation
+        browse = self._browse
+        candidate = browse[3] if browse is not None and browse[:3] == key else None
+        if not delta:
+            self._browse = None
+            if candidate is not None:
+                for slot, song, _ in playlist_by_bpm(deck, selectable_only=True):
+                    if song["id"] == candidate and candidate != deck.get("track_id"):
+                        self._engine.enqueue_deck_selection(index, slot, candidate, generation=track.generation)
+                        break
+            return
+        songs = playlist_by_bpm(deck, selectable_only=True)
+        if songs:
+            requested = deck.get("requested_track_id") if deck.get("loading") else None
+            source = candidate or requested or deck.get("track_id")
+            start = next((i for i, (_, song, _) in enumerate(songs) if song["id"] == source),
+                         -1 if delta > 0 else len(songs))
+            selected = songs[_clamp_step(start, delta, len(songs))][1]["id"]
+            self._browse = (*key, selected)
+            self._pages.activity("playlist", index)
+
+    def browsed_song_id(self, index, track):
+        focus, revision = self._focus.snapshot()
+        browse = self._browse
+        if index == focus and browse is not None and browse[:3] == (index, revision, track.generation):
+            return browse[3]
+        return None
+
+    def control_bindings(self):
+        index, _ = self._focus.snapshot()
+        tracks = self._engine.tracks
+        available = input_availability(self.input_port_name)
+        bindings = []
+
+        def bind(label, message, target, value, track,
+                 availability: tuple[Literal["mapped", "disconnected", "unavailable"], str] = available,
+                 mode=""):
+            bindings.append(ControlBinding("xonek2", label, f"ch {CHANNEL} {message}", target,
+                                           cached_value(value), *availability, track, mode=mode))
+
+        for i in range(STRIPS):
+            track = tracks[i]
+            label = f"Track {i + 1}"
+            mixer = available if track is not None else ("unavailable", "empty track")
+            bind(f"Strip {i + 1} fader", f"CC {GAIN_CCS[i]}", f"{label} gain",
+                 track.gain if track is not None else "-", i + 1, mixer, "absolute with pickup")
+            for start, field in EQ_ROWS:
+                bind(f"Strip {i + 1} {field[3:]} knob", f"CC {start + i}", f"{label} {field[3:]} EQ",
+                     getattr(track, field) if track is not None else "-", i + 1, mixer, "absolute dB")
+            deck = _deck(track)
+            bind(f"Strip {i + 1} loop encoder", f"CC {i} / Note {LOOP_NOTES[i]}", f"{label} loop",
+                 f"{deck_loop_bars_label(deck.get('loop_bars', 16))} bars / {deck.get('loop_state', 'off')}"
+                 if deck is not None else "-", i + 1,
+                 available if deck is not None else ("unavailable", "requires deck"), "turn / press")
+            bind(f"Strip {i + 1} focus", f"Note {FOCUS_NOTES[i]}", f"Focus {label}", i == index, i + 1)
+
+        track = tracks[index]
+        deck = _deck(track)
+        deck_available = available if deck is not None else ("unavailable", "focus requires deck")
+        label = f"Track {index + 1}"
+        bind("Left lower encoder", f"CC {FOCUS_CC}", "Track focus", label, index + 1, mode="relative")
+        candidate = "-"
+        if deck is not None:
+            song_id = self.browsed_song_id(index, track)
+            if song_id is not None:
+                candidate = next((f"{slot}: {song['title']}" for slot, song in enumerate(deck.get("tracks", ()), 1)
+                                  if song["id"] == song_id), "-")
+        bind("Right lower encoder", f"CC {SONG_CC} / Note {SONG_LOAD}", f"{label} song browse/load",
+             candidate, index + 1, deck_available, "turn to browse; press to load")
+        for note, action in PAD_ACTIONS.items():
+            bind(f"Grid {action}", f"Note {note}", f"{label}: {action}", "-", index + 1, deck_available,
+                 "hold" if note in (NUDGE_DOWN, NUDGE_UP) else "press")
+        for note, number in SLICE_NOTES.items():
+            bind(f"Grid slice {number}", f"Note {note}", f"{label}: loop slice {number}", "-",
+                 index + 1, deck_available, "hold")
+        return bindings

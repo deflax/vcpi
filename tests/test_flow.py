@@ -19,6 +19,7 @@ from vcpi.presentation.show_request import parse_show
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
 from vcpi.controllers.beatstep_pro import BeatStepProController
+from vcpi.controllers.xone_k2 import XoneK2Controller
 
 
 class FlowTests(unittest.TestCase):
@@ -72,6 +73,7 @@ class FlowTests(unittest.TestCase):
         self.host.screen_pages = ScreenPages()
         self.host.beatstep = BeatStepProController(
             self.engine, self.host.timeline, self.host.track_focus, self.host.screen_pages)
+        self.host.xonek2 = XoneK2Controller(self.engine, self.host.track_focus, self.host.screen_pages)
 
     def section(self, section_id):
         return next(section for section in build_flow_snapshot(self.host)["sections"]
