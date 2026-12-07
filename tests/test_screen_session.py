@@ -26,14 +26,15 @@ class ScreenSessionTests(unittest.TestCase):
     def test_only_live_deck_loops_appear_in_track_order(self):
         host = host_with(
             None, deck("Configured only", "off", selected=8),
-            deck("Breaks", "looping", active=0.25, loading=True, requested_track_id="incoming"),
+            deck("breaks.wav", "looping", active=0.25, loading=True, track_id="current",
+                 requested_track_id="incoming", song_labels={"current": "DJ - Breaks", "incoming": "Next"}),
             SimpleNamespace(source_type="instrument"),
             deck("Stabs", "armed", selected=2),
         )
         host.track_focus.select(4)
         state = session_state(host)
         self.assertEqual((state.total, state.start), (2, 0))
-        self.assertEqual(state.columns, ((3, "Breaks", "1/4 BAR", "LOOPING", False),
+        self.assertEqual(state.columns, ((3, "DJ - Breaks", "1/4 BAR", "LOOPING", False),
                                          (5, "Stabs", "2 BARS", "NEXT DOWNBEAT", True)))
 
     def test_paused_decks_keep_their_held_and_armed_loops(self):

@@ -53,12 +53,13 @@ class SignalCheckTests(unittest.TestCase):
     def test_deck_internal_playback_needs_neither_instrument_nor_midi(self):
         self.track.source_type = "deck"
         self.track.plugin = None
-        self.track.deck = {"play": True, "track_title": "Opening"}
+        self.track.deck = {"play": True, "track_id": "first", "track_title": "first.wav",
+                           "song_labels": {"first": "DJ - Opening"}}
         state = self.assert_notice("No known blocker", "neutral")
         stages = dict(state.stages)
         self.assertIn("Internal playback", stages["MIDI input"])
         self.assertIn("MIDI optional", stages["MIDI input"])
-        self.assertEqual(stages["Source"], "Deck: Opening")
+        self.assertEqual(stages["Source"], "Deck: DJ - Opening")
         self.track.deck["play"] = False
         self.assert_notice("Deck paused", "warning")
 

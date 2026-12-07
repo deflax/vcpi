@@ -14,6 +14,7 @@ from PIL import Image, ImageChops, ImageColor
 from vcpi.audio.cue import CueStatus
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.controllers.xone_k2 import XoneK2Controller
+from vcpi.deck_bank import read_song_labels
 from vcpi.models import InstrumentTrack, ScreenPages, SourceControl, TrackFocus
 from vcpi.presentation.screen_dashboard import (
     Dashboard, DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip, Notice,
@@ -321,11 +322,12 @@ class ScreenDashboardTests(unittest.TestCase):
             entries = [{"id": name, "path": str(root / f"{name}.wav")} for name in expected]
             for entry in entries:
                 entry["title"] = f'{entry["id"]}-file'
+            labels = read_song_labels(entries)
 
             def deck(name, index):
                 return SimpleNamespace(name="Deck", source_type="deck", deck={
                     "track_id": name, "track_title": f"{name}-file", "index": index,
-                    "requested_track_id": "artist", "tracks": entries, "play": True,
+                    "requested_track_id": "artist", "tracks": entries, "song_labels": labels, "play": True,
                 })
 
             pages = ScreenPages()
@@ -336,7 +338,7 @@ class ScreenDashboardTests(unittest.TestCase):
             host.xonek2 = XoneK2Controller(host.engine, host.track_focus, pages)
             for index, (name, label) in enumerate(expected.items(), 1):
                 with self.subTest(name=name):
-                    # The first snapshot's slot no longer matches its ID; the active song still wins.
+                    # The stale slot and pending request must not change the applied label.
                     tracks[0] = deck(name, 2 if name == "both" else index)
                     state = screen_state(host)
                     assert isinstance(state, DecksState) and state.featured is not None

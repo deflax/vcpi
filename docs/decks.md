@@ -275,7 +275,11 @@ is ready, then blends into it over 5 ms without waiting for a beat. Seeking
 while paused stays silent.
 Use `show <track>` for operational info: title, transport, detected BPM, manual
 and effective pitch, requested versus active sync, grid confidence and offsets,
-and any load, analysis or sync errors. Both playlist views sort by detected BPM,
+and any load, analysis or sync errors. `status` and both `show` views use
+embedded artist and title tags when available, falling back to the playlist
+title (normally the filename).
+
+Both playlist views sort by detected BPM,
 slowest first. Songs with the same BPM keep their playlist order, and songs
 without a usable BPM appear last. Each row shows its playlist slot for
 `set <track> index <n>`; displaying the list does not renumber it.

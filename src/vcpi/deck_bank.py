@@ -44,6 +44,32 @@ def audio_entry(audio_path):
     return {"id": uuid4().hex, "path": str(path), "title": path.stem}
 
 
+def read_song_labels(entries: list[dict]) -> dict[str, str]:
+    """Read display labels once per load, without changing catalog titles."""
+    from tinytag import TinyTag, TinyTagException
+
+    labels = {}
+    for entry in entries:
+        try:
+            tags = TinyTag.get(entry["path"], duration=False)
+        except (OSError, TinyTagException):
+            continue
+        artist = " ".join((tags.artist or "").split())
+        title = " ".join((tags.title or "").split())
+        if artist:
+            labels[entry["id"]] = f"{artist} - {title or ' '.join(entry['title'].split())}"
+        elif title:
+            labels[entry["id"]] = title
+    return labels
+
+
+def current_song_label(deck: dict, fallback: str = "") -> str:
+    """Label the applied song, even while a different one is requested."""
+    song_id = deck.get("track_id")
+    return (deck.get("song_labels", {}).get(song_id)
+            or " ".join((deck.get("track_title") or song_id or fallback).split()))
+
+
 def _song_state(*, cue, pitch, sync, phase_offset, position=None, play=False):
     cue, pitch = float(cue), float(pitch)
     if not math.isfinite(cue) or cue < 0:

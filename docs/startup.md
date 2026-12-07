@@ -188,10 +188,11 @@ from the current page (or Overview if Signal Check was open).
 `screen` reports the current page and mode. Selecting a named page or pressing
 a page pad pins the result and leaves Follow or slideshow mode.
 
-The Decks page displays the song’s embedded artist and title when available.
-If the title is missing, it uses the playlist title (normally the filename).
-Long labels scroll so you can read the full text.
-For the featured deck, it shows the phase offset in beats and on a centered
+Decks, Playlist, Session, and Signal Check show the song’s embedded artist and
+title when available. If the title is missing, they use the playlist title
+(normally the filename).
+On Decks, long labels scroll so you can read the full text. For the featured
+deck, it shows the phase offset in beats and on a centered
 meter: left means delayed, right means advanced. It also shows the momentary
 nudge value while a nudge is active.
 

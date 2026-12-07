@@ -12,7 +12,7 @@ from vcpi.controllers.midi_input import (
     DECK_LOOP_BARS_CC, DECK_NOTE_BINDINGS, DECK_PITCH_CC, DECK_SELECT_CC,
 )
 from vcpi.controllers.xone_k2 import CHANNEL as XONE_K2_CHANNEL
-from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, deck_loop_bars_label, playlist_by_bpm
+from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, current_song_label, deck_loop_bars_label, playlist_by_bpm
 from vcpi.models import NUM_TRACKS
 from vcpi.presentation.plugin_info import plugin_metadata_rows
 from vcpi.presentation.show_request import select_flow_sections
@@ -64,7 +64,7 @@ def _source(track) -> str:
     if track is None:
         return "empty"
     if track.source_type == "deck":
-        return f"Deck: {track.deck.get('track_title') or track.deck.get('track_id') or 'loading'}"
+        return f"Deck: {current_song_label(track.deck, 'loading')}"
     return plugin_name(track.plugin)
 
 
@@ -429,11 +429,13 @@ def _build_flow_snapshot(host, engine):
                 for field in ("error", "sync_error", "loop_error"):
                     if deck.get(field):
                         track_row(f"Deck {field}", deck[field], state="error" if field == "error" else "warning")
-                for field in ("bank_id", "track_id", "track_title", "requested_track_id", "request_id",
+                track_row("Deck track_title", current_song_label(deck, "not cached"))
+                for field in ("bank_id", "track_id", "requested_track_id", "request_id",
                               "cue", "nudge", "phase_offset", "beat_offset",
                               "beat_confidence", "playback_speed", "beat_phase_error"):
                     track_row(f"Deck {field}", _value(deck.get(field, "not cached")))
                 playlist_details = []
+                labels = deck.get("song_labels", {})
                 previous_folder = None
                 for ordinal, entry, song_bpm in playlist_by_bpm(deck):
                     song_id = entry["id"]
@@ -456,10 +458,12 @@ def _build_flow_snapshot(host, engine):
                         previous_folder = folder
                         prefix = f"{folder_name} - "
                         artist, _, album = folder_name.partition(" - ")
-                    song_title = entry.get("title") or (path.name if path is not None else song_id)
+                    tagged_title = labels.get(song_id)
+                    song_title = tagged_title or entry.get("title") or (path.name if path is not None else song_id)
                     compact_title = song_title
                     # The folder already shows the album in "Artist - Album - Song" filenames.
-                    if artist and album and song_title.startswith(prefix) and len(song_title) > len(prefix):
+                    if (not tagged_title and artist and album
+                            and song_title.startswith(prefix) and len(song_title) > len(prefix)):
                         compact_title = f"{artist} - {song_title[len(prefix):]}"
                     track_row(f"Playlist {ordinal}{marker}", compact_title, analysis)
                     playlist_details.append([f"{ordinal}{marker}", song_title,

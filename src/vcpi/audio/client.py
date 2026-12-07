@@ -15,7 +15,7 @@ from itertools import islice
 from multiprocessing.connection import wait as wait_connections
 
 from vcpi.audio_state import apply_deck_status, hydrate_tracks
-from vcpi.deck_bank import encode_deck_message
+from vcpi.deck_bank import encode_deck_message, read_song_labels
 from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS, SourceControl
 from vcpi.native_output import output_destination
 from vcpi.state_transport import (
@@ -216,15 +216,28 @@ class RemoteAudioEngine:
             except Exception:
                 logger.exception("audio state listener failed")
 
-    def _apply_state(self, state):
+    def _apply_state(self, state, *, loaded_deck=None):
+        tracks = hydrate_tracks(state["tracks"])
         with self._state_condition:
+            for index, (track, previous) in enumerate(zip(tracks, self.tracks)):
+                if (index != loaded_deck and track is not None and track.source_type == "deck"
+                        and previous is not None and track.generation == previous.generation
+                        and "song_labels" in previous.deck):
+                    track.deck["song_labels"] = previous.deck["song_labels"]
             self._epoch = state["epoch"]
-            self.tracks = hydrate_tracks(state["tracks"])
+            self.tracks = tracks
             self.master_effects = state["master_effects"]
             for name in ("master_gain", "channel_map", "backend_label", "audio_output_name",
                          "audio_output_index", "output_realtime", "output_channels", "render_workers",
                          "audio_devices", "native_dependencies"):
                 setattr(self, name, state[name])
+        if loaded_deck is not None:
+            # Keep tag I/O off the audio owners and out of the state lock.
+            # Publish the applied state first so incoming transport updates are not lost.
+            deck = tracks[loaded_deck].deck
+            labels = read_song_labels(deck["tracks"])
+            with self._state_condition:
+                deck["song_labels"] = labels
         self._notify(None)
 
     def _plugin(self, index, fx_index):
@@ -469,7 +482,9 @@ class RemoteAudioEngine:
             self._fail(f"audio operation '{operation}' failed: {error}", terminate=True)
             raise AudioProcessError(self._failure) from error
         if "state" in reply:
-            self._apply_state(reply["state"])
+            loaded_deck = (arguments["track_index"] if reply.get("ok")
+                           and operation in {"load_deck", "update_deck_catalog"} else None)
+            self._apply_state(reply["state"], loaded_deck=loaded_deck)
         if "audio" in reply:
             with self._state_condition:
                 for name, value in reply["audio"].items():

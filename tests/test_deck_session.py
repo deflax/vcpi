@@ -76,6 +76,45 @@ class DeckSessionTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f"deck status did not converge: {host.engine.tracks[index].deck}")
 
+    def test_deck_titles_come_from_tags_after_load_and_restore(self):
+        song = self.root / "first.wav"
+        wav = song.read_bytes()
+        info = b"INFOIART\x04\x00\x00\x00DJ\x00\x00INAM\x04\x00\x00\x00Cut\x00"
+        body = wav[8:] + b"LIST" + struct.pack("<I", len(info)) + info
+        song.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
+        host = self.host()
+
+        def commands():
+            output = io.StringIO()
+            cli = HostCLI(host, stdout=output, owns_host=False)
+            for command in ("status", "show 1", "show 1 playlist"):
+                output.seek(0)
+                output.truncate()
+                cli.onecmd(command)
+                yield command, output.getvalue()
+
+        host.load_deck(0, str(song), "Deck A", sync_filter=False)
+        host.save_session()
+        saved = json.loads(self.session.read_text())["tracks"][0]
+        self.assertEqual(saved["name"], "Deck A")
+        self.assertEqual(saved["deck"]["tracks"][0]["title"], "first")
+        for command, output in commands():
+            with self.subTest(stage="saved", command=command):
+                self.assertIn("DJ - Cut", output)
+                if command == "show 1":
+                    self.assertRegex(output, r"Playlist 1 \(current\)\s*\|\s*DJ - Cut")
+
+        host.load_deck(0, str(self.root / "second.wav"), sync_filter=False)
+        for command, output in commands():
+            with self.subTest(stage="replaced", command=command):
+                self.assertIn("second", output)
+                self.assertNotIn("DJ - Cut", output)
+
+        host.restore_session(start_audio=False)
+        for command, output in commands():
+            with self.subTest(stage="restored", command=command):
+                self.assertIn("DJ - Cut", output)
+
     def test_sync_filter_default_and_optout_survive_both_hops_and_session_restore(self):
         self.pulse_song()
         host = self.host()

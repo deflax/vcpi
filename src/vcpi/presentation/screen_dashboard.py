@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from functools import lru_cache
 from itertools import islice
 from math import floor, isfinite, log10
 from time import monotonic
@@ -12,10 +11,9 @@ from typing import TYPE_CHECKING, Generic, NamedTuple, TypeVar
 
 import psutil
 from PIL import Image, ImageDraw, ImageFont
-from tinytag import TinyTag, TinyTagException
 
 from vcpi.controllers.akai_midimix import STRIPS_PER_BANK
-from vcpi.deck_bank import playlist_by_bpm
+from vcpi.deck_bank import current_song_label, playlist_by_bpm
 from vcpi.models import SCREEN_PAGES, SourceControl
 from vcpi.presentation.banner import SHORT_REVISION
 from vcpi.presentation.logo import logo_colour
@@ -290,35 +288,6 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False,
                           _clock_health(host, sample), warning, cpu_percent, mem_percent)
 
 
-@lru_cache(maxsize=256)
-def _tagged_title(path: str, fallback: str) -> str:
-    # This runs on the screen thread, only for visible songs. Don't read audio
-    # properties or artwork, or reopen a song at every screen refresh.
-    try:
-        tags = TinyTag.get(path, duration=False)
-    except (OSError, TinyTagException):
-        return fallback
-    artist = " ".join((tags.artist or "").split())
-    title = " ".join((tags.title or "").split()) or fallback
-    return f"{artist} - {title}" if artist else title
-
-
-def _deck_title(status: dict, name: str) -> str:
-    song_id = status.get("track_id")
-    fallback = " ".join((status.get("track_title") or song_id or name).split())
-    if not song_id:
-        return fallback
-    tracks = status.get("tracks", ())
-    index = status.get("index", 0)
-    if 1 <= index <= len(tracks) and tracks[index - 1]["id"] == song_id:
-        return _tagged_title(tracks[index - 1]["path"], fallback)
-    # A cached catalog edit can move the song before the next status arrives.
-    for entry in tracks:
-        if entry["id"] == song_id:
-            return _tagged_title(entry["path"], fallback)
-    return fallback
-
-
 def decks_state(host: VcpiCore) -> DecksState:
     focus = host.track_focus.snapshot()[0] + 1
     decks = [(number, track.deck, track.name) for number, track in enumerate(host.engine.tracks, 1)
@@ -331,7 +300,7 @@ def decks_state(host: VcpiCore) -> DecksState:
 
     loop = deck.get("loop_state") or "off"
     featured = FeaturedDeck(
-        number, _deck_title(deck, name), bool(deck.get("play")),
+        number, current_song_label(deck, name), bool(deck.get("play")),
         "ACTIVE" if deck.get("sync_active") else "ARMED" if deck.get("sync") else "OFF",
         "ACTIVE" if loop == "looping" else loop.upper(),
     )
@@ -343,7 +312,7 @@ def decks_state(host: VcpiCore) -> DecksState:
                   round(deck.get("nudge", 0.0), 2) or 0.0)
     others = [(n, status, fallback) for n, status, fallback in playing if n != number]
     return DecksState(featured, (elapsed, duration), adjustment,
-                      tuple((n, _deck_title(status, fallback)) for n, status, fallback in others[:3]),
+                      tuple((n, current_song_label(status, fallback)) for n, status, fallback in others[:3]),
                       max(0, len(others) - 3))
 
 
@@ -362,6 +331,7 @@ def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
         target = pending or current
         position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == target), 0)
     start = position // _PLAYLIST_ROWS * _PLAYLIST_ROWS
+    labels = deck.get("song_labels", {})
     rows = []
     for i in range(start, min(start + _PLAYLIST_ROWS, len(songs))):
         slot, entry, bpm = songs[i]
@@ -372,7 +342,7 @@ def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
             status = "LOADING"
         else:
             status = "SELECT" if song_id == browsed else ""
-        title = _tagged_title(entry["path"], " ".join(entry["title"].split()))
+        title = labels.get(song_id) or " ".join(entry["title"].split())
         rows.append(PlaylistRow(slot, title, round(bpm, 1) if bpm and bpm > 0 else None, status))
     return PlaylistState(index + 1, deck.get("index"), tuple(rows))
 

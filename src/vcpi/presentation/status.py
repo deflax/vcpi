@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
+from vcpi.deck_bank import current_song_label
 from vcpi.deps import HAS_LINK, HAS_RTMIDI, HAS_MIDO
 
 if TYPE_CHECKING:
@@ -151,7 +152,7 @@ def render_status(host: VcpiCore) -> str:
         rows.append((f"Track {index + 1} realtime", format_realtime(track.worker_realtime)))
         if track.source_type == "deck":
             deck = track.deck
-            title = deck.get("track_title") or deck.get("track_id", "(loading)")
+            title = current_song_label(deck, "(loading)")
             rows.append((f"Track {index + 1} deck",
                          f"{title} | {deck.get('state', 'unknown')} | "
                          f"{'playing' if deck.get('play') else 'paused'} | "

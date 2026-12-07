@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, NamedTuple
 
-from vcpi.deck_bank import deck_loop_bars_label
+from vcpi.deck_bank import current_song_label, deck_loop_bars_label
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
@@ -58,6 +58,6 @@ def session_state(host: VcpiCore) -> SessionState:
         number, deck, labels = active[i]
         bars = deck.get("active_loop_bars") or deck["loop_bars"]
         length = f"{deck_loop_bars_label(bars)} {'BARS' if bars > 1 else 'BAR'}"
-        title = " ".join((deck.get("track_title") or "Title unavailable").split())
+        title = current_song_label(deck, "Title unavailable")
         columns.append(SessionColumn(number, title, length, labels[bool(deck.get("play"))], number == focus))
     return SessionState(tuple(columns), total, start)

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from vcpi.controllers.beatstep_pro import SEQUENCE_TRACKS
+from vcpi.deck_bank import current_song_label
 from vcpi.presentation.signal_flow import (
     cached_audio_health, effect_chain, first_solo, plugin_name, track_blockers,
 )
@@ -46,7 +47,7 @@ def _source_text(track) -> str:
     if track is None:
         return "Empty"
     if track.source_type == "deck":
-        title = track.deck.get("track_title") or track.deck.get("track_id")
+        title = current_song_label(track.deck)
         return f"Deck: {title}" if title else "Deck"
     plugin = plugin_name(track.plugin)
     path = track.vcv_patch_path if track.source_type == "vcv" else track.pd_patch_path
