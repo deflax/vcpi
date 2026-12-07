@@ -295,7 +295,7 @@ class ScreenDashboardTests(unittest.TestCase):
         loaded = screen_state(host)
         assert isinstance(loaded, PlaylistState)
         self.assertEqual((loaded.number, loaded.loaded), (2, 1))
-        self.assertEqual([row.slot for row in loaded.rows], [7, 6, 5, 4, 3, 2, 1])
+        self.assertEqual([row.slot for row in loaded.rows], [4, 3, 2, 1])
         self.assertEqual((loaded.rows[-1].title, loaded.rows[-1].status), ("Song 1", "LOADED"))
 
         deck.update(loading=True, requested_track_id="10")
@@ -306,12 +306,13 @@ class ScreenDashboardTests(unittest.TestCase):
         self.assertEqual((requested.rows[1].title, requested.rows[1].status), ("Song 10", "LOADING"))
 
         ui = Dashboard((480, 320))
-        (_, _, image), = ui.updates(loaded)
-        for x, y, tile in ui.updates(requested, loaded):
-            self.assertEqual((x % 32, tile.width % 32), (0, 0))
-            image.paste(tile, (x, y))
-        (_, _, fresh), = ui.updates(requested)
-        self.assertEqual(image.tobytes(), fresh.tobytes())
+        for before, after in ((loaded, requested), (requested, loaded)):
+            (_, _, image), = ui.updates(before)
+            for x, y, tile in ui.updates(after, before):
+                self.assertEqual((x % 32, tile.width % 32), (0, 0))
+                image.paste(tile, (x, y))
+            (_, _, fresh), = ui.updates(after)
+            self.assertEqual(image.tobytes(), fresh.tobytes())
 
         deck["loading"] = False  # An unsuccessful request leaves the loaded song selected.
         self.assertEqual(screen_state(host), loaded)

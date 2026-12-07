@@ -9,7 +9,7 @@ from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.host import VcpiCore
 from vcpi.midi import MidiOutPort
 from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
-from vcpi.presentation.screen_dashboard import PlaylistState, screen_state
+from vcpi.presentation.screen_dashboard import Dashboard, PlaylistState, screen_state
 
 
 class XoneK2Tests(unittest.TestCase):
@@ -140,6 +140,37 @@ class XoneK2Tests(unittest.TestCase):
         deck["tracks"].reverse()
         self.tap(14)
         self.engine.enqueue_deck_selection.assert_called_once_with(0, 1, "fast", generation=2)
+
+    def test_browse_keeps_rows_in_place_until_crossing_a_page_edge(self):
+        songs = range(1, 10)
+        self.engine.tracks[0].deck.update(
+            track_id="1", index=1,
+            song_bpms={str(i): 100 + i for i in songs},
+            tracks=[{"id": str(i), "title": f"Song {i}", "path": f"/missing/{i}.wav"} for i in songs],
+        )
+        host = cast(VcpiCore, SimpleNamespace(engine=self.engine, screen_pages=self.pages,
+                                              track_focus=self.focus, xonek2=self.k2))
+        self.pages.enable_follow()
+        self.pages.activity("playlist", 0)
+        ui = Dashboard((480, 320))
+        previous = screen_state(host)
+        list(ui.updates(previous, now=0))
+        last_slot = 1
+        for direction, selections in ((1, [*range(2, 10), 9]), (127, [*range(8, 0, -1), 1])):
+            for slot in selections:
+                with self.subTest(direction=direction, slot=slot):
+                    self.cc(21, direction)
+                    state = screen_state(host)
+                    assert isinstance(state, PlaylistState)
+                    self.assertEqual([row.slot for row in state.rows],
+                                     list(range(1, 8)) if slot <= 7 else [8, 9])
+                    self.assertEqual([row.slot for row in state.rows if row.status == "BROWSE"],
+                                     [slot] if slot != 1 else [])
+                    updates = list(ui.updates(state, previous, now=0))
+                    if (last_slot <= 7) == (slot <= 7):
+                        self.assertLessEqual(len(updates), 2)
+                    previous, last_slot = state, slot
+        self.engine.enqueue_deck_selection.assert_not_called()
 
     def test_phones_shift_blocks_song_load_without_discarding_the_staged_song(self):
         track = self.engine.tracks[0]

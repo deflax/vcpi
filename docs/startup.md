@@ -168,10 +168,11 @@ For the featured deck, it shows the phase offset in beats and on a centered
 meter: left means delayed, right means advanced. It also shows the momentary
 nudge value while a nudge is active.
 
-Playlist shows up to seven nearby songs in the controller's tempo order, with
+Playlist shows up to seven songs per page in the controller's tempo order, with
 their original slot numbers, artist and title (falling back to the playlist
-title), and detected BPM. It centers on the requested song while it loads and
-marks it as loaded only after the deck confirms it. Turning the index control
+title), and detected BPM. The visible songs stay in place until you move past
+the first or last song on the page. A requested song is marked as loading
+until the deck confirms it. Turning the index control
 still requests a load immediately; displaying the playlist does not change
 playback or add a confirmation step.
 

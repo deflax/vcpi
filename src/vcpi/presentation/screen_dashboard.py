@@ -305,7 +305,7 @@ def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
     if position is None:
         target = pending or current
         position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == target), 0)
-    start = max(0, min(position - _PLAYLIST_ROWS // 2, len(songs) - _PLAYLIST_ROWS))
+    start = position // _PLAYLIST_ROWS * _PLAYLIST_ROWS
     rows = []
     for i in range(start, min(start + _PLAYLIST_ROWS, len(songs))):
         slot, entry, bpm = songs[i]
