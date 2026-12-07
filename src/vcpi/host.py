@@ -44,6 +44,7 @@ class VcpiCore:
         self.screen_pages = pages = ScreenPages()
         self.midi_inputs: list[MidiInputController] = []
         self.preferred_beatstep_input: str | None = None
+        self.preferred_xonek2_ports: dict[str, str | None] = {"input": None, "output": None}
         self._controller_check_at = 0.0
         self.controller_discovery_enabled = False
         self._controller_lock = threading.RLock()
@@ -473,15 +474,17 @@ class VcpiCore:
                              name in (self.beatstep.input_port_name, self.midimix.input_port_name)):
                 raise ValueError("Close the existing MIDI input before opening Xone:K2")
             current = self.xonek2.input_port_name if is_input else self.xonek2.output_port_name
-            if current == name:
-                return name
-            open_port = self.xonek2.open_input if is_input else self.xonek2.open_output
-            return open_port(index)
+            if current != name:
+                open_port = self.xonek2.open_input if is_input else self.xonek2.open_output
+                name = open_port(index)
+            self.preferred_xonek2_ports[direction] = name
+            return name
 
     def close_xonek2_midi(self, direction):
         with self._controller_lock:
             close = self.xonek2.close_input if direction == "input" else self.xonek2.close_output
             close()
+            self.preferred_xonek2_ports[direction] = None
 
     def _check_xonek2_ports(self):
         with self._controller_lock:

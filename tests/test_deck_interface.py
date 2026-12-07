@@ -219,6 +219,7 @@ class DeckCLITests(unittest.TestCase):
         self.host.audio_output_name = None
         self.host.preferred_output_device = None
         self.host.preferred_beatstep_input = None
+        self.host.preferred_xonek2_ports = {"input": None, "output": None}
         self.host.midi_input_names = []
         self.host.mixer_midi_name = None
         self.host.mixer_midi_out_name = None

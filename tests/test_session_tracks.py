@@ -63,6 +63,7 @@ class TrackSessionTests(unittest.TestCase):
     def test_patch_eq_survives_session_snapshot_and_restore(self):
         host = Mock()
         host.channel_map = {}
+        host.preferred_xonek2_ports = {"input": None, "output": None}
         host.engine.state_lock = nullcontext()
         host.engine.master_effects = []
         host.track_focus = TrackFocus()

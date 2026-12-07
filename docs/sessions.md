@@ -27,7 +27,8 @@ Saved/restored session state includes:
 - MIDI channel routing
 - BPM, timing-source selection and Ableton Link enabled state (not live position/transport)
 - Sequencer banks and links
-- Audio output and MIDI connections, including BeatStep Pro target or explicit disabled state
+- Audio output and MIDI connections, including the BeatStep Pro target or explicit disabled state
+  and Xone:K2 control input and LED output ports
 
 Sessions use only format **3**: each Cardinal/VCV or plugdata/Pd instrument, track
 insert, and master effect stores a base64-encoded native state chunk. This preserves plugin-owned

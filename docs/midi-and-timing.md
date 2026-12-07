@@ -239,8 +239,10 @@ Select the **red** layer. Amber and green do not control vcpi.
 
 Run `midi input xonek2` for controls and `midi output xonek2` for LEDs, or
 give each command its own port index or quoted name if more than one device
-matches. Do not open the same K2 input as generic MIDI. These connections are
-manual; reopen the ports after a replug. Use `show midi xonek2` to inspect them.
+matches. Do not open the same K2 input as generic MIDI. Sessions remember both
+ports by name and reopen them on load or daemon restart when available. If you
+replug the K2 while vcpi is running, reopen the ports manually. Use
+`show midi xonek2` to inspect them.
 
 | Physical control | Red-layer action |
 |---|---|

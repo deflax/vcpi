@@ -336,6 +336,49 @@ class StartupTests(unittest.TestCase):
             self.assertIn("Xone:K2 MIDI input opened: Xone K2 B", command("midi input xonek2"))
             self.assertIn("Xone:K2 MIDI input closed", command("midi input xonek2 close"))
 
+    def test_xonek2_ports_reopen_by_name_after_daemon_restart(self):
+        controls, leds = "Xone:K2 Controls", "Xone:K2 LEDs"
+        host = self.boot("--no-restore")
+        cli = HostCLI(host, stdout=io.StringIO(), owns_host=False)
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, f"{controls} 21:0", f"{leds} 21:1")):
+            cli.onecmd("midi input xonek2 3")
+            cli.onecmd("midi output xonek2 4")
+            host.shutdown()
+
+        input_name, output_name = f"{controls} 28:0", f"{leds} 28:1"
+        with patch.object(MidiHardware, "names", (output_name, *MidiHardware.names, input_name)):
+            skipped = self.boot("--no-restore")
+            self.assertIsNone(skipped.xonek2.input_port_name)
+            self.assertIsNone(skipped.xonek2.output_port_name)
+            restored = self.boot()
+            self.assertEqual(restored.xonek2.input_port_name, input_name)
+            self.assertEqual(restored.xonek2.output_port_name, output_name)
+            HostCLI(restored, stdout=io.StringIO(), owns_host=False).onecmd("midi output xonek2 close")
+            restored.shutdown()
+            restarted = self.boot()
+            self.assertEqual(restarted.xonek2.input_port_name, input_name)
+            self.assertIsNone(restarted.xonek2.output_port_name)
+            restarted.open_xonek2_midi("output", output_name)
+            restarted.restore_session()
+            self.assertIsNone(restarted.xonek2.output_port_name)
+
+    def test_unavailable_xonek2_port_survives_another_shutdown(self):
+        input_name, output_name = "Xone:K2 Controls", "Xone:K2 LEDs"
+        self.session(connections={"xonek2_in": input_name, "xonek2_out": output_name})
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, output_name)):
+            with (
+                patch("vcpi.sessions.restore.time", SimpleNamespace(sleep=lambda _: None)),
+                self.assertLogs("vcpi.sessions.persistence", "WARNING"),
+            ):
+                host = self.boot()
+            self.assertIsNone(host.xonek2.input_port_name)
+            self.assertEqual(host.xonek2.output_port_name, output_name)
+            host.shutdown()
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, input_name, output_name)):
+            restored = self.boot()
+            self.assertEqual(restored.xonek2.input_port_name, input_name)
+            self.assertEqual(restored.xonek2.output_port_name, output_name)
+
     def test_loading_disabled_controller_session_closes_current_input(self):
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro")):
             host = self.boot("--no-restore")

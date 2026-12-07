@@ -106,6 +106,8 @@ def _snapshot_cached(host: VcpiCore) -> dict:
         "midi_mix_in": host.mixer_midi_name,
         "midi_mix_out": host.mixer_midi_out_name,
         "beatstep_in": host.preferred_beatstep_input,
+        "xonek2_in": host.preferred_xonek2_ports["input"],
+        "xonek2_out": host.preferred_xonek2_ports["output"],
     }
 
     return {

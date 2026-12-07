@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from functools import partial
 from typing import TYPE_CHECKING
 
 from vcpi.models import NUM_TRACKS
@@ -196,6 +197,15 @@ def _restore_connections(
             host.close_beatstep_midi()
         elif target:
             _restore_port("BeatStep Pro in", target, host.open_beatstep_midi, retries=1)
+    for direction, key in (("input", "xonek2_in"), ("output", "xonek2_out")):
+        if key not in connections:
+            continue
+        target = connections[key]
+        if target is None:
+            host.close_xonek2_midi(direction)
+        else:
+            host.preferred_xonek2_ports[direction] = target
+            _restore_port(f"Xone:K2 {direction}", target, partial(host.open_xonek2_midi, direction))
     if start_audio:
         if audio_selected:
             _restore_audio(audio_output)
