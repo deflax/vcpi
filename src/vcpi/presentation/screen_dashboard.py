@@ -312,7 +312,7 @@ def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
         song_id = entry["id"]
         status = "LOADED" if song_id == current else "LOADING" if song_id == pending else ""
         if not status and song_id == browsed:
-            status = "BROWSE"
+            status = "SELECT"
         title = _tagged_title(entry["path"], " ".join(entry["title"].split()))
         rows.append(PlaylistRow(slot, title, round(bpm, 1) if bpm and bpm > 0 else None, status))
     return PlaylistState(index + 1, deck.get("index"), tuple(rows))

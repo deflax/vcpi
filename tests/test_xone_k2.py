@@ -130,7 +130,7 @@ class XoneK2Tests(unittest.TestCase):
         self.engine.enqueue_deck_selection.assert_not_called()
         state = screen_state(host)
         assert isinstance(state, PlaylistState)
-        self.assertEqual([(row.slot, row.status) for row in state.rows], [(2, "LOADED"), (3, "BROWSE")])
+        self.assertEqual([(row.slot, row.status) for row in state.rows], [(2, "LOADED"), (3, "SELECT")])
         self.tap(41)
         self.tap(40)
         self.tap(14)  # Returning to the deck doesn't restore an old staged load.
@@ -164,7 +164,7 @@ class XoneK2Tests(unittest.TestCase):
                     assert isinstance(state, PlaylistState)
                     self.assertEqual([row.slot for row in state.rows],
                                      list(range(1, 8)) if slot <= 7 else [8, 9])
-                    self.assertEqual([row.slot for row in state.rows if row.status == "BROWSE"],
+                    self.assertEqual([row.slot for row in state.rows if row.status == "SELECT"],
                                      [slot] if slot != 1 else [])
                     updates = list(ui.updates(state, previous, now=0))
                     if (last_slot <= 7) == (slot <= 7):
