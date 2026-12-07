@@ -51,8 +51,9 @@ class ScreenSvgTests(unittest.TestCase):
              {"4/7  PLAYLIST", "Loaded Song", "124.0 BPM"}),
             (TrackState(1, 'Bass & <script>', "PURE DATA", "2", "Filter", "880 Hz"),
              {"5/7  TRACK FOCUS", 'Bass & <script>', "880 Hz"}),
-            (SessionState((SessionColumn(2, "Loop Song", "4 beats", "LOOPING", True),), 1, 0),
-             {"6/7  SESSION", "Loop Song", "LOOPING"}),
+            (SessionState((SessionColumn(2, "Loop Song", "1/32 BAR", "RESIZE QUEUED", True, "2"),
+                           SessionColumn(3, "Next Song", "32 BARS", "OFF", False)), 2, 0),
+             {"6/7  SESSION", "Loop Song", "1/32 BAR", "SET 2", "32 BARS", "OFF"}),
             (SignalCheckState(1, "Bass", "No MIDI route", "warning", (("MIDI", "No generic route"),)),
              {"7/7  SIGNAL CHECK", "No MIDI route", "No generic route"}),
         )

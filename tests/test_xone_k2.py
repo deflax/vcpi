@@ -21,7 +21,7 @@ class XoneK2Tests(unittest.TestCase):
     def setUp(self):
         self.engine = SimpleNamespace(
             tracks=[None] * NUM_TRACKS, enqueue_track_change=Mock(), enqueue_param_change=Mock(),
-            enqueue_deck_command=Mock(), enqueue_deck_selection=Mock(), track_peak=lambda _: 0.0)
+            enqueue_deck_command=Mock(), enqueue_deck_selection=Mock(), track_peak=lambda _: 0.0, master_peak=0.0)
         self.focus = TrackFocus()
         self.pages = ScreenPages()
         self.k2 = XoneK2Controller(self.engine, self.focus, self.pages)
@@ -95,6 +95,19 @@ class XoneK2Tests(unittest.TestCase):
         self.focus.select(15)
         self.tap(36)  # Empty focus doesn't route to another deck.
         self.assertEqual(self.engine.enqueue_deck_command.call_count, 5)
+
+    def test_loop_detent_at_limit_follows_the_strip_not_track_focus(self):
+        self.tap(41)
+        self.engine.tracks[0].deck["loop_bars"] = 32
+        self.pages.enable_follow()
+        self.pages.activity("mixer")
+        self.cc(0, 0)
+        self.assertEqual(self.pages.page, "mixer")
+        self.cc(0, 1)
+        focused, _ = self.focus.snapshot()
+        self.assertEqual(self.pages.display(focused), ("session", 0, None))
+        self.assertEqual(focused, 1)
+        self.engine.enqueue_param_change.assert_not_called()
 
     def test_grid_jumps_target_only_the_focused_deck(self):
         self.tap(41)
@@ -217,11 +230,27 @@ class XoneK2Tests(unittest.TestCase):
         self.midi(0x9E, 27, 0)  # Releasing leaves the mode on.
         self.cc(21, 1)  # Does not browse to three, even without a cue device.
         self.tap(14)
-        self.assertEqual(self.pages.snapshot(), ("decks", "follow"))
+        self.assertEqual(self.pages.snapshot(), ("overview", "follow"))
         self.engine.enqueue_deck_selection.assert_not_called()
         self.tap(27)  # Return to deck controls.
         self.tap(14)
         self.engine.enqueue_deck_selection.assert_called_once_with(0, 2, "two", generation=track.generation)
+
+    def test_shifted_headphone_rotaries_follow_overview_without_unpinning(self):
+        cue = self.k2._cue = Mock()
+        self.tap(27)
+        self.pages.select("mixer")
+        self.cc(20, 1)
+        self.assertEqual(self.pages.snapshot(), ("mixer", "pinned"))
+        self.pages.enable_follow()
+        self.cc(20, 0)
+        self.assertEqual(self.pages.snapshot(), ("mixer", "follow"))
+        self.cc(20, 127)
+        self.assertEqual(self.pages.snapshot(), ("overview", "follow"))
+        self.pages.activity("decks")
+        self.cc(21, 1)
+        self.assertEqual(self.pages.snapshot(), ("overview", "follow"))
+        self.assertEqual(cue.adjust.call_args_list, [call("level", 0.02), call("level", -0.02), call("mix", 0.05)])
 
     def test_red_feedback_reflects_applied_state_and_shared_focus(self):
         messages = []
@@ -297,3 +326,27 @@ class XoneK2Tests(unittest.TestCase):
                     deck.update(changes)
                     self.k2.poll_flashing_leds()
                     self.assertEqual(messages, expected)
+
+    def test_clip_warnings_flash_for_unselected_strip_and_master_without_cue(self):
+        port = Mock(spec=MidiOutPort)
+        port.name = "XONE:K2"
+        self.k2._output = port
+        peaks = [0.0, 0.0]
+        self.engine.track_peak = peaks.__getitem__
+        self.k2.refresh_leds()
+
+        with patch("vcpi.controllers.xone_k2.monotonic") as clock:
+            for now, levels, master, expected in (
+                (1, (0.99, 0.99), 0.99, []),
+                (2, (1.0, 1.1), 1.0, [[0x8E, 40, 127], [0x9E, 41, 127], [0x9E, 15, 127]]),
+                (2.125, (1.0, 1.1), 1.0, [[0x9E, 40, 127], [0x8E, 41, 127], [0x8E, 15, 127]]),
+                (2.25, (1.0, 1.1), 1.0, [[0x8E, 40, 127], [0x9E, 41, 127], [0x9E, 15, 127]]),
+                (2.30, (0.3, 0.3), 0.3, [[0x9E, 40, 127], [0x8E, 41, 127], [0x8E, 15, 127]]),
+            ):
+                with self.subTest(now=now):
+                    port.send.reset_mock()
+                    clock.return_value = now
+                    peaks[:] = levels
+                    self.engine.master_peak = master
+                    self.k2.poll_flashing_leds()
+                    self.assertEqual(port.send.call_args_list, [call(message) for message in expected])

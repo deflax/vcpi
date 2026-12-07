@@ -436,7 +436,7 @@ def screen_state(host: VcpiCore, *, recent_underrun: bool = False,
     if page == "track":
         return _track_state(host, target, control)
     if page == "session":
-        return session_state(host)
+        return session_state(host, target)
     if page == "signal":
         return signal_check_state(host)
     return dashboard_state(host, recent_underrun=recent_underrun, cpu_percent=cpu_percent, mem_percent=mem_percent)
@@ -814,8 +814,8 @@ class _Dashboard(Generic[_Tile]):
             if previous is None or old:
                 tile = self._image((row_width, 215), _BACKGROUND)
                 draw = self._draw(tile)
-                draw.text((0, 77), "No loops set", _TEXT, font=self._fonts[34], anchor="lm")
-                draw.text((0, 118), "Arm a deck loop to see it here.", _MUTED, font=self._fonts[17], anchor="lm")
+                draw.text((0, 77), "No decks loaded", _TEXT, font=self._fonts[34], anchor="lm")
+                draw.text((0, 118), "Load a deck to see its loop size.", _MUTED, font=self._fonts[17], anchor="lm")
                 yield 32, 86, tile
             return
 
@@ -834,16 +834,18 @@ class _Dashboard(Generic[_Tile]):
     def _session_column(self, column: SessionColumn, width: int) -> _Tile:
         tile = self._image((width, 215), _BACKGROUND)
         draw = self._draw(tile)
-        colour = _GREEN if column.status == "LOOPING" else _AMBER
+        colour = _GREEN if column.status == "LOOPING" else _MUTED if column.status == "OFF" else _AMBER
         draw.rounded_rectangle((0, 0, width - 5, 210), radius=5, fill=_SURFACE,
                                outline=_ACCENT if column.focused else _LINE)
         draw.text((7, 23), f"{column.number:02d}", _ACCENT if column.focused else _TEXT,
                   font=self._fonts[20], anchor="lm")
-        draw.text((7, 53), column.length, _TEXT, font=self._fonts[13], anchor="lm")
-        draw.line((7, 71, width - 12, 71), _LINE)
+        draw.text((7, 48), column.length, _TEXT, font=self._fonts[11 if width == 64 else 13], anchor="lm")
+        if column.selected:
+            draw.text((7, 66), f"SET {column.selected}", _ACCENT, font=self._fonts[11], anchor="lm")
+        draw.line((7, 81, width - 12, 81), _LINE)
         font = self._fonts[13 if width == 64 else 15]
         for i, line in enumerate(_wrapped_lines(column.title, width - 12, font, 3)):
-            draw.text((6, 92 + i * 19), line, _TEXT, font=font, anchor="lm")
+            draw.text((6, 102 + i * 19), line, _TEXT, font=font, anchor="lm")
         font = self._fonts[10]
         status = "NEXT BAR" if column.status == "NEXT DOWNBEAT" else column.status.replace(" / ", " ")
         for i, line in enumerate(_wrapped_lines(status, width - 10, font, 3)):

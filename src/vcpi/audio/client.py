@@ -370,7 +370,7 @@ class RemoteAudioEngine:
                         notify(activity, None, None)
                     elif track.worker_failure is None:
                         if track.source_type == "deck":
-                            notify(activity, index if activity == "playlist" else None, None)
+                            notify(activity, index if activity in {"playlist", "session"} else None, None)
                         elif kind == "parameter":
                             self._notify_source_control(notify, index, track, payload[0])
         return True
@@ -385,11 +385,14 @@ class RemoteAudioEngine:
 
     def enqueue_param_change(self, track_index, name, value, generation=None, *,
                              fx_index=None, fx_token=None):
-        self._enqueue("parameter", track_index, (name, value, fx_index, fx_token), generation,
-                      activity="decks" if fx_index is None and fx_token is None else None)
+        activity = None
+        if fx_index is None and fx_token is None:
+            activity = "session" if name == "loop_bars" else "decks"
+        self._enqueue("parameter", track_index, (name, value, fx_index, fx_token), generation, activity=activity)
 
     def enqueue_deck_command(self, track_index, action, value=0, generation=None):
-        return self._enqueue("deck", track_index, (action, value), generation, activity="decks")
+        activity = "session" if action == "loop_toggle" else "decks"
+        return self._enqueue("deck", track_index, (action, value), generation, activity=activity)
 
     def enqueue_deck_selection(self, track_index, slot, song_id, *, generation):
         return self._enqueue("deck_select", track_index, (slot, song_id), generation, activity="playlist")

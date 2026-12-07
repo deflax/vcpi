@@ -52,8 +52,10 @@ source control you touched and its applied value.
 
 ## Session — `screen session`
 
-A live view of deck loops across tracks. Here, one loop is running, one is set
-to start on the next bar, and another is queued to exit.
+A live view of deck loops across tracks, including the selected length when the
+loop is off. If a held loop has a different length, `SET` shows the chosen
+length below it. Here, one loop is running, one is set to start on the next bar,
+and another is queued to exit.
 
 ![Session showing a four-bar loop running, a two-bar loop waiting for the next bar, and an eight-bar loop queued to exit](images/dashboard/session.png)
 

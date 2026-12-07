@@ -620,6 +620,8 @@ class BeatStepProController:
                 target = DECK_LOOP_SIZES[max(0, min(len(DECK_LOOP_SIZES) - 1, step + delta))]
                 if target != current:
                     self._set(index, track, "loop_bars", target, observed)
+                elif track.worker_failure is None:
+                    self._screen_pages.activity("session", index)
         elif rotary in (COARSE, FINE):
             observed = float(track.deck.get("position", 0))
             current = self._current(index, track, "seek", observed)

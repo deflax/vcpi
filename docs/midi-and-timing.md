@@ -206,6 +206,8 @@ Pad aftertouch does not trigger actions.
 Rotary 7 (CC 73) selects one of eleven loop lengths in equal zones in absolute mode,
 or steps through them in a relative mode. On a focused deck, `show midi beatstep`
 shows the selected length and the Oct−/Blues pad's loop state.
+In **Follow** mode, either control opens the deck's loop view (Session),
+even when the loop is off or the rotary is already at its limit.
 With an active loop, `show midi beatstep` also shows which slice pads are ready.
 
 Deck performance pads do nothing on non-decks. A deck on tracks 1–3 responds to
@@ -249,9 +251,10 @@ replug the K2 while vcpi is running, reopen the ports manually. Use
 | Faders, left to right | Gain for tracks 1–4. Move through the current gain to pick up a fader when connecting or after replacing a source. |
 | Three pot rows, top to bottom | High, mid, and low EQ on all four strips. |
 | Top encoders | Turn to step loop length; press to toggle that strip's deck loop. |
-| Four buttons just above the faders | Focus tracks 1–4. The focused strip lights red and blinks if its post-fader peak reaches 0 dBFS, even with headphone preview off. |
+| Four buttons just above the faders | Focus tracks 1–4. A button flashes red when its strip's post-fader peak reaches 0 dBFS, even if another strip is focused or headphone preview is off. Otherwise, only the focused strip lights. |
 | Lower left encoder | Adjust the focused deck's phase by 1/128 beat per step, from −0.5 to +0.5 beats. With **Phones Shift** on, adjust headphone volume instead. |
 | Lower right encoder | Turn to browse songs by BPM in the focused deck; press to load. With **Phones Shift** on, turning adjusts the headphone cue/master blend and pressing cannot load a song. |
+| Exit Setup (bottom right) | Flashes red when the master output peaks at 0 dBFS or higher. |
 
 Phase changes don't move focus or change tempo. They affect beat alignment
 when deck sync is active; **O** resets the correction to zero. Use the strip
@@ -275,7 +278,9 @@ In **Follow** mode, turning or pressing the lower-right encoder with Phones
 Shift off shows the focused deck's Playlist without moving track focus.
 Press the encoder to load a staged song; with none staged it just shows the
 Playlist. The deck's Cue Jump button (**B**) takes the screen back to Decks.
-Pinned pages and the slideshow stay in their selected mode.
+Turning a lower encoder with Phones Shift on shows Overview. Turning or
+pressing a deck's top encoder shows its loop in Session without changing
+track focus. Pinned pages and the slideshow stay in their selected mode.
 
 Cancel clears only the highlighted song. It doesn't stop playback or cancel a
 load you've already confirmed. To cancel a pending switch, browse back to the

@@ -180,9 +180,10 @@ Use `screen decks` for the focused deck and other playing decks, or `screen mixe
 for eight track strips and a dedicated master strip. `screen playlist` pins the
 focused deck's playlist, and `screen overview` returns to the first page.
 **Follow** is the startup default: it switches to Overview on clock, transport,
-or audio changes; Mixer on mixer adjustments or MIDI Mix bank changes; Playlist
-on song selection; Decks on other deck controls; and Track Focus on instrument
-source controls. Selecting a track, even if it's already focused, brings up
+audio, or Xone:K2 headphone rotary changes; Mixer on mixer adjustments or MIDI Mix
+bank changes; Playlist on song selection; Session on Xone:K2 or BeatStep loop
+controls; Decks on other deck controls; and Track Focus on instrument source
+controls. Selecting a track, even if it's already focused, brings up
 Decks for a deck or Track Focus otherwise. Routine beat and playback progress
 do not switch pages.
 `screen auto` rotates through the performance pages every 10 seconds, starting
@@ -213,11 +214,13 @@ of the deck name; for an instrument, it shows the last source control you
 touched and its applied value. Mixer, deck transport, and playlist controls
 retain their own pages.
 
-`screen session` pins **Session**, a live map of decks with loops set. Each
-column shows the track number, current song, loop length, and state. Armed,
-paused, resizing, and exiting loops stay visible; a chosen loop length alone
-doesn't add a column. If more than six tracks have loops, use track focus to
-choose which group of columns to see. Session doesn't load songs or change loops.
+`screen session` pins **Session**, a live map of deck loops. Each column shows
+the track number, current song, loop length in bars, and state. Decks with the
+loop off still show the chosen length. When a held loop differs from the chosen
+length, the `SET` line shows the chosen length separately. If there are more than
+six decks, track focus chooses the group of columns; in Follow mode, touching
+a loop control shows that deck's group instead. Viewing the page doesn't change
+playback or loop settings.
 
 `screen signal` pins **Signal Check** for the focused track. It shows the
 first known issue, if any, plus the cached path from MIDI input through the

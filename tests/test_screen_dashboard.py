@@ -438,7 +438,7 @@ class ScreenDashboardTests(unittest.TestCase):
         track.generation += 1
         self.assertEqual(screen_state(host), TrackState(2, "Bass", "PURE DATA", "1, 6"))
 
-    def test_pinned_session_repaints_a_changed_loop_and_clears_departed_columns(self):
+    def test_session_repaints_on_loop_changes_and_clears_departed_decks(self):
         pages = ScreenPages()
         pages.select("session")
         tracks = []
@@ -462,11 +462,34 @@ class ScreenDashboardTests(unittest.TestCase):
         image.paste(tile, (x, y))
         for track in tracks:
             track.deck["loop_state"] = "off"
+        inactive = screen_state(host)
+        assert isinstance(inactive, SessionState)
+        self.assertEqual([(col.status, col.length) for col in inactive.columns], [("OFF", "4 BARS")] * 2)
+        for x, y, tile in ui.updates(inactive, paused):
+            image.paste(tile, (x, y))
+        tracks.clear()
         empty = screen_state(host)
-        for x, y, tile in ui.updates(empty, paused):
+        for x, y, tile in ui.updates(empty, inactive):
             image.paste(tile, (x, y))
         (_, _, expected), = ui.updates(empty)
         self.assertEqual(image.tobytes(), expected.tobytes())
+
+    def test_follow_session_highlights_the_touched_deck_without_changing_track_focus(self):
+        pages = ScreenPages()
+        focus = TrackFocus()
+        tracks = [InstrumentTrack(str(i), "", None, source_type="deck") for i in range(7)]
+        host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus,
+                                               engine=SimpleNamespace(tracks=tracks)))
+        pages.enable_follow()
+        pages.activity("session", 6)
+        followed = screen_state(host)
+        assert isinstance(followed, SessionState)
+        self.assertEqual([(col.number, col.focused) for col in followed.columns], [(7, True)])
+        self.assertEqual(focus.snapshot()[0], 0)
+        pages.select("session")
+        pinned = screen_state(host)
+        assert isinstance(pinned, SessionState)
+        self.assertEqual([col.number for col in pinned.columns if col.focused], [1])
 
     def test_pinned_signal_check_refreshes_the_blocker_without_changing_the_page(self):
         pages = ScreenPages()

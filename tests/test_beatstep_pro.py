@@ -524,6 +524,12 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(self.engine.commands, [
             (0, "loop_bars", bars, None, 7)
             for bars in (32, 16, 8, 4, 2, 1, 0.5, 0.25, 0.125, 1/16, 1/32)])
+        self.screen_pages.enable_follow()
+        self.screen_pages.activity("decks")
+        self.rotary(6, 64)  # Neutral relative message isn't a gesture.
+        self.assertEqual(self.screen_pages.page, "decks")
+        self.rotary(6, 63)  # Another detent at 1/32 still shows the length.
+        self.assertEqual(self.screen_pages.display(0), ("session", 0, None))
 
     def test_all_relative_encodings_use_signed_seek_deltas(self):
         for mode, positive, negative in (

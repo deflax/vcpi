@@ -71,10 +71,13 @@ class AudioControlActivityTests(unittest.TestCase):
         engine.enqueue_deck_command(0, "play_toggle", generation=2)
         engine.enqueue_deck_selection(0, 1, "song", generation=2)
         engine.enqueue_param_change(0, "pitch", 1)
+        engine.enqueue_param_change(0, "loop_bars", 8)
+        engine.enqueue_deck_command(0, "loop_toggle", generation=2)
         engine.enqueue_track_change(0, generation=2, trim_db=2)
         engine.enqueue_master_gain(0.5)
         engine.enqueue_track_change(0, generation=1, gain=1)
         engine.enqueue_deck_command(0, "cue", generation=1)
+        engine.enqueue_deck_command(0, "loop_toggle", generation=1)
         engine.enqueue_deck_command(1, "cue", generation=3)
         engine.enqueue_param_change(1, "pitch", 2)
         engine.enqueue_param_change(0, "mix", 0.5, fx_index=0)
@@ -83,7 +86,9 @@ class AudioControlActivityTests(unittest.TestCase):
         engine.tracks[0].worker_failure = "worker exited"
         engine.enqueue_param_change(0, "pitch", 2)
         engine.enqueue_deck_selection(0, 1, "song", generation=2)
-        self.assertEqual(self.pages, ["decks", ("playlist", 0), "decks", "mixer", "mixer"])
+        self.assertEqual(self.pages, [
+            "decks", ("playlist", 0), "decks", ("session", 0), ("session", 0), "mixer", "mixer",
+        ])
 
     def test_instrument_knob_and_cli_parameter_follow_but_inserts_and_stale_knobs_do_not(self):
         engine = self.engine

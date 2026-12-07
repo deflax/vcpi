@@ -20,6 +20,8 @@ EQ_ROWS = tuple(zip((4, 8, 12), reversed(MIXER_EQ_BANDS)))
 LOOP_NOTES = range(52, 56)
 FOCUS_NOTES = range(40, 44)
 PHASE_CC, SONG_CC, SONG_LOAD = 20, 21, 14
+EXIT_SETUP = 15  # Bottom-right switch, red return note D#0.
+CLIP_HZ = 4.0
 PHASE_STEP = 1 / 128  # Beats per detent.
 PLAY = 36
 NUDGE_DOWN, NUDGE_UP = 24, 25
@@ -145,11 +147,12 @@ class XoneK2Controller:
                     hz *= 2.0
         return self._warning_led(PLAY, playing, hz, now)
 
-    def _refresh_focus_leds(self, focused, track, now):
-        clipping = focused < STRIPS and track is not None and self._engine.track_peak(focused) >= 1.0
+    def _refresh_meter_leds(self, focused, tracks, now):
         for i, note in enumerate(FOCUS_NOTES):
-            selected = i == focused
-            self._set_led(note, self._warning_led(note, selected, 4.0 if selected and clipping else 0.0, now))
+            clipping = tracks[i] is not None and self._engine.track_peak(i) >= 1.0
+            self._set_led(note, self._warning_led(note, i == focused, CLIP_HZ if clipping else 0.0, now))
+        clipping = self._engine.master_peak >= 1.0
+        self._set_led(EXIT_SETUP, self._warning_led(EXIT_SETUP, False, CLIP_HZ if clipping else 0.0, now))
 
     def poll_flashing_leds(self):
         if self.output_port_name is None:
@@ -158,10 +161,10 @@ class XoneK2Controller:
             if self.output_port_name is None:
                 return
             focused, _ = self._focus.snapshot()
-            track = self._engine.tracks[focused]
+            tracks = self._engine.tracks
             now = monotonic()
-            self._set_led(PLAY, self._play_led(_deck(track), now))
-            self._refresh_focus_leds(focused, track, now)
+            self._set_led(PLAY, self._play_led(_deck(tracks[focused]), now))
+            self._refresh_meter_leds(focused, tracks, now)
 
     def refresh_leds(self, indices=None):
         if self.output_port_name is None:
@@ -176,7 +179,7 @@ class XoneK2Controller:
             track = tracks[focused]
             deck = _deck(track)
             now = monotonic()
-            self._refresh_focus_leds(focused, track, now)
+            self._refresh_meter_leds(focused, tracks, now)
             states = (*(_deck(tracks[i]) is not None and tracks[i].deck.get("loop_state", "off") != "off"
                         for i in range(STRIPS)),
                       self._play_led(deck, now), bool(deck and deck.get("sync")),
@@ -213,6 +216,7 @@ class XoneK2Controller:
                         self._cue.adjust("level", delta * 0.02)
                     else:
                         self._cue.adjust("mix", delta * 0.05)
+                self._pages.activity("overview")
             elif cc == PHASE_CC:
                 index, _ = self._focus.snapshot()
                 track = self._engine.tracks[index]
@@ -231,6 +235,8 @@ class XoneK2Controller:
                 target = DECK_LOOP_SIZES[_clamp_step(step, delta, len(DECK_LOOP_SIZES))]
                 if target != current:
                     self._set_param(key, observed, target)
+                elif track.worker_failure is None:
+                    self._pages.activity("session", cc)
         elif cc in GAIN_CCS:
             index = cc - GAIN_CCS.start
             track = tracks[index]
