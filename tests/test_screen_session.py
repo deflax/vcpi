@@ -44,10 +44,10 @@ class ScreenSessionTests(unittest.TestCase):
 
     def test_queued_changes_keep_applied_lengths_until_they_take_effect(self):
         exiting = deck("Bass", "exit queued", selected=8, active=4, loop=False)
-        resizing = deck("Beat", "resize queued", selected=2, active=0.125)
+        resizing = deck("Beat", "resize queued", selected=2, active=1/64)
         host = host_with(exiting, resizing)
         self.assertEqual([(col.length, col.status) for col in session_state(host).columns],
-                         [("4 BARS", "EXIT QUEUED"), ("1/8 BAR", "RESIZE QUEUED")])
+                         [("4 BARS", "EXIT QUEUED"), ("1/64 BAR", "RESIZE QUEUED")])
         exiting.deck.update(loop_state="off", active_loop_bars=0)
         resizing.deck.update(loop_state="looping", active_loop_bars=2)
         self.assertEqual(session_state(host).columns, ((2, "Beat", "2 BARS", "LOOPING", False),))

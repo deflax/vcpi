@@ -31,8 +31,9 @@ def deck_track(generation=7):
         "sync": ParameterSnapshot(kind="bool", is_boolean=True, range=(0, 1)),
         "phase_offset": ParameterSnapshot(range=(-0.5, 0.5), units="beats"),
         "loop": ParameterSnapshot(kind="bool", is_boolean=True, range=(0, 1)),
-        "loop_bars": ParameterSnapshot(range=(0.125, 32), units="bars",
-                                       valid_values=("1/8", "1/4", "1/2", "1", "2", "4", "8", "16", "32")),
+        "loop_bars": ParameterSnapshot(
+            range=(1/64, 32), units="bars",
+            valid_values=("1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1", "2", "4", "8", "16", "32")),
     }, values={"index": 1, "seek": 12.5, "play": False, "pitch": 0.0,
                "nudge": 0.0, "sync": True, "phase_offset": 0.25})
     track = InstrumentTrack("Deck A", "/bank.json", plugin,
@@ -91,8 +92,9 @@ class DeckCLITests(unittest.TestCase):
 
     def test_loop_size_completion_set_and_cached_state(self):
         self.assertEqual(set(complete_line(self.cli, "set 1 loop_bars ")["matches"]),
-                         {"1/8", "1/4", "1/2", "1", "2", "4", "8", "16", "32"})
-        for text, bars in (("1/8", 0.125), ("1/4", 0.25), ("1/2", 0.5)):
+                         {"1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1", "2", "4", "8", "16", "32"})
+        for text, bars in (("1/64", 1/64), ("1/32", 1/32), ("1/16", 1/16),
+                           ("1/8", 0.125), ("1/4", 0.25), ("1/2", 0.5)):
             with self.subTest(text=text):
                 self.output.seek(0)
                 self.output.truncate()
@@ -307,13 +309,14 @@ class DeckMidiTests(unittest.TestCase):
         self.assertEqual(self.engine.commands, [
             (0, "pitch", 16.0, 7), (0, "play_toggle", 0, 7)])
 
-    def test_loop_button_uses_press_edges_and_knob_selects_nine_sizes(self):
+    def test_loop_button_uses_press_edges_and_knob_selects_twelve_sizes(self):
         for velocity in (100, 127, 0, 100):
             self.send(0x91, 65, velocity)
-        for value in (0, 15, 29, 43, 57, 72, 86, 100, 127):
+        for value in (0, 11, 22, 32, 43, 54, 64, 75, 86, 96, 107, 127):
             self.send(0xB1, 22, value)
         self.assertEqual(self.engine.commands, [(1, "loop_toggle", 0, 8)] * 2 + [
-            (1, "loop_bars", bars, 8) for bars in (0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32)])
+            (1, "loop_bars", bars, 8)
+            for bars in (1/64, 1/32, 1/16, 0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32)])
 
     def test_midimix_deck_knobs_eq_even_when_no_songs_are_selectable(self):
         track = self.filtered_track()

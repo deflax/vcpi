@@ -31,9 +31,10 @@ bool validSyncSpeed(double speed) noexcept {
     return speed >= minimumSyncSpeed && speed <= maximumSyncSpeed;
 }
 double loopPhasePeriod(double bars) noexcept {
-    return bars == 0.125 ? 0.5 : 1.0;
+    return bars > 0 && bars < 0.25 ? 4 * bars : 1.0;
 }
 bool validLoopBars(double bars) noexcept {
+    if (bars == 1.0 / 64 || bars == 1.0 / 32 || bars == 1.0 / 16) return true;
     return bars == 0.125 || bars == 0.25 || bars == 0.5 ||
            bars == 1 || bars == 2 || bars == 4 || bars == 8 || bars == 16 || bars == 32;
 }
@@ -1105,6 +1106,19 @@ double Deck::loopEndFor(double bars) const noexcept {
 }
 Deck::LoopStep Deck::wrapLoop(double target, double speed, double& sourceBefore) noexcept {
     const auto anchor = loopStart.load(std::memory_order_relaxed);
+    auto& outgoing = streams[current];
+    if (activeLoopBars.load(std::memory_order_relaxed) < 0.125) {
+        // A short loop can wrap more than once in an output block. Reuse its
+        // retained audio instead of waiting for the worker to prime each wrap.
+        const auto before = outgoing.beatAt(cursor);
+        const auto jump = (target - cursor) * outgoing.grid.bpm / (60 * outgoing.rate);
+        if (snap(outgoing, jump)) {
+            retireSeekTail();
+            sourceBefore = before;
+            armedLoopWraps.fetch_add(1, std::memory_order_relaxed);
+            return loopWrapped;
+        }
+    }
     const auto id = finishedRequest.load(std::memory_order_relaxed);
     for (int index = 0; index < static_cast<int>(streams.size()); ++index) {
         auto& next = streams[index];
@@ -1130,7 +1144,6 @@ Deck::LoopStep Deck::wrapLoop(double target, double speed, double& sourceBefore)
         next.sinc[0].reset(next.ring[0].data() + offset, next.ring[1].data() + offset, target - frame);
         next.read[0] = prime + history;
         retireSeekTail();
-        auto& outgoing = streams[current];
         sourceBefore = outgoing.beatAt(cursor);
         seekTailRatio = outgoing.rate / outputRate * speed;
         const auto available = outgoing.written.load(std::memory_order_acquire) - outgoing.read[outgoing.head];
@@ -1188,12 +1201,15 @@ Deck::LoopStep Deck::processLoop(double beat, double phase, double tempo, double
     const bool synced = std::isfinite(beat) && syncEnabled.load(std::memory_order_relaxed) &&
                         stream.grid.bpm > 0 && validSyncSpeed(tempo / stream.grid.bpm);
     if (state == loopExiting) {
-        // On the alternate half-beat pass, cross to a buffered continuation
-        // on the whole-beat grid instead of waiting for an extra beat.
-        const auto error = synced && oldPeriod == 0.5
-            ? std::remainder(beat + phase - stream.beatAt(cursor), 1.0) : 0;
-        if (std::abs(error) <= 0.25 || snap(stream, std::copysign(0.5, error)) ||
-            snap(stream, -std::copysign(0.5, error))) {
+        // Remove the phase shift from completed sub-beat wraps, without
+        // correcting ordinary sync drift or waiting for a whole-beat seam.
+        double correction = 0;
+        if (synced && oldPeriod < 1) {
+            const auto error = std::remainder(beat + phase - stream.beatAt(cursor), 1.0);
+            correction = error - std::remainder(error, oldPeriod);
+        }
+        if (correction == 0 || snap(stream, correction) ||
+            snap(stream, correction - std::copysign(1.0, correction))) {
             resetLoop();
             return loopUnchanged;
         }
@@ -1476,7 +1492,7 @@ double Deck::setParameter(const std::string& key, double value) {
         setLoop(loopState.load(std::memory_order_relaxed), value != 0);
     } else if (key == "loop_bars") {
         if (!validLoopBars(value))
-            throw std::invalid_argument("Deck loop_bars must be 1/8, 1/4, 1/2, 1, 2, 4, 8, 16, or 32");
+            throw std::invalid_argument("Deck loop_bars must be 1/64, 1/32, 1/16, 1/8, 1/4, 1/2, 1, 2, 4, 8, 16, or 32");
         const auto state = loopState.load(std::memory_order_relaxed);
         if (state == looping || state == loopResizing) {
             const auto end = loopEndFor(value);

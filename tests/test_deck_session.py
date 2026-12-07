@@ -227,15 +227,15 @@ class DeckSessionTests(unittest.TestCase):
         host.load_deck(0, str(song), bpm_hint=120)
         original = snapshot(host)["tracks"][0]["deck"]
         restored = self.host()
-        for state, bars, active, anchor in (
-            ("off", 32, 0, None), ("armed", 0.25, 0, None),
-            ("looping", 0.5, 0.5, 3.25), ("resize queued", 0.125, 0.5, 3.25),
-            ("exit queued", 16, 4, 1.25),
+        for state, bars, active, anchor, position in (
+            ("off", 32, 0, None, 4), ("armed", 1/16, 0, None, 4),
+            ("looping", 1/64, 1/64, 3.25, 3.265625), ("resize queued", 1/32, 0.5, 3.25, 4),
+            ("exit queued", 16, 4, 1.25, 4),
         ):
             with self.subTest(state=state):
                 saved_loop = dict(loop_state=state, loop_bars=bars,
                                   active_loop_bars=active, loop_start=anchor)
-                host.restore_deck(0, {**original, **saved_loop, "position": 4,
+                host.restore_deck(0, {**original, **saved_loop, "position": position,
                                       "play": True, "song_states": {}})
                 host.save_session()
                 saved = json.loads(self.session.read_text())["tracks"][0]["deck"]
@@ -243,7 +243,7 @@ class DeckSessionTests(unittest.TestCase):
                 restored.restore_session(start_audio=False)
                 track = restored.engine.tracks[0]
                 self.assertEqual({key: track.deck[key] for key in saved_loop}, saved_loop)
-                self.assertEqual(track.deck["position"], 4)
+                self.assertEqual(track.deck["position"], position)
                 self.assertEqual(track.plugin.values["loop_bars"], bars)
                 self.assertIs(track.plugin.values["loop"], state not in ("off", "exit queued"))
 

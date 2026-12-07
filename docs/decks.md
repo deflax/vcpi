@@ -164,12 +164,12 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | `get 1 loop` | Read whether looping is requested (true while armed, looping, or resizing; false when off or exiting) |
 | `set 1 loop true` / `set 1 loop false` | Arm or disarm without toggling an existing request |
 | `track 1 deck loop` | Arm or exit a downbeat-aligned source loop |
-| `set 1 loop_bars 1/8` | Set the loop length to 1/8, 1/4, 1/2, 1, 2, 4, 8, 16 or 32 bars (default 16) |
+| `set 1 loop_bars 1/64` | Set the loop length to 1/64, 1/32, 1/16, 1/8, 1/4, 1/2, 1, 2, 4, 8, 16 or 32 bars (default 16) |
 
 A loop starts on the next shared downbeat while the deck is playing. A bar is
-four beats, so 1/8, 1/4, and 1/2 bar repeat every half beat, one beat, and two
-beats respectively. You can arm a loop while paused. The deck needs a reliable
-source beat grid and shared clock; rejected requests are logged.
+four beats: 1/64 bar repeats every sixteenth of a beat, 1/32 every eighth of a
+beat, and 1/16 every quarter beat. You can arm a loop while paused. The deck
+needs a reliable source beat grid and shared clock; rejected requests are logged.
 A loop cannot extend past the end of the song. Press the same button again before
 the start to cancel, or during the loop to play straight through the current
 loop end. `set <track> loop false` does the same without toggling back on if
@@ -195,9 +195,9 @@ keeps its loop and playhead. Seeking outside an active loop returns to its
 start; disarm first to seek elsewhere.
 
 Normal wraps happen at the loop end without waiting for the shared clock.
-Half-beat loops follow the shared half-beat grid and return to whole-beat
-alignment when disarmed. If the continuation isn't buffered at the seam, the
-deck can repeat the half-beat loop once more rather than bend pitch.
+Loops shorter than one beat sync to their own subdivision and return to
+whole-beat alignment when disarmed. If the continuation isn't buffered at the
+seam, the deck can repeat the loop rather than bend pitch.
 
 A live cue jump with sync active keeps playing until the cue is buffered and
 the shared clock reaches its matching beat phase. Paused or unsynced cue jumps
@@ -548,7 +548,7 @@ Other source types retain their usual MIDI behaviour.
 | Note 65 press | Toggle the deck loop |
 | CC 20, value 0..127 | Pitch linearly -16..+16 percent |
 | CC 21, value 0..127 | Select across playable songs in BPM order (7-bit resolution) |
-| CC 22, value 0..127 | Select 1/8, 1/4, 1/2, 1, 2, 4, 8, 16 or 32 loop bars in nine knob zones |
+| CC 22, value 0..127 | Select from 1/64 to 32 bars in twelve knob zones, doubling the length at each step |
 
 Note-off and velocity-zero note-on both release; opposing nudge holds cancel.
 Closing the input, removing its channel route or replacing the deck clears held
