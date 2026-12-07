@@ -352,8 +352,10 @@ def _track_state(host: VcpiCore, index: int, control: SourceControl | None) -> T
     if track is None:
         return TrackState(index + 1, "Empty track", "NO SOURCE")
     midi = ", ".join(str(channel + 1) for channel in sorted(track.midi_channels))
+    if track.source_type == "deck":
+        return TrackState(index + 1, current_song_label(track.deck, "No song loaded"), "DECK", midi)
     name = " ".join(track.name.split())
-    source = {"pd": "PURE DATA", "vcv": "VCV RACK", "deck": "DECK"}[track.source_type]
+    source = {"pd": "PURE DATA", "vcv": "VCV RACK"}[track.source_type]
     plugin = track.plugin
     if control is not None and control.generation == track.generation and plugin is not None:
         parameter = plugin.parameters.get(control.name)

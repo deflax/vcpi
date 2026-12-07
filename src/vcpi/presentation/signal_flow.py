@@ -57,7 +57,9 @@ def _target(tracks, index) -> str:
     if index is None:
         return "unlinked"
     track = tracks[index]
-    return f"Track {index + 1}: {track.name if track is not None else 'empty'}"
+    label = ("empty" if track is None else current_song_label(track.deck, "Deck")
+             if track.source_type == "deck" else track.name)
+    return f"Track {index + 1}: {label}"
 
 
 def _source(track) -> str:

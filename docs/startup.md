@@ -204,9 +204,10 @@ until the deck confirms it. Turning the index control
 still requests a load immediately; displaying the playlist does not change
 playback or add a confirmation step.
 
-`screen track` pins **Track Focus**. It shows the focused track, source type,
-assigned generic MIDI channels, and the last instrument source control you
-touched, with its applied value. Mixer, deck transport, and playlist controls
+`screen track` pins **Track Focus**. It shows the focused track's source and
+assigned generic MIDI channels. For a deck, it shows the current song instead
+of the deck name; for an instrument, it shows the last source control you
+touched and its applied value. Mixer, deck transport, and playlist controls
 retain their own pages.
 
 `screen session` pins **Session**, a live map of decks with loops set. Each

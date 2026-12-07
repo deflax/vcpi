@@ -29,8 +29,9 @@ Each deck owns an ordered playlist saved inside the session; no separate JSON
 bank file is required. `track <n> deck <path>` replaces the entire playlist and
 resets its remembered song state, even when loading the same path again. It
 retains the track's mixer settings, routing, inserts and existing name unless
-`--name` is supplied. A new list starts paused at zero on its first sync-ready
-entry by default, or its first entry with `--no-sync-filter`.
+`--name` is supplied. New decks without a name are labeled `Deck <n>`.
+A new list starts paused at zero on its first sync-ready entry by default,
+or its first entry with `--no-sync-filter`.
 
 Use `track 1 deck "/music/Live Set"` to load a directory's supported WAV, AIFF,
 MP3 and FLAC files in filename order. A deck path can contain spaces without

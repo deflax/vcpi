@@ -261,10 +261,12 @@ class FlowTests(unittest.TestCase):
 
     def test_deck_playlist_keeps_applied_selection_and_per_song_analysis_distinct(self):
         self.track.source_type = "deck"
+        self.track.name = "first-filename"
         self.track.deck = {
             "track_id": "current", "track_title": "Playing", "bpm": 166,
             "requested_track_id": "next", "state": "loading",
             "analyzing_track_id": "next",
+            "song_labels": {"current": "DJ - Playing", "next": "DJ - Next"},
             "song_bpms": {"current": 166, "next": None, "slow": 83, "silent": 0,
                           "waiting": None, "tied": 83},
             "tracks": [{"id": key, "title": title, "path": f"/music/{key}.wav"}
@@ -272,12 +274,14 @@ class FlowTests(unittest.TestCase):
                                           ("slow", "Slow"), ("silent", "Silent"),
                                           ("waiting", "Waiting"), ("tied", "Same Tempo"))],
         }
+        routes = {row[0]: row[1] for row in self.rows("midi")}
+        self.assertEqual(routes["MIDI channel 1"], "Track 1: DJ - Playing")
         rows = [row for row in self.rows("track1") if re.match(r"Playlist \d", row[0])]
         self.assertEqual(rows, [
             ["Playlist 3", "Slow", "83 BPM"],
             ["Playlist 6", "Same Tempo", "83 BPM"],
-            ["Playlist 1 (current)", "Playing", "166 BPM"],
-            ["Playlist 2 (requested)", "Next", "analyzing"],
+            ["Playlist 1 (current)", "DJ - Playing", "166 BPM"],
+            ["Playlist 2 (requested)", "DJ - Next", "analyzing"],
             ["Playlist 4", "Silent", "unavailable; excluded"],
             ["Playlist 5", "Waiting", "pending analysis"],
         ])
@@ -290,7 +294,9 @@ class FlowTests(unittest.TestCase):
         self.track.deck["song_bpms"]["next"] = 174
         rows = [row for row in self.rows("track1") if re.match(r"Playlist \d", row[0])]
         self.assertEqual(rows[2][0], "Playlist 1")
-        self.assertEqual(rows[3], ["Playlist 2 (current)", "Next", "174 BPM"])
+        self.assertEqual(rows[3], ["Playlist 2 (current)", "DJ - Next", "174 BPM"])
+        routes = {row[0]: row[1] for row in self.rows("midi")}
+        self.assertEqual(routes["MIDI channel 1"], "Track 1: DJ - Next")
         self.track.deck["sync_filter"] = False
         rows = {row[0]: row for row in self.rows("track1")}
         self.assertEqual(rows["Deck selection filter"][1], "off")

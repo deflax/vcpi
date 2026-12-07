@@ -295,7 +295,7 @@ class VcpiCore:
                                 catalog=catalog, name=name)
         else:
             self.engine.request("load_deck", track_index=track_index, catalog=catalog,
-                                name=name if name is not None else entries[0]["title"])
+                                name=name if name is not None else f"Deck {track_index + 1}")
         return self._loaded_track(track_index)
 
     def restore_deck(self, track_index: int, deck: dict,

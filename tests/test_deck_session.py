@@ -93,10 +93,10 @@ class DeckSessionTests(unittest.TestCase):
                 cli.onecmd(command)
                 yield command, output.getvalue()
 
-        host.load_deck(0, str(song), "Deck A", sync_filter=False)
+        host.load_deck(0, str(self.root), sync_filter=False)
         host.save_session()
         saved = json.loads(self.session.read_text())["tracks"][0]
-        self.assertEqual(saved["name"], "Deck A")
+        self.assertEqual(saved["name"], "Deck 1")
         self.assertEqual(saved["deck"]["tracks"][0]["title"], "first")
         for command, output in commands():
             with self.subTest(stage="saved", command=command):

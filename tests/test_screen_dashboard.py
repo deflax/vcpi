@@ -18,7 +18,8 @@ from vcpi.deck_bank import read_song_labels
 from vcpi.models import InstrumentTrack, ScreenPages, SourceControl, TrackFocus
 from vcpi.presentation.screen_dashboard import (
     Dashboard, DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip, Notice,
-    OutputRow, PlaylistState, TrackState, UnderrunMonitor, dashboard_state, mixer_state, rgb565, screen_state,
+    OutputRow, PlaylistState, SvgDashboard, TrackState, UnderrunMonitor, dashboard_state, mixer_state, rgb565,
+    screen_state,
 )
 from vcpi.presentation.screen_session import SessionState
 from vcpi.presentation.screen_signal_check import SignalCheckState
@@ -295,7 +296,7 @@ class ScreenDashboardTests(unittest.TestCase):
         self.assertGreater((right[0] + right[2]) / 2, centered_meter.width / 2)
         self.assertEqual(pages.page, "decks")
 
-    def test_decks_use_tags_from_the_current_song_and_fall_back_without_them(self):
+    def test_deck_song_displays_use_applied_tags_and_fall_back_without_them(self):
         def chunk(name: bytes, data: bytes) -> bytes:
             return name + struct.pack("<I", len(data)) + data + b"\0" * (len(data) % 2)
 
@@ -325,25 +326,30 @@ class ScreenDashboardTests(unittest.TestCase):
             labels = read_song_labels(entries)
 
             def deck(name, index):
-                return SimpleNamespace(name="Deck", source_type="deck", deck={
+                return SimpleNamespace(name="both-file", source_type="deck", midi_channels=set(), deck={
                     "track_id": name, "track_title": f"{name}-file", "index": index,
                     "requested_track_id": "artist", "tracks": entries, "song_labels": labels, "play": True,
                 })
 
             pages = ScreenPages()
-            pages.select("decks")
             tracks = [deck("both", 2), deck("both", 1)]
             host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
                                                    engine=SimpleNamespace(tracks=tracks)))
             host.xonek2 = XoneK2Controller(host.engine, host.track_focus, pages)
+            track_display = SvgDashboard()
             for index, (name, label) in enumerate(expected.items(), 1):
                 with self.subTest(name=name):
                     # The stale slot and pending request must not change the applied label.
                     tracks[0] = deck(name, 2 if name == "both" else index)
+                    pages.select("decks")
                     state = screen_state(host)
                     assert isinstance(state, DecksState) and state.featured is not None
                     self.assertEqual(state.featured.title, label)
                     self.assertEqual(state.others, ((2, "The Artist - The Song"),))
+                    pages.select("track")
+                    frame = track_display.frame(screen_state(host), now=index)
+                    assert frame is not None
+                    self.assertIn(f">{label}</text>".encode(), frame)
 
             tracks[0].deck["sync_filter"] = False
             pages.select("playlist")
