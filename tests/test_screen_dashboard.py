@@ -174,6 +174,8 @@ class ScreenDashboardTests(unittest.TestCase):
         focus = TrackFocus()
         tracks = [deck("Late Night", position=9.8), None, deck("Sound Check", playing=False),
                   *(deck(f"Song {i}") for i in range(4, 8))]
+        tracks[0].deck.update(phase_offset=0.125, nudge=-1)
+        tracks[2].deck.update(phase_offset=-0.25)
         focus.select(2)
         host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus,
                                                engine=SimpleNamespace(tracks=tracks)))
@@ -181,6 +183,7 @@ class ScreenDashboardTests(unittest.TestCase):
         assert isinstance(focused, DecksState) and focused.featured is not None
         self.assertEqual((focused.featured.number, focused.featured.title, focused.featured.playing),
                          (3, "Sound Check", False))
+        self.assertEqual(focused.adjustment, (-0.25, 0))
         self.assertEqual((focused.others, focused.hidden),
                          (((1, "Late Night"), (4, "Song 4"), (5, "Song 5")), 2))
         focus.select(1)
@@ -188,6 +191,36 @@ class ScreenDashboardTests(unittest.TestCase):
         assert isinstance(playing, DecksState) and playing.featured is not None
         self.assertEqual((playing.featured.number, playing.featured.sync, playing.featured.loop, playing.timing),
                          (1, "ACTIVE", "ACTIVE", (9, 120)))
+        self.assertEqual(playing.adjustment, (0.125, -1))
+
+        dashboard = Dashboard((480, 320))
+        (_, _, image), = dashboard.updates(playing)
+        meter_region = (176, 160, 304, 180)
+        advanced_meter = image.crop(meter_region)
+        previous = playing
+        for field, expected in (("nudge", (0.125, 0)), ("phase_offset", (0, 0))):
+            with self.subTest(field=field):
+                tracks[0].deck[field] = 0
+                updated = screen_state(host)
+                assert isinstance(updated, DecksState)
+                self.assertEqual(updated.adjustment, expected)
+                (x, y, tile), = dashboard.updates(updated, previous)
+                self.assertEqual((x % 32, tile.width % 32), (0, 0))
+                self.assertNotEqual(tile.tobytes(), image.crop((x, y, x + tile.width, y + tile.height)).tobytes())
+                image.paste(tile, (x, y))
+                (_, _, fresh), = dashboard.updates(updated)
+                self.assertEqual(image.tobytes(), fresh.tobytes())
+                if field == "nudge":
+                    self.assertIsNone(ImageChops.difference(advanced_meter, image.crop(meter_region)).getbbox())
+                previous = updated
+
+        (_, _, delayed), = dashboard.updates(focused)
+        centered_meter = image.crop(meter_region)
+        left = ImageChops.difference(delayed.crop(meter_region), centered_meter).getbbox()
+        right = ImageChops.difference(advanced_meter, centered_meter).getbbox()
+        assert left is not None and right is not None
+        self.assertLess((left[0] + left[2]) / 2, centered_meter.width / 2)
+        self.assertGreater((right[0] + right[2]) / 2, centered_meter.width / 2)
         self.assertEqual(pages.page, "decks")
 
     def test_decks_use_tags_from_the_current_song_and_fall_back_without_them(self):
@@ -390,7 +423,7 @@ class ScreenDashboardTests(unittest.TestCase):
         dashboard = Dashboard((480, 320))
         featured = FeaturedDeck(1, "Artist - A song title that cannot fit on the featured deck", False, "OFF", "OFF")
         others = ((2, "Second Artist - A long song title in the playing decks list"), (3, "Short - Song"))
-        state = DecksState(featured, (0, 120), others, 0)
+        state = DecksState(featured, (0, 120), (0, 0), others, 0)
         (_, _, image), = dashboard.updates(state, now=0)
         initial = image.copy()
         self.assertEqual(list(dashboard.updates(state, state, now=0.5)), [])
@@ -413,7 +446,7 @@ class ScreenDashboardTests(unittest.TestCase):
         else:
             self.fail("the marquee never looped back to the start")
 
-        short = DecksState(featured._replace(title="New Artist - New Song"), state.timing, others[1:], 0)
+        short = state._replace(featured=featured._replace(title="New Artist - New Song"), others=others[1:])
         for x, y, patch in dashboard.updates(short, state, now=60):
             image.paste(patch, (x, y))
         (_, _, expected), = Dashboard((480, 320)).updates(short, now=60)
@@ -521,7 +554,7 @@ class ScreenDashboardTests(unittest.TestCase):
     def test_page_switch_replaces_previous_pixels_and_gain_repaints_controls(self):
         dashboard = Dashboard((480, 320))
         overview = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open", 1, 0)
-        decks = DecksState(None, None, (), 0)
+        decks = DecksState(None, None, None, (), 0)
         controls = MixerControls(-6.0, (0, 0, 0), False, False)
         mixer = MixerState(0, MasterStrip(-1.9, None), True, tuple(MixerStrip(i, i == 1, controls) for i in range(1, 9)))
         for state, previous in ((decks, overview), (mixer, decks), (overview, mixer)):

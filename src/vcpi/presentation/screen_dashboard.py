@@ -108,6 +108,7 @@ class FeaturedDeck(NamedTuple):
 class DecksState(NamedTuple):
     featured: FeaturedDeck | None
     timing: tuple[int, int] | None
+    adjustment: tuple[float, float] | None  # Phase offset in beats, nudge in [-1, 1]
     others: tuple[tuple[int, str], ...]
     hidden: int
 
@@ -267,7 +268,7 @@ def decks_state(host: VcpiCore) -> DecksState:
     decks = [(number, track.deck, track.name) for number, track in enumerate(host.engine.tracks, 1)
              if track is not None and track.source_type == "deck"]
     if not decks:
-        return DecksState(None, None, (), 0)
+        return DecksState(None, None, None, (), 0)
     playing = [deck for deck in decks if deck[1].get("play")]
     number, deck, name = next((entry for entry in decks if entry[0] == focus),
                               playing[0] if playing else decks[0])
@@ -282,8 +283,10 @@ def decks_state(host: VcpiCore) -> DecksState:
     elapsed = max(0, int(deck.get("position", 0)))
     if duration:
         elapsed = min(elapsed, duration)
+    adjustment = (round(deck.get("phase_offset", 0.0), 3) or 0.0,
+                  round(deck.get("nudge", 0.0), 2) or 0.0)
     others = [(n, status, fallback) for n, status, fallback in playing if n != number]
-    return DecksState(featured, (elapsed, duration),
+    return DecksState(featured, (elapsed, duration), adjustment,
                       tuple((n, _deck_title(status, fallback)) for n, status, fallback in others[:3]),
                       max(0, len(others) - 3))
 
@@ -844,19 +847,37 @@ class Dashboard:
             yield 32, 54, tile
         elif title is not None:
             yield 32, _DECK_TITLE_Y, title
+        if previous is None or state.adjustment != previous.adjustment:
+            tile = Image.new("RGB", (416, 20), _BACKGROUND)
+            if state.adjustment is not None:
+                phase, nudge = state.adjustment
+                draw = ImageDraw.Draw(tile)
+                draw.text((0, 10), f"PHASE {phase:+.3f} beats", _TEXT, font=self._fonts[15], anchor="lm")
+                center, half_width = 208, 54
+                left, right = center - half_width, center + half_width
+                marker = center + round(phase * (2 * half_width))  # Full scale is ±0.5 beat.
+                draw.line((left, 10, right, 10), _LINE, width=3)
+                for x, half_height in ((left, 3), (center, 7), (right, 3)):
+                    draw.line((x, 10 - half_height, x, 10 + half_height), _MUTED)
+                draw.line((center, 10, marker, 10), _ACCENT, width=3)
+                draw.ellipse((marker - 4, 6, marker + 4, 14), fill=_ACCENT)
+                nudge_label = f"NUDGE {nudge:+.2f}" if nudge else "NUDGE OFF"
+                draw.text((415, 10), nudge_label, _ACCENT if nudge else _MUTED,
+                          font=self._fonts[15], anchor="rm")
+            yield 32, 160, tile
         if previous is None or state.timing != previous.timing:
-            tile = Image.new("RGB", (416, 47), _BACKGROUND)
+            tile = Image.new("RGB", (416, 31), _BACKGROUND)
             draw = ImageDraw.Draw(tile)
             if state.timing is not None:
                 elapsed, total = state.timing
-                draw.text((0, 13), _time_label(elapsed), _TEXT, font=self._fonts[20], anchor="lm")
+                draw.text((0, 11), _time_label(elapsed), _TEXT, font=self._fonts[20], anchor="lm")
                 remaining = f"-{_time_label(total - elapsed)}" if total else "--:--"
-                draw.text((415, 13), remaining, _MUTED, font=self._fonts[20], anchor="rm")
-                draw.rectangle((0, 34, 415, 39), fill=_LINE)
+                draw.text((415, 11), remaining, _MUTED, font=self._fonts[20], anchor="rm")
+                draw.rectangle((0, 24, 415, 29), fill=_LINE)
                 filled = round(416 * elapsed / total) if total else 0
                 if filled:
-                    draw.rectangle((0, 34, filled - 1, 39), fill=_ACCENT)
-            yield 32, 162, tile
+                    draw.rectangle((0, 24, filled - 1, 29), fill=_ACCENT)
+            yield 32, 180, tile
         old_others = previous.others if previous is not None else ()
         repaint = previous is None or (state.others, state.hidden) != (old_others, previous.hidden)
         tile = None

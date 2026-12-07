@@ -164,6 +164,9 @@ a page pad pins the result and leaves Follow or slideshow mode.
 The Decks page displays the song’s embedded artist and title when available.
 If the title is missing, it uses the playlist title (normally the filename).
 Long labels scroll so you can read the full text.
+For the featured deck, it shows the phase offset in beats and on a centered
+meter: left means delayed, right means advanced. It also shows the momentary
+nudge value while a nudge is active.
 
 Playlist shows up to seven nearby songs in the controller's tempo order, with
 their original slot numbers, artist and title (falling back to the playlist
