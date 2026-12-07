@@ -42,13 +42,16 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from vcpi.host import VcpiCore
 from vcpi.commands.cli import HostCLI
 from vcpi.commands.completion import complete_line
 from vcpi.paths import DEFAULT_SOCK_PATH
 from vcpi.presentation.signal_flow import build_flow_snapshot
+
+if TYPE_CHECKING:
+    from vcpi.presentation.screen_web import WebDisplay
 
 # Sentinel that marks the end of a command's output.
 END_OF_RESPONSE = "\x00"
@@ -72,9 +75,11 @@ class _CommandRequest(NamedTuple):
 class VcpiServer:
     """Headless VcpiCore daemon with a Unix socket control interface."""
 
-    def __init__(self, host: VcpiCore, sock_path: Path = DEFAULT_SOCK_PATH):
+    def __init__(self, host: VcpiCore, sock_path: Path = DEFAULT_SOCK_PATH, *,
+                 web_display: WebDisplay | None = None):
         self.host = host
         self.sock_path = sock_path
+        self._web_display = web_display
         self._shutdown_lock = threading.Lock()
         self._shutdown_done = False
         self._server_sock: socket.socket | None = None
@@ -119,6 +124,8 @@ class VcpiServer:
         logger.info("listening on %s", self.sock_path)
 
         try:
+            if self._web_display is not None:
+                self._web_display.start()
             while self._running:
                 # 1. Accept new connections (non-blocking, short timeout)
                 try:
@@ -194,6 +201,11 @@ class VcpiServer:
                 req.result.set()
 
         self._close_listener()
+        try:
+            if self._web_display is not None:
+                self._web_display.close()
+        except Exception:
+            logger.exception("web display shutdown failed")
         try:
             self.host.shutdown()
         except Exception:
@@ -388,8 +400,14 @@ class VcpiServer:
 
 def run_server(host: VcpiCore, sock_path: str | None = None):
     """Convenience entry point used by ``main.py``."""
+    from vcpi.presentation.screen_dashboard import ScreenSampler, SvgDashboard
+    from vcpi.presentation.screen_web import WebDisplay
+
     path = Path(sock_path) if sock_path else DEFAULT_SOCK_PATH
-    server = VcpiServer(host, path)
+    sampler = ScreenSampler(host)
+    dashboard = SvgDashboard()
+    display = WebDisplay(lambda now: dashboard.frame(sampler.sample(now), now))
+    server = VcpiServer(host, path, web_display=display)
 
     def _shutdown(signum, frame):
         del signum, frame

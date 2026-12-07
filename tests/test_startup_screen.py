@@ -200,10 +200,10 @@ class StartupScreenTests(unittest.TestCase):
             return len(data)
 
         clock = SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None)
-        module = "vcpi.presentation.turing_smart_screen"
-        with patch.object(stopping, "wait", wait), patch(f"{module}.time", clock), \
-                patch(f"{module}.psutil.cpu_percent", side_effect=cpu_samples), \
-                patch(f"{module}.psutil.virtual_memory", side_effect=[
+        sampler = "vcpi.presentation.screen_dashboard"
+        with patch.object(stopping, "wait", wait), patch("vcpi.presentation.turing_smart_screen.time", clock), \
+                patch(f"{sampler}.psutil.cpu_percent", side_effect=cpu_samples), \
+                patch(f"{sampler}.psutil.virtual_memory", side_effect=[
                     value if isinstance(value, OSError) else SimpleNamespace(percent=value) for value in mem_samples
                 ]):
             _show_dashboard(write, host, stopping)

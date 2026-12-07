@@ -21,6 +21,7 @@ from vcpi.host import VcpiCore
 from vcpi.main import _boot_host
 from vcpi.midi import MidiInPort
 from vcpi.server import VcpiServer
+from vcpi.presentation.screen_web import WebDisplay
 
 
 class _ControlEngine(AudioEngine):
@@ -313,7 +314,9 @@ class ShutdownLifecycleTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "vcpi.sock"
-            server = VcpiServer(SimpleNamespace(shutdown=shutdown), path)
+            display = WebDisplay(lambda now: b'<svg xmlns="http://www.w3.org/2000/svg"/>',
+                                 address=("127.0.0.1", 0))
+            server = VcpiServer(SimpleNamespace(shutdown=shutdown), path, web_display=display)
             listen = socket.socket.listen
 
             def listen_and_signal(sock, backlog):
@@ -330,12 +333,17 @@ class ShutdownLifecycleTests(unittest.TestCase):
                         client.connect(str(path))
                         with client.makefile("r", encoding="utf-8") as stream:
                             self.assertIsNotNone(_read_response_lines(stream))
+                            web_address = display.address
+                            with socket.create_connection(web_address, timeout=1):
+                                pass
                             client.sendall(b"shutdown\n")
                             self.assertIn("Shutting down vcpi", "\n".join(_read_response_lines(stream)))
                             self.assertEqual(stream.readline(), "")
                     self.assertTrue(entered.wait(1))
                     self.assertTrue(worker.is_alive())
                     self.assertTrue(path.is_socket())
+                    with self.assertRaises(ConnectionRefusedError):
+                        socket.create_connection(web_address, timeout=1)
                     with socket.socket(socket.AF_UNIX) as late_client:
                         with self.assertRaises(ConnectionRefusedError):
                             late_client.connect(str(path))

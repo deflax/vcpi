@@ -145,7 +145,7 @@ Inspection is read-only; parameters belong to `get`, not another parameter dump.
 | `show master` | Master chain, gain, control, output and stream format |
 | `show master fx <index>` | Selected master effect and its plugin metadata |
 | `show all` | Overview and standard views, including controller mappings and loaded effects |
-| `screen [overview\|decks\|mixer\|playlist\|track\|session\|signal\|auto\|follow]` | Report the current Turing USB screen page, pin a page, start a slideshow, or follow control activity |
+| `screen [overview\|decks\|mixer\|playlist\|track\|session\|signal\|auto\|follow]` | Report the dashboard page shared by the USB and web displays, pin a page, start a slideshow, or follow control activity |
 
 Effect selectors require an explicit 1-based index; `show master` never implicitly
 selects an effect. Quoted arguments use the same shell parsing in interactive

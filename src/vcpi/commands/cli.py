@@ -160,7 +160,7 @@ class HostCLI(cmd.Cmd):
         return inspection.show(CommandContext(self.host, self._print), arg)
 
     def do_screen(self, arg):
-        """Show or select the Turing LCD page or mode."""
+        """Show or select the dashboard page or mode."""
         return inspection.screen(CommandContext(self.host, self._print), arg)
 
     def do_debug(self, arg):

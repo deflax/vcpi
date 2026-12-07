@@ -34,6 +34,22 @@ $XDG_RUNTIME_DIR/vcpi/vcpi.sock
 
 To connect from another machine, SSH into the host and run `./vcpi` there.
 
+## Web display
+
+Open `http://<vcpi-host-ip>:8420` from a phone, tablet, or computer on the same
+network. The daemon starts this read-only display automatically, even without
+a USB screen. It shows the same dashboard page and follows the same `screen`
+commands and controller activity. The vector display fits the browser window
+without changing the layout. Use the fullscreen control where your browser
+supports it. If the daemon disconnects, the display reconnects automatically.
+
+The display listens on all IPv4 interfaces. It has no login or encryption and
+anyone who can reach the port can see the dashboard. Use it on a trusted network
+and don't forward port 8420 to the Internet. This does not expose the Unix
+command socket or allow remote playback control. If port 8420 is already in
+use, the daemon logs a warning and continues without the web display.
+When running a modified build, see the [source-offer requirements](../README.md#license).
+
 ## Manual setup
 
 Direct Python startup does not install dependencies or build the extension.

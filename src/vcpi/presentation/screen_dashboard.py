@@ -1,15 +1,16 @@
-"""Pinned performance pages for the 480×320 smart screen."""
+"""Shared layout and state for the 480×320 performance dashboard."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import islice
 from math import floor, isfinite, log10
 from time import monotonic
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Generic, NamedTuple, TypeVar
 
+import psutil
 from PIL import Image, ImageDraw, ImageFont
 from tinytag import TinyTag, TinyTagException
 
@@ -20,6 +21,7 @@ from vcpi.presentation.banner import SHORT_REVISION
 from vcpi.presentation.logo import logo_colour
 from vcpi.presentation.screen_session import SessionColumn, SessionState, session_state
 from vcpi.presentation.screen_signal_check import SignalCheckState, signal_check_state
+from vcpi.presentation.screen_svg import SvgTile, svg_wordmark
 from vcpi.timeline import MusicalTimeline, TimelineSnapshot
 
 if TYPE_CHECKING:
@@ -444,6 +446,39 @@ def screen_state(host: VcpiCore, *, recent_underrun: bool = False,
     return dashboard_state(host, recent_underrun=recent_underrun, cpu_percent=cpu_percent, mem_percent=mem_percent)
 
 
+class ScreenSampler:
+    """Read the dashboard's cached host state and sample resource usage once per second."""
+
+    def __init__(self, host: VcpiCore) -> None:
+        self._host = host
+        self._underruns = UnderrunMonitor()
+        self._next_resource_poll: float | None = None
+        self._cpu_primed = False
+        self._cpu_percent: int | None = None
+        self._mem_percent: int | None = None
+
+    def sample(self, now: float) -> ScreenState:
+        if self._next_resource_poll is None or now >= self._next_resource_poll:
+            self._next_resource_poll = now + 1
+            try:
+                usage = psutil.cpu_percent(interval=None)
+            except OSError:
+                self._cpu_percent = None
+                self._cpu_primed = False
+            else:
+                # The first nonblocking call only establishes a baseline.
+                self._cpu_percent = round(usage) if self._cpu_primed else None
+                self._cpu_primed = True
+            try:
+                self._mem_percent = round(psutil.virtual_memory().percent)
+            except OSError:
+                self._mem_percent = None
+        return screen_state(
+            self._host, recent_underrun=self._underruns.observe(self._host.engine.underruns, now),
+            cpu_percent=self._cpu_percent, mem_percent=self._mem_percent,
+        )
+
+
 def _time_label(seconds: int) -> str:
     minutes, seconds = divmod(seconds, 60)
     return f"{minutes}:{seconds:02d}"
@@ -492,16 +527,26 @@ def _wordmark(font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> tuple[Image
     gradient.putdata([logo_colour(x, y, width, height) for y in range(height) for x in range(width)])
     tile = Image.new("RGB", mask.size, _BACKGROUND)
     tile.paste(gradient, mask=mask)
-    return tile, (32 + left, _HEADER_BASELINE + top)
+    return tile, (left, top)
+
+
+_Font = ImageFont.FreeTypeFont | ImageFont.ImageFont
+_Tile = TypeVar("_Tile", Image.Image, SvgTile)
+_Draw = ImageDraw.ImageDraw | SvgTile
+
+
+def _rgb_tile(size: tuple[int, int], colour: str) -> Image.Image:
+    return Image.new("RGB", size, colour)
 
 
 @dataclass(slots=True)
-class _Marquee:
-    image: Image.Image
+class _Marquee(Generic[_Tile]):
+    image: _Tile
     started: float
     offset: int = -1
 
-    def frame(self, now: float, width: int, repaint: bool) -> Image.Image | None:
+    def frame(self, now: float, width: int, repaint: bool,
+              image: Callable[[tuple[int, int], str], _Tile]) -> _Tile | None:
         span = self.image.width + _MARQUEE_GAP
         period = _MARQUEE_PAUSE + span / _MARQUEE_SPEED
         phase = (now - self.started) % period
@@ -509,29 +554,34 @@ class _Marquee:
         if not repaint and offset == self.offset:
             return None
         self.offset = offset
-        tile = Image.new("RGB", (width, self.image.height), _BACKGROUND)
+        tile = image((width, self.image.height), _BACKGROUND)
         tile.paste(self.image, (-offset, 0))
         if span - offset < width:
             tile.paste(self.image, (span - offset, 0))
         return tile
 
 
-class Dashboard:
-    def __init__(self, size: tuple[int, int]):
-        self.size: tuple[int, int] = size
-        self._fonts: dict[int, ImageFont.FreeTypeFont | ImageFont.ImageFont] = {
+class _Dashboard(Generic[_Tile]):
+    def __init__(self, size: tuple[int, int], image: Callable[[tuple[int, int], str], _Tile],
+                 draw: Callable[[_Tile], _Draw],
+                 wordmark: Callable[[_Font], tuple[_Tile, tuple[int, int]]]):
+        self.size = size
+        self._image = image
+        self._draw = draw
+        self._fonts: dict[int, _Font] = {
             size: ImageFont.load_default(size) for size in (10, 11, 13, 15, 17, 20, 26, 34, 44, 82)
         }
-        self._wordmark, self._wordmark_position = _wordmark(self._fonts[26])
-        self._marquees: dict[int, _Marquee] = {}
+        self._wordmark, (left, top) = wordmark(self._fonts[26])
+        self._wordmark_position = (32 + left, _HEADER_BASELINE + top)
+        self._marquees: dict[int, _Marquee[_Tile]] = {}
 
     @property
     def animating(self) -> bool:
         return bool(self._marquees)
 
-    def _header(self, page: str) -> Image.Image:
-        image = Image.new("RGB", self.size, _BACKGROUND)
-        draw = ImageDraw.Draw(image)
+    def _header(self, page: str) -> _Tile:
+        image = self._image(self.size, _BACKGROUND)
+        draw = self._draw(image)
         image.paste(self._wordmark, self._wordmark_position)
         if SHORT_REVISION is not None:
             revision_x = self._wordmark_position[0] + self._wordmark.width + 10
@@ -542,9 +592,9 @@ class Dashboard:
         draw.line((32, 46, 447, 46), _LINE)
         return image
 
-    def _background(self) -> Image.Image:
+    def _background(self) -> _Tile:
         image = self._header("overview")
-        draw = ImageDraw.Draw(image)
+        draw = self._draw(image)
         draw.line((296, 62, 296, 165), _LINE)
         draw.line((32, 223, 447, 223), _LINE)
         for position, label in (((32, 70), "TEMPO / BPM"), ((320, 66), "CLOCK"),
@@ -553,10 +603,10 @@ class Dashboard:
             draw.text(position, label, _MUTED, font=self._fonts[15], anchor="lm")
         return image
 
-    def _phase_tile(self, phase: int | None) -> Image.Image:
+    def _phase_tile(self, phase: int | None) -> _Tile:
         _, _, width, height = _PHASE_TILE
-        tile = Image.new("RGB", (width, height), _BACKGROUND)
-        draw = ImageDraw.Draw(tile)
+        tile = self._image((width, height), _BACKGROUND)
+        draw = self._draw(tile)
         cell_width = width // _BAR_BEATS
         for beat in range(_BAR_BEATS):
             x = beat * cell_width
@@ -566,16 +616,16 @@ class Dashboard:
         return tile
 
 
-    def updates(self, state: ScreenState, previous: ScreenState | None = None, *, now: float | None = None
-                ) -> Iterator[tuple[int, int, Image.Image]]:
-        """Render a full page on selection, then only its changed regions."""
+    def updates(self, state: ScreenState, previous: ScreenState | None = None, *, now: float | None = None,
+                full_frame: bool = False) -> Iterator[tuple[int, int, _Tile]]:
+        """Render a full page on selection, or just changed regions for the USB panel."""
         if isinstance(state, DecksState):
             last_decks = previous if isinstance(previous, DecksState) else None
             if last_decks is None:
                 self._marquees.clear()
             yield from self._compose(
-                "decks", self._deck_tiles(state, last_decks, monotonic() if now is None else now),
-                last_decks is None,
+                "decks", self._deck_tiles(state, last_decks, monotonic() if now is None else now, full_frame),
+                full_frame or last_decks is None,
             )
             return
         if isinstance(state, PlaylistState):
@@ -583,11 +633,14 @@ class Dashboard:
             if last_playlist is None:
                 self._marquees.clear()
             yield from self._compose(
-                "playlist", self._playlist_tiles(state, last_playlist, monotonic() if now is None else now),
-                last_playlist is None,
+                "playlist", self._playlist_tiles(state, last_playlist, monotonic() if now is None else now,
+                                                full_frame),
+                full_frame or last_playlist is None,
             )
             return
         self._marquees.clear()
+        if full_frame:
+            previous = None
         if isinstance(state, MixerState):
             last_mixer = previous if isinstance(previous, MixerState) else None
             yield from self._compose("mixer", self._mixer_tiles(state, last_mixer), last_mixer is None)
@@ -612,9 +665,9 @@ class Dashboard:
         ):
             if previous is not None and value == old:
                 continue
-            tile = Image.new("RGB", (width, height), _BACKGROUND)
+            tile = self._image((width, height), _BACKGROUND)
             text = "--" if value is None else f"{value}%"
-            draw = ImageDraw.Draw(tile)
+            draw = self._draw(tile)
             baseline = _HEADER_BASELINE - y
             font = self._fonts[13]
             draw.text((inset, baseline), label, _MUTED, font=font, anchor="ls")
@@ -627,7 +680,7 @@ class Dashboard:
             if previous is not None and value == previous[index]:
                 continue
             text = "--" if value is None else str(value)
-            tile = Image.new("RGB", (width, height), _BACKGROUND)
+            tile = self._image((width, height), _BACKGROUND)
             font = self._fonts[size]
             if index == 0 and font.getlength(text) > width:
                 font = self._fonts[44]
@@ -635,8 +688,7 @@ class Dashboard:
                 colour = _STATES[text]
             else:
                 colour = _TIMING if index in (0, 3) and value is not None else _TEXT
-            ImageDraw.Draw(tile).text((0, height // 2), _clip(text, width, font),
-                                     colour, font=font, anchor="lm")
+            self._draw(tile).text((0, height // 2), _clip(text, width, font), colour, font=font, anchor="lm")
             if full is not None:
                 full.paste(tile, (x, y))
             else:
@@ -647,8 +699,8 @@ class Dashboard:
         ):
             if row == old:
                 continue
-            tile = Image.new("RGB", (width, height), _BACKGROUND)
-            draw = ImageDraw.Draw(tile)
+            tile = self._image((width, height), _BACKGROUND)
+            draw = self._draw(tile)
             draw.text((0, height // 2), label, _MUTED, font=self._fonts[13], anchor="lm")
             font = self._fonts[17]
             draw.text((96, height // 2), _clip(row.device, 240, font), _TEXT, font=font, anchor="lm")
@@ -661,8 +713,8 @@ class Dashboard:
         if (previous is None or state.cue_volume_percent != previous.cue_volume_percent
                 or state.cue_mix_percent != previous.cue_mix_percent):
             x, y, width, height = _CUE_SETTINGS_TILE
-            tile = Image.new("RGB", (width, height), _BACKGROUND)
-            draw = ImageDraw.Draw(tile)
+            tile = self._image((width, height), _BACKGROUND)
+            draw = self._draw(tile)
             font = self._fonts[13]
             for left, right, label, value in ((0, 63, "VOL", state.cue_volume_percent),
                                               (80, 144, "MIX", state.cue_mix_percent)):
@@ -685,11 +737,11 @@ class Dashboard:
         ):
             if notice == old:
                 continue
-            tile = Image.new("RGB", (width, height), _BACKGROUND)
+            tile = self._image((width, height), _BACKGROUND)
             if notice is not None:
                 font = self._fonts[size]
-                ImageDraw.Draw(tile).text((0, height // 2), _clip(notice.text, width, font),
-                                         notice.colour, font=font, anchor="lm")
+                self._draw(tile).text((0, height // 2), _clip(notice.text, width, font),
+                                      notice.colour, font=font, anchor="lm")
             if full is not None:
                 full.paste(tile, (x, y))
             else:
@@ -697,8 +749,8 @@ class Dashboard:
         if full is not None:
             yield 0, 0, full
 
-    def _compose(self, page: str, tiles: Iterator[tuple[int, int, Image.Image]], full: bool
-                 ) -> Iterator[tuple[int, int, Image.Image]]:
+    def _compose(self, page: str, tiles: Iterator[tuple[int, int, _Tile]], full: bool
+                 ) -> Iterator[tuple[int, int, _Tile]]:
         if full:
             image = self._header(page)
             for x, y, tile in tiles:
@@ -708,17 +760,17 @@ class Dashboard:
             yield from tiles
 
     def _signal_tiles(self, state: SignalCheckState, previous: SignalCheckState | None
-                      ) -> Iterator[tuple[int, int, Image.Image]]:
+                      ) -> Iterator[tuple[int, int, _Tile]]:
         if previous is None or state.number != previous.number or state.name != previous.name:
-            tile = Image.new("RGB", (416, 33), _BACKGROUND)
-            draw = ImageDraw.Draw(tile)
+            tile = self._image((416, 33), _BACKGROUND)
+            draw = self._draw(tile)
             draw.text((0, 16), f"TRACK {state.number:02d}", _ACCENT, font=self._fonts[15], anchor="lm")
             font = self._fonts[20]
             draw.text((104, 16), _clip(" ".join(state.name.split()), 312, font), _TEXT, font=font, anchor="lm")
             yield 32, 54, tile
         if previous is None or state.notice != previous.notice or state.severity != previous.severity:
-            tile = Image.new("RGB", (416, 69), _SURFACE)
-            draw = ImageDraw.Draw(tile)
+            tile = self._image((416, 69), _SURFACE)
+            draw = self._draw(tile)
             colour = _RED if state.severity == "error" else _AMBER if state.severity == "warning" else _TEXT
             draw.rectangle((0, 0, 2, 68), fill=colour)
             label = "KNOWN ISSUE" if state.severity != "neutral" else "CACHED CHECK"
@@ -730,8 +782,8 @@ class Dashboard:
         for i, (label, text) in enumerate(state.stages):
             if previous is not None and (label, text) == previous.stages[i]:
                 continue
-            tile = Image.new("RGB", (416, 29), _BACKGROUND)
-            draw = ImageDraw.Draw(tile)
+            tile = self._image((416, 29), _BACKGROUND)
+            draw = self._draw(tile)
             draw.text((0, 12), label.upper(), _MUTED, font=self._fonts[11], anchor="lm")
             font = self._fonts[13]
             lines = tuple(_wrapped_lines(" ".join(text.split()), 312, font, 2))
@@ -742,12 +794,12 @@ class Dashboard:
             yield 32, 165 + i * 29, tile
 
     def _session_tiles(self, state: SessionState, previous: SessionState | None
-                       ) -> Iterator[tuple[int, int, Image.Image]]:
+                       ) -> Iterator[tuple[int, int, _Tile]]:
         count = len(state.columns)
         old = previous.columns if previous is not None else ()
         if previous is None or state.total != previous.total or state.start != previous.start:
-            tile = Image.new("RGB", (416, 28), _BACKGROUND)
-            draw = ImageDraw.Draw(tile)
+            tile = self._image((416, 28), _BACKGROUND)
+            draw = self._draw(tile)
             draw.text((0, 14), "DECK LOOPS", _MUTED, font=self._fonts[15], anchor="lm")
             label = (f"{state.start + 1}-{state.start + count} / {state.total}" if state.total > count
                      else str(state.total))
@@ -756,8 +808,8 @@ class Dashboard:
 
         if count == 0:
             if previous is None or old:
-                tile = Image.new("RGB", (416, 215), _BACKGROUND)
-                draw = ImageDraw.Draw(tile)
+                tile = self._image((416, 215), _BACKGROUND)
+                draw = self._draw(tile)
                 draw.text((0, 77), "No loops set", _TEXT, font=self._fonts[34], anchor="lm")
                 draw.text((0, 118), "Arm a deck loop to see it here.", _MUTED, font=self._fonts[17], anchor="lm")
                 yield 32, 86, tile
@@ -765,7 +817,7 @@ class Dashboard:
 
         width = min(192, (416 // count // 32) * 32)
         if count != len(old):
-            tile = Image.new("RGB", (416, 215), _BACKGROUND)
+            tile = self._image((416, 215), _BACKGROUND)
             for i, column in enumerate(state.columns):
                 tile.paste(self._session_column(column, width), (i * width, 0))
             yield 32, 86, tile
@@ -774,9 +826,9 @@ class Dashboard:
                 if column != old[i]:
                     yield 32 + i * width, 86, self._session_column(column, width)
 
-    def _session_column(self, column: SessionColumn, width: int) -> Image.Image:
-        tile = Image.new("RGB", (width, 215), _BACKGROUND)
-        draw = ImageDraw.Draw(tile)
+    def _session_column(self, column: SessionColumn, width: int) -> _Tile:
+        tile = self._image((width, 215), _BACKGROUND)
+        draw = self._draw(tile)
         colour = _GREEN if column.status == "LOOPING" else _AMBER
         draw.rounded_rectangle((0, 0, width - 5, 210), radius=5, fill=_SURFACE,
                                outline=_ACCENT if column.focused else _LINE)
@@ -794,11 +846,11 @@ class Dashboard:
         return tile
 
     def _track_tiles(self, state: TrackState, previous: TrackState | None
-                     ) -> Iterator[tuple[int, int, Image.Image]]:
+                     ) -> Iterator[tuple[int, int, _Tile]]:
         if (previous is None or state.number != previous.number or state.name != previous.name
                 or state.source != previous.source or state.midi != previous.midi):
-            tile = Image.new("RGB", (416, 106), _BACKGROUND)
-            draw = ImageDraw.Draw(tile)
+            tile = self._image((416, 106), _BACKGROUND)
+            draw = self._draw(tile)
             draw.text((0, 15), f"TRACK {state.number:02d}", _ACCENT, font=self._fonts[17], anchor="lm")
             draw.text((415, 15), state.source, _MUTED, font=self._fonts[15], anchor="rm")
             font = self._fonts[34]
@@ -808,8 +860,8 @@ class Dashboard:
             draw.text((0, 88), _clip(routes, 416, font), _MUTED, font=font, anchor="lm")
             yield 32, 54, tile
         if previous is None or state.control != previous.control or state.value != previous.value:
-            tile = Image.new("RGB", (416, 139), _SURFACE)
-            draw = ImageDraw.Draw(tile)
+            tile = self._image((416, 139), _SURFACE)
+            draw = self._draw(tile)
             draw.text((16, 20), "LAST SOURCE CONTROL", _MUTED, font=self._fonts[13], anchor="lm")
             font = self._fonts[26]
             if state.control:
@@ -822,13 +874,13 @@ class Dashboard:
                 draw.text((16, 76), "No control moved", _MUTED, font=font, anchor="lm")
             yield 32, 166, tile
 
-    def _playlist_tiles(self, state: PlaylistState, previous: PlaylistState | None, now: float
-                        ) -> Iterator[tuple[int, int, Image.Image]]:
+    def _playlist_tiles(self, state: PlaylistState, previous: PlaylistState | None, now: float, full: bool
+                        ) -> Iterator[tuple[int, int, _Tile]]:
         old_rows = previous.rows if previous is not None else ()
-        if (previous is None or state.number != previous.number or state.loaded != previous.loaded
+        if (full or previous is None or state.number != previous.number or state.loaded != previous.loaded
                 or bool(state.rows) != bool(old_rows)):
-            heading = Image.new("RGB", (416, 28), _BACKGROUND)
-            draw = ImageDraw.Draw(heading)
+            heading = self._image((416, 28), _BACKGROUND)
+            draw = self._draw(heading)
             label = ("SELECT A DECK TRACK" if state.number is None else
                      f"TRACK {state.number:02d}" if state.rows else
                      f"TRACK {state.number:02d}  /  NO SELECTABLE SONGS")
@@ -844,9 +896,10 @@ class Dashboard:
             height = _PLAYLIST_ROW_HEIGHT
             if row is None:
                 self._marquees.pop(y, None)
-                yield 32, y, Image.new("RGB", (416, height), _BACKGROUND)
+                if not full:
+                    yield 32, y, self._image((416, height), _BACKGROUND)
                 continue
-            changed = row != old
+            changed = full or row != old
             title = self._scrolling_text(
                 y=y, width=_PLAYLIST_TITLE_WIDTH, height=height - 1, size=17,
                 label=(row.slot, row.title), old=(old.slot, old.title) if old else None, now=now,
@@ -856,10 +909,10 @@ class Dashboard:
                 if title is not None:
                     yield _PLAYLIST_TITLE_X, y, title
                 continue
-            tile = Image.new("RGB", (416, height), _BACKGROUND)
+            tile = self._image((416, height), _BACKGROUND)
             if title is not None:
                 tile.paste(title, (_PLAYLIST_TITLE_X - 32, 0))
-            draw = ImageDraw.Draw(tile)
+            draw = self._draw(tile)
             draw.line((0, height - 1, 415, height - 1), _LINE)
             draw.text((0, 15), f"#{row.slot}", _MUTED, font=self._fonts[13], anchor="lm")
             bpm = f"{row.bpm:.1f} BPM" if row.bpm is not None else "-- BPM"
@@ -874,7 +927,7 @@ class Dashboard:
 
     def _scrolling_text(self, *, y: int, width: int, height: int, size: int,
                    label: tuple[int, str], old: tuple[int, str] | None,
-                   now: float, repaint: bool) -> Image.Image | None:
+                   now: float, repaint: bool) -> _Tile | None:
         marquee = self._marquees.get(y) if label == old else None
         if marquee is None:
             if not repaint:
@@ -884,18 +937,18 @@ class Dashboard:
             text = label[1]
             left, _, right, _ = font.getbbox(text, anchor="lm")
             left = min(left, 0)
-            image = Image.new("RGB", (max(width, right - left), height), _BACKGROUND)
-            ImageDraw.Draw(image).text((-left, height // 2), text, _TEXT, font=font, anchor="lm")
+            image = self._image((max(width, right - left), height), _BACKGROUND)
+            self._draw(image).text((-left, height // 2), text, _TEXT, font=font, anchor="lm")
             if image.width == width:
                 return image
             marquee = self._marquees[y] = _Marquee(image, now)
-        return marquee.frame(now, width, repaint)
+        return marquee.frame(now, width, repaint, self._image)
 
-    def _deck_tiles(self, state: DecksState, previous: DecksState | None, now: float
-                    ) -> Iterator[tuple[int, int, Image.Image]]:
+    def _deck_tiles(self, state: DecksState, previous: DecksState | None, now: float, full: bool
+                    ) -> Iterator[tuple[int, int, _Tile]]:
         deck = state.featured
         old_deck = previous.featured if previous is not None else None
-        repaint = previous is None or deck != old_deck
+        repaint = full or previous is None or deck != old_deck
         title = None
         if deck is None:
             self._marquees.pop(_DECK_TITLE_Y, None)
@@ -906,8 +959,8 @@ class Dashboard:
                 now=now, repaint=repaint,
             )
         if repaint:
-            tile = Image.new("RGB", (416, 106), _BACKGROUND)
-            draw = ImageDraw.Draw(tile)
+            tile = self._image((416, 106), _BACKGROUND)
+            draw = self._draw(tile)
             if deck is None:
                 draw.text((0, 42), "No deck loaded", _TEXT, font=self._fonts[34], anchor="lm")
                 draw.text((0, 79), "Load a deck to see playback here", _MUTED, font=self._fonts[17], anchor="lm")
@@ -924,11 +977,11 @@ class Dashboard:
             yield 32, 54, tile
         elif title is not None:
             yield 32, _DECK_TITLE_Y, title
-        if previous is None or state.adjustment != previous.adjustment:
-            tile = Image.new("RGB", (416, 20), _BACKGROUND)
+        if full or previous is None or state.adjustment != previous.adjustment:
+            tile = self._image((416, 20), _BACKGROUND)
             if state.adjustment is not None:
                 phase, nudge = state.adjustment
-                draw = ImageDraw.Draw(tile)
+                draw = self._draw(tile)
                 draw.text((0, 10), f"PHASE {phase:+.3f} beats", _TEXT, font=self._fonts[15], anchor="lm")
                 center, half_width = 208, 54
                 left, right = center - half_width, center + half_width
@@ -942,9 +995,9 @@ class Dashboard:
                 draw.text((415, 10), nudge_label, _ACCENT if nudge else _MUTED,
                           font=self._fonts[15], anchor="rm")
             yield 32, 160, tile
-        if previous is None or state.timing != previous.timing:
-            tile = Image.new("RGB", (416, 31), _BACKGROUND)
-            draw = ImageDraw.Draw(tile)
+        if full or previous is None or state.timing != previous.timing:
+            tile = self._image((416, 31), _BACKGROUND)
+            draw = self._draw(tile)
             if state.timing is not None:
                 elapsed, total = state.timing
                 draw.text((0, 11), _time_label(elapsed), _TEXT, font=self._fonts[20], anchor="lm")
@@ -956,11 +1009,11 @@ class Dashboard:
                     draw.rectangle((0, 24, filled - 1, 29), fill=_TIMING)
             yield 32, 180, tile
         old_others = previous.others if previous is not None else ()
-        repaint = previous is None or (state.others, state.hidden) != (old_others, previous.hidden)
+        repaint = full or previous is None or (state.others, state.hidden) != (old_others, previous.hidden)
         tile = None
         if repaint:
-            tile = Image.new("RGB", (416, 96), _BACKGROUND)
-            draw = ImageDraw.Draw(tile)
+            tile = self._image((416, 96), _BACKGROUND)
+            draw = self._draw(tile)
             draw.line((0, 0, 415, 0), _LINE)
             draw.text((0, 16), "OTHER PLAYING DECKS", _MUTED, font=self._fonts[15], anchor="lm")
             if state.hidden:
@@ -986,11 +1039,11 @@ class Dashboard:
             yield 32, 215, tile
 
     def _mixer_tiles(self, state: MixerState, previous: MixerState | None
-                     ) -> Iterator[tuple[int, int, Image.Image]]:
+                     ) -> Iterator[tuple[int, int, _Tile]]:
         running_changed = previous is not None and state.running != previous.running
         if previous is None or running_changed or state.bank != previous.bank:
-            tile = Image.new("RGB", (_MIXER_TRACKS_WIDTH - 32, 28), _BACKGROUND)
-            draw = ImageDraw.Draw(tile)
+            tile = self._image((_MIXER_TRACKS_WIDTH - 32, 28), _BACKGROUND)
+            draw = self._draw(tile)
             end = state.bank + STRIPS_PER_BANK
             draw.text((0, 14), f"TRACKS {state.bank + 1:02d}-{end:02d}", _MUTED,
                       font=self._fonts[15], anchor="lm")
@@ -998,13 +1051,13 @@ class Dashboard:
                       _GREEN if state.running else _AMBER, font=self._fonts[13], anchor="mm")
             yield 32, 53, tile
         if previous is None:
-            title = Image.new("RGB", (_MIXER_MASTER_WIDTH, 28), _BACKGROUND)
-            ImageDraw.Draw(title).text((_MIXER_MASTER_CENTER, 14), "MASTER", _ACCENT,
-                                       font=self._fonts[13], anchor="mm")
+            title = self._image((_MIXER_MASTER_WIDTH, 28), _BACKGROUND)
+            self._draw(title).text((_MIXER_MASTER_CENTER, 14), "MASTER", _ACCENT,
+                                   font=self._fonts[13], anchor="mm")
             yield _MIXER_MASTER_X, 53, title
             yield _MIXER_MASTER_X, _MIXER_PEAK_TOP, self._mixer_scale()
-            legend = Image.new("RGB", (416, 14), _BACKGROUND)
-            draw = ImageDraw.Draw(legend)
+            legend = self._image((416, 14), _BACKGROUND)
+            draw = self._draw(legend)
             draw.text((0, 7), "PEAK dBFS  /  EQ & F (FADER) dB", _MUTED, font=self._fonts[11], anchor="lm")
             draw.text((415, 7), "M  MUTE    S  SOLO", _MUTED, font=self._fonts[11], anchor="rm")
             yield 32, 306, legend
@@ -1030,8 +1083,8 @@ class Dashboard:
         if old_master is None or old_master.gain_db != state.master.gain_db:
             yield _MIXER_MASTER_X, _MIXER_CONTROLS_TOP, self._mixer_master_gain(state.master.gain_db)
         if old_master is None or running_changed or old_master.peak_db != state.master.peak_db:
-            tile = Image.new("RGB", (_MIXER_MASTER_WIDTH, 18), _BACKGROUND)
-            self._draw_mixer_readout(ImageDraw.Draw(tile), _MIXER_MASTER_CENTER - 24, 48,
+            tile = self._image((_MIXER_MASTER_WIDTH, 18), _BACKGROUND)
+            self._draw_mixer_readout(self._draw(tile), _MIXER_MASTER_CENTER - 24, 48,
                                      state.master.peak_db, state.running)
             yield _MIXER_MASTER_X, _MIXER_READOUT_TOP, tile
         meter = self._mixer_meter(
@@ -1042,9 +1095,9 @@ class Dashboard:
         if meter is not None:
             yield meter
 
-    def _mixer_scale(self) -> Image.Image:
-        tile = Image.new("RGB", (32, _MIXER_PEAK_BAR_HEIGHT), _BACKGROUND)
-        draw = ImageDraw.Draw(tile)
+    def _mixer_scale(self) -> _Tile:
+        tile = self._image((32, _MIXER_PEAK_BAR_HEIGHT), _BACKGROUND)
+        draw = self._draw(tile)
         for db in (0, -6, -12, -18, -24, _MIXER_PEAK_BAR_MIN_DB):
             y = min(tile.height - _peak_bar_pixels(db), tile.height - 1)
             draw.line((26, y, 31, y), _LINE)
@@ -1052,9 +1105,9 @@ class Dashboard:
                       font=self._fonts[11], anchor="rm")
         return tile
 
-    def _mixer_controls(self, strips: tuple[MixerStrip, ...]) -> Image.Image:
-        tile = Image.new("RGB", (_MIXER_TRACKS_WIDTH, 64), _BACKGROUND)
-        draw = ImageDraw.Draw(tile)
+    def _mixer_controls(self, strips: tuple[MixerStrip, ...]) -> _Tile:
+        tile = self._image((_MIXER_TRACKS_WIDTH, 64), _BACKGROUND)
+        draw = self._draw(tile)
         small = self._fonts[11]
         for i, strip in enumerate(strips):
             x = i * _MIXER_COLUMN_WIDTH
@@ -1078,31 +1131,31 @@ class Dashboard:
             self._draw_mixer_fader(draw, x + 5, x + 45, controls.fader_db)
         return tile
 
-    def _draw_mixer_fader(self, draw: ImageDraw.ImageDraw, left: int, right: int, db: float | None) -> None:
+    def _draw_mixer_fader(self, draw: _Draw, left: int, right: int, db: float | None) -> None:
         font = self._fonts[11]
         width = right - left - 8  # Leave room for the F label and a gap.
         draw.line((left, 50, right, 50), _LINE)
         draw.text((left, 57), "F", _MUTED, font=font, anchor="lm")
         draw.text((right, 57), _clip(_db_label(db), width, font), _TEXT, font=font, anchor="rm")
 
-    def _mixer_master_gain(self, db: float | None) -> Image.Image:
-        tile = Image.new("RGB", (_MIXER_MASTER_WIDTH, 64), _BACKGROUND)
-        draw = ImageDraw.Draw(tile)
+    def _mixer_master_gain(self, db: float | None) -> _Tile:
+        tile = self._image((_MIXER_MASTER_WIDTH, 64), _BACKGROUND)
+        draw = self._draw(tile)
         center = _MIXER_MASTER_CENTER
         draw.rounded_rectangle((center - 22, 0, center + 21, 63), 4, fill=_SURFACE, outline=_ACCENT)
         self._draw_mixer_fader(draw, center - 19, center + 17, db)
         return tile
 
-    def _mixer_readouts(self, state: MixerState) -> Image.Image:
-        tile = Image.new("RGB", (_MIXER_TRACKS_WIDTH, 18), _BACKGROUND)
-        draw = ImageDraw.Draw(tile)
+    def _mixer_readouts(self, state: MixerState) -> _Tile:
+        tile = self._image((_MIXER_TRACKS_WIDTH, 18), _BACKGROUND)
+        draw = self._draw(tile)
         for i, strip in enumerate(state.strips):
             if strip.controls is not None:
                 self._draw_mixer_readout(draw, i * _MIXER_COLUMN_WIDTH, _MIXER_COLUMN_WIDTH,
                                          strip.peak_db, state.running)
         return tile
 
-    def _draw_mixer_readout(self, draw: ImageDraw.ImageDraw, x: int, width: int,
+    def _draw_mixer_readout(self, draw: _Draw, x: int, width: int,
                             level: float | None, running: bool) -> None:
         if not running:
             label = "--"
@@ -1122,7 +1175,7 @@ class Dashboard:
 
     def _mixer_meter(self, left: int, level: float | None, old_level: float | None, *,
                      reset: bool, empty: bool = False, width: int = _MIXER_PEAK_BAR_WIDTH
-                     ) -> tuple[int, int, Image.Image] | None:
+                     ) -> tuple[int, int, _Tile] | None:
         if not reset and level == old_level:
             return None
         filled = _peak_bar_pixels(level)
@@ -1138,8 +1191,8 @@ class Dashboard:
         start = left - x
         end = start + width - 1
         # A patch can cross an alignment boundary, but never reaches the next meter.
-        tile = Image.new("RGB", ((end // 32 + 1) * 32, high - low), _BACKGROUND)
-        draw = ImageDraw.Draw(tile)
+        tile = self._image(((end // 32 + 1) * 32, high - low), _BACKGROUND)
+        draw = self._draw(tile)
         draw.rectangle((start, 0, end, tile.height - 1), fill=_SURFACE if empty else _LINE)
         bottom = 0
         for top, colour in _MIXER_PEAK_ZONES:
@@ -1150,6 +1203,24 @@ class Dashboard:
                 break
             bottom = top
         return x, _MIXER_READOUT_TOP - high, tile
+
+
+class Dashboard(_Dashboard[Image.Image]):
+    def __init__(self, size: tuple[int, int]):
+        super().__init__(size, _rgb_tile, ImageDraw.Draw, _wordmark)
+
+
+class SvgDashboard(_Dashboard[SvgTile]):
+    def __init__(self):
+        super().__init__((480, 320), SvgTile, lambda tile: tile, svg_wordmark)
+        self._previous: ScreenState | None = None
+
+    def frame(self, state: ScreenState, now: float) -> bytes | None:
+        if state == self._previous and not self.animating:
+            return None
+        (_, _, image), = self.updates(state, self._previous, now=now, full_frame=True)
+        self._previous = state
+        return image.to_svg(self._fonts[13])
 
 
 def rgb565(image: Image.Image) -> memoryview:

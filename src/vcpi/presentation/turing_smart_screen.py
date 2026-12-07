@@ -13,8 +13,6 @@ from dataclasses import dataclass
 from threading import Event, Thread
 from typing import TYPE_CHECKING
 
-import psutil
-
 from vcpi.presentation.logo import LOGO, logo_colour
 
 if TYPE_CHECKING:
@@ -149,34 +147,16 @@ def _usb_writer() -> Iterator[_ScreenConnection | None]:
 
 def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event,
                     check_connected: Callable[[], None] | None = None) -> None:
-    from vcpi.presentation.screen_dashboard import Dashboard, UnderrunMonitor, rgb565, screen_state
+    from vcpi.presentation.screen_dashboard import Dashboard, ScreenSampler, rgb565
 
     dashboard = Dashboard((_WIDTH, _HEIGHT))
-    underruns = UnderrunMonitor()
-    cpu_percent = mem_percent = next_resource_poll = None
-    cpu_primed = False
+    sampler = ScreenSampler(host)
     previous = None
     while not stopping.is_set():
         if check_connected is not None:
             check_connected()
         now = time.monotonic()
-        if next_resource_poll is None or now >= next_resource_poll:
-            next_resource_poll = now + 1
-            try:
-                usage = psutil.cpu_percent(interval=None)
-            except OSError:
-                cpu_percent = None
-                cpu_primed = False
-            else:
-                # The first nonblocking call only establishes a baseline.
-                cpu_percent = round(usage) if cpu_primed else None
-                cpu_primed = True
-            try:
-                mem_percent = round(psutil.virtual_memory().percent)
-            except OSError:
-                mem_percent = None
-        recent_underrun = underruns.observe(host.engine.underruns, now)
-        state = screen_state(host, recent_underrun=recent_underrun, cpu_percent=cpu_percent, mem_percent=mem_percent)
+        state = sampler.sample(now)
         if state != previous or dashboard.animating:
             for x, y, image in dashboard.updates(state, previous, now=now):
                 if stopping.is_set():
