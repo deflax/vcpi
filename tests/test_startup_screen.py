@@ -167,11 +167,12 @@ class StartupScreenTests(unittest.TestCase):
                 with _serial_writer() as screen:
                     _show_dashboard(len, _deck_host(), stopping, screen.check_connected)
 
-    def test_overview_updates_only_cpu_bitmap_after_baseline_and_recovers_after_read_failure(self):
+    def test_overview_updates_cpu_and_memory_independently_and_recovers_after_read_failures(self):
         stopping = Event()
         now = 0.0
         transfers = []
-        samples = iter((0.0, 0.0, 0.2, 99.9, OSError(), 0.0, 99.9))
+        cpu_samples = (0.0, 0.0, 0.2, 99.9, OSError(), 0.0, 99.9)
+        mem_samples = (100.0, 99.9, 76.8, OSError(), 61.2, 61.0, 58.2)
         host = SimpleNamespace(
             screen_pages=ScreenPages(), track_focus=TrackFocus(),
             engine=SimpleNamespace(underruns=0, running=False, failure=None, audio_output_name=None, tracks=()),
@@ -194,12 +195,18 @@ class StartupScreenTests(unittest.TestCase):
         clock = SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None)
         module = "vcpi.presentation.turing_smart_screen"
         with patch.object(stopping, "wait", wait), patch(f"{module}.time", clock), \
-                patch(f"{module}.psutil.cpu_percent", side_effect=samples):
+                patch(f"{module}.psutil.cpu_percent", side_effect=cpu_samples), \
+                patch(f"{module}.psutil.virtual_memory", side_effect=[
+                    value if isinstance(value, OSError) else SimpleNamespace(percent=value) for value in mem_samples
+                ]):
             _show_dashboard(write, host, stopping)
 
         full = (479 << 10) | 319
-        cpu = (256 << 30) | (12 << 20) | (319 << 10) | 37
-        self.assertEqual(transfers, [(0, full), (1, cpu), (3, cpu), (4, cpu), (6, cpu)])
+        cpu = (160 << 30) | (12 << 20) | (223 << 10) | 37
+        mem = (224 << 30) | (12 << 20) | (319 << 10) | 37
+        self.assertEqual(transfers, [
+            (0, full), (1, cpu), (2, mem), (3, cpu), (3, mem), (4, cpu), (4, mem), (6, cpu), (6, mem),
+        ])
 
     def test_stationary_deck_sends_marquee_bitmaps_at_panel_poll_rate(self):
         stopping = Event()

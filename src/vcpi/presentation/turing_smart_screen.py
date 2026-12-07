@@ -152,15 +152,15 @@ def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event,
 
     dashboard = Dashboard((_WIDTH, _HEIGHT))
     underruns = UnderrunMonitor()
-    cpu_percent = next_cpu_poll = None
+    cpu_percent = mem_percent = next_resource_poll = None
     cpu_primed = False
     previous = None
     while not stopping.is_set():
         if check_connected is not None:
             check_connected()
         now = time.monotonic()
-        if next_cpu_poll is None or now >= next_cpu_poll:
-            next_cpu_poll = now + 1
+        if next_resource_poll is None or now >= next_resource_poll:
+            next_resource_poll = now + 1
             try:
                 usage = psutil.cpu_percent(interval=None)
             except OSError:
@@ -170,8 +170,12 @@ def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event,
                 # The first nonblocking call only establishes a baseline.
                 cpu_percent = round(usage) if cpu_primed else None
                 cpu_primed = True
+            try:
+                mem_percent = round(psutil.virtual_memory().percent)
+            except OSError:
+                mem_percent = None
         recent_underrun = underruns.observe(host.engine.underruns, now)
-        state = screen_state(host, recent_underrun=recent_underrun, cpu_percent=cpu_percent)
+        state = screen_state(host, recent_underrun=recent_underrun, cpu_percent=cpu_percent, mem_percent=mem_percent)
         if state != previous or dashboard.animating:
             for x, y, image in dashboard.updates(state, previous, now=now):
                 if stopping.is_set():

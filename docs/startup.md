@@ -136,10 +136,11 @@ the `dialout` group or a udev rule). Only one program should drive the screen at
 a time.
 
 The logo gives way to **Overview**: tempo, clock, transport, running beat count,
-four-beat bar phase, audio output, and system CPU usage. CPU usage is averaged
-across all cores and refreshes about once a second. The bar phase lights one
-marker at a time and jumps to the next on each beat. The beat count and marker
-follow the shared transport and freeze when it stops.
+four-beat bar phase, audio output, and system-wide CPU and memory usage (shown
+as **CPU** and **MEM** percentages). Both refresh about once a second; CPU usage
+is averaged across all cores. The bar phase lights one marker at a time and
+jumps to the next on each beat. The beat count and marker follow the shared
+transport and freeze when it stops.
 Each dashboard page shows the daemon's seven-character commit ID beside the vcpi
 wordmark when the revision is known.
 Clock health shows Link peer count, BeatStep Pro lock, or waiting/holdover

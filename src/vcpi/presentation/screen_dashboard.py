@@ -37,7 +37,9 @@ _SURFACE = "#1a2734"
 _LINE = "#36485a"
 _CLOCKS = {"internal": "Internal", "link": "Ableton Link", "beatstep": "BeatStep Pro"}
 _BAR_BEATS = int(MusicalTimeline.BAR)
-_CPU_TILE = (256, 12, 64, 26)
+_HEADER_BASELINE = 33
+_CPU_TILE = (160, 12, 64, 26)
+_MEM_TILE = (224, 12, 96, 26)
 _PHASE_TILE = (160, 194, 288, 16)
 _CLOCK_HEALTH_TILE = (320, 101, 128, 19, 13)
 _WARNING_TILE = (32, 291, 416, 25, 17)
@@ -96,6 +98,7 @@ class DashboardState(NamedTuple):
     clock_health: Notice | None = None
     warning: Notice | None = None
     cpu_percent: int | None = None
+    mem_percent: int | None = None
 
 
 class FeaturedDeck(NamedTuple):
@@ -201,7 +204,7 @@ def _clock_health(host: VcpiCore, sample: TimelineSnapshot) -> Notice | None:
 
 
 def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False,
-                    cpu_percent: int | None = None) -> DashboardState:
+                    cpu_percent: int | None = None, mem_percent: int | None = None) -> DashboardState:
     """Read display values from the control process, without polling audio owners."""
     sample = host.timeline.cached_snapshot
     bpm = sample.bpm
@@ -232,7 +235,7 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False,
         bar_phase = whole_beat % _BAR_BEATS
     return DashboardState(tempo, _CLOCKS[sample.active_source],
                           "RUNNING" if sample.running else "STOPPED", audio, output, beat, bar_phase,
-                          _clock_health(host, sample), warning, cpu_percent)
+                          _clock_health(host, sample), warning, cpu_percent, mem_percent)
 
 
 @lru_cache(maxsize=256)
@@ -398,7 +401,7 @@ def mixer_state(host: VcpiCore) -> MixerState:
 
 
 def screen_state(host: VcpiCore, *, recent_underrun: bool = False,
-                 cpu_percent: int | None = None) -> ScreenState:
+                 cpu_percent: int | None = None, mem_percent: int | None = None) -> ScreenState:
     page, target, control = host.screen_pages.display(host.track_focus.snapshot()[0])
     if page == "decks":
         return decks_state(host)
@@ -412,7 +415,7 @@ def screen_state(host: VcpiCore, *, recent_underrun: bool = False,
         return session_state(host)
     if page == "signal":
         return signal_check_state(host)
-    return dashboard_state(host, recent_underrun=recent_underrun, cpu_percent=cpu_percent)
+    return dashboard_state(host, recent_underrun=recent_underrun, cpu_percent=cpu_percent, mem_percent=mem_percent)
 
 
 def _time_label(seconds: int) -> str:
@@ -455,15 +458,15 @@ def _wrapped_lines(text: str, width: int, font: ImageFont.FreeTypeFont | ImageFo
 
 def _wordmark(font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> tuple[Image.Image, tuple[int, int]]:
     text = "vcpi"
-    left, top, right, bottom = font.getbbox(text, anchor="lm")
+    left, top, right, bottom = font.getbbox(text, anchor="ls")
     width, height = right - left, bottom - top
     mask = Image.new("L", (width, height))
-    ImageDraw.Draw(mask).text((-left, -top), text, 255, font=font, anchor="lm")
+    ImageDraw.Draw(mask).text((-left, -top), text, 255, font=font, anchor="ls")
     gradient = Image.new("RGB", mask.size)
     gradient.putdata([logo_colour(x, y, width, height) for y in range(height) for x in range(width)])
     tile = Image.new("RGB", mask.size, _BACKGROUND)
     tile.paste(gradient, mask=mask)
-    return tile, (32 + left, 24 + top)
+    return tile, (32 + left, _HEADER_BASELINE + top)
 
 
 @dataclass(slots=True)
@@ -506,17 +509,16 @@ class Dashboard:
         image.paste(self._wordmark, self._wordmark_position)
         if SHORT_REVISION is not None:
             revision_x = self._wordmark_position[0] + self._wordmark.width + 10
-            draw.text((revision_x, 25), SHORT_REVISION, _MUTED, font=self._fonts[11], anchor="lm")
+            draw.text((revision_x, _HEADER_BASELINE), SHORT_REVISION, _MUTED, font=self._fonts[13], anchor="ls")
         name = "TRACK FOCUS" if page == "track" else "SIGNAL CHECK" if page == "signal" else page.upper()
         label = f"{SCREEN_PAGES.index(page) + 1}/{len(SCREEN_PAGES)}  {name}"
-        draw.text((448, 25), label, _MUTED, font=self._fonts[15], anchor="rm")
+        draw.text((448, _HEADER_BASELINE), label, _MUTED, font=self._fonts[13], anchor="rs")
         draw.line((32, 46, 447, 46), _LINE)
         return image
 
     def _background(self) -> Image.Image:
         image = self._header("overview")
         draw = ImageDraw.Draw(image)
-        draw.text((176, 25), "SYSTEM CPU", _MUTED, font=self._fonts[13], anchor="lm")
         draw.line((296, 62, 296, 165), _LINE)
         draw.line((32, 223, 447, 223), _LINE)
         for position, label in (((32, 70), "TEMPO / BPM"), ((320, 66), "CLOCK"),
@@ -578,11 +580,19 @@ class Dashboard:
             return
         previous = previous if isinstance(previous, DashboardState) else None
         full = self._background() if previous is None else None
-        if previous is None or state.cpu_percent != previous.cpu_percent:
-            x, y, width, height = _CPU_TILE
+        for (x, y, width, height), label, inset, value, old in (
+            (_CPU_TILE, "CPU", 0, state.cpu_percent, previous.cpu_percent if previous else None),
+            (_MEM_TILE, "MEM", 24, state.mem_percent, previous.mem_percent if previous else None),
+        ):
+            if previous is not None and value == old:
+                continue
             tile = Image.new("RGB", (width, height), _BACKGROUND)
-            text = "--" if state.cpu_percent is None else f"{state.cpu_percent}%"
-            ImageDraw.Draw(tile).text((8, height // 2), text, _TEXT, font=self._fonts[17], anchor="lm")
+            text = "--" if value is None else f"{value}%"
+            draw = ImageDraw.Draw(tile)
+            baseline = _HEADER_BASELINE - y
+            font = self._fonts[13]
+            draw.text((inset, baseline), label, _MUTED, font=font, anchor="ls")
+            draw.text((width - 1, baseline), text, _TEXT, font=font, anchor="rs")
             if full is not None:
                 full.paste(tile, (x, y))
             else:
