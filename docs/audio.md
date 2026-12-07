@@ -12,6 +12,12 @@ All audio operations are subcommands of `audio`:
 | `audio stop` | Stop audio engine |
 | `audio devices` | List audio devices, channel capacities, and backend; mark the active or last-opened entry |
 | `audio diagnose` | Show opened output, mixer controls, realtime scheduling, MIDI delivery counters, and lifetime signal peaks |
+| `audio cue` | Show the headphone device, source, volume and cue/master mix, or a cue failure |
+| `audio cue devices` | Refresh the headphone device list without stopping or reconfiguring master audio |
+| `audio cue start <device>` / `audio cue stop` | Open or close a separate headphone output without changing the master |
+| `audio cue on` / `audio cue off` | Arm preview of the focused track, or silence it without closing the device |
+| `audio cue level <0..1>` | Set the open preview's linear gain independently of master and track gain |
+| `audio cue mix <0..1>` | Headphone blend: 0 focused cue, 0.5 equal blend, 1 master-only |
 
 The daemon spawns an audio-output process and a persistent native process per
 loaded track. Command parsing/display work, MIDI ports, Link, sequencing, and
@@ -46,6 +52,48 @@ entry. Full names containing spaces are also accepted without quotes:
 Running `audio start` again stops and closes the previous output stream before
 opening the new one, including when changing devices. If opening or starting
 the replacement fails, audio remains stopped.
+
+### Headphone preview on the Xone:K2
+
+Start the Pi DAC as the **master** first. From `audio cue devices`, choose the K2's
+USB **audio** output (not its MIDI port) for cue. For example, if the Pi DAC is
+entry 1 and the K2 is entry 4:
+
+```text
+audio start 1
+audio cue devices
+audio cue start 4
+audio cue level 0.05
+focus 2
+audio cue on
+```
+
+Use the listed index or quote the full K2 audio device name. Cue rejects
+`default`, `sysdefault` and common mixer/audio-server aliases on either side:
+choose the physical DAC and headphone endpoints instead. Do not select two names
+for the same physical output.
+Plug headphones into the K2's front jack: preview uses USB playback **1–2**;
+the rear RCA pair **3–4** stays silent. Start with a low software cue level.
+
+Each open starts **off** at level **0.1** with the mix set to focused cue only.
+Once armed, preview follows focus across all tracks. The cue side hears the
+stereo track after inserts and EQ but before trim, fader, mute and solo. The
+master side hears the finished master output, including master FX and gain.
+Mixing the two in headphones never changes the house mix. An empty focused
+track contributes silence.
+
+On the K2 red layer, the **top pot in column 4** blends cue with master and
+the **middle pot** controls headphone volume. Both take over only when turned through
+their current values, so opening the device does not jump to the knob position.
+The bottom-right grid button toggles preview; deck cue-jump and cue-set are separate.
+
+`audio cue off` silences headphones; `audio cue stop` releases the device.
+Explicit master stop/start also closes cue. If the K2 stops delivering audio,
+preview closes without changing the Pi DAC; inspect `audio cue` for the
+failure. After reconnecting, use `audio cue devices` to get fresh indexes,
+then select the K2 again and re-arm. Until you request a fresh cue list,
+`audio cue start` uses the master's cached `audio devices` catalog. Device,
+level, mix and arm state are not saved in sessions.
 
 ### Diagnosing a running but silent engine
 

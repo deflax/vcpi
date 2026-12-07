@@ -6,25 +6,73 @@ from vcpi.presentation.status import format_output_device, format_realtime
 from .context import track_index
 
 
+_AUDIO_USAGE = "audio start [device] | audio stop | audio devices | audio diagnose | audio cue ..."
+_CUE_USAGE = "audio cue [devices | start <device> | stop | on | off | level <0..1> | mix <0..1>]"
+
+
+def _audio_cue(ctx, args):
+    try:
+        match args:
+            case []:
+                pass
+            case ["devices"]:
+                devices = ctx.host.cue.refresh_devices()
+                if not devices:
+                    ctx.emit("  No audio devices available.")
+                for device, reason in ctx.host.cue.device_choices():
+                    marker = f" [unavailable: {reason}]" if reason else ""
+                    ctx.emit(f"  [{device['index']}] {device['name']} ({device['max_output_channels']} out){marker}")
+                return
+            case ["start", device]:
+                ctx.host.start_cue(device)
+            case ["stop"]:
+                ctx.host.cue.stop()
+            case ["on" | "off" as setting]:
+                ctx.host.cue.arm(setting == "on")
+            case ["level", value]:
+                ctx.host.cue.set_level(float(value))
+            case ["mix", value]:
+                ctx.host.cue.set_mix(float(value))
+            case _:
+                ctx.emit(f"Usage: {_CUE_USAGE}")
+                return
+    except (ValueError, RuntimeError, OSError) as error:
+        ctx.emit(f"Error: {error}")
+        return
+    cue = ctx.host.cue.snapshot()
+    if cue.index is None:
+        detail = f" | {cue.error}" if cue.error else ""
+        ctx.emit(f"  Headphone cue: closed{detail}")
+    else:
+        source = "off"
+        if cue.armed:
+            source = "on (master)" if cue.mix == 1 else f"on (track {ctx.host.track_focus.snapshot()[0] + 1})"
+        ctx.emit(f"  Headphone cue: [{cue.index}] {cue.name} | {source} | level={cue.level:g} | mix={cue.mix:g}")
+
+
 def audio(ctx, arg):
-    """Audio commands: audio start [device] | audio stop | audio devices | audio diagnose
+    """Audio commands: master output, headphone cue, devices and diagnostics.
 
     Subcommands:
       audio start [device]  -- start audio engine
       audio stop            -- stop audio engine
       audio devices         -- list available output devices
       audio diagnose        -- inspect MIDI delivery and lifetime signal peaks
+      audio cue             -- inspect or control a separate focused-track headphone output
     """
-    parts = ctx.tokens(arg, "audio start [device] | audio stop | audio devices | audio diagnose")
+    parts = ctx.tokens(arg, _AUDIO_USAGE)
     if parts is None:
         return
     if not parts:
-        ctx.emit("Usage: audio start [device] | audio stop | audio devices | audio diagnose")
+        ctx.emit(f"Usage: {_AUDIO_USAGE}")
         return
 
     sub = parts[0]
+    if sub == "cue":
+        _audio_cue(ctx, parts[1:])
+        return
     if (sub == "start" and len(parts) > 2) or (sub != "start" and len(parts) != 1):
-        ctx.emit("Usage: audio start [device] | audio stop | audio devices | audio diagnose")
+        ctx.emit(f"Usage: {_AUDIO_USAGE}")
         return
 
     if sub == "start":

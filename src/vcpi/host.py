@@ -16,6 +16,7 @@ from vcpi.controllers.midi_input import MidiInputController
 from vcpi.controllers.beatstep_pro import BeatStepProController
 from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.audio.client import RemoteAudioEngine
+from vcpi.audio.cue import HeadphoneCue
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
@@ -46,6 +47,7 @@ class VcpiCore:
         self._controller_check_at = 0.0
         self.controller_discovery_enabled = False
         self._controller_lock = threading.RLock()
+        self._audio_device_lock = threading.Lock()
         self._shutdown_lock = threading.Lock()
         self._shutdown = False
         self._note_lock = threading.Lock()
@@ -54,6 +56,7 @@ class VcpiCore:
         self._deck_clock_thread: threading.Thread | None = None
         self.engine = RemoteAudioEngine(sample_rate, buffer_size)
         try:
+            self.cue = HeadphoneCue(self.engine, self.track_focus)
             self.engine.on_control_activity = pages.activity
             self.link = LinkSync()
             self.timeline = MusicalTimeline(self.link)
@@ -62,7 +65,9 @@ class VcpiCore:
                 self.engine, self.timeline, self.track_focus, self.screen_pages)
             self.midimix = MidiMixController(
                 self.engine, self.track_focus, on_bank_change=lambda: pages.activity("mixer"))
-            self.xonek2 = XoneK2Controller(self.engine, self.track_focus, pages)
+            self.xonek2 = XoneK2Controller(self.engine, self.track_focus, pages, self.cue)
+            self.cue.on_change = self.xonek2.refresh_leds
+            self.track_focus.add_listener(self.cue.follow_focus)
             self.track_focus.add_listener(self._follow_track_focus)
             self.engine.add_state_listener(self.midimix.refresh_leds)
             self.track_focus.add_listener(self.xonek2.refresh_leds)
@@ -603,15 +608,25 @@ class VcpiCore:
 
     # -- audio / link --------------------------------------------------------
 
+    def start_cue(self, device):
+        with self._audio_device_lock:
+            if self._shutdown:
+                raise RuntimeError("host is shutting down")
+            self.cue.start(device)
+
     def start_audio(self, output_device=None):
         selected = self.preferred_output_device if output_device is None else output_device
         if isinstance(selected, str) and selected.strip().isdigit():
             selected = int(selected.strip())
-        self.engine.request("start_audio", output_device=selected)
-        self.preferred_output_device = self.engine.audio_output_name or selected
+        with self._audio_device_lock:
+            self.cue.stop()
+            self.engine.request("start_audio", output_device=selected)
+            self.preferred_output_device = self.engine.audio_output_name or selected
 
     def stop_audio(self):
-        self.engine.request("stop_audio")
+        with self._audio_device_lock:
+            self.cue.stop()
+            self.engine.request("stop_audio")
 
     def start_link(self, bpm: Optional[float] = None):
         if bpm is not None:
@@ -667,6 +682,10 @@ class VcpiCore:
         focus = getattr(self, "track_focus", None)
         if focus is not None:
             actions.append(lambda: focus.remove_listener(self._follow_track_focus))
+        cue = getattr(self, "cue", None)
+        if cue is not None:
+            cue.on_change = None
+            actions.extend((lambda: focus.remove_listener(cue.follow_focus), cue.stop))
         sequencer = getattr(self, "sequencer", None)
         if sequencer is not None:
             actions.append(sequencer.stop)

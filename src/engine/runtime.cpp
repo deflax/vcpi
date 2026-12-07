@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include "cue.hpp"
 #include "plugin_ownership.hpp"
 #include <algorithm>
 #include <chrono>
@@ -165,6 +166,9 @@ void Engine::resetPeaks() noexcept {
     for (auto& track : tracks) track.meter.reset();
     masterMeter.reset();
 }
+void Engine::resetCue() noexcept {
+    if (cueBuffer) cueBuffer->reset();
+}
 void Engine::updateEligibility() noexcept {
     const bool hasSolo = std::any_of(tracks.begin(), tracks.end(), [](const Track& track) {
         return track.transport && track.solo;
@@ -208,6 +212,7 @@ void Engine::applyControls() noexcept {
         }
         switch (command.type) {
             case CommandType::Attach:
+                if (cueIndex == command.index && cueMix < 1.0f) resetCue();
                 tracks[command.index].transport = command.transport;
                 tracks[command.index].failureReported = false;
                 tracks[command.index].eqMemory = {};
@@ -230,6 +235,19 @@ void Engine::applyControls() noexcept {
                 }
                 masterGain = command.gain;
                 updateEligibility();
+                break;
+            case CommandType::CueBuffer:
+                resetCue();
+                cueBuffer = command.cue;
+                cueIndex = -1;
+                break;
+            case CommandType::CueRoute:
+                if ((cueIndex != command.index &&
+                     (cueIndex < 0 || command.index < 0 || cueMix < 1.0f || command.cueMix < 1.0f)) ||
+                    (cueGain != 0.0f && command.gain == 0.0f)) resetCue();
+                cueIndex = command.index;
+                cueGain = command.gain;
+                cueMix = command.cueMix;
                 break;
             case CommandType::Barrier: break;
         }
@@ -300,6 +318,29 @@ void Engine::setMasterEffects(const std::vector<std::shared_ptr<Plugin>>& chain)
     if (running.load(std::memory_order_acquire)) throw std::runtime_error("Stop output before changing master effects");
     masterEffects = chain;
 }
+void Engine::attachCue(std::shared_ptr<CueBuffer> buffer) {
+    std::lock_guard<std::mutex> control(controls);
+    checkOperational();
+    if (buffer && cueScratch.empty()) cueScratch.resize(static_cast<std::size_t>(frames) * 2);
+    pendingCue = std::move(buffer);
+    Command command{CommandType::CueBuffer};
+    command.cue = pendingCue.get();
+    submitControl(command);
+    retainedCue = std::move(pendingCue);
+}
+void Engine::setCue(int index, double gain, double mix) {
+    if (index != -1) validateTrack(index);
+    if (!(gain >= 0.0 && gain <= 1.0))
+        throw std::invalid_argument("Cue level must be between 0 and 1");
+    if (!(mix >= 0.0 && mix <= 1.0))
+        throw std::invalid_argument("Cue mix must be between 0 and 1");
+    std::lock_guard<std::mutex> control(controls);
+    Command command{CommandType::CueRoute};
+    command.index = index;
+    command.gain = static_cast<float>(gain);
+    command.cueMix = static_cast<float>(mix);
+    submitControl(command);
+}
 void Engine::barrier() {
     std::lock_guard<std::mutex> control(controls);
     submitControl({CommandType::Barrier});
@@ -368,6 +409,7 @@ void Engine::stopUnlocked() {
     realtime.reset();
     applyControls();
     resetPeaks();
+    resetCue();
     if (failure.load(std::memory_order_acquire) == Failure::None) reconcileRetained();
     if (stopError != paNoError && stopError != paStreamIsStopped)
         checkPa(stopError, "Stop output stream (abort and close succeeded)");
@@ -377,6 +419,9 @@ void Engine::shutdown() {
     std::lock_guard<std::mutex> control(controls);
     if (closed) return;
     stopUnlocked();
+    cueBuffer = nullptr;
+    retainedCue.reset();
+    pendingCue.reset();
     for (auto& track : tracks) track.transport = nullptr;
     for (auto& item : retained) item.reset();
     pendingRetirement.clear();
@@ -398,6 +443,7 @@ int Engine::callback(const void*, void* output, unsigned long count, const PaStr
     if (count != static_cast<unsigned long>(engine.frames)) {
         engine.applyControls();
         engine.resetPeaks();
+        engine.resetCue();
         std::fill_n(static_cast<float*>(output), count * 2, 0.0f);
         engine.renderErrors.fetch_add(1, std::memory_order_relaxed);
         return paContinue;
@@ -412,23 +458,45 @@ void Engine::render(float* output) noexcept {
         std::fill_n(output, static_cast<std::size_t>(frames) * 2, 0.0f);
         eligibleTracks.store(0, std::memory_order_relaxed);
         resetPeaks();
+        resetCue();
         recordTiming(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count()));
         return;
     }
     std::fill(left.begin(), left.end(), 0.0f);
     std::fill(right.begin(), right.end(), 0.0f);
+    const bool sendCue = cueBuffer && cueIndex >= 0 && cueGain > 0.0f;
+    const auto* cued = sendCue && cueMix < 1.0f ? &tracks[cueIndex] : nullptr;
+    const float* cueLeft = nullptr;
+    const float* cueRight = nullptr;
+    bool cueWritten = false;
     int eligible = 0;
     for (auto& track : tracks) {
         if (!track.transport) continue;
         if (!track.failureReported && track.transport->shared().failureState.load(std::memory_order_acquire) == 2) {
             renderErrors.fetch_add(1, std::memory_order_relaxed);
             track.failureReported = true;
+            if (&track == cued) resetCue();
         }
         track.transport->consumePrevious(trackLeft.data(), trackRight.data());
         track.transport->request();
+        const bool cueThisTrack = &track == cued && !track.failureReported;
+        if (!track.eligible && !cueThisTrack) continue;
+        track.filter(trackLeft.data(), trackRight.data(), frames);
+        if (cueThisTrack) {
+            if (cueMix == 0.0f) {
+                cueBuffer->write(frames, trackLeft.data(), trackRight.data(), cueGain, nullptr, 0.0f);
+                cueWritten = true;
+            } else {
+                // This track block would otherwise be overwritten by the
+                // next strip, before the finished master mix is available.
+                cueLeft = cueScratch.data();
+                cueRight = cueScratch.data() + frames;
+                std::copy_n(trackLeft.data(), frames, cueScratch.data());
+                std::copy_n(trackRight.data(), frames, cueScratch.data() + frames);
+            }
+        }
         if (!track.eligible) continue;
         ++eligible;
-        track.filter(trackLeft.data(), trackRight.data(), frames);
         track.meter.accumulate(frames, peakBucketFrames, [&](int first, int end, float peak) {
             for (int frame = first; frame < end; ++frame) {
                 const auto l = trackLeft[frame] * track.gain, r = trackRight[frame] * track.gain;
@@ -476,7 +544,11 @@ void Engine::render(float* output) noexcept {
     if (failure.load(std::memory_order_acquire) != Failure::None) {
         std::fill_n(output, static_cast<std::size_t>(frames) * 2, 0.0f);
         masterMeter.reset();
+        resetCue();
     } else {
+        if (sendCue && !cueWritten)
+            cueBuffer->write(frames, cueLeft, cueRight, cueGain * (1.0f - cueMix),
+                             cueMix > 0.0f ? output : nullptr, cueGain * cueMix);
         masterMeter.publish();
         detail::storePeak(outputPeakBits, outputPeak);
     }

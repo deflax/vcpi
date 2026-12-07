@@ -8,6 +8,7 @@ import sys
 import unittest
 import wave
 from pathlib import Path
+from queue import Full
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -15,6 +16,7 @@ import mido
 import numpy as np
 
 from vcpi.audio_deps import require_native
+from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.control import AudioEngine
 from vcpi.deck_bank import make_catalog
 from vcpi.models import InstrumentTrack
@@ -113,6 +115,104 @@ class NativeAudioTests(unittest.TestCase):
         np.testing.assert_allclose(self.block(), 1, atol=1e-6)
         self.assertAlmostEqual(self.engine._native.master_peak(), self.level * 1.5 * 8, places=5)
         self.assertAlmostEqual(self.engine.stats()["output_peak"], 1.0)
+
+    def test_headphone_cue_bypasses_master_controls_after_track_eq(self):
+        self.track(0, trim_db=6.0)
+        self.track(1)
+        self.engine.set_track_state(0, gain=0, muted=True, eq_low=-12)
+        self.engine.set_track_state(1, solo=True)
+        self.engine.set_master_gain(0.2)
+        path = str(self.root / "headphones.mmap")
+        self.engine.attach_cue(path)
+        headphones = self.backend.CueBuffer(path, 64, False)
+        self.block()
+        np.testing.assert_array_equal(headphones.read_block(64, channels=4), 0)
+
+        self.engine.set_cue(0, 0.25, 0)
+        for _ in range(32):
+            np.testing.assert_allclose(self.block(), self.level * 0.2, atol=1e-6)
+            samples = headphones.read_block(64, channels=4)
+        tapped = self.level * 10 ** (-12 / 20) * 0.25
+        np.testing.assert_allclose(samples[:, :2], tapped, atol=1e-5)
+        np.testing.assert_array_equal(samples[:, 2:], 0)
+        self.assertEqual(self.engine._native.track_peaks()[0], 0)
+
+        self.engine.set_cue(1, 0.1, 0)
+        np.testing.assert_array_equal(headphones.read_block(64), 0)
+        for _ in range(8):
+            np.testing.assert_allclose(self.block(), self.level * 0.2, atol=1e-6)
+            samples = headphones.read_block(64)
+        np.testing.assert_allclose(samples, self.level * 0.1, atol=1e-6)
+
+        self.engine.set_cue(-1, 0.1, 0)
+        for _ in range(5):
+            np.testing.assert_allclose(self.block(), self.level * 0.2, atol=1e-6)
+            np.testing.assert_array_equal(headphones.read_block(64), 0)
+
+    def test_headphone_cue_recovers_from_a_stalled_reader_at_another_sample_rate(self):
+        self.track(0)
+        self.block()
+        path = str(self.root / "headphones.mmap")
+        self.engine.attach_cue(path)
+        headphones = self.backend.CueBuffer(path, 64, False)
+        self.engine.set_cue(0, 0.1, 0)
+
+        # A reader that stops consuming cannot slow the master or prevent
+        # subsequent cue playback. Resume at 48 kHz on a 44.1 kHz master.
+        for _ in range(80):
+            np.testing.assert_allclose(self.block(), self.level, atol=1e-6)
+        for block in range(1, 95):
+            np.testing.assert_allclose(self.block(), self.level, atol=1e-6)
+            before = (block - 1) * 64 * 48000 // 44100
+            through = block * 64 * 48000 // 44100
+            samples = headphones.read_block(through - before, ratio=44100 / 48000)
+            if block >= 12:
+                np.testing.assert_allclose(samples, self.level * 0.1, atol=1e-6)
+
+        # Removing the selected source invalidates queued sound even while
+        # the cue remains armed on that strip.
+        self.engine.clear_track(0)
+        np.testing.assert_array_equal(headphones.read_block(64), 0)
+
+    def test_headphone_mix_blends_pre_fader_cue_and_finished_master_without_dropouts(self):
+        self.track(0)
+        self.track(1)
+        self.engine.set_track_state(0, gain=0, muted=True)
+        self.engine.set_master_gain(0.5)
+        path = str(self.root / "headphones.mmap")
+        self.engine.attach_cue(path)
+        headphones = self.backend.CueBuffer(path, 64, False)
+        self.block()
+
+        def listen(master, blocks=8):
+            for _ in range(blocks):
+                np.testing.assert_allclose(self.block(), master, atol=1e-6)
+                samples = headphones.read_block(64, channels=4)
+                np.testing.assert_array_equal(samples[:, 2:], 0)
+            return samples[:, :2]
+
+        master = self.level * 0.5
+        self.engine.set_cue(0, 0.25, 0)
+        np.testing.assert_allclose(listen(master), self.level * 0.25, atol=1e-6)
+        for mix in (0.25, 0.5, 0.75):
+            self.engine.set_cue(0, 0.25, mix)
+            self.assertGreater(float(listen(master, 1).min()), 0)
+        np.testing.assert_allclose(listen(master), 0.25 * (self.level * 0.25 + master * 0.75), atol=1e-6)
+        self.engine.set_cue(0, 0.5, 0.5)
+        self.assertGreater(float(listen(master, 1).min()), 0)
+        np.testing.assert_allclose(listen(master), 0.5 * (self.level + master) * 0.5, atol=1e-6)
+
+        self.engine.set_master_gain(8)
+        self.engine.set_cue(0, 0.25, 1)
+        np.testing.assert_allclose(listen(1), 0.25, atol=1e-6)
+        self.engine.set_cue(15, 0.25, 1)  # Empty focus cannot interrupt master-only preview.
+        np.testing.assert_allclose(listen(1, 1), 0.25, atol=1e-6)
+        self.engine.set_cue(15, 0, 1)
+        np.testing.assert_array_equal(listen(1, 1), 0)
+        self.engine.set_cue(15, 0.25, 1)
+        np.testing.assert_allclose(listen(1), 0.25, atol=1e-6)
+        self.engine.set_cue(-1, 0.25, 1)
+        np.testing.assert_array_equal(listen(1, 1), 0)
 
     def test_trim_boosts_audio_independently_of_fader_and_other_tracks(self):
         track = self.track(0, trim_db=6.0)
@@ -582,6 +682,22 @@ class NativeAudioTests(unittest.TestCase):
                         system.mach_port_deallocate(task, port)
                     system.vm_deallocate(task, ct.cast(ports, ct.c_void_p).value,
                                          count.value * ct.sizeof(uint))
+
+
+class RemoteCueTests(unittest.TestCase):
+    def test_cue_queue_pressure_leaves_the_audio_owner_available(self):
+        engine = RemoteAudioEngine(buffer_size=64)
+        self.addCleanup(engine.shutdown)
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "headphones.mmap")
+            engine.attach_cue(path)
+            with patch.object(engine._events, "put_nowait", side_effect=Full):
+                with self.assertRaises(BufferError):
+                    engine.enqueue_cue(0, 0.1, 0.5)
+            engine.enqueue_cue(0, 0.1, 0.5)
+            engine.attach_cue(None)
+        engine.set_master_gain(0.42)
+        self.assertAlmostEqual(engine.master_gain, 0.42)
 
 
 if __name__ == "__main__":

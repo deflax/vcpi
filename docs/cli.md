@@ -60,7 +60,7 @@ parameters.
 |---|---|
 | Command name / `help` | Available commands and help topics |
 | `focus` | Track numbers 1–16, including empty tracks |
-| `audio` / `audio start` | Subcommands and cached output-device indexes |
+| `audio` / `audio start` / `audio cue start` | Subcommands and cached device indexes or quoted names; cue offers separate stereo outputs |
 | `midi` | Port directions, input/output templates, hardware ports, and active generic input numbers |
 | `seq` | Actions, sequence banks, and target tracks |
 | `ableton` / `debug` | Link actions and debug on/off |

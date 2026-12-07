@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include "cue.hpp"
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
@@ -281,6 +282,35 @@ PYBIND11_MODULE(_vcpi_native, module) {
             { py::gil_scoped_release release; result = runner.renderOnce(); }
             return audioArray(std::move(result));
         });
+    py::class_<CueBuffer, std::shared_ptr<CueBuffer>>(module, "CueBuffer")
+        .def(py::init<const std::string&, int, bool>(), py::arg("path"), py::arg("frames"),
+             py::arg("create"), py::call_guard<py::gil_scoped_release>())
+        .def("read_block", [](CueBuffer& buffer, int frames, int channels, double ratio) {
+            if (frames < 1 || frames > 65536 || (channels != 2 && channels != 4) ||
+                    !(ratio >= 1.0 / 96.0 && ratio <= 96.0))
+                throw std::invalid_argument("Invalid cue read format");
+            auto output = py::array_t<float>({frames, channels});
+            auto* samples = output.mutable_data();
+            { py::gil_scoped_release release; buffer.read(samples, frames, channels, ratio); }
+            return output;
+        }, py::arg("frames"), py::arg("channels") = 2, py::arg("ratio") = 1.0,
+           "Read from the cue buffer offline instead of opening a playback stream.");
+    py::class_<CueOutput>(module, "CueOutput")
+        .def(py::init<std::shared_ptr<CueBuffer>, double, int>(), py::arg("buffer"),
+             py::arg("master_rate"), py::arg("frames"))
+        .def("start", &CueOutput::start, py::arg("index"), py::arg("expected_name"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("stop", &CueOutput::stop, py::call_guard<py::gil_scoped_release>())
+        .def("stats", [](CueOutput& output) {
+            CueOutputStats info;
+            { py::gil_scoped_release release; info = output.stats(); }
+            py::dict result;
+            result["active"] = info.active;
+            result["callbacks"] = info.callbacks;
+            result["sample_rate"] = info.sampleRate;
+            result["channels"] = info.channels;
+            return result;
+        });
     py::class_<Engine, std::shared_ptr<Engine>>(module, "Engine")
         .def(py::init<double, int>(), py::arg("sample_rate"), py::arg("frames"), py::call_guard<py::gil_scoped_release>())
         .def("attach", &Engine::attach, py::arg("index"), py::arg("transport"), py::arg("gain") = 1.0,
@@ -290,6 +320,9 @@ PYBIND11_MODULE(_vcpi_native, module) {
         .def("set_master_gain", &Engine::setMasterGain, py::arg("gain"), py::call_guard<py::gil_scoped_release>())
         .def("set_mixer", &Engine::setMixer, py::arg("tracks"), py::arg("master_gain"), py::call_guard<py::gil_scoped_release>())
         .def("set_master_effects", &Engine::setMasterEffects, py::arg("effects"), py::call_guard<py::gil_scoped_release>())
+        .def("attach_cue", &Engine::attachCue, py::arg("buffer"), py::call_guard<py::gil_scoped_release>())
+        .def("set_cue", &Engine::setCue, py::arg("index"), py::arg("gain"), py::arg("mix"),
+             py::call_guard<py::gil_scoped_release>())
         .def("start", [](Engine& engine, const py::object& device) {
             int index = -1;
             std::string name;

@@ -203,10 +203,15 @@ def _complete_inspection(ctx):
         return empty
     if command == "audio":
         if not args:
-            return choices(("start", "stop", "devices", "diagnose"))
-        if args == ["start"]:
-            devices = [device for device in ctx.host.engine.audio_devices
-                       if device["max_output_channels"] > 0]
+            return choices(("start", "stop", "devices", "diagnose", "cue"))
+        if args == ["cue"]:
+            return choices(("devices", "start", "stop", "on", "off", "level", "mix"))
+        if args in (["start"], ["cue", "start"]):
+            engine = ctx.host.engine
+            if args[0] == "cue":
+                devices = [device for device, reason in ctx.host.cue.device_choices() if reason is None]
+            else:
+                devices = [device for device in engine.audio_devices if device["max_output_channels"] > 0]
             values = [str(device["index"]) for device in devices]
             if not prefix.isdecimal():
                 values.extend(device["name"] for device in devices)

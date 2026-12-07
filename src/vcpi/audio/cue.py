@@ -1,0 +1,413 @@
+"""Optional headphone output. Only its spawned process opens the second device."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+import json
+import logging
+import multiprocessing as mp
+from multiprocessing.reduction import DupFd
+import os
+from pathlib import Path
+import re
+import signal
+import tempfile
+import threading
+from typing import Callable
+
+from vcpi.native_output import native_output, output_destination
+
+logger = logging.getLogger(__name__)
+_SAFE_LEVEL = 0.1
+_START_TIMEOUT = 5.0
+_STALL_TIMEOUT = 3.0
+_MESSAGE_LIMIT = 500  # Below POSIX PIPE_BUF, including the multiprocessing frame header.
+_CATALOG_LIMIT = 1024 * 1024
+_ROUTE_ALIASES = frozenset(('default', 'sysdefault', 'dmix', 'pulse', 'pipewire', 'jack'))
+_ALSA_HW = re.compile(r'\s*\(hw:(\d+(?:,\d+)*)\)\s*$', re.IGNORECASE)
+
+
+def _named_endpoint(name):
+    return bool(name) and name.casefold().partition(':')[0].strip() not in _ROUTE_ALIASES
+
+
+def _same_endpoint(left, right):
+    left, right = left.casefold().strip(), right.casefold().strip()
+    a, b = _ALSA_HW.search(left), _ALSA_HW.search(right)
+    if a and b and a.group(1) == b.group(1):
+        return True
+    return (left[:a.start()] if a else left) == (right[:b.start()] if b else right)
+
+
+def _device_error(engine, device, same_catalog):
+    """Validate cached identities only; opening the cue must never probe the master."""
+    if not engine.running:
+        return 'start master audio before opening a cue device'
+    if engine.audio_output_index is None or not _named_endpoint(engine.audio_output_name):
+        return 'select the physical master device, not a default or server alias'
+    if not _named_endpoint(device['name']):
+        return 'select the physical headphone device, not a default or server alias'
+    if ((same_catalog and device['index'] == engine.audio_output_index)
+            or _same_endpoint(device['name'], engine.audio_output_name)):
+        return 'cue and master must use different audio devices'
+    if device['max_output_channels'] < 2:
+        return 'cue device needs at least two output channels'
+    return None
+
+
+@dataclass(frozen=True)
+class CueStatus:
+    index: int | None = None
+    name: str | None = None
+    armed: bool = False
+    level: float = _SAFE_LEVEL
+    mix: float = 0.0
+    generation: int = 0
+    error: str | None = None
+
+
+def _parent_watch(path):
+    # Independent of the stream: a wedged driver must not orphan the cue when
+    # the daemon dies. The spawn parent sentinel also works off the main thread.
+    parent = mp.parent_process()
+    assert parent is not None
+    parent.join()
+    try:
+        Path(path).unlink(missing_ok=True)
+        try:
+            Path(path).parent.rmdir()
+        except FileNotFoundError:
+            pass
+    finally:
+        os._exit(1)
+
+
+def _cue_child(path, rate, frames, index, name, reports, stop, destination):
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    threading.Thread(target=_parent_watch, args=(path,), daemon=True).start()
+    try:
+        with native_output("cue", destination):
+            from vcpi.audio_deps import require_native
+
+            native = require_native()
+            buffer = native.CueBuffer(path, frames, False)
+            # Both owners now have a mapping; even SIGKILL leaves no temp file.
+            Path(path).unlink(missing_ok=True)
+            output = native.CueOutput(buffer, rate, frames)
+            try:
+                output.start(index, name)
+                previous = 0
+                while True:
+                    stats = output.stats()
+                    if not stats['active']:
+                        raise RuntimeError("cue device disconnected or stream stopped")
+                    if stats['callbacks'] != previous:
+                        previous = stats['callbacks']
+                        reports.send_bytes(b'')  # Ready/heartbeat only on real device progress.
+                    if stop.poll(0.2):
+                        break
+            except Exception as error:
+                # Report before attempting any potentially slow native teardown.
+                _report_error(reports, error)
+            finally:
+                output.stop()
+    except Exception as error:
+        _report_error(reports, error)
+    finally:
+        reports.close()
+        stop.close()
+
+
+def _report_error(pipe, error):
+    message = str(error) or type(error).__name__
+    try:
+        pipe.send_bytes(message[:_MESSAGE_LIMIT].encode('utf-8', 'replace')[:_MESSAGE_LIMIT])
+    except OSError:
+        pass  # Parent has closed the endpoint.
+
+
+class _SpawnFd:
+    """Pass the FD at spawn, not through an outstanding resource-sharer ticket.
+
+    A driver child may be killed before Python can redeem such a ticket.
+    """
+
+    def __init__(self, fd=None):
+        self.fd = fd
+
+    def __reduce__(self):
+        handle = output_destination() if self.fd is None else DupFd(self.fd)
+        return _SpawnFd, (handle,)
+
+    def detach(self):
+        return self.fd.detach()
+
+
+def _reap(process):
+    process.join(0.5)
+    if process.is_alive():
+        process.kill()
+        process.join(1.0)
+    if not process.is_alive():
+        process.close()
+
+
+def _probe_child(result_fd, destination):
+    # Discovery may block inside PortAudio with the GIL held. Even if the
+    # requesting daemon dies, the OS deadline terminates the probe.
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.alarm(int(_START_TIMEOUT) + 2)
+    with os.fdopen(result_fd.detach(), 'wb') as result:
+        try:
+            with native_output('cue devices', destination):
+                from .owner import _discover_devices
+
+                devices = [{key: entry[key] for key in ('index', 'name', 'max_output_channels')}
+                           for entry in _discover_devices()]
+                data = json.dumps(devices).encode()
+                if len(data) > _CATALOG_LIMIT:
+                    raise ValueError('cue device catalog exceeds size limit')
+        except Exception as error:
+            data = json.dumps(str(error)[:_MESSAGE_LIMIT] or type(error).__name__).encode()
+        result.write(data)
+
+
+def _probe_devices():
+    ctx = mp.get_context('spawn')
+    # Anonymous: if either process dies there is no leftover result path.
+    with tempfile.TemporaryFile() as result:
+        process = ctx.Process(target=_probe_child, args=(_SpawnFd(result.fileno()), _SpawnFd()),
+                              name='vcpi-cue-devices')
+        process.start()
+        try:
+            process.join(_START_TIMEOUT)
+            if process.exitcode is None:
+                raise RuntimeError('cue device discovery timed out')
+            if process.exitcode != 0:
+                raise RuntimeError('cue device discovery process exited')
+            result.seek(0)
+            if os.fstat(result.fileno()).st_size > _CATALOG_LIMIT:
+                raise ValueError('cue device catalog exceeds size limit')
+            catalog = json.load(result)
+            if isinstance(catalog, str):
+                raise RuntimeError(catalog)
+            return catalog
+        finally:
+            _reap(process)
+
+
+class _CueProcess:
+    """A lifeline and a one-way pipe carrying bounded progress/error reports."""
+
+    def __init__(self, path, rate, frames, index, name):
+        ctx = mp.get_context('spawn')
+        self.reports, writer = ctx.Pipe(duplex=False)
+        reader, self.stop = ctx.Pipe(duplex=False)
+        self.process = ctx.Process(target=_cue_child, name='vcpi-cue-output', args=(
+            path, rate, frames, index, name, writer, reader, _SpawnFd()))
+        try:
+            self.process.start()
+        finally:
+            reader.close()
+            writer.close()
+            if self.process.pid is None:
+                self.stop.close()
+                self.reports.close()
+        try:
+            self.heartbeat(_START_TIMEOUT, 'cue output did not start in time')
+        except BaseException:
+            self.close()
+            self.reports.close()
+            raise
+
+    def heartbeat(self, timeout, timeout_message):
+        if not self.reports.poll(timeout):
+            raise RuntimeError(timeout_message)
+        try:
+            message = self.reports.recv_bytes(_MESSAGE_LIMIT)
+        except EOFError as error:
+            raise RuntimeError('cue process exited') from error
+        if message:
+            raise RuntimeError(message.decode('utf-8', 'replace'))
+
+    def close(self):
+        self.stop.close()  # EOF requests graceful shutdown.
+        _reap(self.process)
+
+
+class HeadphoneCue:
+    def __init__(self, engine, focus):
+        self._engine = engine
+        self._focus = focus
+        self._lifecycle = threading.Lock()
+        self._probe_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._state = CueStatus()
+        self._generation = 0
+        self._catalog = None
+        self._worker = None
+        self.on_change: Callable[[], None] | None = None
+
+    def snapshot(self) -> CueStatus:
+        return self._state  # Immutable; readers never take a lifecycle or routing lock.
+
+    def _notify(self):
+        if (notify := self.on_change) is not None:
+            notify()
+
+    def refresh_devices(self):
+        if not self._probe_lock.acquire(blocking=False):
+            raise RuntimeError('cue device discovery already in progress')
+        try:
+            self._catalog = _probe_devices()  # No master RPC, routing lock, or stream changes.
+            return self._catalog
+        finally:
+            self._probe_lock.release()
+
+    def device_choices(self):
+        catalog = self._catalog
+        devices = self._engine.audio_devices if catalog is None else catalog
+        return ((dev, _device_error(self._engine, dev, catalog is None)) for dev in devices)
+
+    def _device(self, selector):
+        if not self._engine.running:
+            raise ValueError('start master audio before opening a cue device')
+        token = str(selector)
+        matches = [(dev, reason) for dev, reason in self.device_choices()
+                   if (dev['index'] == int(token) if token.isdecimal() else dev['name'] == token)]
+        if len(matches) != 1:
+            raise ValueError('select one cue device from audio cue devices by index or full name')
+        device, reason = matches[0]
+        if reason:
+            raise ValueError(reason)
+        return device
+
+    def start(self, selector):
+        try:
+            with self._lifecycle:
+                device = self._device(selector)
+                self._close_locked()
+                # The native owner exclusively creates this path; the reader
+                # opens it only after attachment succeeds.
+                with tempfile.TemporaryDirectory(prefix='vcpi-cue-') as directory:
+                    path = str(Path(directory) / 'ring')
+                    self._engine.attach_cue(path)
+                    try:
+                        worker = _CueProcess(path, self._engine.sample_rate, self._engine.buffer_size,
+                                             device['index'], device['name'])
+                        with self._state_lock:
+                            self._worker = worker
+                            self._generation += 1
+                            self._state = CueStatus(device['index'], device['name'], generation=self._generation)
+                        threading.Thread(target=self._watch, args=(worker,), name='vcpi-cue-watch',
+                                         daemon=True).start()
+                    except BaseException as error:
+                        if self._worker is not None:
+                            self._worker.reports.close()
+                            self._close_locked(str(error))
+                        else:
+                            with self._state_lock:
+                                self._state = CueStatus(error=str(error))
+                            self._engine.attach_cue(None)
+                        raise
+        finally:
+            self._notify()
+
+    def _watch(self, worker):
+        try:
+            while True:
+                worker.heartbeat(_STALL_TIMEOUT, 'cue device callbacks stalled')
+        except (RuntimeError, OSError) as error:
+            failure = str(error)
+        finally:
+            worker.reports.close()
+        with self._lifecycle:
+            if self._worker is not worker:
+                return  # A deliberate stop/replacement already retired it.
+            failure = self._state.error or failure
+            self._close_locked(failure)
+        logger.warning('[Cue] %s', failure)
+        self._notify()
+
+    def _close_locked(self, error=None):
+        with self._state_lock:
+            state = self._state
+            worker, self._worker = self._worker, None
+            self._state = CueStatus(error=error)
+        if worker is not None:
+            try:
+                if state.armed:
+                    try:
+                        self._engine.enqueue_cue(-1, state.level, state.mix)
+                    except (BufferError, RuntimeError):
+                        pass  # Closing the sink and detaching also disarms.
+                worker.close()
+            finally:
+                # Detach clears the route and the ring. An unavailable master
+                # must not prevent reaping the secondary output (or vice versa).
+                try:
+                    self._engine.attach_cue(None)
+                except RuntimeError:
+                    logger.warning('[Cue] Could not detach from output owner', exc_info=True)
+
+    def stop(self):
+        with self._lifecycle:
+            self._close_locked()
+        self._notify()
+
+    def _route_locked(self, state):
+        try:
+            index = self._focus.snapshot()[0] if state.armed else -1
+            self._engine.enqueue_cue(index, state.level, state.mix)
+        except (BufferError, RuntimeError) as error:
+            # A missed disarm/focus must never leave the old track audible.
+            # The MIDI path signals EOF; the watchdog does the blocking cleanup.
+            self._state = CueStatus(error=str(error))
+            self._worker.stop.close()
+            return
+        self._state = state
+
+    def _set_armed(self, enabled):
+        with self._state_lock:
+            state = self._state
+            if state.index is None:
+                if enabled is None:
+                    return  # K2 button never opens an audio device.
+                raise ValueError('cue output is not open')
+            armed = not state.armed if enabled is None else enabled
+            self._route_locked(replace(state, armed=armed))
+        self._notify()
+
+    def arm(self, enabled: bool):
+        self._set_armed(enabled)
+
+    def toggle(self):
+        self._set_armed(None)
+
+    def set_level(self, level: float, *, expected: CueStatus | None = None):
+        self._set_knob("level", level, expected)
+
+    def set_mix(self, mix: float, *, expected: CueStatus | None = None):
+        self._set_knob("mix", mix, expected)
+
+    def _set_knob(self, name, value, expected):
+        if not 0 <= value <= 1:
+            raise ValueError(f'cue {name} must be between 0 and 1')
+        with self._state_lock:
+            state = self._state
+            if expected is not None and state is not expected:
+                return  # Do not apply a MIDI pickup to a replaced device or setting.
+            if state.index is None:
+                raise ValueError('cue output is not open')
+            if value == getattr(state, name):
+                return
+            state = replace(state, **{name: value})
+            if state.armed:
+                self._route_locked(state)
+            else:
+                self._state = state
+
+    def follow_focus(self):
+        with self._state_lock:
+            if self._state.armed:
+                self._route_locked(self._state)

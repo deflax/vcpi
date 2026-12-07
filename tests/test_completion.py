@@ -9,13 +9,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from vcpi.audio.cue import HeadphoneCue
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.commands import assets
 from vcpi.commands.cli import HostCLI
 from vcpi.commands.completion import complete_line
 from vcpi.commands.context import parse_named_source
 from vcpi.commands.parameters import parameter_target
-from vcpi.models import NUM_TRACKS
+from vcpi.models import NUM_TRACKS, TrackFocus
 from vcpi.sequencer import NUM_SEQ_BANKS
 
 
@@ -37,6 +38,7 @@ class CompletionTests(unittest.TestCase):
             tracks=[self.track] + [None] * (NUM_TRACKS - 1),
             master_effects=[self.master, self.effect],
             channel_map={},
+            running=True, audio_output_index=0, audio_output_name="Master",
             audio_devices=[
                 {"index": 0, "name": "Input", "max_output_channels": 0},
                 {"index": 3, "name": "Output With Spaces", "max_output_channels": 2},
@@ -45,6 +47,7 @@ class CompletionTests(unittest.TestCase):
         )
         self.host = SimpleNamespace(
             engine=self.engine, midi_inputs=[object(), object()],
+            cue=HeadphoneCue(self.engine, TrackFocus()),
             start_audio=self.forbidden, stop_audio=self.forbidden,
             load_vcv_patch=self.forbidden, load_pd_patch=self.forbidden, load_effect=self.forbidden,
             open_midi_input=self.forbidden, close_midi_input=self.forbidden,
@@ -130,7 +133,8 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(set(self.matches("seq ")), banks | {"link", "cut", "clear"})
         for before, expected in (
                 ("show ", tracks | {"all", "midi", "audio", "master"}),
-                ("audio ", {"start", "stop", "devices", "diagnose"}),
+                ("audio ", {"start", "stop", "devices", "diagnose", "cue"}),
+                ("audio cue ", {"devices", "start", "stop", "on", "off", "level", "mix"}),
                 ("midi ", {"ports", "input", "output"}),
                 ("midi ports ", {"input", "output"}),
                 ("midi input ", {"generic", "beatstep", "midimix", "xonek2"}),
@@ -169,6 +173,9 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(self.matches("audio start 7 "), [])
         self.assertEqual(shlex.split(self.inserted("audio start New", "'New output'")),
                          ["audio", "start", "New output"])
+        self.assertIn("'New output'", self.matches("audio cue start "))
+        self.engine.audio_output_index = 7
+        self.assertEqual(self.matches("audio cue start "), [])
 
     def test_hardware_ports_and_open_input_indexes_are_distinct_and_current(self):
         with patch("vcpi.midi.list_midi_input_ports", return_value=["Input A", "Input B"]) as inputs, \

@@ -245,25 +245,31 @@ manual; reopen the ports after a replug. Use `show midi xonek2` to inspect them.
 | Physical control | Red-layer action |
 |---|---|
 | Faders, left to right | Gain for tracks 1–4. Move through the current gain to pick up a fader when connecting or after replacing a source. |
-| Three pot rows, top to bottom | High, mid, and low EQ for each strip. Center is 0 dB. |
+| Three pot rows, top to bottom | Tracks 1–3: high, mid, and low EQ. Track 4 keeps low EQ on the bottom pot. |
+| Column 4, top and middle pots | Headphone cue/master mix and volume, respectively. Turn through the current value to pick up either control. |
 | Top encoders | Turn to step loop length; press to toggle that strip's deck loop. |
 | Four buttons just above the faders | Focus tracks 1–4. The red LED marks the focused strip. |
 | Lower left encoder | Step shared track focus 1–16. |
 | Lower right encoder | Turn to browse songs by BPM in the focused deck; press to load. Browsing alone never changes playback. See `BROWSE` on the playlist screen or the staged song in `show midi xonek2`. |
 
-The lower grid follows shared focus and does nothing on a non-deck track.
-Play, sync, and each strip's loop send red LED feedback when the output is open.
+The lower grid follows shared focus. Deck actions do nothing on a non-deck
+track; headphone preview works for any source. Play, sync, preview, and each
+strip's loop send red LED feedback when the MIDI output is open.
 
 | Grid row, top to bottom | Left | Center-left | Center-right | Right |
 |---|---|---|---|---|
 | 1 | Play/pause | Cue jump | Cue set | Sync |
 | 2 | Hold nudge slower | Hold nudge faster | Reset phase | — |
 | 3 | Hold slice 1 | Hold slice 2 | Hold slice 3 | Hold slice 4 |
-| 4 | Hold slice 5 | Hold slice 6 | — | — |
+| 4 | Hold slice 5 | Hold slice 6 | — | Toggle headphone preview (red note 27) |
 
 Nudge and slice releases go to the deck that was focused when pressed, even
-if focus has since moved. This profile handles MIDI only; it does not change
-the audio output.
+if focus has since moved. Preview requires a separately opened `audio cue`
+device; the button never opens hardware or changes the master. Its red LED is
+on only while preview is armed. The K2 headphone jack uses USB playback 1–2;
+the rear RCA outputs 3–4 remain silent. See [headphone setup](audio.md#headphone-preview-on-the-xonek2).
+The mix pot fades from focused cue at the left, through a 50/50 blend in the
+center, to master in the headphones at the right. Preview off silences both.
 
 
 ## Sequencer Commands

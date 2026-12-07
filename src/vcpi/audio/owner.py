@@ -132,6 +132,8 @@ class _OwnerRuntime:
             self.engine.enqueue_track_change(index, **payload)
         elif kind == "master_gain":
             self.engine.enqueue_master_gain(payload)
+        elif kind == "cue":
+            self.engine.set_cue(*payload)
         else:
             raise ValueError(f"unknown audio input kind: {kind}")
 
@@ -600,6 +602,8 @@ class _OwnerRuntime:
             self.engine.apply_pending_controls()
             self.devices = _discover_devices()
             result = None
+        elif operation == "attach_cue":
+            result = self.engine.attach_cue(**arguments)
         elif operation == "set_parameter":
             index = arguments.get("track_index")
             if index is None:

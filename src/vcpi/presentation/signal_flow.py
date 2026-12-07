@@ -314,7 +314,8 @@ def _build_flow_snapshot(host, engine):
             states.append("healthy" if midimix_output else "warning")
         elif key == "xonek2":
             rows.append(["LED output", f"channel {XONE_K2_CHANNEL}", xonek2_output or "disconnected",
-                         "cached focus / loop / play / sync", "connected" if xonek2_output else "disconnected"])
+                         "cached focus / loop / play / sync / headphone cue",
+                         "connected" if xonek2_output else "disconnected"])
             states.append("healthy" if xonek2_output else "warning")
         section = _section(f"midi{key}", name,
                            ["Control", "Message", "Target", "Cached value", "State"], rows,
@@ -330,6 +331,28 @@ def _build_flow_snapshot(host, engine):
                   ["Stream", stream, "output only"], ["Master", f"{master_chain} -> gain {_value(master_gain)}", "gain zero" if master_gain == 0 else "track sum -> output"],
                   ["Problems", failure or ("audio stopped" if not running else "none cached"), audio_state]]
     audio_states = [audio_token, None, None, "warning" if master_gain == 0 else None, audio_token]
+    cue = host.cue.snapshot()
+    cue_device = format_output_device(cue.name, cue.index)
+    if cue.error:
+        cue_state, cue_token = cue.error, "error"
+    elif cue.name is None:
+        cue_state, cue_token = "not opened", "neutral"
+    elif not cue.armed:
+        cue_state, cue_token = "disarmed", "neutral"
+    else:
+        focus, _ = host.track_focus.snapshot()
+        if cue.mix == 1:
+            source = "master mix"
+        else:
+            source = f"{_target(tracks, focus)}; pre-fader"
+        cue_state = f"{source}; level {_value(cue.level)}; mix {_value(cue.mix)}"
+        cue_token = "healthy"
+        no_track = tracks[focus] is None or tracks[focus].worker_failure
+        if not running or cue.level == 0 or (cue.mix == 0 and no_track):
+            cue_state += "; silent"
+            cue_token = "warning"
+    audio_rows.append(["Headphone cue", cue_device, cue_state])
+    audio_states.append(cue_token)
     audio_rows.append(["Scope", "cached owner health", "no live meters or external audio input"])
     audio_states.append(None)
     sections.append(_section("audio", "Audio output", ["Field", "Value", "State"], audio_rows, states=audio_states))

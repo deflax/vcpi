@@ -503,6 +503,14 @@ class AudioEngine:
                 if resume:
                     self.start(device)
 
+    def attach_cue(self, path):
+        buffer = (None if path is None else
+                  require_native().CueBuffer(path, self.buffer_size, True))
+        self._native.attach_cue(buffer)
+
+    def set_cue(self, index, gain, mix):
+        self._native.set_cue(index, gain, mix)
+
     def start(self, output_device=None):
         with self._lock:
             if self._closed:

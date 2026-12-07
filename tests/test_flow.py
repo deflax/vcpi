@@ -9,6 +9,7 @@ from unittest.mock import Mock, PropertyMock, patch
 
 from rich.console import Console
 
+from vcpi.audio.cue import CueStatus
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.commands.cli import HostCLI
 from vcpi.models import NUM_TRACKS, InstrumentTrack, ScreenPages, TrackFocus
@@ -67,6 +68,7 @@ class FlowTests(unittest.TestCase):
             sequencer=SimpleNamespace(banks=[SequenceBank([60], linked_track=15)] + [None]*15,
                                       _running=True),
             link=LinkSync(),
+            cue=SimpleNamespace(snapshot=CueStatus),
         )
         self.host.timeline = MusicalTimeline(self.host.link)
         self.host.track_focus = TrackFocus()
@@ -336,6 +338,17 @@ class FlowTests(unittest.TestCase):
         self.engine._failure = "owner crashed"
         self.assertIn("audio owner failed", self.track_state())
         self.assertEqual(self.section("track1")["cell_states"][0][-1], "error")
+
+    def test_headphone_cue_failure_does_not_mark_master_failed(self):
+        self.track.muted = True
+        self.host.cue.snapshot = lambda: CueStatus(index=2, name="K2", armed=True, level=0.1)
+        cue = next(row for row in self.rows("audio") if row[0] == "Headphone cue")
+        self.assertIn("Track 1: Lead; pre-fader; level 0.1", cue[-1])
+        self.assertNotIn("silent", cue[-1])
+        self.host.cue.snapshot = lambda: CueStatus(error="cue output disconnected")
+        rows = {row[0]: row[1:] for row in self.rows("audio")}
+        self.assertEqual(rows["Headphone cue"][-1], "cue output disconnected")
+        self.assertEqual(rows["Output"][-1], "running")
 
     def test_mapping_targets_survive_muting_and_controller_disconnect(self):
         self.track.muted = True

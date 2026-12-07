@@ -10,6 +10,8 @@
 #include <vector>
 
 namespace vcpi {
+class CueBuffer;
+
 class TrackRunner {
 public:
     TrackRunner(std::shared_ptr<Transport> transport, std::shared_ptr<Plugin> plugin, double sampleRate, int frames);
@@ -70,6 +72,8 @@ public:
     void setMasterGain(double gain);
     void setMixer(const std::array<MixerSettings, trackCount>& mixing, double masterGain);
     void setMasterEffects(const std::vector<std::shared_ptr<Plugin>>& effects);
+    void attachCue(std::shared_ptr<CueBuffer> buffer);
+    void setCue(int index, double gain, double mix);
     void start(int deviceIndex = -1, const std::string& deviceName = {});
     void stop();
     void shutdown();
@@ -80,7 +84,7 @@ public:
     std::vector<float> renderBlock();
 private:
     static constexpr std::size_t commandCapacity = 128;
-    enum class CommandType { Attach, Track, MasterGain, Mixer, Barrier };
+    enum class CommandType { Attach, Track, MasterGain, Mixer, CueBuffer, CueRoute, Barrier };
     struct EqCoefficients {
         double db = 0;
         double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
@@ -110,6 +114,8 @@ private:
         std::uint64_t ticket = 0;
         std::array<MixerTrack, trackCount> mixerTracks{};
         Eq attachEq{};
+        CueBuffer* cue = nullptr;
+        float cueMix = 0.0f;
     };
     struct PeakWindow {
         // Only the render owner advances the two sample-clock buckets.
@@ -137,6 +143,7 @@ private:
     void applyControls() noexcept;
     void updateEligibility() noexcept;
     void resetPeaks() noexcept;
+    void resetCue() noexcept;
     void reconcileRetained();
     void render(float* output) noexcept;
     void stopUnlocked();
@@ -161,6 +168,13 @@ private:
     std::atomic<std::uint64_t> acknowledged{0};
     std::uint64_t nextTicket = 0;
     float masterGain = 1.0f;
+    // The callback borrows the mapping. Retain both candidates until its ACK
+    // so even a timed-out control cannot unmap data the callback may still use.
+    std::shared_ptr<CueBuffer> retainedCue, pendingCue;
+    CueBuffer* cueBuffer = nullptr;
+    int cueIndex = -1;
+    float cueGain = 0.0f, cueMix = 0.0f;
+    std::vector<float> cueScratch;
     PeakWindow masterMeter;
     std::vector<float> left, right, trackLeft, trackRight;
     juce::MidiBuffer masterMidi;

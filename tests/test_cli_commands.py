@@ -277,6 +277,9 @@ class CLICommandTests(unittest.TestCase):
         commands = (
             "status extra", "quit extra", "exit extra",
             "shutdown extra", "audio stop extra", "audio devices extra", "audio diagnose extra",
+            "audio cue start", "audio cue start Output With Spaces", "audio cue on extra",
+            "audio cue stop extra", "audio cue level", "audio cue level 0.2 extra",
+            "audio cue mix", "audio cue mix 0.5 extra",
             "audio start 1 extra", "midi ports input extra", "midi ports output extra",
             "midi input generic 0 extra", "midi input generic close 1 extra",
             "midi input beatstep 0 extra", "midi input beatstep close extra",

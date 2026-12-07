@@ -15,15 +15,17 @@ CHANNEL = 15
 STRIPS = 4
 GAIN_CCS = range(16, 20)
 EQ_ROWS = tuple(zip((4, 8, 12), reversed(MIXER_EQ_BANDS)))
+CUE_POTS = {7: "mix", 11: "level"}  # Column 4, first and second pots.
 LOOP_NOTES = range(52, 56)
 FOCUS_NOTES = range(40, 44)
 FOCUS_CC, SONG_CC, SONG_LOAD = 20, 21, 14
 PAD_ACTIONS = {36: "play_toggle", 37: "cue_jump", 38: "cue_set", 39: "sync",
                32: "nudge_down", 33: "nudge_up", 34: "phase_reset"}
 SLICE_NOTES = {note: number for number, note in enumerate((28, 29, 30, 31, 24, 25), 1)}
+HEADPHONE_PREVIEW = 27
 NUDGE_DOWN, NUDGE_UP = 32, 33
-HANDLED_NOTES = {*LOOP_NOTES, *FOCUS_NOTES, *PAD_ACTIONS, *SLICE_NOTES, SONG_LOAD}
-FEEDBACK_NOTES = (*FOCUS_NOTES, *LOOP_NOTES, 36, 39)
+HANDLED_NOTES = {*LOOP_NOTES, *FOCUS_NOTES, *PAD_ACTIONS, *SLICE_NOTES, SONG_LOAD, HEADPHONE_PREVIEW}
+FEEDBACK_NOTES = (*FOCUS_NOTES, *LOOP_NOTES, 36, 39, HEADPHONE_PREVIEW)
 
 
 def _clamp_step(position, delta, count):
@@ -35,10 +37,11 @@ def _deck(track):
 
 
 class XoneK2Controller:
-    def __init__(self, engine, track_focus, screen_pages):
+    def __init__(self, engine, track_focus, screen_pages, cue=None):
         self._engine = engine
         self._focus = track_focus
         self._pages = screen_pages
+        self._cue = cue
         self._input = MidiInPort()
         self._output = MidiOutPort()
         self._lock = RLock()
@@ -46,6 +49,7 @@ class XoneK2Controller:
         self._pressed = set()
         self._holds = {}
         self._faders = {}
+        self._cue_pots = {}
         self._pending = {}
         self._browse = None
 
@@ -74,6 +78,7 @@ class XoneK2Controller:
         with self._lock:
             self._pressed.clear()
             self._faders.clear()
+            self._cue_pots.clear()
             self.clear_deck_holds()
 
     def close_output(self):
@@ -109,7 +114,8 @@ class XoneK2Controller:
             states = (*(i == focused for i in range(STRIPS)),
                       *(_deck(tracks[i]) is not None and tracks[i].deck.get("loop_state", "off") != "off"
                         for i in range(STRIPS)),
-                      bool(deck and deck.get("play")), bool(deck and deck.get("sync")))
+                      bool(deck and deck.get("play")), bool(deck and deck.get("sync")),
+                      self._cue is not None and self._cue.snapshot().armed)
             for note, enabled in zip(FEEDBACK_NOTES, states):
                 if self._leds.get(note) != enabled and self._send_led(note, enabled):
                     self._leds[note] = enabled
@@ -133,6 +139,9 @@ class XoneK2Controller:
                     self._release(number)
 
     def _cc(self, cc, value):
+        if name := CUE_POTS.get(cc):
+            self._cue_pot(name, value)
+            return
         tracks = self._engine.tracks
         delta = value - 128 if value >= 64 else value
         if cc == FOCUS_CC and delta:
@@ -169,6 +178,26 @@ class XoneK2Controller:
                                                           **{field: mixer_eq_from_cc(value)})
                     break
 
+    def _cue_pot(self, name, value):
+        if self._cue is None:
+            return
+        state = self._cue.snapshot()
+        if state.index is None:
+            return
+        # Both center codes mean an exact 50/50 blend. Volume is linear.
+        blend = name == "mix"
+        resolution = 126 if blend else 127
+        position = (value - (blend and value >= 64)) / resolution
+        generation, previous = self._cue_pots.get(name, (state.generation, position))
+        if generation != state.generation:
+            previous = position
+        self._cue_pots[name] = (state.generation, position)
+        half_step = 0.5 / resolution
+        target = getattr(state, name)
+        if min(previous, position) - half_step <= target <= max(previous, position) + half_step:
+            setter = self._cue.set_mix if blend else self._cue.set_level
+            setter(position, expected=state)
+
     def _param_state(self, index, track, field, default):
         key = (index, track.generation, field)
         observed = track.deck.get(field, default)
@@ -187,6 +216,10 @@ class XoneK2Controller:
         self._pending[key] = (observed, target)
 
     def _press(self, note):
+        if note == HEADPHONE_PREVIEW:
+            if self._cue is not None:
+                self._cue.toggle()
+            return
         if note in FOCUS_NOTES:
             self._focus.select(note - FOCUS_NOTES.start)
             return
@@ -300,6 +333,8 @@ class XoneK2Controller:
             bind(f"Strip {i + 1} fader", f"CC {GAIN_CCS[i]}", f"{label} gain",
                  track.gain if track is not None else "-", i + 1, mixer, "absolute with pickup")
             for start, field in EQ_ROWS:
+                if start + i in CUE_POTS:
+                    continue
                 bind(f"Strip {i + 1} {field[3:]} knob", f"CC {start + i}", f"{label} {field[3:]} EQ",
                      getattr(track, field) if track is not None else "-", i + 1, mixer, "absolute dB")
             deck = _deck(track)
@@ -314,6 +349,16 @@ class XoneK2Controller:
         deck_available = available if deck is not None else ("unavailable", "focus requires deck")
         label = f"Track {index + 1}"
         bind("Left lower encoder", f"CC {FOCUS_CC}", "Track focus", label, index + 1, mode="relative")
+        cue = self._cue.snapshot() if self._cue is not None else None
+        cue_available = available if cue and cue.index is not None else ("unavailable", "open audio cue first")
+        for cc, field in CUE_POTS.items():
+            label_text, target = ("Strip 4 top knob", "Headphone cue/master mix") if field == "mix" else (
+                "Strip 4 middle knob", "Headphone volume")
+            bind(label_text, f"CC {cc}", target, getattr(cue, field) if cue and cue.index is not None else "-",
+                 None, cue_available, "absolute with pickup")
+        bind("Grid headphone preview", f"Note {HEADPHONE_PREVIEW}", f"{label} headphones",
+             bool(cue and cue.armed), index + 1,
+             cue_available, "toggle")
         candidate = "-"
         if deck is not None:
             song_id = self.browsed_song_id(index, track)

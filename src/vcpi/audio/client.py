@@ -334,6 +334,8 @@ class RemoteAudioEngine:
             except queue.Full:
                 if timing:
                     return False
+                if kind == "cue":
+                    raise BufferError("audio input queue full; cannot update headphone cue") from None
                 self._fail("audio input queue overflow; owner stopped instead of dropping MIDI", terminate=True)
                 raise AudioProcessError(self._failure)
             self._last_input = sequence
@@ -375,6 +377,16 @@ class RemoteAudioEngine:
 
     def enqueue_deck_clock(self, track_index, bpm, beat, sampled_at, generation=None):
         return self._enqueue("deck_clock", track_index, (bpm, beat, sampled_at), generation)
+
+    def enqueue_cue(self, index: int, gain: float, mix: float):
+        """Follow a track (or -1 for silence) without waiting on the output owner."""
+        if type(index) is not int or not -1 <= index < NUM_TRACKS:
+            raise ValueError(f"cue track index must be -1 to {NUM_TRACKS - 1}")
+        if not 0 <= gain <= 1:
+            raise ValueError("cue level must be between 0 and 1")
+        if not 0 <= mix <= 1:
+            raise ValueError("cue mix must be between 0 and 1")
+        self._enqueue("cue", None, (index, gain, mix))
 
     def enqueue_track_change(self, track_index, generation=None, **fields):
         self._enqueue("track", track_index, fields, generation,
@@ -571,6 +583,9 @@ class RemoteAudioEngine:
 
     def stop(self):
         self.request("stop_audio")
+
+    def attach_cue(self, path: str | None):
+        self.request("attach_cue", path=path)
 
     @property
     def state_lock(self):
