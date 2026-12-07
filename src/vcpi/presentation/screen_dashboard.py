@@ -973,7 +973,7 @@ class Dashboard:
                 if active:
                     draw.rounded_rectangle((x + dx - 5, 3, x + dx + 5, 15), 2, fill=colour)
                 draw.text((x + dx, 9), label, _BACKGROUND if active else _MUTED, font=small, anchor="mm")
-            for y, label, band in zip((22, 33, 44), "LMH", controls.eq):
+            for y, label, band in zip((22, 33, 44), "HML", reversed(controls.eq)):
                 colour = _ACCENT if band > 0 else _AMBER if band < 0 else _TEXT
                 draw.text((x + 5, y), label, _MUTED, font=small, anchor="lm")
                 draw.text((x + 45, y), _db_label(band), colour, font=small, anchor="rm")
