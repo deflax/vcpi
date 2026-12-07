@@ -148,8 +148,10 @@ class ScreenDashboardTests(unittest.TestCase):
 
     def test_partial_updates_match_a_fresh_dashboard(self):
         dashboard = Dashboard((480, 320))
-        before = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open", 1, 0)
-        after = DashboardState("128.5", "Internal", "STOPPED", "LIVE", "Studio interface " * 20, 1, 0)
+        before = DashboardState("120.0", "Internal", "STOPPED", "STOPPED", "No device open", 1, 0,
+                                cpu_percent=0)
+        after = DashboardState("128.5", "Internal", "STOPPED", "LIVE", "Studio interface " * 20, 1, 0,
+                               cpu_percent=100)
         (_, _, image), = dashboard.updates(before)
         patches = list(dashboard.updates(after, before))
         for x, y, tile in patches:

@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from threading import Event, Thread
 from typing import TYPE_CHECKING
 
+import psutil
+
 from vcpi.presentation.logo import LOGO, logo_colour
 
 if TYPE_CHECKING:
@@ -150,13 +152,26 @@ def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event,
 
     dashboard = Dashboard((_WIDTH, _HEIGHT))
     underruns = UnderrunMonitor()
+    cpu_percent = next_cpu_poll = None
+    cpu_primed = False
     previous = None
     while not stopping.is_set():
         if check_connected is not None:
             check_connected()
         now = time.monotonic()
+        if next_cpu_poll is None or now >= next_cpu_poll:
+            next_cpu_poll = now + 1
+            try:
+                usage = psutil.cpu_percent(interval=None)
+            except OSError:
+                cpu_percent = None
+                cpu_primed = False
+            else:
+                # The first nonblocking call only establishes a baseline.
+                cpu_percent = round(usage) if cpu_primed else None
+                cpu_primed = True
         recent_underrun = underruns.observe(host.engine.underruns, now)
-        state = screen_state(host, recent_underrun=recent_underrun)
+        state = screen_state(host, recent_underrun=recent_underrun, cpu_percent=cpu_percent)
         if state != previous or dashboard.animating:
             for x, y, image in dashboard.updates(state, previous, now=now):
                 if stopping.is_set():

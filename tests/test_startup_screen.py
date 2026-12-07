@@ -167,6 +167,40 @@ class StartupScreenTests(unittest.TestCase):
                 with _serial_writer() as screen:
                     _show_dashboard(len, _deck_host(), stopping, screen.check_connected)
 
+    def test_overview_updates_only_cpu_bitmap_after_baseline_and_recovers_after_read_failure(self):
+        stopping = Event()
+        now = 0.0
+        transfers = []
+        samples = iter((0.0, 0.0, 0.2, 99.9, OSError(), 0.0, 99.9))
+        host = SimpleNamespace(
+            screen_pages=ScreenPages(), track_focus=TrackFocus(),
+            engine=SimpleNamespace(underruns=0, running=False, failure=None, audio_output_name=None, tracks=()),
+            timeline=SimpleNamespace(cached_snapshot=SimpleNamespace(
+                bpm=120.0, active_source="internal", source="internal", running=False, beat=0.0, status="internal",
+            )),
+        )
+
+        def wait(delay):
+            nonlocal now
+            now += delay
+            if now > 6:
+                stopping.set()
+
+        def write(data):
+            if len(data) == 6 and data[-1] == 197:
+                transfers.append((now, int.from_bytes(data[:5], "big")))
+            return len(data)
+
+        clock = SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None)
+        module = "vcpi.presentation.turing_smart_screen"
+        with patch.object(stopping, "wait", wait), patch(f"{module}.time", clock), \
+                patch(f"{module}.psutil.cpu_percent", side_effect=samples):
+            _show_dashboard(write, host, stopping)
+
+        full = (479 << 10) | 319
+        cpu = (256 << 30) | (12 << 20) | (319 << 10) | 37
+        self.assertEqual(transfers, [(0, full), (1, cpu), (3, cpu), (4, cpu), (6, cpu)])
+
     def test_stationary_deck_status_still_sends_marquee_bitmaps(self):
         stopping = Event()
         now = 0.0

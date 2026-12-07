@@ -37,6 +37,7 @@ _SURFACE = "#1a2734"
 _LINE = "#36485a"
 _CLOCKS = {"internal": "Internal", "link": "Ableton Link", "beatstep": "BeatStep Pro"}
 _BAR_BEATS = int(MusicalTimeline.BAR)
+_CPU_TILE = (256, 12, 64, 26)
 _PHASE_TILE = (160, 194, 288, 16)
 _CLOCK_HEALTH_TILE = (320, 101, 128, 19, 13)
 _WARNING_TILE = (32, 291, 416, 25, 17)
@@ -93,6 +94,7 @@ class DashboardState(NamedTuple):
     bar_phase: int | None  # Zero-based beat within the bar
     clock_health: Notice | None = None
     warning: Notice | None = None
+    cpu_percent: int | None = None
 
 
 class FeaturedDeck(NamedTuple):
@@ -196,7 +198,8 @@ def _clock_health(host: VcpiCore, sample: TimelineSnapshot) -> Notice | None:
     return None
 
 
-def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> DashboardState:
+def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False,
+                    cpu_percent: int | None = None) -> DashboardState:
     """Read display values from the control process, without polling audio owners."""
     sample = host.timeline.cached_snapshot
     bpm = sample.bpm
@@ -227,7 +230,7 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> Dashboa
         bar_phase = whole_beat % _BAR_BEATS
     return DashboardState(tempo, _CLOCKS[sample.active_source],
                           "RUNNING" if sample.running else "STOPPED", audio, output, beat, bar_phase,
-                          _clock_health(host, sample), warning)
+                          _clock_health(host, sample), warning, cpu_percent)
 
 
 @lru_cache(maxsize=256)
@@ -387,7 +390,8 @@ def mixer_state(host: VcpiCore) -> MixerState:
     return MixerState(offset, master, running, tuple(strips))
 
 
-def screen_state(host: VcpiCore, *, recent_underrun: bool = False) -> ScreenState:
+def screen_state(host: VcpiCore, *, recent_underrun: bool = False,
+                 cpu_percent: int | None = None) -> ScreenState:
     page, target, control = host.screen_pages.display(host.track_focus.snapshot()[0])
     if page == "decks":
         return decks_state(host)
@@ -401,7 +405,7 @@ def screen_state(host: VcpiCore, *, recent_underrun: bool = False) -> ScreenStat
         return session_state(host)
     if page == "signal":
         return signal_check_state(host)
-    return dashboard_state(host, recent_underrun=recent_underrun)
+    return dashboard_state(host, recent_underrun=recent_underrun, cpu_percent=cpu_percent)
 
 
 def _time_label(seconds: int) -> str:
@@ -505,6 +509,7 @@ class Dashboard:
     def _background(self) -> Image.Image:
         image = self._header("overview")
         draw = ImageDraw.Draw(image)
+        draw.text((176, 25), "SYSTEM CPU", _MUTED, font=self._fonts[13], anchor="lm")
         draw.line((296, 62, 296, 165), _LINE)
         draw.line((32, 223, 447, 223), _LINE)
         for position, label in (((32, 70), "TEMPO / BPM"), ((320, 66), "CLOCK"),
@@ -566,6 +571,15 @@ class Dashboard:
             return
         previous = previous if isinstance(previous, DashboardState) else None
         full = self._background() if previous is None else None
+        if previous is None or state.cpu_percent != previous.cpu_percent:
+            x, y, width, height = _CPU_TILE
+            tile = Image.new("RGB", (width, height), _BACKGROUND)
+            text = "--" if state.cpu_percent is None else f"{state.cpu_percent}%"
+            ImageDraw.Draw(tile).text((8, height // 2), text, _TEXT, font=self._fonts[17], anchor="lm")
+            if full is not None:
+                full.paste(tile, (x, y))
+            else:
+                yield x, y, tile
         for index, ((x, y, width, height, size), value) in enumerate(zip(_TILES, state)):
             if previous is not None and value == previous[index]:
                 continue
