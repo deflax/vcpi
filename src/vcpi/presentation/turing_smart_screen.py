@@ -42,11 +42,13 @@ def _rgb565(red: int, green: int, blue: int) -> bytes:
 def _logo_frame() -> bytes:
     logo = LOGO.splitlines()
     columns = max(map(len, logo))
-    scale = (_WIDTH - 48) // columns
-    left = (_WIDTH - columns * scale) // 2
-    top = (_HEIGHT - len(logo) * scale) // 2
+    # Terminal glyph cells are roughly twice as tall as they are wide.
+    cell_width = min((_WIDTH - 48) // columns, (_HEIGHT - 48) // (2 * len(logo)))
+    cell_height = 2 * cell_width
+    left = (_WIDTH - columns * cell_width) // 2
+    top = (_HEIGHT - len(logo) * cell_height) // 2
     background = _rgb565(0, 0, 0)
-    blank_cell = background * scale
+    blank_cell = background * cell_width
     blank_row = background * _WIDTH
     rows = [blank_row] * top
     left_pad = background * left
@@ -60,9 +62,9 @@ def _logo_frame() -> bytes:
             if cell == "░":
                 # Blend the terminal's shaded blocks into the LCD background.
                 red, green, blue = red // 2, green // 2, blue // 2
-            row.append(_rgb565(red, green, blue) * scale)
-        row.append(background * (_WIDTH - left - len(line) * scale))
-        rows.extend([b"".join(row)] * scale)
+            row.append(_rgb565(red, green, blue) * cell_width)
+        row.append(background * (_WIDTH - left - len(line) * cell_width))
+        rows.extend([b"".join(row)] * cell_height)
     rows.extend([blank_row] * (_HEIGHT - len(rows)))
     return b"".join(rows)
 

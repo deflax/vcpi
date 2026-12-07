@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from vcpi.models import ScreenPages, TrackFocus
+from vcpi.presentation.logo import LOGO
 from vcpi.presentation.turing_smart_screen import (
     _run_screen,
     _ScreenConnection,
@@ -63,6 +64,9 @@ class StartupScreenTests(unittest.TestCase):
         ys, xs = zip(*artwork)
         self.assertAlmostEqual(min(xs), width - 1 - max(xs), delta=1)
         self.assertAlmostEqual(min(ys), height - 1 - max(ys), delta=1)
+        art_width, art_height = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+        logo = LOGO.splitlines()
+        self.assertAlmostEqual(art_height / art_width, 2 * len(logo) / max(map(len, logo)))
 
     def test_short_pixel_transfer_stops_before_sending_more(self):
         transfers = []
