@@ -130,6 +130,12 @@ class RemoteAudioEngine:
             return SILENT_TRACK_PEAKS
         return self._health[TRACK_PEAKS_OFFSET:]
 
+    def track_peak(self, index):
+        """Read one post-fader linear peak without copying the meter bank."""
+        if self._closing or not self.running:
+            return 0.0
+        return self._health[TRACK_PEAKS_OFFSET + index]
+
     @property
     def master_peak(self):
         """Latest pre-clamp master peak from the shared meter cache."""

@@ -58,6 +58,7 @@ class MeterCacheTests(unittest.TestCase):
         engine.start()
         owner.publish_track_health()
         self.assertSequenceEqual(client.track_peaks, levels)
+        self.assertEqual(client.track_peak(NUM_TRACKS - 1), 1.25)
         self.assertEqual(engine.master_peak, 1.5)
         self.assertEqual(client.master_peak, 1.5)
 
@@ -65,6 +66,7 @@ class MeterCacheTests(unittest.TestCase):
         engine.stop()
         self.assertSequenceEqual(engine.track_peaks, silence)
         self.assertSequenceEqual(client.track_peaks, silence)
+        self.assertEqual(client.track_peak(NUM_TRACKS - 1), 0.0)
         self.assertEqual(engine.master_peak, 0.0)
         self.assertEqual(client.master_peak, 0.0)
         engine.start()
@@ -76,6 +78,7 @@ class MeterCacheTests(unittest.TestCase):
         self.assertEqual(client.master_peak, 1.5)
         client._failure = "owner unavailable"
         self.assertSequenceEqual(client.track_peaks, silence)
+        self.assertEqual(client.track_peak(NUM_TRACKS - 1), 0.0)
         self.assertEqual(client.master_peak, 0.0)
         engine.stream_error = RuntimeError("output unavailable")
         self.assertEqual(engine.master_peak, 0.0)

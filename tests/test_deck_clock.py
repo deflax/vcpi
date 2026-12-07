@@ -8,8 +8,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 from vcpi.audio.client import RemoteAudioEngine
+from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.host import VcpiCore
 from vcpi.link import LinkSync
+from vcpi.midi import MidiOutPort
+from vcpi.models import ScreenPages, TrackFocus
 from vcpi.timeline import MusicalTimeline
 
 
@@ -48,8 +51,6 @@ class DeckClockTests(unittest.TestCase):
         host._controller_lock = threading.RLock()
         host.controller_discovery_enabled = False
         host._controller_check_at = 0.0
-        host.xonek2 = SimpleNamespace(input_port_name=None, output_port_name=None,
-                                     close_input=Mock(), close_output=Mock())
         host._deck_clock_stop = threading.Event()
         host._deck_clock_thread = None
         host.engine = SimpleNamespace(
@@ -57,6 +58,9 @@ class DeckClockTests(unittest.TestCase):
                     SimpleNamespace(source_type="vcv", generation=8),
                     SimpleNamespace(source_type="deck", generation=9)],
             enqueue_deck_clock=Mock(return_value=True))
+        host.track_focus = TrackFocus()
+        host.screen_pages = ScreenPages()
+        host.xonek2 = XoneK2Controller(host.engine, host.track_focus, host.screen_pages)
         return host
 
     def test_tempo_step_is_forwarded_before_the_periodic_refresh(self):
@@ -83,6 +87,47 @@ class DeckClockTests(unittest.TestCase):
         for (args, _), (other, _) in zip(calls[::2], calls[1::2]):
             self.assertEqual(args[1:], other[1:])
         self.assertAlmostEqual(calls[2].args[2], (120 + 120.1) / 6000)
+
+    def test_meter_ticks_flash_the_focused_cue_led_and_restore_armed_state(self):
+        host = self.host()
+        peaks = [0.99, 0.0, 1.0, 0.0]
+        host.engine.track_peak = peaks.__getitem__
+        host.engine.tracks[0].deck = {}
+        cue = SimpleNamespace(armed=False)
+        host.xonek2 = XoneK2Controller(host.engine, host.track_focus, host.screen_pages,
+                                      SimpleNamespace(snapshot=lambda: cue))
+        port = Mock(spec=MidiOutPort)
+        port.name = "XONE:K2"
+        host.xonek2._output = port
+        messages = []
+
+        with (patch("vcpi.host.time.monotonic", return_value=10.0) as clock,
+              patch("vcpi.controllers.xone_k2.monotonic", clock)):
+            def send(message):
+                if message[1] == 27:
+                    messages.append((clock.return_value, message[0]))
+
+            port.send.side_effect = send
+            ticks = iter([(10.0625, lambda: host.track_focus.select(2)),
+                          (10.1875, lambda: None), (10.3125, lambda: None),
+                          (10.4375, lambda: setattr(cue, "armed", True)),
+                          (10.5, lambda: peaks.__setitem__(2, 0.8)),
+                          (10.5625, lambda: setattr(cue, "armed", False))])
+
+            def next_tick(_):
+                tick = next(ticks, None)
+                if tick is None:
+                    host._deck_clock_stop.set()
+                else:
+                    clock.return_value, change = tick
+                    change()
+
+            host._deck_clock_stop.wait = next_tick
+            host._run_deck_clock()
+
+        self.assertEqual(messages, [(10, 0x8E), (10.0625, 0x9E), (10.1875, 0x8E),
+                                    (10.3125, 0x9E), (10.4375, 0x8E),
+                                    (10.5, 0x9E), (10.5625, 0x8E)])
 
     def test_failed_feeder_is_stoppable_and_logs_once_per_failure_run(self):
         host = self.host()

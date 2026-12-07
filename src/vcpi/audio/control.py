@@ -550,6 +550,9 @@ class AudioEngine:
             return SILENT_TRACK_PEAKS
         return self._native.track_peaks()
 
+    def track_peak(self, index):
+        return self.track_peaks[index]
+
     @property
     def master_peak(self):
         """Recent pre-clamp linear peak of the running master output."""

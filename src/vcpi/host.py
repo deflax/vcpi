@@ -101,10 +101,14 @@ class VcpiCore:
     def _run_deck_clock(self):
         failed = False
         next_feed = 0.0
+        next_led_poll = 0.0
         last_bpm = None
         while not self._deck_clock_stop.is_set():
             try:
                 now = time.monotonic()
+                if now >= next_led_poll:
+                    self.xonek2.poll_flashing_leds()
+                    next_led_poll = now + 0.02
                 bpm, beat, sampled_at = self.timeline.clock_timeline()
                 # Push tempo steps promptly without streaming small MIDI clock
                 # fluctuations on every tick. The periodic feed still carries phase.

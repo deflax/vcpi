@@ -1,7 +1,9 @@
 """Xone:K2 All Controls latching, red layer (AP8509, pp. 14–18)."""
 
 import logging
+from dataclasses import dataclass
 from threading import RLock
+from time import monotonic
 from typing import Literal
 
 from vcpi.controllers.bindings import ControlBinding, cached_value, input_availability, mixer_eq_from_cc
@@ -18,7 +20,8 @@ EQ_ROWS = tuple(zip((4, 8, 12), reversed(MIXER_EQ_BANDS)))
 LOOP_NOTES = range(52, 56)
 FOCUS_NOTES = range(40, 44)
 FOCUS_CC, SONG_CC, SONG_LOAD = 20, 21, 14
-PAD_ACTIONS = {36: "play_toggle", 37: "cue_jump", 38: "cue_set", 39: "sync",
+PLAY = 36
+PAD_ACTIONS = {PLAY: "play_toggle", 37: "cue_jump", 38: "cue_set", 39: "sync",
                32: "nudge_down", 33: "nudge_up", 34: "phase_reset"}
 SONG_CANCEL = 35
 JUMP_BARS = {28: -4, 29: -1, 30: 1, 31: 4}
@@ -28,7 +31,14 @@ HEADPHONE_PREVIEW = 27
 NUDGE_DOWN, NUDGE_UP = 32, 33
 HANDLED_NOTES = {*LOOP_NOTES, *FOCUS_NOTES, *PAD_ACTIONS, *JUMP_BARS, *SCREEN_KEYS,
                  SONG_LOAD, SONG_CANCEL, PHONES_SHIFT, HEADPHONE_PREVIEW}
-FEEDBACK_NOTES = (*FOCUS_NOTES, *LOOP_NOTES, 36, 39, PHONES_SHIFT, HEADPHONE_PREVIEW)
+FEEDBACK_NOTES = (*FOCUS_NOTES, *LOOP_NOTES, PLAY, 39, PHONES_SHIFT, HEADPHONE_PREVIEW)
+
+
+@dataclass(slots=True)
+class _Flash:
+    sampled_at: float
+    first_on: bool
+    phase: float = 0.0
 
 
 def _clamp_step(position, delta, count):
@@ -49,6 +59,7 @@ class XoneK2Controller:
         self._output = MidiOutPort()
         self._lock = RLock()
         self._leds = {}
+        self._flashes: dict[int, _Flash] = {}
         self._pressed = set()
         self._phones_shift = False
         self._holds = {}
@@ -94,6 +105,7 @@ class XoneK2Controller:
                         self._send_led(note, False)
             finally:
                 self._leds.clear()
+                self._flashes.clear()
                 self._output.close()
 
     def _send_led(self, note, enabled):
@@ -105,6 +117,52 @@ class XoneK2Controller:
             return False
         return True
 
+    def _set_led(self, note, enabled):
+        if self._leds.get(note) != enabled and self._send_led(note, enabled):
+            self._leds[note] = enabled
+
+    def _warning_led(self, note, steady, hz, now):
+        if not hz:
+            self._flashes.pop(note, None)
+            return steady
+        flash = self._flashes.get(note)
+        if flash is None:
+            self._flashes[note] = _Flash(now, not steady)
+            return not steady
+        # Preserve phase when playback tempo or the end-warning rate changes.
+        flash.phase = (flash.phase + (now - flash.sampled_at) * hz) % 1.0
+        flash.sampled_at = now
+        return flash.first_on == (flash.phase < 0.5)
+
+    def _play_led(self, deck, now):
+        playing = bool(deck and deck.get("play"))
+        hz = 0.0
+        if playing and (duration := deck.get("duration", 0)) > 0:
+            position = deck.get("position", 0)
+            if position >= 0.8 * duration:
+                bpm = (deck.get("bpm") or 0) * deck.get("playback_speed", 1.0)
+                hz = (bpm if bpm > 0 else 120.0) / 60.0
+                if position >= 0.9 * duration:
+                    hz *= 2.0
+        return self._warning_led(PLAY, playing, hz, now)
+
+    def _cue_led(self, focused, track, now):
+        armed = self._cue is not None and self._cue.snapshot().armed
+        clipping = track is not None and self._engine.track_peak(focused) >= 1.0
+        return self._warning_led(HEADPHONE_PREVIEW, armed, 4.0 if clipping else 0.0, now)
+
+    def poll_flashing_leds(self):
+        if self.output_port_name is None:
+            return
+        with self._lock:
+            if self.output_port_name is None:
+                return
+            focused, _ = self._focus.snapshot()
+            track = self._engine.tracks[focused]
+            now = monotonic()
+            self._set_led(PLAY, self._play_led(_deck(track), now))
+            self._set_led(HEADPHONE_PREVIEW, self._cue_led(focused, track, now))
+
     def refresh_leds(self, indices=None):
         if self.output_port_name is None:
             return
@@ -115,16 +173,16 @@ class XoneK2Controller:
             if indices is not None and focused not in indices and all(i >= STRIPS for i in indices):
                 return
             tracks = self._engine.tracks
-            deck = _deck(tracks[focused])
+            track = tracks[focused]
+            deck = _deck(track)
+            now = monotonic()
             states = (*(i == focused for i in range(STRIPS)),
                       *(_deck(tracks[i]) is not None and tracks[i].deck.get("loop_state", "off") != "off"
                         for i in range(STRIPS)),
-                      bool(deck and deck.get("play")), bool(deck and deck.get("sync")),
-                      self._phones_shift,
-                      self._cue is not None and self._cue.snapshot().armed)
+                      self._play_led(deck, now), bool(deck and deck.get("sync")),
+                      self._phones_shift, self._cue_led(focused, track, now))
             for note, enabled in zip(FEEDBACK_NOTES, states):
-                if self._leds.get(note) != enabled and self._send_led(note, enabled):
-                    self._leds[note] = enabled
+                self._set_led(note, enabled)
 
     def on_midi(self, event):
         raw, _ = event

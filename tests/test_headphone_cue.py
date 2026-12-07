@@ -83,6 +83,9 @@ class MasterOwner:
 
         self.buffer = require_native().CueBuffer(path, self.buffer_size, True) if path is not None else None
 
+    def track_peak(self, index):
+        return 0.0
+
     def request(self, operation, **kwargs):
         self.requests.append(operation)
         self.running = operation == 'start_audio'

@@ -3,7 +3,7 @@
 import unittest
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.host import VcpiCore
@@ -21,7 +21,7 @@ class XoneK2Tests(unittest.TestCase):
     def setUp(self):
         self.engine = SimpleNamespace(
             tracks=[None] * NUM_TRACKS, enqueue_track_change=Mock(), enqueue_param_change=Mock(),
-            enqueue_deck_command=Mock(), enqueue_deck_selection=Mock())
+            enqueue_deck_command=Mock(), enqueue_deck_selection=Mock(), track_peak=lambda _: 0.0)
         self.focus = TrackFocus()
         self.pages = ScreenPages()
         self.k2 = XoneK2Controller(self.engine, self.focus, self.pages)
@@ -255,3 +255,42 @@ class XoneK2Tests(unittest.TestCase):
         messages.clear()
         self.k2.close_output()
         self.assertEqual(messages, [[0x8E, 52, 127]])
+
+    def test_play_led_flashes_at_playback_bpm_then_twice_as_fast(self):
+        messages = []
+        port = Mock(spec=MidiOutPort)
+        port.name = "XONE:K2"
+        port.send.side_effect = lambda msg: messages.append(msg[0]) if msg[1] == 36 else None
+        self.k2._output = port
+        deck = self.engine.tracks[0].deck
+        deck.update(play=True, duration=100, bpm=100, playback_speed=1.2)
+
+        with patch("vcpi.controllers.xone_k2.monotonic") as clock:
+            for now, changes, expected in (
+                (10, {"position": 79.99}, [0x9E]),
+                (11, {"position": 80}, [0x8E]),
+                (11.24, {}, []),
+                (11.25, {}, [0x9E]),
+                (11.5, {"position": 89.99}, [0x8E]),
+                (11.625, {}, []),
+                (11.75, {}, [0x9E]),
+                (12, {}, [0x8E]),
+                (12, {"position": 90}, []),
+                (12.125, {}, [0x9E]),
+                (12.25, {}, [0x8E]),
+                (12.26, {"position": 10}, [0x9E]),
+                (13, {"position": 95}, [0x8E]),
+                (13.125, {}, [0x9E]),
+                (13.13, {"play": False}, [0x8E]),
+                (13.5, {}, []),
+                (14, {"play": True, "position": 80, "bpm": 0}, []),
+                (14.25, {}, [0x9E]),
+                (14.5, {"duration": 0}, []),
+                (14.75, {}, []),
+            ):
+                with self.subTest(now=now, changes=changes):
+                    messages.clear()
+                    clock.return_value = now
+                    deck.update(changes)
+                    self.k2.poll_flashing_leds()
+                    self.assertEqual(messages, expected)

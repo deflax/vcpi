@@ -256,6 +256,9 @@ replug the K2 while vcpi is running, reopen the ports manually. Use
 The lower grid follows shared focus. Deck actions do nothing on a non-deck
 track; headphone preview works for any source. Play, sync, Phones Shift, preview,
 and each strip's loop send red LED feedback when the MIDI output is open.
+While the focused deck is playing, its Play LED flashes at the playback BPM
+for the last 20% of the seekbar and at twice that rate for the last 10%.
+Songs without a detected BPM use 120 BPM for the warning.
 
 | Grid row, top to bottom | Left | Center-left | Center-right | Right |
 |---|---|---|---|---|
@@ -275,9 +278,11 @@ and leave Follow or slideshow mode, just like selecting a page with `screen`.
 
 Nudge releases go to the deck that was focused when the key was pressed, even
 if focus has since moved. Preview requires a separately opened `audio cue`
-device; the button never opens hardware or changes the master. Its red LED is
-on only while preview is armed. The K2 headphone jack uses USB playback 1–2;
-the rear RCA outputs 3–4 remain silent. See [headphone setup](audio.md#headphone-preview-on-the-xonek2).
+device; the button never opens hardware or changes the master. Its red LED
+flashes when the focused track's post-fader peak reaches 0 dBFS, even if
+preview is off. Otherwise it stays lit only while preview is armed. The K2
+headphone jack uses USB playback 1–2; the rear RCA outputs 3–4 remain silent.
+See [headphone setup](audio.md#headphone-preview-on-the-xonek2).
 Tap **Phones Shift** to switch the lower encoders to headphone controls without
 changing focus or the staged song. The left encoder adjusts volume by 2 percentage
 points per step; the right adjusts blend by 5 points per step, from focused cue only

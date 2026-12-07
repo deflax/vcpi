@@ -68,6 +68,9 @@ class _MidiHandle:
         self.handle = socket.socket()
         self.deleted = False
 
+    def send_message(self, data):
+        pass
+
     def close_port(self):
         self.handle.close()
 
