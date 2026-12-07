@@ -24,10 +24,11 @@ ScreenMode = Literal["pinned", "auto", "follow"]
 class TrackFocus:
     """Application-wide track selection, independent of routing and playback."""
 
-    def __init__(self):
+    def __init__(self, *, on_reselect: Callable[[], None] | None = None):
         self._lock = Lock()
         self._state = (0, 0)
         self._listeners = []
+        self._on_reselect = on_reselect
 
     def snapshot(self) -> tuple[int, int]:
         """Return zero-based track index and selection revision atomically."""
@@ -43,17 +44,22 @@ class TrackFocus:
             if callback in self._listeners:
                 self._listeners.remove(callback)
 
-    def select(self, index: int) -> None:
+    def select(self, index: int, *, reselect: bool = False) -> None:
+        """Change focus, or explicitly repeat it without a focus-change event."""
         if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < NUM_TRACKS:
             raise ValueError(f"track must be between 1 and {NUM_TRACKS}")
         with self._lock:
             current, revision = self._state
-            if index == current:
-                return
-            self._state = (index, revision + 1)
-            listeners = tuple(self._listeners)
-        for callback in listeners:
-            callback()
+            if index != current:
+                self._state = (index, revision + 1)
+                listeners = tuple(self._listeners)
+            else:
+                listeners = None
+        if listeners is not None:
+            for callback in listeners:
+                callback()
+        elif reselect and self._on_reselect is not None:
+            self._on_reselect()
 
 
 class SourceControl(NamedTuple):

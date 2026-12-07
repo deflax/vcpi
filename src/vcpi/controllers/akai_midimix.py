@@ -327,7 +327,7 @@ class MidiMixController:
             strip = SOLO_NOTES.index(note)
             field = "solo"
         elif note in REC_ARM_NOTES:
-            self._track_focus.select(self._bank_offset + REC_ARM_NOTES.index(note))
+            self._track_focus.select(self._bank_offset + REC_ARM_NOTES.index(note), reselect=True)
             return
         elif note in BANK_NOTES:
             self._select_bank(BANK_NOTES.index(note))

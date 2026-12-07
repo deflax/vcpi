@@ -208,7 +208,7 @@ class XoneK2Controller:
                 self._cue.toggle()
             return
         if note in FOCUS_NOTES:
-            self._focus.select(note - FOCUS_NOTES.start)
+            self._focus.select(note - FOCUS_NOTES.start, reselect=True)
             return
         if note == SONG_LOAD:
             if PHONES_SHIFT not in self._pressed:

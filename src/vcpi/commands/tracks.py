@@ -22,7 +22,7 @@ def focus(ctx, arg):
             raise ValueError("expected at most one track number")
         if parts:
             index = track_index(int(parts[0]))
-            ctx.host.track_focus.select(index)
+            ctx.host.track_focus.select(index, reselect=True)
     except ValueError as error:
         ctx.emit(f"Error: {error}")
         ctx.emit(f"Usage: {usage}")

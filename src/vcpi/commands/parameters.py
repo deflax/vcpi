@@ -92,7 +92,7 @@ def _builtin_control(ctx, tokens, *, writing=False):
             if writing:
                 if tokens[2] != "on":
                     raise ValueError(".focus only accepts on; select another track to move focus")
-                ctx.host.track_focus.select(index)
+                ctx.host.track_focus.select(index, reselect=True)
             _emit_track_focus(ctx, index, describe=not writing)
         elif name == TRACK_MIDI_IN_CONTROL:
             if target == "master":

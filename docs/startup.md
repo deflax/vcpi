@@ -153,8 +153,9 @@ focused deck's playlist, and `screen overview` returns to the first page.
 **Follow** is the startup default: it switches to Overview on clock, transport,
 or audio changes; Mixer on mixer adjustments or MIDI Mix bank changes; Playlist
 on song selection; Decks on other deck controls; and Track Focus on instrument
-source controls. Selecting a track brings up Decks for a deck, or Track Focus
-otherwise. Routine beat and playback progress do not switch pages.
+source controls. Selecting a track, even if it's already focused, brings up
+Decks for a deck or Track Focus otherwise. Routine beat and playback progress
+do not switch pages.
 `screen auto` rotates through the performance pages every 10 seconds, starting
 from the current page (or Overview if Signal Check was open).
 `screen follow` returns to Follow mode.

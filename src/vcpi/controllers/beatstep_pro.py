@@ -429,7 +429,7 @@ class BeatStepProController:
         button = self._buttons.get(number)
         if button is not None:
             if pressed:
-                self._track_focus.select(button)
+                self._track_focus.select(button, reselect=True)
                 self._focused_index()
             return
         number, pressed = self._gate(message, self.profile.pad_type)

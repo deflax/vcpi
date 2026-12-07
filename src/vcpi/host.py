@@ -40,7 +40,7 @@ class VcpiCore:
         self.loaded_session_name: Optional[str] = None
         self.loaded_session_path: Optional[Path] = None
         self.patches_dir = configured_patches_root()
-        self.track_focus = TrackFocus()
+        self.track_focus = TrackFocus(on_reselect=self._follow_track_focus)
         self.screen_pages = pages = ScreenPages()
         self.midi_inputs: list[MidiInputController] = []
         self.preferred_beatstep_input: str | None = None

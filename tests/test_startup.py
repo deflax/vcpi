@@ -11,10 +11,12 @@ from unittest.mock import patch
 
 from vcpi.audio.control import AudioEngine
 from vcpi.commands.cli import HostCLI
+from vcpi.deps import HAS_MIDO
 from vcpi.host import VcpiCore
 from vcpi.link import LinkSync, validate_bpm
 from vcpi.main import _boot_host, _build_parser
 from vcpi.models import InstrumentTrack
+from vcpi.presentation.screen_dashboard import DecksState, TrackState, screen_state
 
 
 class DeviceEngine(AudioEngine):
@@ -143,9 +145,40 @@ class StartupTests(unittest.TestCase):
             self.assertEqual(host.screen_pages.page, "decks")
             host.midimix.on_midi(([0x90, 26, 127], 0))
             self.assertEqual((host.screen_pages.page, host.midimix.bank_offset), ("mixer", 8))
+            host.xonek2.on_midi(([0x9E, 41, 127], 0))
+            self.assertIsInstance(screen_state(host), DecksState)
             self.assertEqual(host.track_focus.snapshot()[0], 1)
             host.timeline.bpm = 170
             self.assertEqual(host.screen_pages.page, "overview")
+
+    def test_selecting_the_same_track_returns_follow_to_the_focused_track(self):
+        host = self.boot("--no-restore")
+        cli = HostCLI(host, stdout=io.StringIO(), owns_host=False)
+        focus_before = host.track_focus.snapshot()
+        selectors = {
+            "MIDI Mix": lambda: host.midimix.on_midi(([0x90, 3, 127], 0)),
+            "Xone:K2": lambda: host.xonek2.on_midi(([0x9E, 40, 127], 0)),
+            "focus": lambda: cli.onecmd("focus 1"),
+            ".focus": lambda: cli.onecmd("set 1 .focus on"),
+        }
+        if HAS_MIDO:
+            selectors["BeatStep Pro"] = lambda: host.beatstep.on_midi(([0xBF, 20, 127], 0))
+        for control, select in selectors.items():
+            with self.subTest(control=control):
+                host.screen_pages.activity("mixer")
+                select()
+                self.assertEqual(screen_state(host), TrackState(1, "Empty track", "NO SOURCE"))
+                self.assertEqual(host.track_focus.snapshot(), focus_before)
+
+        host.screen_pages.activity("mixer")
+        host.xonek2.on_midi(([0xBE, 20, 127], 0))  # Encoder at the lower focus limit.
+        self.assertEqual(host.screen_pages.snapshot(), ("mixer", "follow"))
+        host.screen_pages.select("overview")
+        selectors["MIDI Mix"]()
+        self.assertEqual(host.screen_pages.snapshot(), ("overview", "pinned"))
+        host.screen_pages.enable_auto()
+        selectors["MIDI Mix"]()
+        self.assertEqual(host.screen_pages.snapshot(), ("overview", "auto"))
 
     def test_restore_preserves_setup_and_reopens_saved_audio(self):
         self.session(bpm=93, link_enabled=True, master_gain=0.45,
