@@ -13,7 +13,7 @@ import psutil
 from PIL import Image, ImageDraw, ImageFont
 
 from vcpi.controllers.akai_midimix import STRIPS_PER_BANK
-from vcpi.deck_bank import current_song_label, playlist_by_bpm
+from vcpi.deck_bank import current_song_label, deck_loop_bars_label, deck_loop_display_bars, playlist_by_bpm
 from vcpi.models import SCREEN_PAGES, SourceControl
 from vcpi.presentation.banner import SHORT_REVISION
 from vcpi.presentation.logo import logo_colour
@@ -41,6 +41,7 @@ _STATES = {
 _SURFACE = "#16111f"
 _LINE = "#51445f"
 _CLOCKS = {"internal": "Internal", "link": "Ableton Link", "beatstep": "BeatStep Pro"}
+_DECK_LOOP_LABELS = {"looping": "ACTIVE", "resize queued": "RESIZE"}
 _BAR_BEATS = int(MusicalTimeline.BAR)
 _HEADER_BASELINE = 33
 _CPU_TILE = (160, 12, 64, 26)
@@ -144,6 +145,8 @@ class FeaturedDeck(NamedTuple):
     playing: bool
     sync: str
     loop: str
+    loop_bars: float
+    queued_loop_bars: float | None = None
 
 
 class DecksState(NamedTuple):
@@ -302,7 +305,9 @@ def decks_state(host: VcpiCore) -> DecksState:
     featured = FeaturedDeck(
         number, current_song_label(deck, name), bool(deck.get("play")),
         "ACTIVE" if deck.get("sync_active") else "ARMED" if deck.get("sync") else "OFF",
-        "ACTIVE" if loop == "looping" else loop.upper(),
+        _DECK_LOOP_LABELS.get(loop) or loop.upper(),
+        deck_loop_display_bars(deck),
+        deck.get("loop_bars") if loop == "resize queued" else None,
     )
     duration = max(0, int(deck.get("duration", 0)))
     elapsed = max(0, int(deck.get("position", 0)))
@@ -980,7 +985,12 @@ class _Dashboard(Generic[_Tile]):
                           _GREEN if deck.playing else _AMBER, font=self._fonts[17], anchor="rm")
                 draw.text((0, 92), f"SYNC {deck.sync}", _GREEN if deck.sync == "ACTIVE" else _MUTED,
                           font=self._fonts[15], anchor="lm")
-                draw.text((width - 1, 92), f"LOOP {deck.loop}", _GREEN if deck.loop != "OFF" else _MUTED,
+                bars = deck.loop_bars
+                length = f"{deck_loop_bars_label(bars)} {'BARS' if bars > 1 else 'BAR'}"
+                if (queued := deck.queued_loop_bars) is not None:
+                    length += f" TO {deck_loop_bars_label(queued)} {'BARS' if queued > 1 else 'BAR'}"
+                draw.text((width - 1, 92), f"LOOP {deck.loop} / {length}",
+                          _GREEN if deck.loop != "OFF" else _MUTED,
                           font=self._fonts[15], anchor="rm")
                 if title is not None:
                     tile.paste(title, (0, _DECK_TITLE_Y - 54))

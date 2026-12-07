@@ -296,6 +296,43 @@ class ScreenDashboardTests(unittest.TestCase):
         self.assertGreater((right[0] + right[2]) / 2, centered_meter.width / 2)
         self.assertEqual(pages.page, "decks")
 
+    def test_decks_page_repaints_when_only_the_loop_size_changes(self):
+        pages = ScreenPages()
+        pages.select("decks")
+        deck = {"track_title": "Breaks", "play": True}
+        track = SimpleNamespace(name="Deck", source_type="deck", deck=deck)
+        host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
+                                               engine=SimpleNamespace(tracks=[track])))
+        dashboard = Dashboard((480, 320))
+        svg = SvgDashboard()
+        previous = screen_state(host)
+        (_, _, image), = dashboard.updates(previous)
+        for i, (state, selected, active, label) in enumerate((
+            ("off", 1, 0, "OFF / 1 BAR"),
+            ("armed", 1/32, 0, "ARMED / 1/32 BAR"),
+            ("looping", 32, 32, "ACTIVE / 32 BARS"),
+            ("resize queued", 1/16, 32, "RESIZE / 32 BARS TO 1/16 BAR"),
+            ("resize queued", 1/32, 32, "RESIZE / 32 BARS TO 1/32 BAR"),
+            ("looping", 1/32, 1/32, "ACTIVE / 1/32 BAR"),
+            ("looping", 4, 4, "ACTIVE / 4 BARS"),
+            ("exit queued", 2, 4, "EXIT QUEUED / 4 BARS"),
+            ("off", 2, 0, "OFF / 2 BARS"),
+        )):
+            with self.subTest(label=label):
+                deck.update(loop_state=state, loop_bars=selected, active_loop_bars=active)
+                updated = screen_state(host)
+                frame = svg.frame(updated, now=i)
+                assert frame is not None
+                self.assertIn(f">LOOP {label}</text>".encode(), frame)
+                (x, y, tile), = dashboard.updates(updated, previous)
+                self.assertIsNotNone(ImageChops.difference(
+                    image.crop((x, y, x + tile.width, y + tile.height)), tile,
+                ).getbbox())
+                image.paste(tile, (x, y))
+                (_, _, fresh), = dashboard.updates(updated)
+                self.assertEqual(image.tobytes(), fresh.tobytes())
+                previous = updated
+
     def test_deck_song_displays_use_applied_tags_and_fall_back_without_them(self):
         def chunk(name: bytes, data: bytes) -> bytes:
             return name + struct.pack("<I", len(data)) + data + b"\0" * (len(data) % 2)
@@ -524,7 +561,7 @@ class ScreenDashboardTests(unittest.TestCase):
 
     def test_deck_marquee_moves_only_long_labels_and_resets_after_track_changes(self):
         dashboard = Dashboard((480, 320))
-        featured = FeaturedDeck(1, "Artist - A song title that cannot fit on the featured deck", False, "OFF", "OFF")
+        featured = FeaturedDeck(1, "Artist - A song title that cannot fit on the featured deck", False, "OFF", "OFF", 16)
         others = ((2, "Second Artist - A long song title in the playing decks list"), (3, "Short - Song"))
         state = DecksState(featured, (0, 120), (0, 0), others, 0)
         (_, _, image), = dashboard.updates(state, now=0)

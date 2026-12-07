@@ -26,6 +26,13 @@ def deck_loop_bars_label(bars: float) -> str:
     return _LOOP_LABEL_BY_BARS[bars]
 
 
+def deck_loop_display_bars(deck: dict) -> float:
+    """Prefer the held length until a resize or exit takes effect."""
+    if deck.get("loop_state") not in (None, "off") and (active := deck.get("active_loop_bars")):
+        return active
+    return deck.get("loop_bars", 16)
+
+
 def _text(value, label):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{label} must be a nonempty string")

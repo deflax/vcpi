@@ -44,8 +44,8 @@ class ScreenSvgTests(unittest.TestCase):
                             *(MixerStrip(n, False) for n in range(2, 9))))
         cases = (
             (overview, {"1/7  OVERVIEW", "127.3", "Studio Audio"}),
-            (DecksState(FeaturedDeck(2, "Current Song", True, "ACTIVE", "OFF"), (30, 180), (0.25, 0.1), (), 0),
-             {"2/7  DECKS", "Current Song", "-2:30", "NUDGE +0.10"}),
+            (DecksState(FeaturedDeck(2, "Current Song", True, "ACTIVE", "OFF", 16), (30, 180), (0.25, 0.1), (), 0),
+             {"2/7  DECKS", "Current Song", "-2:30", "NUDGE +0.10", "LOOP OFF / 16 BARS"}),
             (mixer, {"3/7  MIXER", "MASTER", "OVER"}),
             (PlaylistState(2, 4, (PlaylistRow(4, "Loaded Song", 124, "LOADED"),)),
              {"4/7  PLAYLIST", "Loaded Song", "124.0 BPM"}),

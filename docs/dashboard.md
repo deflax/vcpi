@@ -23,7 +23,10 @@ below the timing readouts.
 
 ## Decks — `screen decks`
 
-The featured deck shows playback progress, sync, loop state, and phase offset.
+The featured deck shows playback progress, sync, loop state and length in bars,
+and phase offset. If the loop is off or waiting to start, it shows the selected
+length. A queued resize shows both the current and selected lengths
+(`LOOP RESIZE / 32 BARS TO 1/32 BAR`). A queued exit shows the length still in effect.
 Other playing decks are listed below it.
 
 ![Decks showing Night Drive on track 2 with active sync and looping, plus two other playing decks](images/dashboard/decks.png)
