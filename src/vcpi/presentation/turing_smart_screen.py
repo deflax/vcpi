@@ -45,8 +45,7 @@ def _logo_frame() -> bytes:
     scale = (_WIDTH - 48) // columns
     left = (_WIDTH - columns * scale) // 2
     top = (_HEIGHT - len(logo) * scale) // 2
-    bg_red, bg_green, bg_blue = 16, 24, 34
-    background = _rgb565(bg_red, bg_green, bg_blue)
+    background = _rgb565(0, 0, 0)
     blank_cell = background * scale
     blank_row = background * _WIDTH
     rows = [blank_row] * top
@@ -60,7 +59,7 @@ def _logo_frame() -> bytes:
             red, green, blue = logo_colour(x, y, columns, len(logo))
             if cell == "░":
                 # Blend the terminal's shaded blocks into the LCD background.
-                red, green, blue = (red + bg_red) // 2, (green + bg_green) // 2, (blue + bg_blue) // 2
+                red, green, blue = red // 2, green // 2, blue // 2
             row.append(_rgb565(red, green, blue) * scale)
         row.append(background * (_WIDTH - left - len(line) * scale))
         rows.extend([b"".join(row)] * scale)

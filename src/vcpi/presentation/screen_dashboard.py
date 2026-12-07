@@ -25,16 +25,17 @@ from vcpi.timeline import MusicalTimeline, TimelineSnapshot
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
 
-_BACKGROUND = "#101822"
-_TEXT = "#f2f6fc"
-_MUTED = "#a4b5c8"
-_ACCENT = "#63d9fa"
-_STATES = {"RUNNING": "#77e4ab", "LIVE": "#77e4ab", "STOPPED": "#ffc673", "FAILED": "#ff8b89"}
+_BACKGROUND = "#000000"
+_TEXT = "#ffffff"
+_MUTED = "#c2bacb"
+_ACCENT = "#b050f1"  # Logo purple, lightened just enough for small LCD labels.
+_TIMING = "#ffe037"
+_STATES = {"RUNNING": "#00c600", "LIVE": "#00c600", "STOPPED": "#ffc673", "FAILED": "#ff8b89"}
 _GREEN = _STATES["LIVE"]
 _AMBER = _STATES["STOPPED"]
 _RED = _STATES["FAILED"]
-_SURFACE = "#1a2734"
-_LINE = "#36485a"
+_SURFACE = "#16111f"
+_LINE = "#51445f"
 _CLOCKS = {"internal": "Internal", "link": "Ableton Link", "beatstep": "BeatStep Pro"}
 _BAR_BEATS = int(MusicalTimeline.BAR)
 _HEADER_BASELINE = 33
@@ -512,7 +513,7 @@ class Dashboard:
             draw.text((revision_x, _HEADER_BASELINE), SHORT_REVISION, _MUTED, font=self._fonts[13], anchor="ls")
         name = "TRACK FOCUS" if page == "track" else "SIGNAL CHECK" if page == "signal" else page.upper()
         label = f"{SCREEN_PAGES.index(page) + 1}/{len(SCREEN_PAGES)}  {name}"
-        draw.text((448, _HEADER_BASELINE), label, _MUTED, font=self._fonts[13], anchor="rs")
+        draw.text((448, _HEADER_BASELINE), label, _ACCENT, font=self._fonts[13], anchor="rs")
         draw.line((32, 46, 447, 46), _LINE)
         return image
 
@@ -536,7 +537,7 @@ class Dashboard:
             x = beat * cell_width
             active = beat == phase
             draw.rounded_rectangle((x, 0, x + cell_width - 5, height - 1), radius=3,
-                                   fill=_ACCENT if active else _SURFACE, outline=_ACCENT if active else _LINE)
+                                   fill=_TIMING if active else _SURFACE, outline=_TIMING if active else _LINE)
         return tile
 
 
@@ -605,7 +606,10 @@ class Dashboard:
             font = self._fonts[size]
             if index == 0 and font.getlength(text) > width:
                 font = self._fonts[44]
-            colour = _STATES[text] if index in (2, 3) else _TEXT
+            if index in (2, 3):
+                colour = _STATES[text]
+            else:
+                colour = _TIMING if index in (0, 5) and value is not None else _TEXT
             ImageDraw.Draw(tile).text((0, height // 2), _clip(text, width, font),
                                      colour, font=font, anchor="lm")
             if full is not None:
@@ -893,7 +897,7 @@ class Dashboard:
                 draw.rectangle((0, 24, 415, 29), fill=_LINE)
                 filled = round(416 * elapsed / total) if total else 0
                 if filled:
-                    draw.rectangle((0, 24, filled - 1, 29), fill=_ACCENT)
+                    draw.rectangle((0, 24, filled - 1, 29), fill=_TIMING)
             yield 32, 180, tile
         old_others = previous.others if previous is not None else ()
         repaint = previous is None or (state.others, state.hidden) != (old_others, previous.hidden)

@@ -563,6 +563,7 @@ class ScreenDashboardTests(unittest.TestCase):
         for state, previous in ((decks, overview), (mixer, decks), (overview, mixer)):
             (x, y, image), = dashboard.updates(state, previous)
             self.assertEqual((x, y, image.size), (0, 0, (480, 320)))
+            self.assertEqual(image.getpixel((0, 0)), (0, 0, 0))
             (_, _, initial), = dashboard.updates(state)
             self.assertEqual(image.tobytes(), initial.tobytes())
             wordmark = image.crop((32, 0, 112, 46))
@@ -611,13 +612,13 @@ class ScreenDashboardTests(unittest.TestCase):
         controls = MixerControls(0, (0, 0, 0), False, False)
         strips = (MixerStrip(1, True, controls), *(MixerStrip(i, False) for i in range(2, 9)))
         silent = MixerState(0, MasterStrip(0, None), True, strips)
-        colours = {ImageColor.getrgb(colour) for colour in ("#77e4ab", "#ffc673", "#ff8b89")}
+        (_, _, baseline), = dashboard.updates(silent)
 
         def filled(db):
             state = silent._replace(strips=(strips[0]._replace(peak_db=db), *strips[1:]))
             (_, _, image), = dashboard.updates(state)
             # Scan a column through the bar, above the readout and controls.
-            return [y for y in range(84, 224) if image.getpixel((26, y)) in colours]
+            return [y for y in range(84, 224) if image.getpixel((26, y)) != baseline.getpixel((26, y))]
 
         full = filled(0)
         self.assertGreater(len(full), 120)

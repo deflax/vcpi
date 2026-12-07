@@ -50,6 +50,7 @@ class StartupScreenTests(unittest.TestCase):
         self.assertEqual(len(frame), width * height * 2)
         pixels = struct.unpack(f"<{width * height}H", frame)
         background = pixels[0]
+        self.assertEqual(background, 0)  # Pure black in RGB565.
         artwork = [divmod(i, width) for i, pixel in enumerate(pixels) if pixel != background]
         colors = {pixels[y * width + x] for y, x in artwork}
         self.assertIn(0xFF06, colors)  # Yellow at the left.
