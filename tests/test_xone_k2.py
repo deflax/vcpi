@@ -9,7 +9,7 @@ from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.host import VcpiCore
 from vcpi.midi import MidiOutPort
 from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
-from vcpi.presentation.screen_dashboard import Dashboard, DecksState, PlaylistState, screen_state
+from vcpi.presentation.screen_dashboard import Dashboard, PlaylistState, screen_state
 
 
 class XoneK2Tests(unittest.TestCase):
@@ -79,7 +79,9 @@ class XoneK2Tests(unittest.TestCase):
         self.tap(38)
         self.tap(39)
         self.tap(39)
-        self.tap(34)
+        self.tap(26)
+        for note in (32, 33, 34):  # E, F and G no longer issue deck controls.
+            self.tap(note)
         self.assertEqual(self.engine.enqueue_param_change.call_args_list, [
             call(0, "loop_bars", 8, generation=2), call(0, "loop_bars", 16, generation=2),
             call(0, "loop_bars", 8, generation=2), call(1, "sync", True, generation=3),
@@ -90,12 +92,9 @@ class XoneK2Tests(unittest.TestCase):
             call(1, "cue_jump", generation=3), call(1, "cue_set", generation=3),
             call(1, "phase_reset", generation=3),
         ])
-        self.cc(20, 63)
-        self.assertEqual(self.focus.snapshot()[0], 15)
+        self.focus.select(15)
         self.tap(36)  # Empty focus doesn't route to another deck.
         self.assertEqual(self.engine.enqueue_deck_command.call_count, 5)
-        self.cc(20, 64)
-        self.assertEqual(self.focus.snapshot()[0], 0)
 
     def test_grid_jumps_target_only_the_focused_deck(self):
         self.tap(41)
@@ -107,21 +106,22 @@ class XoneK2Tests(unittest.TestCase):
             call(1, "beat_jump", beats, generation=3) for beats in (-16, -4, 4, 16)
         ])
 
-    def test_screen_shortcuts_and_cancel_staged_song_do_not_change_playback(self):
+    def test_follow_playlist_and_cancel_staged_song_do_not_change_playback(self):
         deck = self.engine.tracks[0].deck
         deck.update(track_id="one", index=1, play=True, sync_filter=False, tracks=[
             {"id": song, "title": song, "path": f"/missing/{song}.wav"} for song in ("one", "two")
         ])
         host = cast(VcpiCore, SimpleNamespace(engine=self.engine, screen_pages=self.pages,
                                               track_focus=self.focus, xonek2=self.k2))
-        self.pages.enable_auto()
-        self.tap(24)
+        self.pages.select("decks")
+        self.tap(14)
         self.assertEqual(self.pages.snapshot(), ("decks", "pinned"))
-        self.assertIsInstance(screen_state(host), DecksState)
         self.pages.enable_follow()
-        self.tap(25)
-        self.assertEqual(self.pages.snapshot(), ("playlist", "pinned"))
+        self.tap(14)
+        self.assertEqual(self.pages.snapshot(), ("playlist", "follow"))
+        self.pages.activity("decks")
         self.cc(21, 1)
+        self.assertEqual(self.pages.snapshot(), ("playlist", "follow"))
         self.assertEqual([row.status for row in screen_state(host).rows], ["LOADED", "SELECT"])
         self.tap(35)
         self.assertEqual([row.status for row in screen_state(host).rows], ["LOADED", ""])
@@ -131,16 +131,16 @@ class XoneK2Tests(unittest.TestCase):
         self.assertEqual(self.focus.snapshot()[0], 0)
 
     def test_nudges_release_to_original_generations(self):
-        self.midi(0x9E, 32, 127)
-        self.midi(0x9E, 33, 127)  # Opposing held nudges cancel.
-        self.midi(0x9E, 33, 127)  # Duplicate note-on shouldn't retrigger a nudge.
+        self.midi(0x9E, 24, 127)
+        self.midi(0x9E, 25, 127)  # Opposing held nudges cancel.
+        self.midi(0x9E, 25, 127)  # Duplicate note-on shouldn't retrigger a nudge.
         self.tap(41)
-        self.midi(0x9E, 32, 0)    # Note-on with zero velocity is a release.
-        self.midi(0x9E, 32, 127)  # A new nudge belongs to the newly focused deck.
+        self.midi(0x9E, 24, 0)    # Note-on with zero velocity is a release.
+        self.midi(0x9E, 24, 127)  # A new nudge belongs to the newly focused deck.
         self.k2.clear_deck_holds(track_index=1)
         self.k2.close_input()
-        self.midi(0x8E, 32, 127)  # Stale wire release after clearing is harmless.
-        self.midi(0x8E, 33, 127)
+        self.midi(0x8E, 24, 127)  # Stale wire release after clearing is harmless.
+        self.midi(0x8E, 25, 127)
         self.assertEqual(self.engine.enqueue_param_change.call_args_list, [
             call(0, "nudge", -1.0, generation=2), call(0, "nudge", 0.0, generation=2),
             call(0, "nudge", 1.0, generation=2), call(1, "nudge", -1.0, generation=3),
@@ -210,13 +210,16 @@ class XoneK2Tests(unittest.TestCase):
             {"id": song, "title": song} for song in ("one", "two", "three")
         ])
         self.cc(21, 1)  # Stage two.
-        self.midi(0x9E, 26, 127)
-        self.midi(0x9E, 26, 127)  # Duplicate note-on does not toggle again.
-        self.midi(0x9E, 26, 0)  # Releasing leaves the mode on.
+        self.pages.enable_follow()
+        self.pages.activity("decks")
+        self.midi(0x9E, 27, 127)
+        self.midi(0x9E, 27, 127)  # Duplicate note-on does not toggle again.
+        self.midi(0x9E, 27, 0)  # Releasing leaves the mode on.
         self.cc(21, 1)  # Does not browse to three, even without a cue device.
         self.tap(14)
+        self.assertEqual(self.pages.snapshot(), ("decks", "follow"))
         self.engine.enqueue_deck_selection.assert_not_called()
-        self.tap(26)  # Return to deck controls.
+        self.tap(27)  # Return to deck controls.
         self.tap(14)
         self.engine.enqueue_deck_selection.assert_called_once_with(0, 2, "two", generation=track.generation)
 
@@ -242,16 +245,16 @@ class XoneK2Tests(unittest.TestCase):
         self.focus.select(4)
         self.assertEqual(messages, [[0x8E, 41, 127], [0x8E, 36, 127], [0x8E, 39, 127]])
         messages.clear()
-        self.tap(26)
-        self.assertEqual(messages, [[0x9E, 26, 127]])
+        self.tap(27)
+        self.assertEqual(messages, [[0x9E, 27, 127]])
         messages.clear()
-        self.tap(26)
-        self.assertEqual(messages, [[0x8E, 26, 127]])
+        self.tap(27)
+        self.assertEqual(messages, [[0x8E, 27, 127]])
         messages.clear()
-        self.tap(26)
+        self.tap(27)
         messages.clear()
         self.k2.close_input()
-        self.assertEqual(messages, [[0x8E, 26, 127]])
+        self.assertEqual(messages, [[0x8E, 27, 127]])
         messages.clear()
         self.k2.close_output()
         self.assertEqual(messages, [[0x8E, 52, 127]])

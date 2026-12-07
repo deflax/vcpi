@@ -104,7 +104,7 @@ class DeckClockTests(unittest.TestCase):
         with (patch("vcpi.host.time.monotonic", return_value=10.0) as clock,
               patch("vcpi.controllers.xone_k2.monotonic", clock)):
             def send(message):
-                if message[1] == 27:
+                if message[1] == 26:
                     messages.append((clock.return_value, message[0]))
 
             port.send.side_effect = send

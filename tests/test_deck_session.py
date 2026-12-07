@@ -356,6 +356,56 @@ class DeckSessionTests(unittest.TestCase):
         self.assertEqual(completed["tracks"], entries)
         self.assertEqual(completed["track_id"], "first")
 
+    def test_k2_phase_detents_accumulate_clamp_and_leave_focus_alone(self):
+        host = self.host()
+        for index, entry in enumerate(self.entries):
+            host.load_deck(index, entry["path"], sync_filter=False)
+        controller = host.xonek2
+        controller.on_midi(([0x9E, 41, 127], 0))  # Focus the second deck.
+        focus = host.track_focus.snapshot()
+        self.assertEqual(focus[0], 1)
+        host.engine.set_parameter(1, "phase_offset", 0.125)
+
+        for values, expected in (((1, 1, 127), 0.125 + 1 / 128),
+                                 ((63, 63), 0.5), ((64, 64), -0.5)):
+            for value in values:
+                controller.on_midi(([0xBE, 20, value], 0))
+            self.await_status(host, 1, lambda s: s["phase_offset"] == expected)
+
+        controller.on_midi(([0x9E, 26, 127], 0))  # O resets before the next detent.
+        controller.on_midi(([0xBE, 20, 127], 0))
+        self.await_status(host, 1, lambda s: s["phase_offset"] == -1 / 128)
+        self.assertEqual(host.track_focus.snapshot(), focus)
+        self.assertEqual(host.engine.tracks[0].deck["phase_offset"], 0)
+
+    def test_unshifted_k2_confirmation_can_return_to_loaded_song(self):
+        host = self.host()
+        track = host.load_deck(0, str(self.root), sync_filter=False)
+        first, second = (entry["id"] for entry in track.deck["tracks"])
+        controller = host.xonek2
+
+        def tap(note):
+            controller.on_midi(([0x9E, note, 127], 0))
+            controller.on_midi(([0x8E, note, 127], 0))
+
+        host.screen_pages.enable_follow()
+        tap(14)
+        self.assertEqual(host.screen_pages.snapshot(), ("playlist", "follow"))
+        tap(37)  # Cue Jump also brings the Decks page back in Follow mode.
+        self.assertEqual(host.screen_pages.snapshot(), ("decks", "follow"))
+        tap(27)
+        tap(27)  # Return to playlist mode before using the encoder.
+        controller.on_midi(([0xBE, 21, 1], 0))
+        self.assertEqual(host.screen_pages.snapshot(), ("playlist", "follow"))
+        tap(14)
+        # With audio stopped the second song is still pending when we turn back.
+        pending = self.await_status(host, 0, lambda s: s["loading"] and s["requested_track_id"] == second)
+        self.assertEqual(pending["track_id"], first)
+        controller.on_midi(([0xBE, 21, 127], 0))
+        tap(14)
+        status = self.await_status(host, 0, lambda s: not s["loading"] and s["requested_track_id"] == first)
+        self.assertEqual(status["track_id"], first)
+
     def test_sort_bpm_renumbers_slots_and_persists_without_reloading(self):
         song = self.pulse_song(83)
         entries = [

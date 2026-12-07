@@ -295,7 +295,7 @@ class HeadphoneCue:
                                              device['index'], device['name'])
                         with self._state_lock:
                             self._worker = worker
-                            self._state = CueStatus(device['index'], device['name'])
+                            self._route_locked(CueStatus(device['index'], device['name'], armed=True))
                         threading.Thread(target=self._watch, args=(worker,), name='vcpi-cue-watch',
                                          daemon=True).start()
                     except BaseException as error:
@@ -358,28 +358,19 @@ class HeadphoneCue:
             self._engine.enqueue_cue(index, state.level, state.mix)
         except (BufferError, RuntimeError) as error:
             # A missed disarm/focus must never leave the old track audible.
-            # The MIDI path signals EOF; the watchdog does the blocking cleanup.
+            # Signal EOF; the watchdog does the blocking cleanup.
             self._state = CueStatus(error=str(error))
             self._worker.stop.close()
             return
         self._state = state
 
-    def _set_armed(self, enabled):
+    def arm(self, enabled: bool):
         with self._state_lock:
             state = self._state
             if state.index is None:
-                if enabled is None:
-                    return  # K2 button never opens an audio device.
                 raise ValueError('cue output is not open')
-            armed = not state.armed if enabled is None else enabled
-            self._route_locked(replace(state, armed=armed))
+            self._route_locked(replace(state, armed=enabled))
         self._notify()
-
-    def arm(self, enabled: bool):
-        self._set_armed(enabled)
-
-    def toggle(self):
-        self._set_armed(None)
 
     def set_level(self, level: float):
         self._set_knob("level", level)

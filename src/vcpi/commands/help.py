@@ -130,13 +130,13 @@ HELP_TOPICS = {
     "audio cue": ("Monitor the focused track on headphones",
                   "audio cue\naudio cue devices\naudio cue start <device>\naudio cue on|off\naudio cue level <0..1>\naudio cue mix <0..1>\naudio cue stop",
                   "Start master audio first. Select a different stereo device by index or quoted full name.",
-                  "Opens disarmed at level 0.1 with the mix set to focused cue only. Preview is post-inserts/EQ, pre-fader. "
+                  "Starts on the focused track at level 0.1 with the mix set to focused cue only. Preview is post-inserts/EQ, pre-fader. "
                   "Bare audio cue shows status. No cue settings are restored."),
     "audio cue devices": ("Refresh the headphone device list", "audio cue devices", "No arguments or options.",
                           "Probes current outputs without interrupting the master. Use after connecting or replugging the K2."),
     "audio cue start": ("Open a separate headphone output", "audio cue start <device>",
                         "device: explicit zero-based index or quoted full name, not the master output.",
-                        "Starts disarmed at level 0.1. Use the K2's USB audio device for headphones on channels 1–2."),
+                        "Starts preview at level 0.1 and follows track focus. Use the K2's USB audio device for headphones on channels 1–2."),
     "audio cue stop": ("Close headphone output", "audio cue stop", "No arguments or options.",
                        "Disarms and closes the secondary device without stopping the master."),
     "audio cue on": ("Arm headphone preview", "audio cue on", "No arguments or options.",

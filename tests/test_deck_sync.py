@@ -1150,10 +1150,12 @@ class NativeDeckSyncTests(unittest.TestCase):
             plugin.set_parameter("play", True)
         self.render(decks, 8.125)
         plugin, runner = decks[1]
-        for offset in (0.25, -0.20, 0):
+        for offset in (0.25, -0.20, 0, 0.125):
             with self.subTest(offset=offset):
                 before = plugin.deck_status()
-                if offset:
+                if offset == 0.125:
+                    plugin.deck_command("phase_adjust", offset - before["phase_offset"])
+                elif offset:
                     plugin.set_parameter("phase_offset", offset)
                 else:
                     plugin.deck_command("phase_reset")

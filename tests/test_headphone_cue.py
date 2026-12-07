@@ -126,13 +126,12 @@ class HeadphoneCueTests(unittest.TestCase):
         audio(CommandContext(self.host, lines.append), args)
         return '\n'.join(lines)
 
-    def test_explicit_arm_follows_shared_focus_until_disarm_and_reopen(self):
-        self.assertIn('off | level=0.1 | mix=0', self.command('cue start "Xone K2"'))
+    def test_start_follows_shared_focus_until_disarm_and_reopen(self):
         self.host.track_focus.select(3)
+        self.assertIn('on (track 4) | level=0.1 | mix=0', self.command('cue start "Xone K2"'))
+        self.engine.enqueue_cue.assert_called_once_with(3, 0.1, 0)
         self.command('cue level 0.25')
         self.assertIn('mix=0.5', self.command('cue mix 0.5'))
-        self.engine.enqueue_cue.assert_not_called()
-        self.assertIn('on (track 4)', self.command('cue on'))
         self.engine.enqueue_cue.assert_called_with(3, 0.25, 0.5)
         self.host.track_focus.select(8)
         self.engine.enqueue_cue.assert_called_with(8, 0.25, 0.5)
@@ -145,17 +144,20 @@ class HeadphoneCueTests(unittest.TestCase):
         self.engine.enqueue_cue.assert_called_with(-1, 0.05, 0.5)
         self.engine.enqueue_cue.reset_mock()
         self.host.track_focus.select(0)
-        self.assertIn('off | level=0.1 | mix=0', self.command('cue start 1'))
         self.engine.enqueue_cue.assert_not_called()
+        self.assertIn('on (track 1)', self.command('cue on'))
+        self.engine.enqueue_cue.assert_called_once_with(0, 0.05, 0.5)
+        self.assertIn('on (track 1) | level=0.1 | mix=0', self.command('cue start 1'))
+        self.engine.enqueue_cue.assert_called_with(0, 0.1, 0)
         self.assertEqual(self.engine.requests, [])
 
     def test_k2_phones_shift_adjusts_headphones_and_keeps_all_strip_eq(self):
         self.engine.enqueue_track_change = Mock()
         self.engine.tracks[3] = InstrumentTrack("Synth", "", None, source_type="pd", generation=4)
         k2 = self.host.xonek2
-        k2.on_midi(([0x9E, 26, 127], 0))  # Tap the pad immediately left of Preview.
-        k2.on_midi(([0x8E, 26, 127], 0))
-        k2.on_midi(([0xBE, 20, 1], 0))  # A closed output cannot open or change focus.
+        k2.on_midi(([0x9E, 27, 127], 0))  # Tap P for Phones Shift.
+        k2.on_midi(([0x8E, 27, 127], 0))
+        k2.on_midi(([0xBE, 20, 1], 0))  # Turning in Phones Shift can't open the cue device.
         self.assertIn('closed', self.command('cue'))
         self.assertEqual(self.host.track_focus.snapshot()[0], 0)
         self.host.start_cue(1)
@@ -166,22 +168,31 @@ class HeadphoneCueTests(unittest.TestCase):
             call(3, generation=4, eq_high=6.0), call(3, generation=4, eq_mid=-24.0),
             call(3, generation=4, eq_low=0.0),
         ])
-        self.assertIn('off | level=0.1 | mix=0', self.command('cue'))
+        self.assertIn('on (track 1) | level=0.1 | mix=0', self.command('cue'))
 
         for cc, value in ((20, 5), (21, 10)):
             k2.on_midi(([0xBE, cc, value], 0))
-        self.engine.enqueue_cue.assert_not_called()
-        self.assertIn('off | level=0.2 | mix=0.5', self.command('cue'))
-        k2.on_midi(([0x9E, 27, 127], 0))
         self.engine.enqueue_cue.assert_called_with(0, 0.2, 0.5)
+        self.engine.enqueue_cue.reset_mock()
+        self.engine.tracks[0] = InstrumentTrack("Deck", "", None, source_type="deck", generation=3)
+        self.engine.enqueue_deck_command = Mock()
+        for note in (26, 27, 27):  # O resets phase; neither O nor P toggles cue.
+            k2.on_midi(([0x9E, note, 127], 0))
+            k2.on_midi(([0x8E, note, 127], 0))
+        self.engine.enqueue_cue.assert_not_called()
+        self.assertIn('on (track 1) | level=0.2 | mix=0.5', self.command('cue'))
         for cc, value in ((20, 64), (21, 63)):
             k2.on_midi(([0xBE, cc, value], 0))  # Two's complement: -64 and +63.
         self.engine.enqueue_cue.assert_called_with(0, 0, 1)
 
+        self.engine.enqueue_cue.reset_mock()
         k2.close_input()  # Closing the input resets the latched mode.
         k2.on_midi(([0xBE, 20, 1], 0))
-        self.assertEqual(self.host.track_focus.snapshot()[0], 1)
-        self.engine.enqueue_cue.assert_called_with(1, 0, 1)
+        self.assertEqual(self.host.track_focus.snapshot()[0], 0)
+        self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
+            call(0, "phase_reset", generation=3), call(0, "phase_adjust", 1 / 128, generation=3),
+        ])
+        self.engine.enqueue_cue.assert_not_called()
 
     def test_master_identity_required_and_rejection_does_not_replace_open_preview(self):
         self.engine.running = False
@@ -191,7 +202,6 @@ class HeadphoneCueTests(unittest.TestCase):
         self.assertIn('physical master', self.command('cue start 1'))
         self.engine.audio_output_name = 'Pi DAC'
         self.command('cue start 1')
-        self.command('cue on')
         for selector in ('0', '"Pi DAC"', 'default', 'unknown'):
             self.assertIn('Error:', self.command('cue start ' + selector))
             self.assertIn('on (track 1)', self.command('cue'))
@@ -210,7 +220,6 @@ class HeadphoneCueTests(unittest.TestCase):
     def test_master_stop_and_restart_release_cue(self):
         for action in (self.host.start_audio, self.host.stop_audio):
             self.host.start_cue(1)
-            self.host.cue.arm(True)
             pid = self.host.cue._worker.process.pid
             action()
             self.assertIn('closed', self.command('cue'))
@@ -227,10 +236,7 @@ class HeadphoneCueTests(unittest.TestCase):
         self.assertIn('closed', self.command('cue'))
         self.assertEqual(self.engine.requests, [])
 
-    def test_k2_non_deck_toggle_and_stalled_worker_extinguishes_led(self):
-        with patch.object(cue, '_STALL_TIMEOUT', 1.0):
-            self.host.start_cue(3)
-        pid = self.host.cue._worker.process.pid
+    def test_stalled_worker_extinguishes_cue_led_without_affecting_master(self):
         off = threading.Event()
         messages = []
         port = Mock(spec=MidiOutPort)
@@ -238,15 +244,16 @@ class HeadphoneCueTests(unittest.TestCase):
 
         def led(message):
             messages.append(message)
-            if message == [0x8E, 27, 127] and [0x9E, 27, 127] in messages:
+            if message == [0x8E, 26, 127] and [0x9E, 26, 127] in messages:
                 off.set()
 
         port.send.side_effect = led
         self.host.xonek2._output = port
-        for status in (0x9E, 0x9E, 0x8E):  # Only the first press toggles.
-            self.host.xonek2.on_midi(([status, 27, 127], 0))
+        with patch.object(cue, '_STALL_TIMEOUT', 1.0):
+            self.host.start_cue(3)
+        pid = self.host.cue._worker.process.pid
         self.engine.enqueue_cue.assert_called_once_with(0, 0.1, 0)
-        self.assertIn([0x9E, 27, 127], messages)
+        self.assertIn([0x9E, 26, 127], messages)
         self.assertTrue(off.wait(6), 'watchdog did not extinguish preview LED')
         self.assertIn('callbacks stalled', self.command('cue'))
         self.assertIsNone(self.engine.buffer)
@@ -260,7 +267,6 @@ class HeadphoneCueTests(unittest.TestCase):
             self.host.cue.on_change = lambda: failed.set() if self.host.cue.snapshot().error else None
             self.host.start_cue(device)
             if device == 1:
-                self.host.cue.arm(True)
                 self.engine.enqueue_cue.side_effect = BufferError('queue full')
                 self.host.track_focus.select(1)
             self.assertTrue(failed.wait(5))

@@ -253,7 +253,7 @@ class _OwnerRuntime:
             elif action == "loop_toggle":
                 loop = deck["loop_state"] in ("armed", "looping", "resize queued")
                 self._queue_parameter_log(index, None, "loop", loop)
-            elif action == "phase_reset":
+            elif action in ("phase_reset", "phase_adjust"):
                 self._queue_parameter_log(index, None, "phase_offset", deck["phase_offset"])
             elif action == "cue_set":
                 self._queue_parameter_log(index, None, "cue", deck["cue"])

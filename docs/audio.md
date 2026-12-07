@@ -14,7 +14,7 @@ All audio operations are subcommands of `audio`:
 | `audio diagnose` | Show opened output, mixer controls, realtime scheduling, MIDI delivery counters, and lifetime signal peaks |
 | `audio cue` | Show the headphone device, source, volume and cue/master mix, or a cue failure |
 | `audio cue devices` | Refresh the headphone device list without stopping or reconfiguring master audio |
-| `audio cue start <device>` / `audio cue stop` | Open or close a separate headphone output without changing the master |
+| `audio cue start <device>` / `audio cue stop` | Start focused-track preview on a separate headphone output, or close it without changing the master |
 | `audio cue on` / `audio cue off` | Arm preview of the focused track, or silence it without closing the device |
 | `audio cue level <0..1>` | Set the open preview's linear gain independently of master and track gain |
 | `audio cue mix <0..1>` | Headphone blend: 0 focused cue, 0.5 equal blend, 1 master-only |
@@ -65,7 +65,6 @@ audio cue devices
 audio cue start 4
 audio cue level 0.05
 focus 2
-audio cue on
 ```
 
 Use the listed index or quote the full K2 audio device name. Cue rejects
@@ -75,27 +74,25 @@ for the same physical output.
 Plug headphones into the K2's front jack: preview uses USB playback **1–2**;
 the rear RCA pair **3–4** stays silent. Start with a low software cue level.
 
-Each open starts **off** at level **0.1** with the mix set to focused cue only.
-Once armed, preview follows focus across all tracks. The cue side hears the
+Opening the cue starts preview of the focused track at level **0.1** with the
+mix set to focused cue only. Preview follows focus across all tracks. The cue side hears the
 stereo track after inserts and EQ but before trim, fader, mute and solo. The
 master side hears the finished master output, including master FX and gain.
 Mixing the two in headphones never changes the house mix. An empty focused
 track contributes silence.
 
-On the K2 red layer, tap **Phones Shift** (the third pad from the left on
-the bottom row of the 4×4 grid). The pad lights red if MIDI output is open.
-Turn the **lower-left encoder** for headphone volume and the **lower-right
-encoder** for cue/master blend. Tap **Phones Shift** again to restore normal
-encoder controls. The bottom-right grid pad toggles preview; deck cue-jump
-and cue-set are separate. If you don't hear a change, check `audio cue`: the
-cue device must be open for the encoders to adjust it, and preview must be on
-to hear it.
+On the K2 red layer, tap **P** (the bottom-right pad) to toggle **Phones Shift**.
+P lights red in this mode if MIDI output is open. Turn the **lower-left
+encoder** for headphone volume and the **lower-right encoder** for cue/master
+blend. Tap P again to restore normal encoder controls. Neither tap switches
+preview on or off. **O** resets deck phase; its LED still shows cue status and clipping.
 
-`audio cue off` silences headphones; `audio cue stop` releases the device.
+`audio cue off` silences headphones; `audio cue on` resumes preview;
+`audio cue stop` releases the device.
 Explicit master stop/start also closes cue. If the K2 stops delivering audio,
 preview closes without changing the Pi DAC; inspect `audio cue` for the
 failure. After reconnecting, use `audio cue devices` to get fresh indexes,
-then select the K2 again and re-arm. Until you request a fresh cue list,
+then start cue on the K2 again. Until you request a fresh cue list,
 `audio cue start` uses the master's cached `audio devices` catalog. Device,
 level, mix and arm state are not saved in sessions.
 

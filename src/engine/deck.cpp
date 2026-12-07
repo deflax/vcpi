@@ -1551,6 +1551,8 @@ void Deck::command(const std::string& action, double value) {
         setSlice(static_cast<int>(value) - 1, action == "slice_press");
     } else if (action == "phase_reset") {
         setPhase(0);
+    } else if (action == "phase_adjust") {
+        setPhase(std::clamp(phaseOffset.load(std::memory_order_relaxed) + value, -0.5, 0.5));
     } else if (action == "reanalyze") {
         setPlaying(false);
         request(appliedTrack.load(std::memory_order_acquire),

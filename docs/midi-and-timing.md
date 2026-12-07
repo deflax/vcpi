@@ -250,8 +250,12 @@ replug the K2 while vcpi is running, reopen the ports manually. Use
 | Three pot rows, top to bottom | High, mid, and low EQ on all four strips. |
 | Top encoders | Turn to step loop length; press to toggle that strip's deck loop. |
 | Four buttons just above the faders | Focus tracks 1–4. The red LED marks the focused strip. |
-| Lower left encoder | Step shared track focus 1–16. With **Phones Shift** on, adjust headphone volume instead. |
+| Lower left encoder | Adjust the focused deck's phase by 1/128 beat per step, from −0.5 to +0.5 beats. With **Phones Shift** on, adjust headphone volume instead. |
 | Lower right encoder | Turn to browse songs by BPM in the focused deck; press to load. With **Phones Shift** on, turning adjusts the headphone cue/master blend and pressing cannot load a song. |
+
+Phase changes don't move focus or change tempo. They affect beat alignment
+when deck sync is active; **O** resets the correction to zero. Use the strip
+buttons to focus tracks 1–4, or `focus <track>` for any track.
 
 The lower grid follows shared focus. Deck actions do nothing on a non-deck
 track; headphone preview works for any source. Play, sync, Phones Shift, preview,
@@ -263,27 +267,35 @@ Songs without a detected BPM use 120 BPM for the warning.
 | Grid row, top to bottom | Left | Center-left | Center-right | Right |
 |---|---|---|---|---|
 | 1 | Play/pause | Cue jump | Cue set | Sync |
-| 2 (E–H) | Hold nudge slower | Hold nudge faster | Reset phase | Cancel staged song |
+| 2 (E–H) | — | — | — | Cancel staged song |
 | 3 (I–L) | Jump back 4 bars | Jump back 1 bar | Jump forward 1 bar | Jump forward 4 bars |
-| 4 (M–P) | Pin Decks screen | Pin Playlist screen | Toggle **Phones Shift** (red note 26) | Toggle headphone preview (red note 27) |
+| 4 (M–P) | Hold nudge slower | Hold nudge faster | Reset phase | Toggle **Phones Shift** (red note 27) |
+
+In **Follow** mode, turning or pressing the lower-right encoder with Phones
+Shift off shows the focused deck's Playlist without moving track focus.
+Press the encoder to load a staged song; with none staged it just shows the
+Playlist. The deck's Cue Jump button (**B**) takes the screen back to Decks.
+Pinned pages and the slideshow stay in their selected mode.
 
 Cancel clears only the highlighted song. It doesn't stop playback or cancel a
-load you've already confirmed. The beat jumps preserve play/pause, cue and
+load you've already confirmed. To cancel a pending switch, browse back to the
+still-loaded song and press the encoder.
+
+The beat jumps preserve play/pause, cue and
 phase offset. They use the focused song's beat grid (four beats per bar), work
 with sync off, and wait for matching beat phase during synced playback. A jump
 does nothing without a usable grid, while a loop is armed or active, while
 another deck move is loading, or if it would land outside the song. Quick
-presses before a jump lands add together. The screen keys work on any track
-and leave Follow or slideshow mode, just like selecting a page with `screen`.
+presses before a jump lands add together.
 
 Nudge releases go to the deck that was focused when the key was pressed, even
-if focus has since moved. Preview requires a separately opened `audio cue`
-device; the button never opens hardware or changes the master. Its red LED
+if focus has since moved. `audio cue start` opens a separate output and
+starts preview of the focused track. **O** lights while preview is on and
 flashes when the focused track's post-fader peak reaches 0 dBFS, even if
-preview is off. Otherwise it stays lit only while preview is armed. The K2
+preview is off. Pressing O resets phase without changing preview. The K2
 headphone jack uses USB playback 1–2; the rear RCA outputs 3–4 remain silent.
 See [headphone setup](audio.md#headphone-preview-on-the-xonek2).
-Tap **Phones Shift** to switch the lower encoders to headphone controls without
+Tap **P** to switch the lower encoders to headphone controls without
 changing focus or the staged song. The left encoder adjusts volume by 2 percentage
 points per step; the right adjusts blend by 5 points per step, from focused cue only
 through 50/50 to master only. Tap again to restore the normal encoder controls.

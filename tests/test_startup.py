@@ -171,7 +171,8 @@ class StartupTests(unittest.TestCase):
                 self.assertEqual(host.track_focus.snapshot(), focus_before)
 
         host.screen_pages.activity("mixer")
-        host.xonek2.on_midi(([0xBE, 20, 127], 0))  # Encoder at the lower focus limit.
+        host.xonek2.on_midi(([0xBE, 20, 1], 0))  # No phase control on an empty track.
+        self.assertEqual(host.track_focus.snapshot(), focus_before)
         self.assertEqual(host.screen_pages.snapshot(), ("mixer", "follow"))
         host.screen_pages.select("overview")
         selectors["MIDI Mix"]()
