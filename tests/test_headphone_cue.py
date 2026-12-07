@@ -9,7 +9,7 @@ import signal
 import tempfile
 import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from vcpi.audio import cue
 from vcpi.audio.cue import _cue_child as run_child
@@ -146,43 +146,38 @@ class HeadphoneCueTests(unittest.TestCase):
         self.engine.enqueue_cue.assert_not_called()
         self.assertEqual(self.engine.requests, [])
 
-    def test_k2_column_four_pots_pick_up_cue_settings_and_leave_low_eq(self):
+    def test_k2_phones_shift_adjusts_headphones_and_keeps_all_strip_eq(self):
         self.engine.enqueue_track_change = Mock()
         self.engine.tracks[3] = InstrumentTrack("Synth", "", None, source_type="pd", generation=4)
-
-        def knob(cc, value):
-            self.host.xonek2.on_midi(([0xBE, cc, value], 0))
-
-        knob(7, 127)
-        knob(11, 127)
-        self.engine.enqueue_track_change.assert_not_called()
+        k2 = self.host.xonek2
+        k2.on_midi(([0x9E, 26, 127], 0))  # Hold the pad immediately left of Preview.
+        k2.on_midi(([0xBE, 20, 1], 0))  # A closed output cannot open or change focus.
+        self.assertIn('closed', self.command('cue'))
+        self.assertEqual(self.host.track_focus.snapshot()[0], 0)
         self.host.start_cue(1)
-        knob(11, 127)
-        knob(7, 64)
-        self.assertEqual((self.host.cue.snapshot().level, self.host.cue.snapshot().mix), (0.1, 0))
-        knob(11, 13)
-        knob(7, 0)
-        knob(7, 63)
-        self.host.cue.arm(True)
-        self.engine.enqueue_cue.assert_called_with(0, 13 / 127, 0.5)
-        knob(7, 64)
-        self.assertEqual(self.host.cue.snapshot().mix, 0.5)
-        knob(7, 127)
-        self.engine.enqueue_cue.assert_called_with(0, 13 / 127, 1)
-        self.assertIn('on (master)', self.command('cue'))
 
-        self.command('cue level 0.6')
-        knob(11, 16)  # The CLI moved the setting; crossing it is required again.
-        self.assertEqual(self.host.cue.snapshot().level, 0.6)
-        knob(11, 80)
-        self.engine.enqueue_cue.assert_called_with(0, 80 / 127, 1)
-        knob(11, 13)
-        knob(15, 127)
-        self.engine.enqueue_track_change.assert_called_once_with(3, generation=4, eq_low=6.0)
+        for cc, value in ((7, 127), (11, 0), (15, 64)):
+            k2.on_midi(([0xBE, cc, value], 0))
+        self.assertEqual(self.engine.enqueue_track_change.call_args_list, [
+            call(3, generation=4, eq_high=6.0), call(3, generation=4, eq_mid=-24.0),
+            call(3, generation=4, eq_low=0.0),
+        ])
+        self.assertIn('off | level=0.1 | mix=0', self.command('cue'))
 
-        self.host.start_cue(1)
-        knob(11, 127)  # A previous device's physical position cannot pick up this one.
-        self.assertEqual(self.host.cue.snapshot().level, 0.1)
+        for cc, value in ((20, 5), (21, 10)):
+            k2.on_midi(([0xBE, cc, value], 0))
+        self.engine.enqueue_cue.assert_not_called()
+        self.assertIn('off | level=0.2 | mix=0.5', self.command('cue'))
+        k2.on_midi(([0x9E, 27, 127], 0))
+        self.engine.enqueue_cue.assert_called_with(0, 0.2, 0.5)
+        for cc, value in ((20, 64), (21, 63)):
+            k2.on_midi(([0xBE, cc, value], 0))  # Two's complement: -64 and +63.
+        self.engine.enqueue_cue.assert_called_with(0, 0, 1)
+
+        k2.close_input()  # A disconnect releases the modifier even without a MIDI note-off.
+        k2.on_midi(([0xBE, 20, 1], 0))
+        self.assertEqual(self.host.track_focus.snapshot()[0], 1)
+        self.engine.enqueue_cue.assert_called_with(1, 0, 1)
 
     def test_master_identity_required_and_rejection_does_not_replace_open_preview(self):
         self.engine.running = False

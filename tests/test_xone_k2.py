@@ -141,6 +141,20 @@ class XoneK2Tests(unittest.TestCase):
         self.tap(14)
         self.engine.enqueue_deck_selection.assert_called_once_with(0, 1, "fast", generation=2)
 
+    def test_phones_shift_blocks_song_load_without_discarding_the_staged_song(self):
+        track = self.engine.tracks[0]
+        track.deck.update(track_id="one", sync_filter=False, tracks=[
+            {"id": song, "title": song} for song in ("one", "two", "three")
+        ])
+        self.cc(21, 1)  # Stage two.
+        self.midi(0x9E, 26, 127)
+        self.cc(21, 1)  # Does not browse to three, even without a cue device.
+        self.tap(14)
+        self.engine.enqueue_deck_selection.assert_not_called()
+        self.midi(0x9E, 26, 0)
+        self.tap(14)
+        self.engine.enqueue_deck_selection.assert_called_once_with(0, 2, "two", generation=track.generation)
+
     def test_red_feedback_reflects_applied_state_and_shared_focus(self):
         messages = []
         port = Mock(spec=MidiOutPort, name="K2 port")

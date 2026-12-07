@@ -82,10 +82,10 @@ master side hears the finished master output, including master FX and gain.
 Mixing the two in headphones never changes the house mix. An empty focused
 track contributes silence.
 
-On the K2 red layer, the **top pot in column 4** blends cue with master and
-the **middle pot** controls headphone volume. Both take over only when turned through
-their current values, so opening the device does not jump to the knob position.
-The bottom-right grid button toggles preview; deck cue-jump and cue-set are separate.
+On the K2 red layer, hold **Phones Shift** (the third pad from the left on
+the bottom row of the 4×4 grid). Turn the **lower-left encoder** for headphone
+volume and the **lower-right encoder** for cue/master blend. The bottom-right
+grid pad toggles preview; deck cue-jump and cue-set are separate.
 
 `audio cue off` silences headphones; `audio cue stop` releases the device.
 Explicit master stop/start also closes cue. If the K2 stops delivering audio,

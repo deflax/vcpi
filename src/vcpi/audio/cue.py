@@ -13,7 +13,7 @@ import re
 import signal
 import tempfile
 import threading
-from typing import Callable
+from typing import Callable, Literal
 
 from vcpi.native_output import native_output, output_destination
 
@@ -62,7 +62,6 @@ class CueStatus:
     armed: bool = False
     level: float = _SAFE_LEVEL
     mix: float = 0.0
-    generation: int = 0
     error: str | None = None
 
 
@@ -243,7 +242,6 @@ class HeadphoneCue:
         self._probe_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._state = CueStatus()
-        self._generation = 0
         self._catalog = None
         self._worker = None
         self.on_change: Callable[[], None] | None = None
@@ -297,8 +295,7 @@ class HeadphoneCue:
                                              device['index'], device['name'])
                         with self._state_lock:
                             self._worker = worker
-                            self._generation += 1
-                            self._state = CueStatus(device['index'], device['name'], generation=self._generation)
+                            self._state = CueStatus(device['index'], device['name'])
                         threading.Thread(target=self._watch, args=(worker,), name='vcpi-cue-watch',
                                          daemon=True).start()
                     except BaseException as error:
@@ -384,22 +381,29 @@ class HeadphoneCue:
     def toggle(self):
         self._set_armed(None)
 
-    def set_level(self, level: float, *, expected: CueStatus | None = None):
-        self._set_knob("level", level, expected)
+    def set_level(self, level: float):
+        self._set_knob("level", level)
 
-    def set_mix(self, mix: float, *, expected: CueStatus | None = None):
-        self._set_knob("mix", mix, expected)
+    def set_mix(self, mix: float):
+        self._set_knob("mix", mix)
 
-    def _set_knob(self, name, value, expected):
-        if not 0 <= value <= 1:
+    def adjust(self, name: Literal["level", "mix"], delta: float):
+        """Adjust a relative control without opening or arming the output."""
+        self._set_knob(name, delta, relative=True)
+
+    def _set_knob(self, name, value, *, relative=False):
+        if not relative and not 0 <= value <= 1:
             raise ValueError(f'cue {name} must be between 0 and 1')
         with self._state_lock:
             state = self._state
-            if expected is not None and state is not expected:
-                return  # Do not apply a MIDI pickup to a replaced device or setting.
             if state.index is None:
+                if relative:
+                    return
                 raise ValueError('cue output is not open')
-            if value == getattr(state, name):
+            current = getattr(state, name)
+            if relative:
+                value = round(max(0.0, min(1.0, current + value)), 6)
+            if value == current:
                 return
             state = replace(state, **{name: value})
             if state.armed:
