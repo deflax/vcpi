@@ -17,7 +17,6 @@ from vcpi.audio.cue import _probe_child as run_probe
 from vcpi.commands.context import CommandContext
 from vcpi.commands.devices import audio
 from vcpi.host import VcpiCore
-from vcpi.midi import MidiOutPort
 from vcpi.models import InstrumentTrack, NUM_TRACKS
 
 
@@ -76,12 +75,17 @@ class MasterOwner:
         self.remove_state_listener = Mock()
         self.enqueue_cue = Mock()
         self.buffer = None
+        self.cue_detached = threading.Event()
         self.requests = []
 
     def attach_cue(self, path):
         from vcpi.audio_deps import require_native
 
         self.buffer = require_native().CueBuffer(path, self.buffer_size, True) if path is not None else None
+        if path is None:
+            self.cue_detached.set()
+        else:
+            self.cue_detached.clear()
 
     def track_peak(self, index):
         return 0.0
@@ -236,25 +240,12 @@ class HeadphoneCueTests(unittest.TestCase):
         self.assertIn('closed', self.command('cue'))
         self.assertEqual(self.engine.requests, [])
 
-    def test_stalled_worker_extinguishes_cue_led_without_affecting_master(self):
-        off = threading.Event()
-        messages = []
-        port = Mock(spec=MidiOutPort)
-        port.name = 'K2'
-
-        def led(message):
-            messages.append(message)
-            if message == [0x8E, 26, 127] and [0x9E, 26, 127] in messages:
-                off.set()
-
-        port.send.side_effect = led
-        self.host.xonek2._output = port
+    def test_stalled_worker_is_closed_without_affecting_master(self):
         with patch.object(cue, '_STALL_TIMEOUT', 1.0):
             self.host.start_cue(3)
         pid = self.host.cue._worker.process.pid
         self.engine.enqueue_cue.assert_called_once_with(0, 0.1, 0)
-        self.assertIn([0x9E, 26, 127], messages)
-        self.assertTrue(off.wait(6), 'watchdog did not extinguish preview LED')
+        self.assertTrue(self.engine.cue_detached.wait(6), 'watchdog did not detach the cue')
         self.assertIn('callbacks stalled', self.command('cue'))
         self.assertIsNone(self.engine.buffer)
         self.assertNotIn(pid, [p.pid for p in mp.active_children()])
@@ -263,13 +254,11 @@ class HeadphoneCueTests(unittest.TestCase):
 
     def test_failed_focus_enqueue_silences_sink_and_disconnected_device_is_reported(self):
         for device, reason in ((1, 'queue full'), (4, 'disconnected')):
-            failed = threading.Event()
-            self.host.cue.on_change = lambda: failed.set() if self.host.cue.snapshot().error else None
             self.host.start_cue(device)
             if device == 1:
                 self.engine.enqueue_cue.side_effect = BufferError('queue full')
                 self.host.track_focus.select(1)
-            self.assertTrue(failed.wait(5))
+            self.assertTrue(self.engine.cue_detached.wait(5))
             self.assertIn(reason, self.command('cue'))
             self.assertIsNone(self.engine.buffer)
             self.engine.enqueue_cue.side_effect = None

@@ -85,7 +85,8 @@ On the K2 red layer, tap **P** (the bottom-right pad) to toggle **Phones Shift**
 P lights red in this mode if MIDI output is open. Turn the **lower-left
 encoder** for headphone volume and the **lower-right encoder** for cue/master
 blend. Tap P again to restore normal encoder controls. Neither tap switches
-preview on or off. **O** resets deck phase; its LED still shows cue status and clipping.
+preview on or off. The focused strip button above the fader blinks on clipping;
+**O** only resets deck phase.
 
 `audio cue off` silences headphones; `audio cue on` resumes preview;
 `audio cue stop` releases the device.

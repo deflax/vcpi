@@ -13,7 +13,7 @@ import re
 import signal
 import tempfile
 import threading
-from typing import Callable, Literal
+from typing import Literal
 
 from vcpi.native_output import native_output, output_destination
 
@@ -244,14 +244,9 @@ class HeadphoneCue:
         self._state = CueStatus()
         self._catalog = None
         self._worker = None
-        self.on_change: Callable[[], None] | None = None
 
     def snapshot(self) -> CueStatus:
         return self._state  # Immutable; readers never take a lifecycle or routing lock.
-
-    def _notify(self):
-        if (notify := self.on_change) is not None:
-            notify()
 
     def refresh_devices(self):
         if not self._probe_lock.acquire(blocking=False):
@@ -281,34 +276,31 @@ class HeadphoneCue:
         return device
 
     def start(self, selector):
-        try:
-            with self._lifecycle:
-                device = self._device(selector)
-                self._close_locked()
-                # The native owner exclusively creates this path; the reader
-                # opens it only after attachment succeeds.
-                with tempfile.TemporaryDirectory(prefix='vcpi-cue-') as directory:
-                    path = str(Path(directory) / 'ring')
-                    self._engine.attach_cue(path)
-                    try:
-                        worker = _CueProcess(path, self._engine.sample_rate, self._engine.buffer_size,
-                                             device['index'], device['name'])
+        with self._lifecycle:
+            device = self._device(selector)
+            self._close_locked()
+            # The native owner exclusively creates this path; the reader
+            # opens it only after attachment succeeds.
+            with tempfile.TemporaryDirectory(prefix='vcpi-cue-') as directory:
+                path = str(Path(directory) / 'ring')
+                self._engine.attach_cue(path)
+                try:
+                    worker = _CueProcess(path, self._engine.sample_rate, self._engine.buffer_size,
+                                         device['index'], device['name'])
+                    with self._state_lock:
+                        self._worker = worker
+                        self._route_locked(CueStatus(device['index'], device['name'], armed=True))
+                    threading.Thread(target=self._watch, args=(worker,), name='vcpi-cue-watch',
+                                     daemon=True).start()
+                except BaseException as error:
+                    if self._worker is not None:
+                        self._worker.reports.close()
+                        self._close_locked(str(error))
+                    else:
                         with self._state_lock:
-                            self._worker = worker
-                            self._route_locked(CueStatus(device['index'], device['name'], armed=True))
-                        threading.Thread(target=self._watch, args=(worker,), name='vcpi-cue-watch',
-                                         daemon=True).start()
-                    except BaseException as error:
-                        if self._worker is not None:
-                            self._worker.reports.close()
-                            self._close_locked(str(error))
-                        else:
-                            with self._state_lock:
-                                self._state = CueStatus(error=str(error))
-                            self._engine.attach_cue(None)
-                        raise
-        finally:
-            self._notify()
+                            self._state = CueStatus(error=str(error))
+                        self._engine.attach_cue(None)
+                    raise
 
     def _watch(self, worker):
         try:
@@ -324,7 +316,6 @@ class HeadphoneCue:
             failure = self._state.error or failure
             self._close_locked(failure)
         logger.warning('[Cue] %s', failure)
-        self._notify()
 
     def _close_locked(self, error=None):
         with self._state_lock:
@@ -350,7 +341,6 @@ class HeadphoneCue:
     def stop(self):
         with self._lifecycle:
             self._close_locked()
-        self._notify()
 
     def _route_locked(self, state):
         try:
@@ -370,7 +360,6 @@ class HeadphoneCue:
             if state.index is None:
                 raise ValueError('cue output is not open')
             self._route_locked(replace(state, armed=enabled))
-        self._notify()
 
     def set_level(self, level: float):
         self._set_knob("level", level)

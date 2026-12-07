@@ -249,7 +249,7 @@ replug the K2 while vcpi is running, reopen the ports manually. Use
 | Faders, left to right | Gain for tracks 1–4. Move through the current gain to pick up a fader when connecting or after replacing a source. |
 | Three pot rows, top to bottom | High, mid, and low EQ on all four strips. |
 | Top encoders | Turn to step loop length; press to toggle that strip's deck loop. |
-| Four buttons just above the faders | Focus tracks 1–4. The red LED marks the focused strip. |
+| Four buttons just above the faders | Focus tracks 1–4. The focused strip lights red and blinks if its post-fader peak reaches 0 dBFS, even with headphone preview off. |
 | Lower left encoder | Adjust the focused deck's phase by 1/128 beat per step, from −0.5 to +0.5 beats. With **Phones Shift** on, adjust headphone volume instead. |
 | Lower right encoder | Turn to browse songs by BPM in the focused deck; press to load. With **Phones Shift** on, turning adjusts the headphone cue/master blend and pressing cannot load a song. |
 
@@ -258,7 +258,7 @@ when deck sync is active; **O** resets the correction to zero. Use the strip
 buttons to focus tracks 1–4, or `focus <track>` for any track.
 
 The lower grid follows shared focus. Deck actions do nothing on a non-deck
-track; headphone preview works for any source. Play, sync, Phones Shift, preview,
+track; headphone preview works for any source. Focus, play, sync, Phones Shift,
 and each strip's loop send red LED feedback when the MIDI output is open.
 While the focused deck is playing, its Play LED flashes at the playback BPM
 for the last 20% of the seekbar and at twice that rate for the last 10%.
@@ -290,10 +290,9 @@ presses before a jump lands add together.
 
 Nudge releases go to the deck that was focused when the key was pressed, even
 if focus has since moved. `audio cue start` opens a separate output and
-starts preview of the focused track. **O** lights while preview is on and
-flashes when the focused track's post-fader peak reaches 0 dBFS, even if
-preview is off. Pressing O resets phase without changing preview. The K2
-headphone jack uses USB playback 1–2; the rear RCA outputs 3–4 remain silent.
+starts preview of the focused track. **O** resets phase without changing
+preview. The K2 headphone jack uses USB playback 1–2; the rear RCA outputs
+3–4 remain silent.
 See [headphone setup](audio.md#headphone-preview-on-the-xonek2).
 Tap **P** to switch the lower encoders to headphone controls without
 changing focus or the staged song. The left encoder adjusts volume by 2 percentage

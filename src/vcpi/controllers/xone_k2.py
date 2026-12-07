@@ -27,11 +27,10 @@ PAD_ACTIONS = {PLAY: "play_toggle", 37: "cue_jump", 38: "cue_set", 39: "sync",
                NUDGE_DOWN: "nudge_down", NUDGE_UP: "nudge_up", 26: "phase_reset"}
 SONG_CANCEL = 35
 JUMP_BARS = {28: -4, 29: -1, 30: 1, 31: 4}
-CUE_LED = 26
 PHONES_SHIFT = 27
 HANDLED_NOTES = {*LOOP_NOTES, *FOCUS_NOTES, *PAD_ACTIONS, *JUMP_BARS,
                  SONG_LOAD, SONG_CANCEL, PHONES_SHIFT}
-FEEDBACK_NOTES = (*FOCUS_NOTES, *LOOP_NOTES, PLAY, 39, PHONES_SHIFT, CUE_LED)
+FEEDBACK_NOTES = (*LOOP_NOTES, PLAY, 39, PHONES_SHIFT)
 
 
 @dataclass(slots=True)
@@ -146,10 +145,11 @@ class XoneK2Controller:
                     hz *= 2.0
         return self._warning_led(PLAY, playing, hz, now)
 
-    def _cue_led(self, focused, track, now):
-        armed = self._cue is not None and self._cue.snapshot().armed
-        clipping = track is not None and self._engine.track_peak(focused) >= 1.0
-        return self._warning_led(CUE_LED, armed, 4.0 if clipping else 0.0, now)
+    def _refresh_focus_leds(self, focused, track, now):
+        clipping = focused < STRIPS and track is not None and self._engine.track_peak(focused) >= 1.0
+        for i, note in enumerate(FOCUS_NOTES):
+            selected = i == focused
+            self._set_led(note, self._warning_led(note, selected, 4.0 if selected and clipping else 0.0, now))
 
     def poll_flashing_leds(self):
         if self.output_port_name is None:
@@ -161,7 +161,7 @@ class XoneK2Controller:
             track = self._engine.tracks[focused]
             now = monotonic()
             self._set_led(PLAY, self._play_led(_deck(track), now))
-            self._set_led(CUE_LED, self._cue_led(focused, track, now))
+            self._refresh_focus_leds(focused, track, now)
 
     def refresh_leds(self, indices=None):
         if self.output_port_name is None:
@@ -176,11 +176,11 @@ class XoneK2Controller:
             track = tracks[focused]
             deck = _deck(track)
             now = monotonic()
-            states = (*(i == focused for i in range(STRIPS)),
-                      *(_deck(tracks[i]) is not None and tracks[i].deck.get("loop_state", "off") != "off"
+            self._refresh_focus_leds(focused, track, now)
+            states = (*(_deck(tracks[i]) is not None and tracks[i].deck.get("loop_state", "off") != "off"
                         for i in range(STRIPS)),
                       self._play_led(deck, now), bool(deck and deck.get("sync")),
-                      self._phones_shift, self._cue_led(focused, track, now))
+                      self._phones_shift)
             for note, enabled in zip(FEEDBACK_NOTES, states):
                 self._set_led(note, enabled)
 
