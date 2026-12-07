@@ -4,6 +4,7 @@ For installation and your first session, start with the [project README](../READ
 Use these guides for startup options, interactive commands, and development.
 
 - [Startup and configuration](startup.md): launchers, startup flags, socket paths, history, and logging.
+- [Dashboard examples](dashboard.md): all seven pages and the commands that open them.
 - [Interactive CLI](cli.md): conventions, help, completion, track focus, mixer, visualization, status, and shutdown.
 - [Plugins and patches](plugins.md): VST3 discovery, Cardinal and plugdata setup, and plugin commands.
 - [Decks](decks.md): playback, playlists, beat analysis, sync, and MIDI bindings.

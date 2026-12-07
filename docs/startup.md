@@ -44,6 +44,9 @@ a 16:9 layout in wide windows and keeps the compact layout in narrow or portrait
 windows. Use the fullscreen control where your browser supports it. If the
 daemon disconnects, the display reconnects automatically.
 
+See [Dashboard Examples](dashboard.md) for all seven pages, including the wide
+and compact layouts.
+
 The display listens on all IPv4 interfaces. It has no login or encryption and
 anyone who can reach the port can see the dashboard. Use it on a trusted network
 and don't forward port 8420 to the Internet. This does not expose the Unix

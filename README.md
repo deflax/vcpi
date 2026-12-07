@@ -61,6 +61,8 @@ daemon.
 
 - [Usage reference](docs/README.md): startup flags, CLI, plugins and patches,
   decks, audio diagnostics, MIDI controllers, timing, and sessions.
+- [Dashboard examples](docs/dashboard.md): the performance screens for a web
+  browser or USB display.
 - [Development](docs/development.md): runtime architecture, source layout, and
   native build cache.
 
