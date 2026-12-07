@@ -3,6 +3,7 @@
 import socket
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from queue import Empty, SimpleQueue
 from threading import Event
@@ -24,7 +25,7 @@ def changes():
         try:
             return frames.get_nowait()
         except Empty:
-            return None
+            return None, None
 
     return frames, render
 
@@ -46,10 +47,10 @@ class WebDisplayTests(unittest.TestCase):
         display.start()
         return display
 
-    def await_status(self, display, status, *, tag=None):
+    def await_status(self, display, status, path="/screen.svg", *, tag=None):
         deadline = time.monotonic() + 3
         while True:
-            result = request(display, tag=tag)
+            result = request(display, path, tag=tag)
             if result[0] == status:
                 return result
             if time.monotonic() >= deadline:
@@ -68,7 +69,7 @@ class WebDisplayTests(unittest.TestCase):
 
         status, headers, _ = request(display, tag="*")
         self.assertEqual((status, headers["Cache-Control"]), (503, "no-store"))
-        frames.put(_FIRST)
+        frames.put((_FIRST, None))
         _, headers, svg = self.await_status(display, 200)
         self.assertEqual(headers.get_content_type(), "image/svg+xml")
         self.assertEqual(headers["Cache-Control"], "no-cache")
@@ -83,14 +84,43 @@ class WebDisplayTests(unittest.TestCase):
                 status, headers, body = request(display, tag=validator)
                 self.assertEqual((status, headers["ETag"], body), (304, tag, b""))
 
-        frames.put(_SECOND)
+        frames.put((_SECOND, None))
         _, headers, svg = self.await_status(display, 200, tag=tag)
         self.assertNotEqual(headers["ETag"], tag)
         self.assertEqual(svg, _SECOND)
 
+    def test_compact_and_wide_clients_receive_independent_frames_and_validators(self):
+        compact, wide = "/screen.svg", "/screen-wide.svg"
+        frames, render = changes()
+        frames.put((_FIRST, _SECOND))
+        display = self.start(render)
+        with ThreadPoolExecutor(max_workers=2) as clients:
+            reads = [clients.submit(self.await_status, display, 200, path) for path in (compact, wide)]
+            (_, compact_headers, compact_svg), (_, wide_headers, wide_svg) = [r.result() for r in reads]
+        self.assertEqual((compact_svg, wide_svg), (_FIRST, _SECOND))
+        compact_tag, wide_tag = compact_headers["ETag"], wide_headers["ETag"]
+        self.assertNotEqual(compact_tag, wide_tag)
+        for path, other_tag, own_tag, svg in ((compact, wide_tag, compact_tag, _FIRST),
+                                              (wide, compact_tag, wide_tag, _SECOND)):
+            with self.subTest(path=path):
+                status, headers, body = request(display, path, tag=other_tag)
+                self.assertEqual((status, headers["ETag"], body), (200, own_tag, svg))
+                status, headers, body = request(display, path, method="HEAD", tag=own_tag)
+                self.assertEqual((status, headers["ETag"], body), (304, own_tag, b""))
+
+        frames.put((None, _FIRST))
+        _, headers, body = self.await_status(display, 200, wide, tag=wide_tag)
+        self.assertEqual(body, _FIRST)
+        wide_tag = headers["ETag"]
+        self.assertEqual(request(display, compact, tag=compact_tag)[0], 304)
+        frames.put((_SECOND, None))
+        _, _, body = self.await_status(display, 200, compact, tag=compact_tag)
+        self.assertEqual(body, _SECOND)
+        self.assertEqual(request(display, wide, tag=wide_tag)[0], 304)
+
     def test_first_frame_after_restart_does_not_match_old_validator(self):
         frames, render = changes()
-        frames.put(_FIRST)
+        frames.put((_FIRST, None))
         first = self.start(render)
         _, headers, _ = self.await_status(first, 200)
         old_tag = headers["ETag"]
@@ -98,7 +128,7 @@ class WebDisplayTests(unittest.TestCase):
         first.close()
 
         frames, render = changes()
-        frames.put(_SECOND)
+        frames.put((_SECOND, None))
         second = self.start(render, address=address)
         _, headers, body = self.await_status(second, 200, tag=old_tag)
         self.assertNotEqual(headers["ETag"], old_tag)
@@ -113,7 +143,7 @@ class WebDisplayTests(unittest.TestCase):
             if pause.is_set():
                 paused.set()
                 resume.wait()
-            return _FIRST
+            return _FIRST, _SECOND
 
         with patch.object(screen_web, "_STALE_AFTER", 0.8):
             display = self.start(render)
@@ -126,13 +156,15 @@ class WebDisplayTests(unittest.TestCase):
             self.assertTrue(paused.wait(2))
             _, headers, _ = self.await_status(display, 503, tag=tag)
             self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertEqual(request(display, "/screen-wide.svg")[0], 503)
             resume.set()
             self.await_status(display, 304, tag=tag)
 
     def test_only_fixed_read_routes_are_served(self):
         _, render = changes()
         display = self.start(render)
-        for path in ("/command", "/etc/passwd", "/../pyproject.toml", "/src/"):
+        for path in ("/command", "/etc/passwd", "/../pyproject.toml", "/src/",
+                     "/screen.svg?wide", "/screen-wide.svg/"):
             with self.subTest(path=path):
                 self.assertEqual(request(display, path)[0], 404)
         for method in ("POST", "PUT", "PATCH", "DELETE"):
@@ -143,12 +175,12 @@ class WebDisplayTests(unittest.TestCase):
 
     def test_incomplete_client_does_not_hold_up_frames_or_shutdown(self):
         frames, render = changes()
-        frames.put(_FIRST)
+        frames.put((_FIRST, None))
         display = self.start(render)
         _, headers, _ = self.await_status(display, 200)
         with socket.create_connection(display.address, timeout=2) as slow:
             slow.sendall(b"GET /screen.svg HTTP/1.1\r\n")
-            frames.put(_SECOND)
+            frames.put((_SECOND, None))
             _, _, body = self.await_status(display, 200, tag=headers["ETag"])
             self.assertEqual(body, _SECOND)
             display.close()
@@ -159,7 +191,11 @@ class WebDisplayTests(unittest.TestCase):
         with socket.socket() as occupied:
             occupied.bind(_LOOPBACK)
             occupied.listen()
-            display = WebDisplay(lambda now: called.set(), address=occupied.getsockname())
+            def render(now):
+                called.set()
+                return None, None
+
+            display = WebDisplay(render, address=occupied.getsockname())
             display.close()
             with self.assertLogs(screen_web.logger, level="WARNING"):
                 display.start()

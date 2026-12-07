@@ -39,9 +39,10 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 Open `http://<vcpi-host-ip>:8420` from a phone, tablet, or computer on the same
 network. The daemon starts this read-only display automatically, even without
 a USB screen. It shows the same dashboard page and follows the same `screen`
-commands and controller activity. The vector display fits the browser window
-without changing the layout. Use the fullscreen control where your browser
-supports it. If the daemon disconnects, the display reconnects automatically.
+commands and controller activity. The vector display switches automatically to
+a 16:9 layout in wide windows and keeps the compact layout in narrow or portrait
+windows. Use the fullscreen control where your browser supports it. If the
+daemon disconnects, the display reconnects automatically.
 
 The display listens on all IPv4 interfaces. It has no login or encryption and
 anyone who can reach the port can see the dashboard. Use it on a trusted network

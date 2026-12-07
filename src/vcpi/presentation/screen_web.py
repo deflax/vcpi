@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 _INTERVAL = 0.25
 _STALE_AFTER = 3.0
 _MAX_CLIENTS = 8
+_FRAME_ROUTES = {"/screen.svg": 0, "/screen-wide.svg": 1}
 _Frame = tuple[str, bytes]  # ETag and standalone SVG, published together
 
 _PAGE = b'''<!doctype html>
@@ -24,9 +25,9 @@ _PAGE = b'''<!doctype html>
 <title>vcpi dashboard</title>
 <style>
 * { box-sizing: border-box }
-body { margin: 0; height: 100vh; height: 100dvh; display: grid; place-items: center;
+body { margin: 0; height: 100vh; height: 100dvh;
        background: #07090c; color: white; font: 1rem system-ui, sans-serif }
-main { width: min(100vw, 150vh); width: min(100vw, 150dvh); aspect-ratio: 3 / 2 }
+main { height: 100% }
 img { width: 100%; height: 100%; display: block; object-fit: contain }
 #status, button { position: fixed; padding: .45em .8em; border-radius: .4em }
 #status { bottom: .6rem; left: .6rem; background: #762f1b }
@@ -44,35 +45,43 @@ if (document.fullscreenEnabled && document.documentElement.requestFullscreen) {
   fullscreen.hidden = false;
   fullscreen.onclick = () => document.documentElement.requestFullscreen().catch(() => {});
 }
-let tag = null, picture = null;
+const wide = matchMedia('(min-aspect-ratio: 5/3)');
+let tag = null, picture = null, displayedWide = null;
 async function poll() {
+  const useWide = wide.matches;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 3000);
   let delay = 250;
   try {
-    const response = await fetch('/screen.svg', {cache: 'no-store', signal: controller.signal,
-      headers: tag ? {'If-None-Match': tag} : {}});
+    const response = await fetch(useWide ? '/screen-wide.svg' : '/screen.svg', {
+      cache: 'no-store', signal: controller.signal,
+      headers: displayedWide === useWide && tag ? {'If-None-Match': tag} : {}});
     if (response.status !== 304) {
       if (!response.ok) throw new Error('Dashboard unavailable');
-      const url = URL.createObjectURL(await response.blob());
+      const blob = await response.blob();
+      if (useWide !== wide.matches) return;
+      const url = URL.createObjectURL(blob);
       const image = new Image();
       image.alt = 'vcpi dashboard';
       image.src = url;
       try { await image.decode(); }
       catch (error) { URL.revokeObjectURL(url); throw error; }
+      if (useWide !== wide.matches) { URL.revokeObjectURL(url); return; }
       screenView.replaceChildren(image);
       if (picture) URL.revokeObjectURL(picture);
       picture = url;
+      displayedWide = useWide;
       tag = response.headers.get('ETag');
     }
-    statusLabel.hidden = true;
+    if (useWide === wide.matches) statusLabel.hidden = true;
   } catch (error) {
+    if (useWide !== wide.matches) return;
     statusLabel.textContent = 'Disconnected from vcpi';
     statusLabel.hidden = false;
     delay = 1000;
   } finally {
     clearTimeout(timeout);
-    setTimeout(poll, delay);
+    setTimeout(poll, useWide === wide.matches ? delay : 0);
   }
 }
 poll();
@@ -105,8 +114,8 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == "/":
             self._reply(200, _PAGE, "text/html; charset=utf-8")
-        elif self.path == "/screen.svg":
-            frame = self.server.snapshot()
+        elif (layout := _FRAME_ROUTES.get(self.path)) is not None:
+            frame = self.server.snapshot(layout)
             if frame is None:
                 self._reply(503, b"Dashboard unavailable\n")
                 return
@@ -129,7 +138,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class _Server(HTTPServer):
-    def __init__(self, address: tuple[str, int], snapshot: Callable[[], _Frame | None]):
+    def __init__(self, address: tuple[str, int], snapshot: Callable[[int], _Frame | None]):
         self.snapshot = snapshot
         self._clients: set[socket.socket] = set()
         self._lock = Lock()
@@ -169,14 +178,14 @@ class _Server(HTTPServer):
 
 
 class WebDisplay:
-    def __init__(self, render: Callable[[float], bytes | None], *,
+    def __init__(self, render: Callable[[float], tuple[bytes | None, bytes | None]], *,
                  address: tuple[str, int] = ("0.0.0.0", 8420)):
         self._render = render
         self._address = address
         self._server: _Server | None = None
         self._stopping = Event()
         self._lock = Lock()
-        self._frame: _Frame | None = None
+        self._frames: list[_Frame | None] = [None, None]
         self._sampled = float("-inf")
         self._epoch = uuid4().hex
         self._revision = 0
@@ -186,21 +195,25 @@ class WebDisplay:
         """The actual listening address after a successful bind (including port 0)."""
         return self._server.socket.getsockname() if self._server else self._address
 
-    def _snapshot(self) -> _Frame | None:
+    def _snapshot(self, layout: int) -> _Frame | None:
         with self._lock:
             if time.monotonic() - self._sampled <= _STALE_AFTER:
-                return self._frame
+                return self._frames[layout]
             return None
 
     def _sample(self) -> None:
         try:
             while not self._stopping.is_set():
                 now = time.monotonic()
-                svg = self._render(now)
+                updates = self._render(now)
                 with self._lock:
-                    if svg is not None and (self._frame is None or svg != self._frame[1]):
-                        self._revision += 1
-                        self._frame = (f'"{self._epoch}-{self._revision}"', svg)
+                    for layout, svg in enumerate(updates):
+                        if svg is None:
+                            continue
+                        frame = self._frames[layout]
+                        if frame is None or svg != frame[1]:
+                            self._revision += 1
+                            self._frames[layout] = (f'"{self._epoch}-{self._revision}"', svg)
                     self._sampled = now  # Unchanged is also a successful sample.
                 self._stopping.wait(max(0.0, now + _INTERVAL - time.monotonic()))
         except Exception:

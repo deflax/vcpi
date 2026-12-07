@@ -405,8 +405,14 @@ def run_server(host: VcpiCore, sock_path: str | None = None):
 
     path = Path(sock_path) if sock_path else DEFAULT_SOCK_PATH
     sampler = ScreenSampler(host)
-    dashboard = SvgDashboard()
-    display = WebDisplay(lambda now: dashboard.frame(sampler.sample(now), now))
+    compact = SvgDashboard()
+    wide = SvgDashboard(wide=True)
+
+    def frames(now: float) -> tuple[bytes | None, bytes | None]:
+        state = sampler.sample(now)
+        return compact.frame(state, now), wide.frame(state, now)
+
+    display = WebDisplay(frames)
     server = VcpiServer(host, path, web_display=display)
 
     def _shutdown(signum, frame):

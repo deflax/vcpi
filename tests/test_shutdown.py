@@ -314,8 +314,8 @@ class ShutdownLifecycleTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "vcpi.sock"
-            display = WebDisplay(lambda now: b'<svg xmlns="http://www.w3.org/2000/svg"/>',
-                                 address=("127.0.0.1", 0))
+            frame = b'<svg xmlns="http://www.w3.org/2000/svg"/>'
+            display = WebDisplay(lambda now: (frame, frame), address=("127.0.0.1", 0))
             server = VcpiServer(SimpleNamespace(shutdown=shutdown), path, web_display=display)
             listen = socket.socket.listen
 
