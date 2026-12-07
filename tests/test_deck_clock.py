@@ -88,11 +88,12 @@ class DeckClockTests(unittest.TestCase):
             self.assertEqual(args[1:], other[1:])
         self.assertAlmostEqual(calls[2].args[2], (120 + 120.1) / 6000)
 
-    def test_meter_ticks_flash_the_focused_strip_and_restore_solid_focus(self):
+    def test_controller_ticks_flash_clipping_strips_even_when_unfocused(self):
         host = self.host()
         peaks = [0.99, 0.0, 1.0, 0.0, 1.2]
         host.engine.tracks.append(SimpleNamespace(source_type="vcv", generation=10))
         host.engine.track_peak = peaks.__getitem__
+        host.engine.master_peak = 0.0
         host.engine.tracks[0].deck = {}
         port = Mock(spec=MidiOutPort)
         port.name = "XONE:K2"
@@ -128,10 +129,11 @@ class DeckClockTests(unittest.TestCase):
             host._run_deck_clock()
 
         self.assertEqual(messages, [
-            (10, 40, 0x9E), (10, 42, 0x8E), (10.0625, 40, 0x8E),
-            (10.1875, 42, 0x9E), (10.3125, 42, 0x8E), (10.375, 42, 0x9E),
-            (10.4375, 42, 0x8E), (10.5625, 42, 0x9E), (10.625, 42, 0x8E),
-            (10.6875, 40, 0x9E), (10.75, 40, 0x8E), (10.875, 42, 0x9E),
+            (10, 40, 0x9E), (10, 42, 0x9E), (10.0625, 40, 0x8E),
+            (10.1875, 42, 0x8E), (10.3125, 42, 0x9E),
+            (10.4375, 42, 0x8E), (10.5625, 42, 0x9E),
+            (10.6875, 40, 0x9E), (10.6875, 42, 0x8E),
+            (10.75, 40, 0x8E), (10.875, 42, 0x9E),
         ])
 
     def test_failed_feeder_is_stoppable_and_logs_once_per_failure_run(self):

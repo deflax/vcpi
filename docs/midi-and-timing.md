@@ -293,6 +293,10 @@ with sync off, and wait for matching beat phase during synced playback. A jump
 does nothing without a usable grid, while a loop is armed or active, while
 another deck move is loading, or if it would land outside the song. Quick
 presses before a jump lands add together.
+Tap **I–L** for one jump, or hold to repeat. Repeats start after about a third
+of a second and speed up to roughly six jumps per second when the deck is
+ready. A repeat waits for any pending seek to land. Let go to stop; if you
+press another jump button while holding one, the newer button takes over.
 With MIDI output open, the button you pressed flashes once for an accepted
 one-bar jump or twice for an accepted four-bar jump. Rejected jumps stay dark.
 

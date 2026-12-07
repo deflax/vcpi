@@ -32,6 +32,8 @@ SONG_CANCEL = 35
 JUMP_BARS = {28: -4, 29: -1, 30: 1, 31: 4}
 JUMP_NOTES = {bars * 4: note for note, bars in JUMP_BARS.items()}
 JUMP_FLASH_PERIOD = 0.25
+JUMP_REPEAT_DELAY = 0.35
+JUMP_REPEAT_INTERVALS = (0.26, 0.20, 0.16)
 PHONES_SHIFT = 27
 HANDLED_NOTES = {*LOOP_NOTES, *FOCUS_NOTES, *PAD_ACTIONS, *JUMP_BARS,
                  PHASE_RESET, SONG_LOAD, SONG_CANCEL, PHONES_SHIFT}
@@ -43,6 +45,17 @@ class _Flash:
     sampled_at: float
     first_on: bool
     phase: float = 0.0
+
+
+@dataclass(slots=True)
+class _JumpHold:
+    note: int
+    index: int
+    revision: int
+    generation: int
+    song_id: str | None
+    due_at: float
+    speed: int = 0
 
 
 def _clamp_step(position, delta, count):
@@ -66,6 +79,7 @@ class XoneK2Controller:
         self._flashes: dict[int, _Flash] = {}
         self._jump_target: tuple[int, int, int] | None = None
         self._jump_flashes: dict[int, float] = {}
+        self._jump_hold: _JumpHold | None = None
         self._pressed = set()
         self._phones_shift = False
         self._holds = {}
@@ -197,18 +211,39 @@ class XoneK2Controller:
         if not self._jump_flashes:
             self._jump_target = None
 
-    def poll_flashing_leds(self):
-        if self.output_port_name is None:
+    def poll(self):
+        if self._jump_hold is None and self.output_port_name is None:
             return
         with self._lock:
-            if self.output_port_name is None:
-                return
             focused, revision = self._focus.snapshot()
             tracks = self._engine.tracks
             now = monotonic()
-            self._set_led(PLAY, self._play_led(_deck(tracks[focused]), now))
-            self._refresh_meter_leds(focused, tracks, now)
-            self._refresh_jump_leds(focused, revision, tracks[focused], now)
+            track = tracks[focused]
+            self._repeat_jump(focused, revision, track, now)
+            if self.output_port_name is not None:
+                self._set_led(PLAY, self._play_led(_deck(track), now))
+                self._refresh_meter_leds(focused, tracks, now)
+                self._refresh_jump_leds(focused, revision, track, now)
+
+    def _enqueue_jump(self, note, index, generation):
+        self._engine.enqueue_deck_command(index, "beat_jump", JUMP_BARS[note] * 4, generation=generation)
+
+    def _repeat_jump(self, focused, revision, track, now):
+        hold = self._jump_hold
+        if hold is None:
+            return
+        deck = _deck(track)
+        if (focused != hold.index or revision != hold.revision or deck is None
+                or track.generation != hold.generation or track.worker_failure is not None
+                or deck.get("track_id") != hold.song_id):
+            self._jump_hold = None
+            return
+        # Let the previous seek land instead of continually replacing it.
+        if now < hold.due_at or deck.get("loading"):
+            return
+        self._enqueue_jump(hold.note, hold.index, hold.generation)
+        hold.due_at = now + JUMP_REPEAT_INTERVALS[hold.speed]
+        hold.speed = min(hold.speed + 1, len(JUMP_REPEAT_INTERVALS) - 1)
 
     def refresh_leds(self, indices=None):
         if self.output_port_name is None:
@@ -337,9 +372,12 @@ class XoneK2Controller:
             self._browse = None
             return
         strip_loop = note in LOOP_NOTES
-        index = note - LOOP_NOTES.start if strip_loop else self._focus.snapshot()[0]
+        index, revision = self._focus.snapshot()
+        if strip_loop:
+            index = note - LOOP_NOTES.start
         track = self._engine.tracks[index]
-        if _deck(track) is None:
+        deck = _deck(track)
+        if deck is None:
             return
         if note in (NUDGE_DOWN, NUDGE_UP):
             target = index, track.generation
@@ -349,8 +387,9 @@ class XoneK2Controller:
             current, key, observed = self._param_state(index, track, "sync", False)
             self._set_param(key, observed, not current)
         elif note in JUMP_BARS:
-            self._engine.enqueue_deck_command(index, "beat_jump", JUMP_BARS[note] * 4,
-                                              generation=track.generation)
+            self._enqueue_jump(note, index, track.generation)
+            self._jump_hold = _JumpHold(note, index, revision, track.generation,
+                                        deck.get("track_id"), monotonic() + JUMP_REPEAT_DELAY)
         elif note == PHASE_RESET:
             self._engine.enqueue_deck_command(index, "phase_reset", generation=track.generation)
         else:
@@ -363,12 +402,16 @@ class XoneK2Controller:
         self._engine.enqueue_param_change(index, "nudge", value, generation=generation)
 
     def _release(self, note):
+        if self._jump_hold is not None and self._jump_hold.note == note:
+            self._jump_hold = None
         target = self._holds.pop(note, None)
         if target is not None:
             self._nudge(target)
 
     def clear_deck_holds(self, track_index=None):
         with self._lock:
+            if self._jump_hold is not None and track_index in (None, self._jump_hold.index):
+                self._jump_hold = None
             nudges = set()
             for note, target in tuple(self._holds.items()):
                 if track_index is None or track_index == target[0]:
@@ -490,5 +533,5 @@ class XoneK2Controller:
         for key, (note, bars) in zip("IJKL", JUMP_BARS.items()):
             unit = "bar" if abs(bars) == 1 else "bars"
             bind(f"Grid {key}", f"Note {note}", f"{label}: jump {bars:+d} {unit}", "-", index + 1,
-                 jump_available, "press")
+                 jump_available, "tap; hold to repeat faster")
         return bindings
