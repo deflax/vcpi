@@ -432,13 +432,15 @@ class ScreenDashboardTests(unittest.TestCase):
         self.assertEqual([(x, y, patch.size) for x, y, patch in patches],
                          [(32, 84, (416, 48)), (64, 246, (384, 21))])
         for x, y, patch in patches:
-            self.assertNotEqual(patch.tobytes(), initial.crop((x, y, x + patch.width, y + patch.height)).tobytes())
+            # Half a second of scrolling moves the title eight pixels left.
+            self.assertEqual(patch.crop((0, 0, patch.width - 8, patch.height)).tobytes(),
+                             initial.crop((x + 8, y, x + patch.width, y + patch.height)).tobytes())
             image.paste(patch, (x, y))
 
         # The featured title comes back to its beginning without a playback update.
         title_bounds = (32, 84, 448, 132)
         initial_title = initial.crop(title_bounds).tobytes()
-        for tick in range(16, 600):
+        for tick in range(16, 1000):
             for x, y, patch in dashboard.updates(state, state, now=tick / 10):
                 image.paste(patch, (x, y))
             if image.crop(title_bounds).tobytes() == initial_title:
@@ -447,16 +449,16 @@ class ScreenDashboardTests(unittest.TestCase):
             self.fail("the marquee never looped back to the start")
 
         short = state._replace(featured=featured._replace(title="New Artist - New Song"), others=others[1:])
-        for x, y, patch in dashboard.updates(short, state, now=60):
+        for x, y, patch in dashboard.updates(short, state, now=100):
             image.paste(patch, (x, y))
-        (_, _, expected), = Dashboard((480, 320)).updates(short, now=60)
+        (_, _, expected), = Dashboard((480, 320)).updates(short, now=100)
         self.assertEqual(image.tobytes(), expected.tobytes())
-        self.assertEqual(list(dashboard.updates(short, short, now=62)), [])
+        self.assertEqual(list(dashboard.updates(short, short, now=102)), [])
 
-        for x, y, patch in dashboard.updates(state, short, now=63):
+        for x, y, patch in dashboard.updates(state, short, now=103):
             image.paste(patch, (x, y))
         self.assertEqual(image.tobytes(), initial.tobytes())
-        self.assertEqual(list(dashboard.updates(state, state, now=63.5)), [])
+        self.assertEqual(list(dashboard.updates(state, state, now=103.5)), [])
 
     def test_mixer_uses_controller_bank_or_focus_and_reads_cached_levels_and_eq(self):
         pages = ScreenPages()

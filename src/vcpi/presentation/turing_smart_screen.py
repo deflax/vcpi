@@ -178,7 +178,7 @@ def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event,
                     return
                 _send_bitmap(write, x, y, image.width, image.height, rgb565(image))
             previous = state
-        next_poll = now + (0.1 if dashboard.animating else 0.25)
+        next_poll = now + 0.25
         stopping.wait(max(0.0, next_poll - time.monotonic()))
 
 

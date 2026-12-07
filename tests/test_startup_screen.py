@@ -201,7 +201,7 @@ class StartupScreenTests(unittest.TestCase):
         cpu = (256 << 30) | (12 << 20) | (319 << 10) | 37
         self.assertEqual(transfers, [(0, full), (1, cpu), (3, cpu), (4, cpu), (6, cpu)])
 
-    def test_stationary_deck_status_still_sends_marquee_bitmaps(self):
+    def test_stationary_deck_sends_marquee_bitmaps_at_panel_poll_rate(self):
         stopping = Event()
         now = 0.0
         transfers = []
@@ -213,19 +213,19 @@ class StartupScreenTests(unittest.TestCase):
         def wait(delay):
             nonlocal now
             now += delay
-            if now >= 1.4:
+            if now >= 2:
                 stopping.set()
 
         def write(data):
-            transfers.append(bytes(data))
+            if len(data) == 6 and data[-1] == 197:
+                transfers.append((now, int.from_bytes(data[:5], "big")))
             return len(data)
 
         clock = SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None)
         with patch.object(stopping, "wait", wait), patch("vcpi.presentation.turing_smart_screen.time", clock):
             _show_dashboard(write, host, stopping)
 
-        # Decode the Rev A bitmap headers; animation must not resend a full page.
-        frames = [int.from_bytes(data[:5], "big") for data in transfers if len(data) == 6 and data[-1] == 197]
-        self.assertEqual(frames[0], (479 << 10) | 319)
-        self.assertGreaterEqual(len(frames), 3)
-        self.assertEqual(set(frames[1:]), {(32 << 30) | (84 << 20) | (447 << 10) | 131})
+        # After the initial pause, send only the title region at 4 Hz.
+        full = (479 << 10) | 319
+        title = (32 << 30) | (84 << 20) | (447 << 10) | 131
+        self.assertEqual(transfers, [(0, full), (1.25, title), (1.5, title), (1.75, title)])
