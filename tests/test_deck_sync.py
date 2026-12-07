@@ -193,8 +193,9 @@ class NativeDeckSyncTests(unittest.TestCase):
         deck = self.deck([self.percussion("loop")], bpm_hint=120, play=True, sync=False)
         plugin, runner = deck
         self.assertEqual(plugin.get_parameter("loop_bars"), 16)
-        with self.assertRaisesRegex(ValueError, "loop_bars"):
-            plugin.set_parameter("loop_bars", 3)
+        for bars in (1/64, 3):
+            with self.subTest(bars=bars), self.assertRaisesRegex(ValueError, "loop_bars"):
+                plugin.set_parameter("loop_bars", bars)
         plugin.set_parameter("loop_bars", 4)
         self.assertIs(plugin.get_parameter("loop"), False)
         with self.assertRaisesRegex(ValueError, "beat grid and shared clock"):
@@ -351,17 +352,18 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertFalse(restored["play"])
 
     def test_fractional_loop_wraps_at_source_length_without_bending_sync_pitch(self):
-        self.frames = 128  # Sample the 1/64-bar loop on both sides of its first seam.
+        self.frames = 128  # Sample the shortest loop on both sides of its first seam.
         song = self.percussion("short-loop")
         start = 1.25
-        for bars in (1/64, 1/32, 1/16, 0.125, 0.25, 0.5):
+        for bars in (1/32, 1/16, 0.125, 0.25, 0.5):
             with self.subTest(bars=bars):
                 deck = self.deck([song], bpm_hint=120, sync=True, play=True, position=start,
                                  loop_state="looping", loop_bars=1, active_loop_bars=1,
                                  loop_start=start)
                 plugin, _ = deck
                 options = plugin.parameter("loop_bars")
-                self.assertEqual(options["range"], (1/64, 32))
+                self.assertEqual(options["range"], (1/32, 32))
+                self.assertNotIn("1/64", options["valid_values"])
                 self.assertIn(f"1/{round(1 / bars)}", options["valid_values"])
                 self.assertEqual(plugin.set_parameter("loop_bars", bars), bars)
                 status = plugin.deck_status()
@@ -382,7 +384,7 @@ class NativeDeckSyncTests(unittest.TestCase):
     def test_shortest_loop_wraps_repeatedly_within_one_output_block(self):
         self.frames = 2048
         start = 1.25
-        bars = 1/64
+        bars = 1/32
         plugin, runner = self.deck([self.percussion("short-block-loop")], bpm_hint=120,
                                    sync=False, play=True, position=start, loop_state="looping",
                                    loop_bars=bars, active_loop_bars=bars, loop_start=start)
@@ -398,7 +400,7 @@ class NativeDeckSyncTests(unittest.TestCase):
     def test_subbeat_loop_exits_on_its_next_seam_at_whole_beat_phase(self):
         start = 1.25
         song = self.percussion("subbeat-exit")
-        for bars in (1/64, 1/32, 1/16, 0.125):
+        for bars in (1/32, 1/16, 0.125):
             with self.subTest(bars=bars):
                 deck = self.deck([song], bpm_hint=120, sync=True, play=True, position=start,
                                  loop_state="looping", loop_bars=bars, active_loop_bars=bars,

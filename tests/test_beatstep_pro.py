@@ -506,16 +506,16 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual((limit, zero), (6, 0))
         self.assertAlmostEqual(down, 6 - 64 * 6 / 127)
 
-    def test_rotary_seven_selects_twelve_loop_sizes_and_reports_cached_selection(self):
+    def test_rotary_seven_selects_eleven_loop_sizes_and_reports_cached_selection(self):
         self.press(4)
-        for value in (0, 11, 22, 32, 43, 54, 64, 75, 86, 96, 107, 127):
+        for value in (0, 12, 24, 35, 47, 59, 70, 82, 94, 105, 127):
             self.send(0xBF, 73, value)
         self.assertEqual(self.engine.commands, [
             (4, "loop_bars", bars, None, 8)
-            for bars in (1/64, 1/32, 1/16, 0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32)])
-        self.engine.tracks[4].deck["loop_bars"] = 1/64
+            for bars in (1/32, 1/16, 0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32)])
+        self.engine.tracks[4].deck["loop_bars"] = 1/32
         bindings = {binding.control: binding for binding in self.controller.control_bindings()}
-        self.assertEqual(bindings["Rotary 7"].value, "1/64 bars")
+        self.assertEqual(bindings["Rotary 7"].value, "1/32 bars")
 
     def test_relative_rotary_seven_steps_and_clamps_loop_sizes(self):
         self.configure(rotary_modes=("offset",) * 16)
@@ -523,7 +523,7 @@ class BeatStepProTests(unittest.TestCase):
             self.rotary(6, value)
         self.assertEqual(self.engine.commands, [
             (0, "loop_bars", bars, None, 7)
-            for bars in (32, 16, 8, 4, 2, 1, 0.5, 0.25, 0.125, 1/16, 1/32, 1/64)])
+            for bars in (32, 16, 8, 4, 2, 1, 0.5, 0.25, 0.125, 1/16, 1/32)])
 
     def test_all_relative_encodings_use_signed_seek_deltas(self):
         for mode, positive, negative in (

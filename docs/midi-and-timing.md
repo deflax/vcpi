@@ -151,7 +151,7 @@ but their rotaries and performance pads make no changes.
 | 4 | Manual pitch, −16% to +16%; audible when sync is inactive | Bank control 2 |
 | 5 | Coarse seek; absolute mode spans the song | Bank control 3 |
 | 6 | Fine seek; 0.1 seconds per increment | Bank control 4 |
-| 7 | Loop length: 1/64 to 32 bars, doubling at each step | Bank control 5 |
+| 7 | Loop length: 1/32 to 32 bars, doubling at each step | Bank control 5 |
 | 8 | Immediate stepped `index` | Previous/next source-control bank |
 | 9–16 | Insert-effect controls 1–8 | Bank controls 6–13 |
 
@@ -203,7 +203,7 @@ of these notes take precedence. In slideshow or Follow mode, a page pad
 leaves that mode and pins the page it selects. Page switching does not affect playback,
 track focus, or MIDI Mix banking.
 Pad aftertouch does not trigger actions.
-Rotary 7 (CC 73) selects one of twelve loop lengths in equal zones in absolute mode,
+Rotary 7 (CC 73) selects one of eleven loop lengths in equal zones in absolute mode,
 or steps through them in a relative mode. On a focused deck, `show midi beatstep`
 shows the selected length and the Oct−/Blues pad's loop state.
 With an active loop, `show midi beatstep` also shows which slice pads are ready.

@@ -34,8 +34,7 @@ double loopPhasePeriod(double bars) noexcept {
     return bars > 0 && bars < 0.25 ? 4 * bars : 1.0;
 }
 bool validLoopBars(double bars) noexcept {
-    if (bars == 1.0 / 64 || bars == 1.0 / 32 || bars == 1.0 / 16) return true;
-    return bars == 0.125 || bars == 0.25 || bars == 0.5 ||
+    return bars == 1.0 / 32 || bars == 1.0 / 16 || bars == 0.125 || bars == 0.25 || bars == 0.5 ||
            bars == 1 || bars == 2 || bars == 4 || bars == 8 || bars == 16 || bars == 32;
 }
 DeckLoopState parseLoop(const juce::var& object) {
@@ -1503,7 +1502,7 @@ double Deck::setParameter(const std::string& key, double value) {
         setLoop(loopState.load(std::memory_order_relaxed), value != 0);
     } else if (key == "loop_bars") {
         if (!validLoopBars(value))
-            throw std::invalid_argument("Deck loop_bars must be 1/64, 1/32, 1/16, 1/8, 1/4, 1/2, 1, 2, 4, 8, 16, or 32");
+            throw std::invalid_argument("Deck loop_bars must be 1/32, 1/16, 1/8, 1/4, 1/2, 1, 2, 4, 8, 16, or 32");
         const auto state = loopState.load(std::memory_order_relaxed);
         if (state == looping || state == loopResizing) {
             const auto end = loopEndFor(value);

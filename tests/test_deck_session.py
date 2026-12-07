@@ -229,7 +229,7 @@ class DeckSessionTests(unittest.TestCase):
         restored = self.host()
         for state, bars, active, anchor, position in (
             ("off", 32, 0, None, 4), ("armed", 1/16, 0, None, 4),
-            ("looping", 1/64, 1/64, 3.25, 3.265625), ("resize queued", 1/32, 0.5, 3.25, 4),
+            ("looping", 1/32, 1/32, 3.25, 3.28125), ("resize queued", 1/16, 0.5, 3.25, 4),
             ("exit queued", 16, 4, 1.25, 4),
         ):
             with self.subTest(state=state):

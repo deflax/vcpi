@@ -547,11 +547,11 @@ ParameterSnapshot Plugin::deckParameter(const std::string& key) const {
         result.high = 0.5;
         result.units = "beats";
     } else if (key == "loop_bars") {
-        result.low = 1.0 / 64;
+        result.low = 1.0 / 32;
         result.high = 32;
         result.units = "bars";
         result.discrete = true;
-        result.validValues = {"1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1", "2", "4", "8", "16", "32"};
+        result.validValues = {"1/32", "1/16", "1/8", "1/4", "1/2", "1", "2", "4", "8", "16", "32"};
     }
     result.rawValue = result.high > result.low ? (result.rawValue - result.low) / (result.high - result.low) : 0.0;
     return result;
