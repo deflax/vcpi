@@ -53,6 +53,7 @@ _PLAYLIST_ROW_Y = 80
 _PLAYLIST_ROW_HEIGHT = 32
 _PLAYLIST_TITLE_X = 96
 _PLAYLIST_TITLE_WIDTH = 256
+_PLAYLIST_ALREADY_LOADED = "SELECT / LOADED!"
 _MIXER_COLUMN_WIDTH = 52
 _MIXER_TRACKS_WIDTH = STRIPS_PER_BANK * _MIXER_COLUMN_WIDTH
 _MIXER_MASTER_X = _MIXER_TRACKS_WIDTH
@@ -310,9 +311,12 @@ def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
     for i in range(start, min(start + _PLAYLIST_ROWS, len(songs))):
         slot, entry, bpm = songs[i]
         song_id = entry["id"]
-        status = "LOADED" if song_id == current else "LOADING" if song_id == pending else ""
-        if not status and song_id == browsed:
-            status = "SELECT"
+        if song_id == current:
+            status = _PLAYLIST_ALREADY_LOADED if song_id == browsed else "LOADED"
+        elif song_id == pending:
+            status = "LOADING"
+        else:
+            status = "SELECT" if song_id == browsed else ""
         title = _tagged_title(entry["path"], " ".join(entry["title"].split()))
         rows.append(PlaylistRow(slot, title, round(bpm, 1) if bpm and bpm > 0 else None, status))
     return PlaylistState(index + 1, deck.get("index"), tuple(rows))
@@ -791,7 +795,10 @@ class Dashboard:
             bpm = f"{row.bpm:.1f} BPM" if row.bpm is not None else "-- BPM"
             draw.text((416, 9 if row.status else 15), bpm, _TEXT, font=self._fonts[13], anchor="rm")
             if row.status:
-                colour = _GREEN if row.status == "LOADED" else _AMBER
+                if row.status == _PLAYLIST_ALREADY_LOADED:
+                    colour = _RED
+                else:
+                    colour = _GREEN if row.status == "LOADED" else _AMBER
                 draw.text((416, 23), row.status, colour, font=self._fonts[10], anchor="rm")
             yield 32, y, tile
 

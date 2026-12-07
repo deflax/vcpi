@@ -164,8 +164,11 @@ class XoneK2Tests(unittest.TestCase):
                     assert isinstance(state, PlaylistState)
                     self.assertEqual([row.slot for row in state.rows],
                                      list(range(1, 8)) if slot <= 7 else [8, 9])
-                    self.assertEqual([row.slot for row in state.rows if row.status == "SELECT"],
-                                     [slot] if slot != 1 else [])
+                    expected_status = {slot: "SELECT"}
+                    if slot <= 7:
+                        expected_status[1] = "SELECT / LOADED!" if slot == 1 else "LOADED"
+                    self.assertEqual({row.slot: row.status for row in state.rows if row.status},
+                                     expected_status)
                     updates = list(ui.updates(state, previous, now=0))
                     if (last_slot <= 7) == (slot <= 7):
                         self.assertLessEqual(len(updates), 2)
