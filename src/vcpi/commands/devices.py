@@ -11,10 +11,9 @@ from .context import track_index
 from .help import HELP_TOPICS
 
 
-MIDI_ROLES = {
-    "generic": "input", "beatstep": "input", "midimix": "input", "xonek2": "input",
-    "midimix-leds": "output", "xonek2-leds": "output",
-}
+MIDI_CONTROLLERS = ("midimix", "xonek2")
+MIDI_ROLES = ("generic", "beatstep", *MIDI_CONTROLLERS)
+MIDI_CONTROLLER_PORTS = {"input": "input", "leds": "output"}
 
 
 def quote_endpoint(name):
@@ -99,15 +98,24 @@ def midi(ctx, arg):
         if role not in MIDI_ROLES:
             ctx.emit(f"Usage: {usage}")
             return
-        direction = MIDI_ROLES[role]
+        direction = "input"
+        depth = 1
+        if role in MIDI_CONTROLLERS:
+            if not args or args[0] not in MIDI_CONTROLLER_PORTS:
+                ctx.emit(f"Usage: {HELP_TOPICS['midi ' + role][1]}")
+                return
+            direction = MIDI_CONTROLLER_PORTS[args[0]]
+            depth = 2
+            args = parts[depth:]
         # Quoted and escaped spellings are names even for a port named "stop".
-        stopping = args and args[0] == "stop" and arg.split(None, 2)[1] == "stop"
+        stopping = args and args[0] == "stop" and arg.split(None, depth + 1)[depth] == "stop"
         if role == "generic" and stopping and len(args) == 2:
             host.close_midi_input(args[1])
             ctx.emit(f"  Closed: {args[1]}")
             return
         if len(args) != 1:
-            ctx.emit(f"Usage: {HELP_TOPICS['midi ' + role][1]}")
+            topic = "midi " + " ".join(parts[:depth])
+            ctx.emit(f"Usage: {HELP_TOPICS[topic][1]}")
             return
         endpoint = args[0]
         if stopping:
@@ -116,7 +124,7 @@ def midi(ctx, arg):
             elif role == "beatstep":
                 host.close_beatstep_midi()
                 ctx.emit("  BeatStep Pro closed; automatic reconnection disabled.")
-            elif role.startswith("xonek2"):
+            elif role == "xonek2":
                 host.close_xonek2_midi(direction)
                 ctx.emit(f"  Xone:K2 MIDI {direction} closed.")
             elif direction == "input":
@@ -131,7 +139,7 @@ def midi(ctx, arg):
         elif role == "beatstep":
             host.open_beatstep_midi(endpoint)
             ctx.emit(f"  BeatStep Pro opened: {host.beatstep.input_port_name}")
-        elif role.startswith("xonek2"):
+        elif role == "xonek2":
             name = host.open_xonek2_midi(direction, endpoint)
             ctx.emit(f"  Xone:K2 MIDI {direction} opened: {name}")
         elif direction == "input":

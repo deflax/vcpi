@@ -311,13 +311,17 @@ class StartupTests(unittest.TestCase):
             command('midi generic stop "Live Keyboard"')
         self.assertEqual(host.midi_input_names, ["Saved Keyboard"])
 
-        self.assertIn("MIDI Mix input opened: MIDI Mix", command('midi midimix "MIDI Mix"'))
-        self.assertIn("MIDI Mix LED output opened: MIDI Mix", command('midi midimix-leds "MIDI Mix"'))
-        command("midi midimix stop")
+        for retired in ('midi midimix "MIDI Mix"', 'midi midimix-leds "MIDI Mix"'):
+            self.assertIn("Usage:", command(retired))
+        self.assertIsNone(host.mixer_midi_name)
+        self.assertIsNone(host.mixer_midi_out_name)
+        self.assertIn("MIDI Mix input opened: MIDI Mix", command('midi midimix input "MIDI Mix"'))
+        self.assertIn("MIDI Mix LED output opened: MIDI Mix", command('midi midimix leds "MIDI Mix"'))
+        command("midi midimix input stop")
         self.assertIsNone(host.mixer_midi_name)
         self.assertEqual(host.mixer_midi_out_name, "MIDI Mix")
-        command('midi midimix "MIDI Mix"')
-        command("midi midimix-leds stop")
+        command('midi midimix input "MIDI Mix"')
+        command("midi midimix leds stop")
         self.assertIsNone(host.mixer_midi_out_name)
         self.assertEqual(host.mixer_midi_name, "MIDI Mix")
 
@@ -343,28 +347,34 @@ class StartupTests(unittest.TestCase):
             return output.getvalue()
 
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "XONE:K2 A", "XONE:K2 A")):
-            self.assertIn("ambiguous", command('midi xonek2 "XONE:K2 A"').lower())
+            self.assertIn("ambiguous", command('midi xonek2 input "XONE:K2 A"').lower())
             self.assertEqual(MidiHardware.opened, [])
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "XONE:K2 A", "Xone K2 B")):
-            self.assertIn("Xone:K2 MIDI input opened: XONE:K2 A", command('midi xonek2 "XONE:K2 A"'))
+            self.assertIn("Xone:K2 MIDI input opened: XONE:K2 A", command('midi xonek2 input "XONE:K2 A"'))
             self.assertIn("already owned", command('midi generic "XONE:K2 A"'))
             self.assertIn("Xone:K2 MIDI output opened: XONE:K2 A",
-                          command('midi xonek2-leds "XONE:K2 A"'))
-            self.assertIn("Xone:K2 MIDI output closed", command("midi xonek2-leds stop"))
+                          command('midi xonek2 leds "XONE:K2 A"'))
+            self.assertIn("Xone:K2 MIDI output closed", command("midi xonek2 leds stop"))
             self.assertEqual(host.xonek2.input_port_name, "XONE:K2 A")
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Xone K2 B")):
             host._check_xonek2_ports()
             self.assertIsNone(host.xonek2.input_port_name)
-            self.assertIn("Xone:K2 MIDI input opened: Xone K2 B", command('midi xonek2 "Xone K2 B"'))
-            self.assertIn("Xone:K2 MIDI input closed", command("midi xonek2 stop"))
+            self.assertIn("Xone:K2 MIDI input opened: Xone K2 B", command('midi xonek2 input "Xone K2 B"'))
+            self.assertIn("Xone:K2 MIDI input closed", command("midi xonek2 input stop"))
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "stop")):
+            for branch, direction in (("input", "input"), ("leds", "output")):
+                self.assertIn(f"Xone:K2 MIDI {direction} opened: stop",
+                              command(f"midi xonek2 {branch} 'stop'"))
+                self.assertIn(f"Xone:K2 MIDI {direction} closed",
+                              command(f"midi xonek2 {branch} stop"))
 
     def test_xonek2_ports_reopen_by_name_after_daemon_restart(self):
         controls, leds = "Xone:K2 Controls", "Xone:K2 LEDs"
         host = self.boot("--no-restore")
         cli = HostCLI(host, stdout=io.StringIO(), owns_host=False)
         with patch.object(MidiHardware, "names", (*MidiHardware.names, f"{controls} 21:0", f"{leds} 21:1")):
-            cli.onecmd(f'midi xonek2 "{controls} 21:0"')
-            cli.onecmd(f'midi xonek2-leds "{leds} 21:1"')
+            cli.onecmd(f'midi xonek2 input "{controls} 21:0"')
+            cli.onecmd(f'midi xonek2 leds "{leds} 21:1"')
             host.shutdown()
 
         input_name, output_name = f"{controls} 28:0", f"{leds} 28:1"
@@ -375,7 +385,7 @@ class StartupTests(unittest.TestCase):
             restored = self.boot()
             self.assertEqual(restored.xonek2.input_port_name, input_name)
             self.assertEqual(restored.xonek2.output_port_name, output_name)
-            HostCLI(restored, stdout=io.StringIO(), owns_host=False).onecmd("midi xonek2-leds stop")
+            HostCLI(restored, stdout=io.StringIO(), owns_host=False).onecmd("midi xonek2 leds stop")
             restored.shutdown()
             restarted = self.boot()
             self.assertEqual(restarted.xonek2.input_port_name, input_name)

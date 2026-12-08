@@ -285,8 +285,9 @@ class CLICommandTests(unittest.TestCase):
             'audio master "USB Audio" 1 2 extra', "midi input extra", "midi output extra",
             "midi generic Keyboard extra", "midi generic stop Keyboard extra",
             "midi beatstep BeatStep extra", "midi beatstep stop extra",
-            "midi midimix Controller extra", "midi midimix stop extra",
-            "midi midimix-leds Controller extra", "midi midimix-leds stop extra",
+            "midi midimix input Controller extra", "midi midimix input stop extra",
+            "midi midimix leds Controller extra", "midi midimix leds stop extra",
+            "midi xonek2 input Controller extra", "midi xonek2 leds stop extra",
             "seq link 1 1 extra", "seq cut 1 extra", "seq clear 1 extra",
             "track 1 clear extra", "track 1 fx clear 1 extra", "track master fx clear 1 extra",
             "ableton cut extra", "ableton link 120 extra", "clock 120 extra",
@@ -344,7 +345,7 @@ class CLICommandTests(unittest.TestCase):
                                 self.host.load_effect.reset_mock()
 
     def test_malformed_quotes_are_errors_not_exceptions(self):
-        for command in ("track", "get", "set", "focus", "audio", "midi", "midi midimix",
+        for command in ("track", "get", "set", "focus", "audio", "midi", "midi midimix input",
                         "note", "seq", "ableton", "clock", "save", "load", "ps", "help"):
             _, text = self.execute(command + ' "unterminated')
             self.assertIn("Error:", text)

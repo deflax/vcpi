@@ -139,8 +139,9 @@ class CompletionTests(unittest.TestCase):
                 ("show ", tracks | {"all", "midi", "audio", "master"}),
                 ("audio ", {"input", "output", "master", "cue"}),
                 ("audio cue ", {"'Output With Spaces'", "stop", "on", "off", "level", "mix"}),
-                ("midi ", {"input", "output", "generic", "beatstep", "midimix",
-                           "midimix-leds", "xonek2", "xonek2-leds"}),
+                ("midi ", {"input", "output", "generic", "beatstep", "midimix", "xonek2"}),
+                ("midi midimix ", {"input", "leds"}),
+                ("midi xonek2 ", {"input", "leds"}),
                 ("midi input ", set()),
                 ("midi output ", set()),
                 ("clock ", {"source", "start", "stop", "continue", "align"}),
@@ -185,13 +186,15 @@ class CompletionTests(unittest.TestCase):
     def test_port_names_and_open_generic_inputs_complete_by_role(self):
         with patch("vcpi.midi.list_midi_input_ports", return_value=["Input A", "Input B"]) as inputs, \
                 patch("vcpi.midi.list_midi_output_ports", return_value=["Output Device"]):
-            for before in ("midi generic In", "midi midimix 'In", "midi beatstep In", "midi xonek2 In"):
+            for before in ("midi generic In", "midi midimix input 'In",
+                           "midi beatstep In", "midi xonek2 input In"):
                 inserted = self.inserted(before, "'Input A'")
                 self.assertEqual(shlex.split(inserted)[-1], "Input A")
-            for role in ("midimix-leds", "xonek2-leds"):
-                before = f'midi {role} "Out'
+            for role in ("midimix", "xonek2"):
+                before = f'midi {role} leds "Out'
                 self.assertEqual(shlex.split(self.inserted(before, "'Output Device'"))[-1], "Output Device")
-                self.assertNotIn("'Input A'", self.matches(f"midi {role} "))
+                self.assertNotIn("'Input A'", self.matches(f"midi {role} leds "))
+                self.assertNotIn("'Output Device'", self.matches(f"midi {role} input "))
             self.assertEqual(self.matches("midi generic stop "), ["'Open A'", "'Open B'"])
             inputs.return_value = ["Replacement"]
             self.assertEqual(self.matches("midi generic In"), [])
@@ -201,8 +204,8 @@ class CompletionTests(unittest.TestCase):
     def test_unavailable_hardware_keeps_non_hardware_midi_choices(self):
         with patch("vcpi.midi.list_midi_input_ports", side_effect=RuntimeError("no sequencer")), \
                 patch("vcpi.midi.list_midi_output_ports", side_effect=RuntimeError("no sequencer")):
-            for role in ("generic", "midimix", "beatstep", "midimix-leds", "xonek2", "xonek2-leds"):
-                self.assertEqual(self.matches(f"midi {role} "), ["stop"])
+            for branch in ("generic", "beatstep", "midimix input", "midimix leds", "xonek2 input", "xonek2 leds"):
+                self.assertEqual(self.matches(f"midi {branch} "), ["stop"])
             self.assertEqual(self.matches("midi generic 0"), [])
             self.assertEqual(self.matches("midi generic stop "), ["'Open A'", "'Open B'"])
 
@@ -471,6 +474,8 @@ class CompletionTests(unittest.TestCase):
                 ("help audio ma", "master", "help audio master"),
                 ("help track de", "deck", "help track deck"),
                 ("help midi generic st", "stop", "help midi generic stop"),
+                ("help midi xonek2 le", "leds", "help midi xonek2 leds"),
+                ("help midi midimix in", "input", "help midi midimix input"),
                 ("help set .mid", ".midi_in", "help set .midi_in"),
                 ("set 1 .mute o", "on", "set 1 .mute on"),
                 ("set 1 .solo of", "off", "set 1 .solo off"),

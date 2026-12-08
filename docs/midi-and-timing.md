@@ -12,19 +12,20 @@ should follow the track MIDI channel assignments.
 | `midi input` | List MIDI input port names |
 | `midi output` | List MIDI output port names |
 | `midi generic <port>` / `midi generic stop <port>` | Open or close a named generic MIDI input |
-| `midi midimix <port>` / `midi midimix stop` | Open or close Akai MIDI Mix controls |
-| `midi midimix-leds <port>` / `midi midimix-leds stop` | Open or close MIDI Mix LED feedback |
+| `midi midimix input <port>` / `midi midimix input stop` | Open or close Akai MIDI Mix controls |
+| `midi midimix leds <port>` / `midi midimix leds stop` | Open or close MIDI Mix LED feedback |
 | `midi beatstep <port>` | Open the named BeatStep Pro input |
 | `midi beatstep stop` | Close BeatStep Pro and disable automatic reconnection |
-| `midi xonek2 <port>` / `midi xonek2 stop` | Open or close Xone:K2 red-layer controls |
-| `midi xonek2-leds <port>` / `midi xonek2-leds stop` | Open or close Xone:K2 LED feedback |
+| `midi xonek2 input <port>` / `midi xonek2 input stop` | Open or close Xone:K2 red-layer controls |
+| `midi xonek2 leds <port>` / `midi xonek2 leds stop` | Open or close Xone:K2 LED feedback |
 | `set <track> .midi_in <channels\|off>` | Replace or clear that track's generic input channels |
 | `get <track> .midi_in` | Read that track's generic input channels |
 | `show midi [midimix\|beatstep\|xonek2]` | Inspect open connections, routes and controller mappings |
 | `note <track> <note> [--velocity <value>] [--duration-ms <value>]` | Send a test MIDI note (0–127); velocity defaults to 100, duration to 300 ms |
 
 Use the exact port name shown by `midi input` for controller inputs and `midi
-output` for LED feedback. Quote names containing spaces. For example:
+output` for LED feedback. The two connections are independent; stopping one
+leaves the other open. Quote names containing spaces. For example:
 
 ```text
 midi generic "Keyboard MIDI"
@@ -61,13 +62,13 @@ audio master "Your output device" 1 2
 show
 ```
 
-Connect a mixer with `midi midimix <port>`, add a [VST3 effect](plugins.md#plugin-commands),
+Connect a mixer with `midi midimix input <port>`, add a [VST3 effect](plugins.md#plugin-commands),
 or enable Link with `ableton link 120`.
 
 ## Akai MIDI Mix
 
-Use `midi midimix <port>` for the dedicated control input and optionally
-`midi midimix-leds <port>` for LED feedback. The eight strips target tracks 1–8
+Use `midi midimix input <port>` for the dedicated control input and optionally
+`midi midimix leds <port>` for LED feedback. The eight strips target tracks 1–8
 or 9–16 depending on the selected bank. For banking, fader pickup, and LEDs, see
 the [controller views](cli.md#visualization-commands). Run
 `show midi midimix` to inspect the configured bindings.
@@ -231,7 +232,7 @@ Set the K2 to MIDI channel **15** and **All Controls** latching (option 5 in
 the [Xone:K2 User Guide](https://www.allen-heath.com/content/uploads/2023/06/XoneK2_UG_AP8509_3.pdf)).
 Select the **red** layer. Amber and green do not control vcpi.
 
-Run `midi xonek2 <input-name>` for controls and `midi xonek2-leds <output-name>`
+Run `midi xonek2 input <input-name>` for controls and `midi xonek2 leds <output-name>`
 for LEDs, using names from the corresponding direction. Do not open the same K2
 input as generic MIDI. Sessions remember both
 ports by name and reopen them on load or daemon restart when available. If you

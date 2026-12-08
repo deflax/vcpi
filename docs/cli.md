@@ -61,7 +61,7 @@ parameters.
 | Command name / `help` | Available commands and help topics |
 | `focus` | Track numbers 1–16, including empty tracks |
 | `audio` / `audio master` / `audio cue` | Directions, roles, cached endpoint names, and device-local output channels |
-| `midi` | Directions, roles, directional port names, and open generic inputs for `stop` |
+| `midi` | Directions, controllers, `input` and `leds` branches, directional port names, and open generic inputs for `stop` |
 | `seq` | Actions, sequence banks, and target tracks |
 | `ableton` / `debug` | Link actions and debug on/off |
 | `clock` / `clock source` | Transport actions and timing sources |
@@ -200,7 +200,7 @@ tracks 9–16. The mixer starts on Bank Left. Switching banks preserves focus
 and mixer values, and updates the bank and strip LEDs. After switching, each
 strip fader waits until it reaches or crosses the new track's current gain.
 Knobs remain direct and the master fader is global. LED feedback requires
-`midi midimix-leds <port>`.
+`midi midimix leds <port>`.
 
 Except for `show audio`, these views read cached applied values and routing
 eligibility without native-owner requests. `show audio` also reads render

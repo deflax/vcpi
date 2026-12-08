@@ -21,7 +21,7 @@ from vcpi.deck_bank import selectable_indexes
 
 
 from . import assets, mixer
-from .devices import MIDI_ROLES, quote_endpoint
+from .devices import MIDI_CONTROLLER_PORTS, MIDI_CONTROLLERS, MIDI_ROLES, quote_endpoint
 from .help import HELP_TOPICS, command_entries
 from .parameters import TRACK_FOCUS_CONTROL, TRACK_MIDI_IN_CONTROL, parameter_target
 from .tracks import DECK_ACTIONS, TRACK_TYPES
@@ -232,15 +232,25 @@ def _complete_midi(ctx):
     empty = {"start_position": 0, "matches": []}
     if not args:
         return choices(("input", "output", *MIDI_ROLES))
-    if len(args) == 1 and args[0] in MIDI_ROLES:
-        ports = _port_choices(MIDI_ROLES[args[0]])
-        result = choices(("stop", *ports))
-        if "stop" in ports and "stop" in result["matches"]:
-            result["matches"].append(quote_endpoint("stop"))
-        return result
-    if args == ["generic", "stop"] and ctx.rest.split(None, 2)[1] == "stop":
-        return choices(ctx.host.midi_input_names)
-    return empty
+    role = args[0]
+    if role not in MIDI_ROLES:
+        return empty
+    direction = "input"
+    if role in MIDI_CONTROLLERS:
+        if len(args) == 1:
+            return choices(MIDI_CONTROLLER_PORTS)
+        if len(args) != 2 or args[1] not in MIDI_CONTROLLER_PORTS:
+            return empty
+        direction = MIDI_CONTROLLER_PORTS[args[1]]
+    elif len(args) != 1:
+        if args == ["generic", "stop"] and ctx.rest.split(None, 2)[1] == "stop":
+            return choices(ctx.host.midi_input_names)
+        return empty
+    ports = _port_choices(direction)
+    result = choices(("stop", *ports))
+    if "stop" in ports and "stop" in result["matches"]:
+        result["matches"].append(quote_endpoint("stop"))
+    return result
 
 
 def _complete_sequencing(ctx):
