@@ -10,6 +10,11 @@ APP_NAME = "vcpi"
 DEFAULT_PID_PATH = Path(f"~/.config/{APP_NAME}/{APP_NAME}.pid").expanduser()
 
 
+def config_dir() -> Path:
+    """Return vcpi's per-user configuration directory."""
+    return Path.home() / ".config" / APP_NAME
+
+
 def default_socket_path() -> Path:
     """Return a writable default Unix socket path for this user."""
     xdg_runtime_dir = os.environ.get("XDG_RUNTIME_DIR")

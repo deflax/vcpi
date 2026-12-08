@@ -21,7 +21,6 @@ Read this file first in new sessions. It is a durable map of the repo, not a ful
 ├── src/vcpi/      Python application package
 ├── src/engine/    C++ audio engine and Python bindings
 ├── patches/       Bundled Cardinal/Pure Data patches
-├── sessions/      Saved session files
 ├── rpi-build/     Raspberry Pi image build/provisioning tools
 ├── main.py        Top-level Python entry point
 ├── pyproject.toml Python package installation metadata

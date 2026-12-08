@@ -28,7 +28,7 @@ thread; deck streaming and callback resources stay with their native owners.
 | `src/vcpi/sessions/` | Session snapshots and restore; file operations live in `persistence.py`. |
 | `src/vcpi/controllers/`, `src/vcpi/presentation/` | MIDI integrations and terminal views, respectively. `timeline.py`, `link.py`, and `sequencer.py` in the Python package handle timing and sequencing. |
 | `src/engine/` | C++ engine, not a Python package: `runtime.cpp` owns output/mixing, `track_runner.cpp` handles rendering and MIDI, and `pd_state.cpp` converts plugdata state. |
-| `patches/`, `sessions/`, `tests/` | Bundled patches, user-saved sessions, and Python regression tests, respectively. |
+| `patches/`, `tests/` | Bundled patches and Python regression tests, respectively. |
 | `pyproject.toml`, `requirements.txt`, `build_native.py` | Package metadata, Python dependencies, and the native build entry point. |
 
 ## Native build cache

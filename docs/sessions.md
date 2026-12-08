@@ -4,12 +4,17 @@
 
 | Command | Description |
 |---|---|
-| `save [name]` | Save to `sessions/<name>.json`, or to the active loaded session when name is omitted |
-| `load <name>` | Load session from `sessions/<name>.json` |
+| `save [name]` | Save a named session, or overwrite the active loaded session when name is omitted |
+| `load <name>` | Load a named session and make it active |
 
-Named sessions are saved in the working directory's `sessions/` directory if
-present, otherwise the repository's `sessions/` directory. Tab completion lists
-available session names; quote names containing spaces.
+Relative names resolve to `~/.config/vcpi/sessions/<name>.json` for the daemon
+user, regardless of the working directory. The first named save creates the
+directory. You can also pass an absolute path. Tab completion lists names from
+the default directory; quote names containing spaces.
+
+To keep using named saves from an older checkout, move the JSON files from
+its `sessions/` directory into `~/.config/vcpi/sessions/`.
+
 Loading a session replaces the current master-effects chain rather than
 appending another copy of the saved effects.
 

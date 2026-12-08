@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 
+from vcpi.paths import config_dir
 from vcpi.resources import repo_root
 
 
@@ -135,11 +136,8 @@ def vst_names() -> list[str]:
 
 
 def sessions_root() -> Path:
-    """Return the sessions directory (CWD or repo root)."""
-    cwd_sessions = Path.cwd() / "sessions"
-    if cwd_sessions.exists() and cwd_sessions.is_dir():
-        return cwd_sessions
-    return repo_root() / "sessions"
+    """Return the directory for named sessions."""
+    return config_dir() / "sessions"
 
 
 def resolve_session_path(name: str) -> Path:

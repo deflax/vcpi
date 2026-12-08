@@ -28,6 +28,7 @@ from typing import Optional, TYPE_CHECKING
 from vcpi.audio.cue import DEFAULT_CUE_STATUS
 from vcpi.link import validate_bpm
 from vcpi.models import NUM_TRACKS
+from vcpi.paths import config_dir
 
 from . import restore as _restore_phases
 from .snapshot import snapshot as _snapshot
@@ -35,7 +36,7 @@ from .snapshot import snapshot as _snapshot
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
 
-DEFAULT_SESSION_PATH = Path("~/.config/vcpi/session.json").expanduser()
+DEFAULT_SESSION_PATH = config_dir() / "session.json"
 
 logger = logging.getLogger(__name__)
 

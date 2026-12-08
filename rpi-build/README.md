@@ -128,9 +128,10 @@ sudo PLUGDATA_URL=https://mirror.example/plugdata-Debian-aarch64.tar.xz \
 - Temporary build-host DNS, service-start suppression and the copied QEMU
   interpreter are removed/restored before the output image is published.
 
-The image contains your Wi-Fi credentials, password hash, application patches,
-samples and sessions. Treat it as private. Install additional Linux ARM64 plugins
-on the Pi in `~/.vst3` or `/usr/local/lib/vst3`, or configure `VST3_PATH` /
+The image contains your Wi-Fi credentials, password hash, and application assets.
+Treat it as private. Named sessions are not included; copy any you want to use
+into `/home/pi/.config/vcpi/sessions/` on the Pi. Install additional Linux ARM64
+plugins in `~/.vst3` or `/usr/local/lib/vst3`, or configure `VST3_PATH` /
 `VST_PATH` before starting the daemon. Plugins in the application checkout are
 not discovered automatically; explicit plugin paths also work.
 
@@ -281,10 +282,11 @@ requests, not that it restored your set or opened audio. After updating, check
 Connect with `./vcpi` and check `Revision:` in the startup banner for the full
 commit SHA the daemon loaded, even if you deployed by tag.
 
-On a first visit, local files in `patches/`, `samples/`, and `sessions/` carry
-forward unless they conflict with new bundled files. On a return visit, the
-saved asset and automatic session state for that revision is restored. Files
-outside those locations are not backed up by the updater. Revision backups
+On a first visit, local files in `patches/`, `samples/`, and any legacy checkout
+`sessions/` directory carry forward unless they conflict with new bundled files.
+On a return visit, the saved asset and automatic session state for that revision
+is restored. Named sessions in `~/.config/vcpi/sessions/` are shared across
+revisions and are not backed up or rolled back by the updater. Revision backups
 are kept until you remove them, so budget disk space for local samples and
 one native binary backup per revision.
 

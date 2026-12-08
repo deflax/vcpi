@@ -1,6 +1,7 @@
 """Interactive parsing, rejection before mutation, and state transitions."""
 
 import io
+import json
 from pathlib import Path
 import shlex
 import tempfile
@@ -14,6 +15,7 @@ from vcpi.commands.context import parse_named_source, source_args
 from vcpi.link import LinkSync
 from vcpi.models import NUM_TRACKS, InstrumentTrack, ScreenPages
 from vcpi.presentation.banner import _build_startup_info
+from vcpi.sessions import persistence
 from vcpi.timeline import MusicalTimeline
 
 
@@ -360,15 +362,34 @@ class CLICommandTests(unittest.TestCase):
             self.assertEqual(parse_named_source(text + ' --name "Live Voice"'),
                              ("Surge XT", "Live Voice"))
 
-    def test_quoted_session_name_is_saved_without_quote_characters(self):
-        with tempfile.TemporaryDirectory() as directory, patch(
-                "vcpi.commands.assets.sessions_root", side_effect=lambda: Path(directory)):
+    def test_named_sessions_use_user_config_and_leave_legacy_saves_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            work = home / "checkout"
+            legacy = work / "sessions" / "Live Set.json"
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text('{"label": "legacy"}')
+            named = home / ".config/vcpi/sessions/Live Set.json"
+            automatic = home / "custom-autosave.json"
             self.host.loaded_session_path = None
-            self.host.save_session = lambda path: Path(path).write_text("session payload")
-            self.execute('save "Live Set"')
-            self.assertEqual((Path(directory) / "Live Set.json").read_text(), "session payload")
-            self.execute('save "Live Set" extra')
-            self.assertEqual([p.name for p in Path(directory).iterdir()], ["Live Set.json"])
+            self.host.save_session = lambda path=automatic: persistence.save(self.host, path)
+            self.host.restore_session = Mock()
+            self.engine.sync_state = Mock()
+            with patch.dict("os.environ", HOME=directory), \
+                    patch("vcpi.commands.assets.Path.cwd", return_value=work), \
+                    patch.object(persistence, "_snapshot", return_value={"label": "initial"}) as snapshot:
+                self.execute('save "Live Set"')
+                self.assertEqual(json.loads(named.read_text()), {"label": "initial"})
+                self.assertFalse(automatic.exists())
+                self.assertIn("Usage:", self.execute('save "Live Set" extra')[1])
+                self.execute('load "Live Set.json"')
+                self.host.restore_session.assert_called_once_with(str(named))
+                self.assertEqual(json.loads(automatic.read_text()), {"label": "initial"})
+                snapshot.return_value = {"label": "edited"}
+                self.execute("save")
+                self.assertEqual(json.loads(named.read_text()), {"label": "edited"})
+                self.assertEqual(json.loads(automatic.read_text()), {"label": "initial"})
+                self.assertEqual(json.loads(legacy.read_text()), {"label": "legacy"})
 
 
 

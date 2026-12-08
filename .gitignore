@@ -101,5 +101,5 @@ profile_default/
 ipython_config.py
 .ipynb_checkpoints
 
-# Session files (saved at runtime, .gitkeep keeps the directory tracked)
+# Local saves from older checkouts
 sessions/*.json

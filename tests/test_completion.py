@@ -56,8 +56,8 @@ class CompletionTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
-        for name in ("vst", "patches", "sessions"):
-            (root / name).mkdir()
+        for name in ("vst", "patches", ".config/vcpi/sessions"):
+            (root / name).mkdir(parents=True)
         for name in ("Surge XT", "Basic", "Player's Synth"):
             (root / "vst" / f"{name}.vst3").mkdir()
         for name in ("Bass", "Bad Patch"):
@@ -67,12 +67,14 @@ class CompletionTests(unittest.TestCase):
         (root / "patches" / "nested").mkdir()
         (root / "patches" / "nested" / "Bass.pd").touch()
         for name in ("Live Set", "Studio"):
-            (root / "sessions" / f"{name}.json").write_text("{}")
+            (root / ".config/vcpi/sessions" / f"{name}.json").write_text("{}")
         self.root = root
+        environment = patch.dict("os.environ", HOME=str(root))
+        environment.start()
+        self.addCleanup(environment.stop)
         for method, value in (
                 ("vst_search_dirs", [root / "vst"]),
-                ("patches_root", root / "patches"),
-                ("sessions_root", root / "sessions")):
+                ("patches_root", root / "patches")):
             patcher = patch.object(assets, method, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -418,7 +420,7 @@ class CompletionTests(unittest.TestCase):
             inserted = self.inserted(command + ' "Live S', "'Live Set'")
             self.assertEqual(shlex.split(inserted), [command, "Live Set"])
             self.assertEqual(assets.resolve_session_path(shlex.split(inserted)[1]),
-                             self.root / "sessions" / "Live Set.json")
+                             self.root / ".config/vcpi/sessions/Live Set.json")
         for before, name in (("track 1 vcv Bad", "Bad Patch"),):
             inserted = self.inserted(before, shlex.quote(name))
             self.assertEqual(shlex.split(inserted)[-1], name)

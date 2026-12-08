@@ -72,7 +72,7 @@ parameters.
 | `get <target> <listing flag>` | No further arguments |
 | `set` parameter names | Track `.focus` and `.midi_in`, track mixer names, master `.gain`, cached controls and plugin settings; no plugin MIDI helper or unused slots |
 | `set` value | `on` for `.focus`; free or already owned channels and `off` for `.midi_in`; `on` and `off` for `.mute` and `.solo`; plugin boolean literals and enum choices |
-| `save` / `load` | Saved session names from the daemon's sessions directory |
+| `save` / `load` | Saved session names from the daemon user's `~/.config/vcpi/sessions/` |
 | `ps` | `--all`, `--cpu`, and `--mem`; conflicting/used options are not offered |
 
 Incomplete quotes and multiword plugin/enum names are completed as a whole,

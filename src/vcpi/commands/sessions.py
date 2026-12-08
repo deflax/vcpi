@@ -6,7 +6,7 @@ from . import assets
 def save(ctx, arg):
     """Save session: save [<name>]
 
-    Saves the current session to sessions/<name>.json.
+    Saves the current session to ~/.config/vcpi/sessions/<name>.json.
     If no name is given, saves to the previously loaded session.
     The automatic session at ~/.config/vcpi/session.json is only
     written on shutdown.
@@ -35,11 +35,9 @@ def save(ctx, arg):
 def load(ctx, arg):
     """Load session: load <name>
 
-    Loads from sessions/<name>.json and sets it as the active
-    session (shown in ``status``).  The auto-save file at
-    ~/.config/vcpi/session.json is updated so that shutdown
-    preserves the loaded state, but the named session file is
-    only written when you explicitly run ``save``.
+    Loads from ~/.config/vcpi/sessions/<name>.json and sets it as the active
+    session (shown in ``status``). The automatic session is also updated;
+    the named file is only written when you explicitly run ``save``.
     """
     parts = ctx.tokens(arg, "load <name>")
     if parts is None:
