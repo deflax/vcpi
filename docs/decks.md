@@ -259,6 +259,8 @@ sends material tempo changes on its next timing tick rather than waiting for
 the regular clock refresh. A real tempo change still changes pitch.
 Routine clock refreshes keep the deck's sample timing continuous so worker
 wake-up jitter doesn't trigger a new pitch correction on every refresh.
+While a synced deck is paused, its displayed BPM and effective pitch reflect
+the shared tempo without phase correction.
 
 `nudge` remains a momentary control available via `set` and routed MIDI notes.
 With active sync, it moves the phase target only while audio is advancing.

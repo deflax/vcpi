@@ -1310,6 +1310,27 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertAlmostEqual(status["position"] - start, 0.4 * 0.92 * 1.02, delta=0.0001)
         self.assertEqual(status["phase_offset"], 0)
 
+    def test_paused_sync_matches_tempo_without_chasing_phase(self):
+        deck = self.deck([self.percussion("paused-tempo")])
+        plugin, runner = deck
+        self.clock([deck], 125)
+        plugin.set_parameter("play", True)
+        self.render([deck], 1)
+        position = plugin.deck_status()["position"]
+        self.assertGreater(position, 0)
+        plugin.set_parameter("play", False)
+
+        for tempo in (125, 130):
+            with self.subTest(tempo=tempo):
+                if tempo != 125:
+                    self.clock([deck], tempo, beat=8.25)
+                # Sample the displayed rate throughout a full shared beat.
+                for _ in range(math.ceil(60 / tempo * self.rate / self.frames)):
+                    runner.render_once()
+                    status = plugin.deck_status()
+                    self.assertEqual(status["position"], position)
+                    self.assertAlmostEqual(status["bpm"] * status["playback_speed"], tempo)
+
     def test_pause_seek_and_selection_reacquire_grid_phase(self):
         deck = self.deck([self.percussion("first", 120), self.percussion("second", 100, 0.21)])
         plugin, _ = deck

@@ -1398,7 +1398,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
             retireSeekTail();
         }
         phaseError = 0;
-        if (activeSync) {
+        if (activeSync && runRequested) {
             const auto period = loopPhasePeriod(activeLoopBars.load(std::memory_order_relaxed));
             phaseError = std::remainder(globalBeat + phase - stream.beatAt(cursor), period);
             if (snapPending) {
@@ -1420,7 +1420,11 @@ void Deck::render(float* left, float* right, int frames) noexcept {
                 syncSpeed += (corrected - syncSpeed) * pitchStep;
             }
             speed = syncSpeed;
-        } else syncSpeed = speed;
+        } else {
+            // A stopped playhead can't chase phase. Use the tempo-matched rate.
+            if (activeSync) speed = baseSpeed;
+            syncSpeed = speed;
+        }
         const auto ratio = stream.rate / outputRate * speed;
         const auto consumed = stream.read[stream.head];
         const auto written = stream.written.load(std::memory_order_acquire);
