@@ -44,8 +44,10 @@ _CLOCKS = {"internal": "Internal", "link": "Ableton Link", "beatstep": "BeatStep
 _DECK_LOOP_LABELS = {"looping": "ACTIVE", "resize queued": "RESIZE"}
 _BAR_BEATS = int(MusicalTimeline.BAR)
 _HEADER_BASELINE = 33
-_CPU_TILE = (160, 12, 64, 26)
-_MEM_TILE = (224, 12, 96, 26)
+# Keep each readout in its own packet-aligned update tile.
+_RESOURCE_X = (192, 256)
+_RESOURCE_Y = 21
+_RESOURCE_SIZE = (64, 16)
 _UNDERRUN_NOTICE_SECONDS = 5.0
 _DECK_TITLE_Y = 77
 _DECK_CONTROLS_Y, _DECK_STATUS_Y = 120, 176
@@ -702,23 +704,23 @@ class _Dashboard(Generic[_Tile]):
             return
         previous = previous if isinstance(previous, DashboardState) else None
         full = self._background() if previous is None else None
-        for (x, y, width, height), label, inset, value, old in (
-            (_CPU_TILE, "CPU", 0, state.cpu_percent, previous.cpu_percent if previous else None),
-            (_MEM_TILE, "MEM", 24, state.mem_percent, previous.mem_percent if previous else None),
+        for x, label, value, old in (
+            (_RESOURCE_X[0], "CPU", state.cpu_percent, previous.cpu_percent if previous else None),
+            (_RESOURCE_X[1], "MEM", state.mem_percent, previous.mem_percent if previous else None),
         ):
             if previous is not None and value == old:
                 continue
-            tile = self._image((width, height), _BACKGROUND)
+            tile = self._image(_RESOURCE_SIZE, _BACKGROUND)
             text = "--" if value is None else f"{value}%"
             draw = self._draw(tile)
-            baseline = _HEADER_BASELINE - y
-            font = self._fonts[13]
-            draw.text((inset, baseline), label, _MUTED, font=font, anchor="ls")
-            draw.text((width - 1, baseline), text, _TEXT, font=font, anchor="rs")
+            baseline = _HEADER_BASELINE - _RESOURCE_Y
+            font = self._fonts[11]
+            draw.text((3, baseline), label, _MUTED, font=font, anchor="ls")
+            draw.text((61, baseline), text, _TEXT, font=font, anchor="rs")
             if full is not None:
-                full.paste(tile, (x, y))
+                full.paste(tile, (x, _RESOURCE_Y))
             else:
-                yield x, y, tile
+                yield x, _RESOURCE_Y, tile
         for index, ((x, y, width, height, size), value) in enumerate(zip(self._layout.timing, state)):
             if previous is not None and value == previous[index]:
                 continue

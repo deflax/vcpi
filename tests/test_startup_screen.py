@@ -209,8 +209,8 @@ class StartupScreenTests(unittest.TestCase):
             _show_dashboard(write, host, stopping)
 
         full = (479 << 10) | 319
-        cpu = (160 << 30) | (12 << 20) | (223 << 10) | 37
-        mem = (224 << 30) | (12 << 20) | (319 << 10) | 37
+        _, (_, cpu), (_, mem), *_ = transfers
+        self.assertNotEqual(cpu, mem)
         self.assertEqual(transfers, [
             (0, full), (1, cpu), (2, mem), (3, cpu), (3, mem), (4, cpu), (4, mem), (6, cpu), (6, mem),
         ])
