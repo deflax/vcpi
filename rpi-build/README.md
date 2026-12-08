@@ -237,8 +237,8 @@ the unpaced null sink is not evidence of latency or audio quality.
 ## Updating
 
 To update the application without reflashing, SSH in as `pi` and run `vcpiadm`
-without `sudo`. If your image does not have `vcpiadm`, install it once from your
-local checkout:
+without `sudo`. If your image has an older updater or no updater, install the
+current script from your local checkout:
 
 ```bash
 # On your workstation, from the repository root:
@@ -252,37 +252,49 @@ sudo install -m 0755 ~/vcpiadm /usr/local/bin/vcpiadm
 vcpiadm <tag-or-commit>
 # To use a different Git remote:
 vcpiadm --repo https://github.com/<owner>/vcpi.git <tag-or-commit>
-# Restore the previous installation and its pre-update automatic session:
+# Return to the previously running revision:
 vcpiadm --rollback
 ```
 
-The Pi needs access to the Git remote, Python packages, and native build
-dependencies. The default HTTPS remote needs no SSH key; a private repository
-still requires HTTPS credentials. The updater builds a fresh environment as
-`pi` under `~/.vcpi-updates` while the old daemon keeps running.
-Once the build succeeds it asks for sudo to stop and start `payload.service`.
-After stopping, it backs up `~/.config/vcpi`, switches `/home/pi/vcpi` to the new
-release, and waits for a `status` response on the service socket. A failed
-switch rolls back automatically. After a successful switch, `vcpiadm` keeps the
-active release and at most two inactive release trees. The original image
-directory at `~/.vcpi-updates/original` counts toward that limit. The current
-rollback target is always kept, and session/config backups are not pruned.
-`--rollback` still restores only the release active before the last update.
-The `status` check confirms the daemon is serving requests, not that it
-restored your set or opened audio. After updating, check `status` and
-`journalctl -u payload` before relying on the new version live.
+The first visit to a revision fetches it if needed, stops `payload.service`,
+and checks it out in place with a detached HEAD. The updater reuses the
+existing virtual environment and CMake build directory, so an update only
+rebuilds what CMake finds out of date. It refreshes Python dependencies when
+`pyproject.toml` or `requirements.txt` changes. Plan for downtime while the
+build runs. The default HTTPS remote needs no SSH key; a private repository
+requires credentials.
+
+Before leaving a revision, `vcpiadm` saves the native binary, automatic session
+(`~/.config/vcpi/session.json`), and local assets under
+`~/.vcpi-updates/backups/<commit-sha>/latest`. To return to any saved revision,
+run `vcpiadm` with its tag or full SHA. Known tags are pinned locally, and
+already fetched revisions can be selected without contacting the Git remote.
+A saved native binary is restored without a CMake build; Python dependency
+changes may still need package access. `--rollback` is a shortcut for the
+revision that was running before the last successful switch.
+
+The updater waits for a `status` response after restarting the service.
+A failed build or restart attempts to restore the previous revision and its
+files automatically. The `status` check confirms the daemon is serving
+requests, not that it restored your set or opened audio. After updating, check
+`status` and `journalctl -u payload` before relying on the new version live.
 Connect with `./vcpi` and check `Revision:` in the startup banner for the full
 commit SHA the daemon loaded, even if you deployed by tag.
 
-Custom files in `patches/`, `samples/`, and `sessions/` are copied forward
-without overwriting files shipped by the new revision. For the original image
-snapshot (which lacks Git metadata), even a changed bundled file with the same
-name is treated as a conflict. Back up or rename the old copy before retrying.
-Files stored elsewhere stay where they are. Rollback restores the backed-up
-automatic session, not changes made to the set after the update. Keep enough
-free disk space for the staged build and retained releases. Move any files you
-need out of old release directories before updating: saved sets may still refer
-to paths that pruning removes.
+On a first visit, local files in `patches/`, `samples/`, and `sessions/` carry
+forward unless they conflict with new bundled files. On a return visit, the
+saved asset and automatic session state for that revision is restored. Files
+outside those locations are not backed up by the updater. Revision backups
+are kept until you remove them, so budget disk space for local samples and
+one native binary backup per revision.
+
+The first update from a Git-less image records the actual installed source
+as a local commit, since it may differ from the image's reported source SHA.
+Use `--rollback` to return to that snapshot after the first update. With no
+original Git index, existing image assets are treated as local files; a
+conflict is reported rather than silently overwriting one. Installations
+already managed by an older updater keep their current checkout path and
+build cache; the new rollback history starts with that checkout.
 
 The updater replaces vcpi application code, not Raspberry Pi OS, system
 services, or system-installed plugins. Rebuild and flash a new image if you

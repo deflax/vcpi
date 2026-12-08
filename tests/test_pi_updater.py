@@ -2,11 +2,11 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import os
 import runpy
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 from typing import Any
 import unittest
@@ -16,11 +16,10 @@ from unittest.mock import patch
 SCRIPT = Path(__file__).resolve().parents[1] / "vcpiadm"
 
 
+@unittest.skipUnless(shutil.which("git"), "requires Git")
 class PiUpdaterTests(unittest.TestCase):
-    home: Path
     script: dict[str, Any]
     install: Any
-    session: Path
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -29,136 +28,283 @@ class PiUpdaterTests(unittest.TestCase):
         self.script = runpy.run_path(str(SCRIPT))["main"].__globals__
         self.install = self.script["Deployment"](self.home)
         self.install.store.mkdir()
-        self.make_release(self.install.live, "original")
-        self.session = self.install.config / "session.json"
+        self.session = self.home / ".config/vcpi/session.json"
         self.session.parent.mkdir(parents=True)
-        self.session.write_text("original session")
+        self.session.write_text("base session")
+        self.remote = self.home / "remote"
+        self.remote.mkdir()
+        self.git(self.remote, "init", "-q")
+        self.git(self.remote, "config", "user.name", "Test")
+        self.git(self.remote, "config", "user.email", "test@example.test")
+        self.write(self.remote / ".gitignore", ".venv/\nbuild/\n*.so\nsessions/*.json\n")
+        self.write(self.remote / "requirements.txt", "base-deps\n")
+        self.write(self.remote / "pyproject.toml", "[build-system]\n")
+        self.write(self.remote / "patches/voice.pd", "stock patch")
+        self.write(self.remote / "patches/drums.pd", "stock drums")
+        self.base = self.commit("base")
+        self.root = self.install.live
+        self.actions = []
+        self.builds = []
+        self.installs = []
+        self.fail_build = None
+        self.real_build = False
+        services = patch.dict(self.script, run=self.run_command, service=self.service,
+                              wait_for_status=lambda: None)
+        services.start()
+        self.addCleanup(services.stop)
 
-    def make_release(self, path: Path, version: str):
-        python = path / ".venv/bin/python"
-        python.parent.mkdir(parents=True)
-        python.touch()
-        (path / "version").write_text(version)
+    @staticmethod
+    def write(path, content):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
 
-    def release(self, version: str) -> tuple[Path, Path]:
-        work = Path(tempfile.mkdtemp(prefix="update-", dir=self.install.store))
-        target = work / "release"
-        self.make_release(target, version)
-        return work, target
+    @staticmethod
+    def git(root, *args):
+        return subprocess.check_output(("git", *args), cwd=root, text=True, stderr=subprocess.PIPE).strip()
+
+    def commit(self, version, tag=None):
+        self.write(self.remote / "src/vcpi/version", version)
+        self.git(self.remote, "add", "-A")
+        self.git(self.remote, "commit", "-qm", version)
+        if tag:
+            self.git(self.remote, "tag", "-am", version, tag)
+        return self.git(self.remote, "rev-parse", "HEAD")
+
+    def provision(self):
+        (self.root / ".venv/bin").mkdir(parents=True)
+        (self.root / ".venv/bin/python").symlink_to(sys.executable)
+        for name in self.script["PACKAGE_INPUTS"]:
+            shutil.copyfile(self.root / name, self.root / ".venv" / f".vcpi-{name}")
+        self.write(self.binary, self.version())
+
+    def install_checkout(self, legacy=False):
+        if legacy:
+            self.root = self.install.store / "update-old/release"
+            self.root.parent.mkdir()
+        self.git(self.home, "clone", "-q", "--depth=1", "--no-tags", self.remote.as_uri(), self.root)
+        if legacy:
+            self.install.live.symlink_to(self.root)
+        self.provision()
+
+    @property
+    def binary(self):
+        return self.root / "src/vcpi/_vcpi_native_probe.so"
 
     def version(self):
-        return (self.install.live / "version").read_text()
+        return (self.root / "src/vcpi/version").read_text()
 
-    def test_cutover_and_manual_rollback_restore_original_path_and_session(self):
-        work, target = self.release("new")
-        custom = self.install.live / "sessions/local.json"
-        custom.parent.mkdir()
-        custom.write_text("custom set")
-        started = []
+    def service(self, action):
+        self.actions.append((action, self.version()))
 
-        def systemctl(action):
-            if action == "start":
-                started.append(self.version())
+    def run_command(self, *args, cwd=None):
+        if args == ("sudo", "-v"):
+            return
+        if args[0] == "git":
+            subprocess.run(args, cwd=cwd, check=True, capture_output=True)
+            return
+        self.assertEqual(args[0], self.root / ".venv/bin/python")
+        self.assertEqual(cwd, self.root)
+        if args[1:] == ("-m", "pip", "install", "-e", "."):
+            self.installs.append((self.root / "requirements.txt").read_text())
+            return
+        self.assertEqual(args[1:], ("build_native.py",))
+        self.builds.append(self.version())
+        if self.real_build:
+            subprocess.run(args, cwd=cwd, check=True, capture_output=True)
+        else:
+            self.write(self.binary, self.version())
+        if self.version() == self.fail_build:
+            raise RuntimeError("native build failed after writing the binary")
 
-        with patch.dict(self.script, run=lambda *args: None, service=systemctl, wait_for_status=lambda: None):
-            self.install.switch(work, target)
-            self.assertEqual(self.install.live.resolve(), target)
-            self.assertEqual((self.install.live / "sessions/local.json").read_text(), "custom set")
-            self.session.write_text("new session")
-            self.install.rollback()
+    def assert_revision(self, commit):
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), commit)
+        self.assertEqual(self.git(self.root, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD")
 
-        self.assertEqual(started, ["new", "original"])
-        self.assertFalse(self.install.live.is_symlink())
-        self.assertFalse(self.install.record.exists())
-        self.assertEqual(self.session.read_text(), "original session")
-        backup, = self.install.store.glob("rollback-*/config/session.json")
-        self.assertEqual(backup.read_text(), "new session")
+    def test_select_tag_and_sha_then_restore_each_revision_offline(self):
+        self.install_checkout(legacy=True)
+        custom = self.root / "sessions/local.json"
+        self.write(custom, "base set")
+        cache = self.root / "build/cache-object"
+        self.write(cache, "existing native object")
+        inode = cache.stat().st_ino
+        tagged = self.commit("tagged", tag="release-1")
+        later = self.commit("later")
 
-    def test_retention_keeps_active_and_two_inactive_releases_and_preserves_rollback(self):
-        targets = []
+        self.install.update(self.remote.as_uri(), "release-1")
+        self.assert_revision(tagged)
+        self.assertEqual(self.session.read_text(), "base session")
+        self.assertEqual(custom.read_text(), "base set")
+        self.session.write_text("tagged session")
+        custom.write_text("tagged set")
+        self.install.update(self.remote.as_uri(), later.upper())
+        self.assert_revision(later)
+        self.session.write_text("later session")
+        self.write(self.root / "samples/new.wav", "later sample")
 
-        def versions_on_disk():
-            paths = [self.install.original, *self.install.store.glob("update-*/release")]
-            return {(path / "version").read_text() for path in paths if path.is_dir()}
+        missing_remote = (self.home / "offline").as_uri()
+        self.install.update(missing_remote, "release-1")
+        self.assert_revision(tagged)
+        self.assertEqual(self.binary.read_text(), "tagged")
+        self.assertEqual(self.session.read_text(), "tagged session")
+        self.assertEqual(custom.read_text(), "tagged set")
+        self.assertFalse((self.root / "samples/new.wav").exists())
+        self.install.update(missing_remote, self.base)
+        self.assert_revision(self.base)
+        self.assertEqual(self.binary.read_text(), "base")
+        self.assertEqual(self.session.read_text(), "base session")
+        self.assertEqual(custom.read_text(), "base set")
+        self.install.rollback()
+        self.assert_revision(tagged)
+        self.assertEqual(self.binary.read_text(), "tagged")
+        self.assertEqual(self.builds, ["tagged", "later"])
+        self.assertEqual(self.installs, [])
+        self.assertEqual(self.install.live.resolve(), self.root)
+        self.assertEqual(cache.stat().st_ino, inode)
 
-        with patch.dict(self.script, run=lambda *args: None, service=lambda action: None,
-                        wait_for_status=lambda: None):
-            for number in range(1, 5):
-                work, target = self.release(f"release {number}")
-                self.install.switch(work, target)
-                os.utime(work, (number, number))
-                targets.append(target)
-                self.session.write_text(f"session {number}")
+    def test_failed_build_restores_checkout_binary_and_changed_dependencies(self):
+        self.install_checkout()
+        self.write(self.remote / "requirements.txt", "target-deps\n")
+        broken = self.commit("broken")
+        self.fail_build = "broken"
 
-            self.assertEqual(self.install.live.resolve(), targets[-1])
-            self.assertEqual(versions_on_disk(), {"release 2", "release 3", "release 4"})
-            self.install.rollback()
+        with self.assertRaisesRegex(RuntimeError, "native build failed"):
+            self.install.update(self.remote.as_uri(), broken)
 
-        self.assertEqual(self.install.live.resolve(), targets[-2])
-        self.assertEqual(self.session.read_text(), "session 3")
-        self.assertEqual(versions_on_disk(), {"release 2", "release 3", "release 4"})
+        self.assert_revision(self.base)
+        self.assertEqual(self.actions, [("stop", "base"), ("start", "base")])
+        self.assertEqual(self.binary.read_text(), "base")
+        self.assertEqual(self.session.read_text(), "base session")
+        self.assertEqual(self.installs, ["target-deps\n", "base-deps\n"])
 
-    def test_unhealthy_release_cannot_replace_the_active_release_or_session(self):
-        first_work, first = self.release("first")
-        broken_work, broken = self.release("broken")
+    def test_unhealthy_revision_restores_session_and_keeps_previous_rollback(self):
+        self.install_checkout()
+        working = self.commit("working")
+        broken = self.commit("broken")
 
         def status():
             if self.version() == "broken":
                 self.session.write_text("broken session")
                 raise RuntimeError("no status response")
 
-        with patch.dict(self.script, run=lambda *args: None, service=lambda action: None, wait_for_status=status):
-            self.install.switch(first_work, first)
+        with patch.dict(self.script, wait_for_status=status):
+            self.install.update(self.remote.as_uri(), working)
             self.session.write_text("working session")
             with self.assertRaisesRegex(RuntimeError, "no status response"):
-                self.install.switch(broken_work, broken)
-            self.assertEqual(self.install.live.resolve(), first)
+                self.install.update(self.remote.as_uri(), broken)
+            self.assert_revision(working)
             self.assertEqual(self.session.read_text(), "working session")
-            self.install.rollback()  # The failed update didn't replace the previous rollback record.
-        self.assertEqual(self.version(), "original")
+            self.install.rollback()
 
-    def test_asset_conflict_leaves_both_files_untouched(self):
-        work, target = self.release("new")
-        for tree, content in ((self.install.live, "my patch"), (target, "new stock patch")):
-            path = tree / "patches/voice.pd"
-            path.parent.mkdir()
-            path.write_text(content)
-        with patch.dict(self.script, run=lambda *args: None, service=lambda action: None, wait_for_status=lambda: None):
-            with self.assertRaisesRegex(RuntimeError, "Asset conflict: patches/voice.pd"):
-                self.install.switch(work, target)
-        self.assertEqual(self.version(), "original")
-        self.assertEqual((self.install.live / "patches/voice.pd").read_text(), "my patch")
-        self.assertEqual((target / "patches/voice.pd").read_text(), "new stock patch")
+        self.assert_revision(self.base)
+        self.assertEqual(self.session.read_text(), "base session")
 
-    @unittest.skipUnless(shutil.which("git"), "requires Git")
-    def test_fetch_pins_the_tag_and_failed_build_leaves_the_daemon_alone(self):
-        remote = self.home / "remote"
-        remote.mkdir()
+    def test_restore_tracked_asset_edits_and_absences(self):
+        self.install_checkout()
+        voice, drums = self.root / "patches/voice.pd", self.root / "patches/drums.pd"
+        voice.write_text("my patch")
+        drums.unlink()
+        self.session.unlink()
+        release = self.commit("next")
 
-        def git(*args: str):
-            subprocess.run(("git", *args), cwd=remote, check=True, capture_output=True)
+        self.install.update(self.remote.as_uri(), release)
+        self.assertEqual(voice.read_text(), "my patch")
+        self.assertEqual(drums.read_text(), "stock drums")
+        self.session.write_text("next session")
+        voice.write_text("later edit")
+        self.install.rollback()
 
-        git("init", "-q")
-        (remote / "marker").write_text("tagged revision")
-        git("add", "marker")
-        git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "release")
-        git("tag", "release-1")
-        (remote / "marker").write_text("later revision")
-        git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qam", "later")
+        self.assertEqual(voice.read_text(), "my patch")
+        self.assertFalse(drums.exists())
+        self.assertFalse(self.session.exists())
 
-        def fail_build(*args: str, cwd: Path | None = None):
-            if args[0] == "git":
-                return subprocess.run(args, cwd=cwd, check=True, capture_output=True)
-            self.assertEqual(args[0], "python3")
-            assert cwd is not None
-            self.assertEqual((cwd / "marker").read_text(), "tagged revision")
-            raise RuntimeError("build setup failed")
+    def test_asset_conflict_leaves_checkout_and_local_file_unchanged(self):
+        self.install_checkout()
+        local = self.root / "patches/voice.pd"
+        local.write_text("my patch")
+        self.write(self.remote / "patches/voice.pd", "new stock patch")
+        release = self.commit("conflict")
 
-        with patch.dict(self.script, run=fail_build):
-            with self.assertRaisesRegex(RuntimeError, "build setup failed"):
-                self.install.update(remote.as_uri(), "release-1")
-        self.assertEqual(self.version(), "original")
-        self.assertEqual(list(self.install.store.iterdir()), [])
+        with self.assertRaisesRegex(RuntimeError, "Asset conflict: patches/voice.pd"):
+            self.install.update(self.remote.as_uri(), release)
+
+        self.assert_revision(self.base)
+        self.assertEqual(local.read_text(), "my patch")
+        self.assertEqual(self.git(self.remote, "show", f"{release}:patches/voice.pd"), "new stock patch")
+        self.assertEqual(self.actions, [("stop", "base"), ("start", "base")])
+
+    def test_dirty_source_is_not_overwritten_or_deployed(self):
+        self.install_checkout()
+        release = self.commit("next")
+        self.write(self.root / "src/vcpi/version", "local source")
+
+        with self.assertRaisesRegex(RuntimeError, "local source changes"):
+            self.install.update(self.remote.as_uri(), release)
+
+        self.assertEqual(self.version(), "local source")
+        self.assertEqual(self.actions, [])
+
+    def test_image_snapshot_can_be_restored_without_relocating_it(self):
+        self.write(self.root / "src/vcpi/version", "locally edited image")
+        self.write(self.root / ".vcpi-revision", self.base + "\n")
+        self.write(self.root / "requirements.txt", "base-deps\n")
+        self.write(self.root / "pyproject.toml", "[build-system]\n")
+        self.write(self.root / "patches/voice.pd", "stock patch")
+        self.write(self.root / "build/CMakeCache.txt", "image cache")
+        self.provision()
+        release = self.commit("new")
+
+        self.install.update(self.remote.as_uri(), release)
+        self.assert_revision(release)
+        snapshot = self.install.previous.read_text().strip()
+        self.assertNotEqual(snapshot, self.base)
+        self.install.rollback()
+
+        self.assert_revision(snapshot)
+        self.assertEqual(self.version(), "locally edited image")
+        self.assertEqual(self.binary.read_text(), "locally edited image")
+        self.assertEqual((self.root / "patches/voice.pd").read_text(), "stock patch")
+        self.assertEqual((self.root / "build/CMakeCache.txt").read_text(), "image cache")
+        self.assertEqual(self.builds, ["new"])
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("cc"), "requires CMake and C")
+    def test_cmake_reuses_objects_and_builds_correctly_after_binary_restore(self):
+        shutil.copyfile(SCRIPT.parent / "build_native.py", self.remote / "build_native.py")
+        engine = self.remote / "src/engine"
+        self.write(engine / "CMakeLists.txt",
+                   "cmake_minimum_required(VERSION 3.22)\nproject(probe C)\n"
+                   "add_executable(probe main.c)\n"
+                   "set_target_properties(probe PROPERTIES OUTPUT_NAME _vcpi_native_probe.so "
+                   'RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../vcpi")\n')
+        self.write(engine / "main.c", '#include <stdio.h>\nint main(void) { puts("base"); }\n')
+        self.base = self.commit("native base")
+        self.install_checkout()
+        self.real_build = True
+        self.run_command(self.root / ".venv/bin/python", "build_native.py", cwd=self.root)
+        obj, = (self.root / "build").rglob("main.c.o")
+        compiled_at = obj.stat().st_mtime_ns
+        python_only = self.commit("python only")
+        self.write(engine / "main.c", '#include <stdio.h>\nint main(void) { puts("changed"); }\n')
+        changed = self.commit("native changed")
+        self.git(self.remote, "checkout", "--detach", python_only)
+        after_restore = self.commit("new after restore")
+
+        self.install.update(self.remote.as_uri(), python_only)
+        self.assertEqual(obj.stat().st_mtime_ns, compiled_at)
+        self.install.update(self.remote.as_uri(), changed)
+        self.assertEqual(subprocess.check_output([self.binary], text=True).strip(), "changed")
+        self.install.rollback()
+        self.assertEqual(subprocess.check_output([self.binary], text=True).strip(), "base")
+        self.install.update(self.remote.as_uri(), after_restore)
+        self.assertEqual(subprocess.check_output([self.binary], text=True).strip(), "base")
+        self.assertEqual(self.builds, ["native base", "python only", "native changed", "new after restore"])
+
+
+class ReadinessTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.script = runpy.run_path(str(SCRIPT))["main"].__globals__
 
     def test_readiness_waits_for_status_not_just_socket_or_banner(self):
         path = str(self.home / "test.sock")
