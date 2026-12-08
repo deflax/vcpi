@@ -23,8 +23,7 @@ def configure_logging(default_level: str = "INFO") -> int:
 
     logging.basicConfig(
         level=level,
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
+        format="%(levelname)s [%(name)s] %(message)s",
         stream=logging_stream(),
         force=True,
     )
