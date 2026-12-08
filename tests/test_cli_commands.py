@@ -161,6 +161,11 @@ class CLICommandTests(unittest.TestCase):
                     self.assert_rejected(f"set {target} .gain {value}")
                 _, text = self.execute(f"get {target} .gain")
                 self.assertIn("  .gain = 0.25", text)
+        _, text = self.execute("get master")
+        self.assertEqual(text.splitlines(), ["Mixer:", "  .gain = 0.25  (range 0 .. 1)"])
+        for args in ("1", "threshold", "--controls"):
+            with self.subTest(args=args):
+                self.assert_rejected(f"get master {args}")
 
     def test_master_gain_reports_applied_value_not_request(self):
         apply = self.engine.set_master_gain

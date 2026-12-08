@@ -73,8 +73,9 @@ HELP_TOPICS = {
             "Loaded tracks also expose .gain, .low, .mid, .high, .mute and .solo. "
             "Use one name or one listing flag: --controls, --settings, --midi, --unused, --all.",
             "Track listings show Source controls and Mixer (including .focus and .midi_in). With --all, Mixer follows the four source groups; "
-            "--controls lists only musical controls. Effect targets list plugin parameters only; "
-            "master defaults to effect 1, but master .gain reads mixer gain even without effects. "
+            "--controls lists only musical controls. Effect targets list plugin parameters only. "
+            "Bare get master shows mixer gain and effect 1 controls if loaded. "
+            "Use get master .gain to read just mixer gain. "
             "Reads show units, ranges or choices where available. For decks, get reads seek position; "
             "use show <track> for playback and diagnostics or show <track> playlist for full paths."),
     "set": ("Set a source, effect or mixer parameter",

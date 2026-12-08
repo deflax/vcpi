@@ -230,7 +230,7 @@ updating its file; previously saved sessions retain their embedded old version.
 | `track <track\|master> fx clear <fx_index>` | Remove effect by index |
 | `get <track> [name \| <listing flag>]` | List source and mixer controls, select a group, or read one exact parameter |
 | `get <track> fx <fx_index> [name \| <listing flag>]` | Read track-effect controls, a selected group, or one exact parameter |
-| `get master [fx_index] [name \| <listing flag>]` | Read master-effect controls, a selected group, or one exact parameter; index defaults to 1 |
+| `get master [fx_index] [name \| <listing flag>]` | With no arguments after `master`, list mixer gain and first effect controls if loaded; otherwise read the selected effect (index defaults to 1) |
 | `get master .gain` / `set master .gain <value>` | Read or set mixer gain even without a master effect |
 | `get <track> .focus` / `set <track> .focus on` | Read or select the shared focus from a numbered track, even when empty |
 | `focus [<track>]` | Read the shared selection or focus a numbered track |
@@ -273,9 +273,10 @@ produce an error.
 
 Track effects require `fx <fx_index>`; an index alone does not select a track
 effect. A numeric token immediately after `master` selects a 1-based effect.
-`get master` and `get master <name>` read the first effect unless the name is
-`.gain`. Use `set master <fx_index> <name> <value>` to change an effect, or
-`set master .gain <value>` to change the mixer.
+`get master` shows mixer gain even without effects and includes the first
+effect's controls when loaded. `get master <name>` reads the first effect unless
+the name is `.gain`. Use `set master <fx_index> <name> <value>` to change an
+effect, or `set master .gain <value>` to change the mixer.
 
 Examples (parameter names and choices depend on the loaded plugin):
 

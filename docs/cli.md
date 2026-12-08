@@ -115,6 +115,7 @@ Reads show the range or choices; writes report the applied value. There is no
 CLI toggle. `get master .gain` and `set master .gain 0.8` work without effects.
 `get <track>` lists `Source controls:` followed by `Mixer:`; use `--controls`
 for source controls alone, or `--all` for all four source groups plus mixer.
+`get master` lists mixer gain and, if loaded, the first master effect's controls.
 
 ## Visualization Commands
 
@@ -230,7 +231,7 @@ To inspect the corresponding parameters, use `get`:
 ```text
 get 1             # track 1 source controls and mixer
 get 1 fx 2        # track 1, second effect
-get master        # first master bus effect (index defaults to 1)
+get master        # master mixer gain and first effect controls, if loaded
 ```
 
 For example, numeric parameters with range metadata print as:

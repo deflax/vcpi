@@ -113,6 +113,12 @@ def get(ctx, arg):
         tokens = shlex.split(arg)
         if _builtin_control(ctx, tokens):
             return
+        master_listing = len(tokens) == 1 and tokens[0] == "master"
+        if master_listing:
+            ctx.emit("Mixer:")
+            mixer.control(ctx, "master", mixer.MASTER_CONTROL)
+            if not ctx.host.engine.master_effects:
+                return
         idx, fx_idx, plugin, remaining = parameter_target(ctx.host, tokens)
         track = ctx.host.engine.tracks[idx] if idx is not None and fx_idx is None else None
         deck = track.deck if track is not None and track.source_type == "deck" else None
@@ -138,7 +144,9 @@ def get(ctx, arg):
             sections = [(heading, plugin.parameter_items(key))
                         for key, heading in groups.items()]
         else:
-            heading = "Source controls:" if track is not None and len(tokens) == 1 else None
+            heading = groups[group] if master_listing else None
+            if track is not None and len(tokens) == 1:
+                heading = "Source controls:"
             sections = [(heading, plugin.parameter_items(group))]
         for heading, parameters in sections:
             if heading:

@@ -41,7 +41,8 @@ class ParameterDisplayTests(unittest.TestCase):
         track = InstrumentTrack("Synth", "", self.instrument, effects=[self.effect],
                                 source_type="vcv")
         host = SimpleNamespace(track_focus=TrackFocus(), engine=SimpleNamespace(
-            tracks=[track, None], master_effects=[self.master, self.effect], channel_map={9: 0}))
+            tracks=[track, None], master_effects=[self.master, self.effect],
+            master_gain=0.4, channel_map={9: 0}))
         self.output = io.StringIO()
         self.cli = HostCLI(cast(VcpiCore, cast(object, host)), stdout=self.output, owns_host=False)
 
@@ -68,7 +69,7 @@ class ParameterDisplayTests(unittest.TestCase):
             ("get 1 cutoff", "cutoff = 1200.0 Hz", "mode ="),
             ("get 1 fx 1", "mix = 0.25", "cutoff ="),
             ("get 1 fx 1 mix", "mix = 0.25", "gain ="),
-            ("get master", "gain = 0.75", "mix ="),
+            ("get master 1", "  gain = 0.75", ".gain ="),
             ("get master gain", "gain = 0.75", "mix ="),
             ("get master 2", "mix = 0.25", "gain ="),
             ("get master 2 mix", "mix = 0.25", "gain ="),
@@ -77,6 +78,10 @@ class ParameterDisplayTests(unittest.TestCase):
                 text = self.execute(command)
                 self.assertIn(expected, text)
                 self.assertNotIn(absent, text)
+        text = self.execute("get master")
+        self.assertEqual(self.parameter_names(text), [".gain", "gain"])
+        self.assertIn("  .gain = 0.4", text)
+        self.assertIn("  gain = 0.75", text)
 
     def test_every_source_type_keeps_mixer_gain_separate_from_plugin_gain(self):
         track = self.cli.host.engine.tracks[0]
