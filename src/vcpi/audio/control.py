@@ -47,14 +47,11 @@ class AudioEngine:
     _mixer_log_fields = ("gain", "muted", "solo", "trim_db", *MIXER_EQ_BANDS)
     _mixer_log_quiet_seconds = 0.3
 
-    def __init__(self, sample_rate=44100, buffer_size=512, output_channels=2,
-                 health_buffer=None, *, track_mode=False):
-        if output_channels != 2:
-            raise ValueError("native audio output requires two channels")
+    def __init__(self, sample_rate=44100, buffer_size=512, *, health_buffer=None, track_mode=False):
         backend = require_native()
         self.sample_rate = sample_rate
         self.buffer_size = buffer_size
-        self.output_channels = output_channels
+        self.output_channels = 0
         self._native = None if track_mode else backend.Engine(sample_rate, buffer_size)
         self.runner = None
         self.tracks = [None] * NUM_TRACKS
@@ -79,6 +76,8 @@ class AudioEngine:
         self._running = False
         self._closed = False
         self._output_device = None
+        self._master_channels = (1, 2)
+        self._cue_channels = None
         self.render_workers = NUM_TRACKS
         self.render_tracks = self.eligible_tracks = 0
         self.underruns = self.render_errors = self.callback_count = 0
@@ -514,7 +513,7 @@ class AudioEngine:
                 yield
             finally:
                 if resume:
-                    self.start(device)
+                    self.start(device, self._master_channels, self._cue_channels)
 
     def attach_cue(self, path):
         buffer = (None if path is None else
@@ -524,26 +523,34 @@ class AudioEngine:
     def set_cue(self, index, gain, mix):
         self._native.set_cue(index, gain, mix)
 
-    def start(self, output_device=None):
+    def set_output_channels(self, master_channels, cue_channels):
+        self._native.set_output_channels(master_channels, cue_channels)
+        self._master_channels = master_channels
+        self._cue_channels = cue_channels
+
+    def start(self, output_device=None, master_channels=(1, 2), cue_channels=None):
         with self._lock:
             if self._closed:
                 raise RuntimeError("audio engine is shut down")
             if self._native is None:
                 raise RuntimeError("track owner cannot open an output device")
-            self.stop()
+            if self._running:
+                self.stop()
             self.apply_pending_controls()
             while self._midi_queue:
                 index, message = self._midi_queue[0]
                 self._send_midi(index, message)
                 self._midi_queue.popleft()
             try:
-                self._native.start(output_device)
+                self._native.start(output_device, master_channels, cue_channels)
             except require_native().OwnershipError as error:
                 # Failed device teardown cannot establish callback quiescence.
                 # Supervision terminates this owner instead of reusing it.
                 self.stream_error = error
                 raise
             self._output_device = output_device
+            self._master_channels = master_channels
+            self._cue_channels = cue_channels
             self.refresh_health()
 
     def stop(self):
@@ -580,7 +587,8 @@ class AudioEngine:
             self._running = bool(stats["running"])
             for name in ("eligible_tracks", "underruns", "render_errors", "callback_count",
                          "last_callback_ms", "peak_callback_ms", "deadline_misses",
-                         "block_period_ms", "backend_label", "output_name", "output_index"):
+                         "block_period_ms", "backend_label", "output_name", "output_index",
+                         "output_channels"):
                 if name in stats:
                     setattr(self, name, stats[name])
             self.output_realtime = stats["realtime"]

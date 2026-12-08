@@ -114,12 +114,8 @@ def _restore_connections(
     *,
     start_audio: bool,
     skip_settings,
-    was_running: bool,
-    previous_output: int | str | None,
 ):
     connections = data.get("connections", {})
-    if not isinstance(connections, dict):
-        connections = {}
 
     # Maximum retries and delay for USB devices that may not be ready at boot.
     max_retries = 3
@@ -133,7 +129,7 @@ def _restore_connections(
         last_exc = None
         for attempt in range(retries):
             try:
-                opener(value)
+                opener(value, restoring=True)
                 if attempt > 0:
                     logger.info("[Session] %s connected on attempt %d", label, attempt + 1)
                 return
@@ -146,36 +142,6 @@ def _restore_connections(
                     )
                     time.sleep(retry_delay)
         errors.append(f"{label} '{value}': {last_exc}")
-
-    def _restore_audio(name: int | str | None, retries: int = max_retries):
-        last_exc = None
-        for attempt in range(retries):
-            try:
-                if host.engine.running:
-                    if host.audio_output_name != name:
-                        host.stop_audio()
-                        host.start_audio(name)
-                else:
-                    host.start_audio(name)
-                if attempt > 0:
-                    logger.info("[Session] audio output connected on attempt %d", attempt + 1)
-                return
-            except Exception as exc:
-                last_exc = exc
-                if attempt < retries - 1:
-                    logger.debug(
-                        "[Session] audio output attempt %d failed (%s), retrying in %.1fs",
-                        attempt + 1, exc, retry_delay,
-                    )
-                    time.sleep(retry_delay)
-        errors.append(f"audio output '{name}': {last_exc}")
-
-    audio_output = connections.get("audio_output") if "output" not in skip_settings else None
-    audio_selected = audio_output is not None
-    if isinstance(audio_output, str) and not audio_output.strip():
-        audio_selected = False
-    if audio_selected:
-        host.preferred_output_device = audio_output
 
     midi_inputs = connections.get("midi_inputs") if "midi_input" not in skip_settings else None
     if isinstance(midi_inputs, list):
@@ -207,7 +173,4 @@ def _restore_connections(
             host.preferred_xonek2_ports[direction] = target
             _restore_port(f"Xone:K2 {direction}", target, partial(host.open_xonek2_midi, direction))
     if start_audio:
-        if audio_selected:
-            _restore_audio(audio_output)
-        elif was_running:
-            _restore_audio(previous_output)
+        errors.extend(host.resume_outputs())

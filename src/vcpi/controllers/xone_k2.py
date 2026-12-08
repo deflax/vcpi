@@ -103,14 +103,14 @@ class XoneK2Controller:
     def output_port_name(self):
         return self._output.name
 
-    def open_input(self, index):
+    def open_input(self, port_name):
         self.close_input()
-        return self._input.open_input_port(index, self.on_midi)
+        return self._input.open_input_port(port_name, self.on_midi)
 
-    def open_output(self, index):
+    def open_output(self, port_name):
         with self._lock:
             self.close_output()
-            name = self._output.open_output_port(index)
+            name = self._output.open_output_port(port_name)
             self.refresh_leds()
             return name
 
@@ -561,7 +561,7 @@ class XoneK2Controller:
         bind("Right lower encoder + Grid E", f"Note {ENCODER_SHIFT} + CC {SONG_CC}", "Shared tempo",
              f"{clock.bpm:.1f} BPM", None, tempo_available, f"Encoder Shift on; turn: {TEMPO_STEP:g} BPM per step")
         cue = self._cue.snapshot() if self._cue is not None else None
-        cue_open = cue is not None and cue.index is not None
+        cue_open = cue is not None and cue.route is not None
         cue_available = available if cue_open else ("unavailable", "open audio cue first")
         bind("Grid Phones Shift", f"Note {PHONES_SHIFT}", "Shift lower encoders",
              self._phones_shift, None, mode="toggle")

@@ -61,7 +61,7 @@ Hidden directories present in the workspace:
 
 - `serve` starts the headless host and exposes a Unix socket control interface.
 - `cli` connects to an already-running server.
-- Server mode automatically reopens a saved audio output; `--output` overrides it and starts that device. Without a saved or explicit output, use `audio start [device]`. `--no-restore` skips saved connections.
+- Server mode reopens saved master and cue routes; `--output` overrides only the master. Without a saved or explicit route, use `audio output` and `audio master <endpoint> <left> <right>`. `--no-restore` skips saved connections.
 - Only one server instance per user is allowed.
 - Default socket path is `$XDG_RUNTIME_DIR/vcpi/vcpi.sock` with fallbacks documented in `docs/startup.md`.
 
@@ -72,9 +72,8 @@ Hidden directories present in the workspace:
 - `fx_index` values in CLI commands are `1-based`.
 - `master` refers to the global master effects bus.
 - `set <track> .midi_in <channels|off>` assigns generic MIDI channels without opening hardware ports.
-- Use `midi ports input` / `midi ports output` to discover current indexes before opening devices.
-- Port indexes can change after reboot or replug.
-- Sessions support only the current format (currently `3`). Reject other versions; do not add backward-compatibility readers or migrations when changing the format.
+- Use `audio input` / `audio output` and `midi input` / `midi output` to discover current endpoint names. Audio channel pairs are 1-based on each endpoint. Audio input is discovery only.
+- Sessions support only the current format (currently `4`). Reject other versions; do not add backward-compatibility readers or migrations when changing the format.
 
 ## Plugin and asset behavior
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import json
 import os
-import re
 import time
 from pathlib import Path
 from typing import Literal, Optional
@@ -113,22 +112,6 @@ class PluginHost:
     def audio_output_name(self) -> Optional[str]:
         """Last successfully opened output name, retained while stopped."""
         return self.engine.output_name
-
-    @staticmethod
-    def _strip_alsa_suffix(name: str) -> str:
-        """Strip ALSA numeric port suffixes that change across reboots.
-
-        Examples:
-            "ReMOTE LE:ReMOTE LE 24:0"  -> "ReMOTE LE:ReMOTE LE"
-            "MIDI Mix:MIDI Mix MIDI 1 20:0" -> "MIDI Mix:MIDI Mix MIDI 1"
-            "IQaudIODAC: DAC HiFi pcm512x-hifi-0 (hw:0,0)" ->
-                "IQaudIODAC: DAC HiFi pcm512x-hifi-0"
-        """
-        # Remove trailing " (hw:X,Y)" or "(hw:X,Y,Z)" etc.
-        s = re.sub(r"\s*\(hw:\d+(?:,\d+)*\)\s*$", "", name)
-        # Remove trailing " N:M" (ALSA client:port numbers)
-        s = re.sub(r"\s+\d+:\d+\s*$", "", s)
-        return s.strip()
 
     @staticmethod
     def _set_plugin_info_type(plugin: object, plugin_type: str) -> None:
@@ -450,79 +433,8 @@ class PluginHost:
             del effects[effect_index]
             self.engine.set_effects(effects, track_index)
 
-    def _resolve_audio_device_by_name(self, name: str):
-        """Resolve an audio output device name to a device index.
-
-        Uses the same ALSA suffix stripping as MIDI port resolution so
-        that saved names like "IQaudIODAC: DAC HiFi pcm512x-hifi-0 (hw:0,0)"
-        survive reboots where the hw index changes.
-        """
-        if not deps.HAS_NATIVE:
-            return name
-
-        try:
-            devices = deps.native.devices()
-        except Exception:
-            return name
-
-        out_names: list[str] = []
-        out_indices: list[int] = []
-        for i, info in enumerate(devices):
-            try:
-                max_out = int(info.get("max_output_channels", 0))
-            except (TypeError, ValueError):
-                max_out = 0
-            if max_out <= 0:
-                continue
-            dev_name = str(info.get("name", "")).strip()
-            if dev_name:
-                out_names.append(dev_name)
-                out_indices.append(int(info.get("index", i)))
-
-        if not out_names:
-            return name
-
-        # exact
-        if name in out_names:
-            return out_indices[out_names.index(name)]
-
-        # case-insensitive
-        lower = name.lower()
-        for j, candidate in enumerate(out_names):
-            if candidate.lower() == lower:
-                return out_indices[j]
-
-        # stripped ALSA suffix
-        stripped = self._strip_alsa_suffix(name).lower()
-        for j, candidate in enumerate(out_names):
-            if stripped and self._strip_alsa_suffix(candidate).lower() == stripped:
-                return out_indices[j]
-
-        # substring containment (unique)
-        if stripped:
-            matches = [
-                j for j, candidate in enumerate(out_names)
-                if stripped in self._strip_alsa_suffix(candidate).lower()
-                or self._strip_alsa_suffix(candidate).lower() in stripped
-            ]
-            if len(matches) == 1:
-                return out_indices[matches[0]]
-
-        logger.warning("[Audio] could not fuzzy-match device '%s', passing as-is", name)
-        return name
-
-    def start_audio(self, output_device=None):
-        self.engine.stop()
-        if isinstance(output_device, str):
-            token = output_device.strip()
-            if token.isdigit():
-                output_device = int(token)
-            elif not token:
-                output_device = None
-            else:
-                output_device = self._resolve_audio_device_by_name(token)
-
-        self.engine.start(output_device)
+    def start_audio(self, output_device=None, master_channels=(1, 2), cue_channels=None):
+        self.engine.start(output_device, master_channels, cue_channels)
 
     def stop_audio(self):
         self.engine.stop()

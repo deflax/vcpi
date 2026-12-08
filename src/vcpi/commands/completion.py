@@ -6,12 +6,14 @@ The replacement span is measured from the cursor, not from a shell word boundary
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 import re
 import shlex
 from typing import TYPE_CHECKING
 
 from vcpi import midi
+from vcpi.audio.routes import resolve_endpoint
 from vcpi.models import NUM_TRACKS, SCREEN_MODES
 from vcpi.sequencer import NUM_SEQ_BANKS
 from vcpi.presentation.show_request import SHOW_CONTROLLERS, SHOW_TARGETS
@@ -19,7 +21,7 @@ from vcpi.deck_bank import selectable_indexes
 
 
 from . import assets, mixer
-from .devices import MIDI_TEMPLATES
+from .devices import MIDI_ROLES, quote_endpoint
 from .help import HELP_TOPICS, command_entries
 from .parameters import TRACK_FOCUS_CONTROL, TRACK_MIDI_IN_CONTROL, parameter_target
 from .tracks import DECK_ACTIONS, TRACK_TYPES
@@ -98,7 +100,7 @@ def _indexes(items) -> list[str]:
     return [str(i) for i in range(1, len(items) + 1)]
 
 
-def _port_choices(direction: str, prefix: str) -> list[str]:
+def _port_choices(direction: str) -> list[str]:
     try:
         ports = (midi.list_midi_input_ports() if direction == "input"
                  else midi.list_midi_output_ports())
@@ -106,8 +108,7 @@ def _port_choices(direction: str, prefix: str) -> list[str]:
         # Hardware backends can be unavailable even when rtmidi is installed.
         # Keep unrelated grammar choices usable without opening any ports.
         return []
-    indexes = [str(i) for i in range(len(ports))]
-    return indexes if prefix.isdecimal() else [*indexes, *ports]
+    return [name for name, count in Counter(ports).items() if count == 1]
 
 
 def _filter_prefix(values, prefix):
@@ -182,7 +183,7 @@ def _complete_note(ctx):
 
 
 def _complete_inspection(ctx):
-    command, args, prefix = ctx.command, ctx.args, ctx.prefix
+    command, args = ctx.command, ctx.args
     choices = ctx.choices
     empty = {"start_position": 0, "matches": []}
     if command == "show":
@@ -203,42 +204,42 @@ def _complete_inspection(ctx):
         return empty
     if command == "audio":
         if not args:
-            return choices(("start", "stop", "devices", "diagnose", "cue"))
-        if args == ["cue"]:
-            return choices(("devices", "start", "stop", "on", "off", "level", "mix"))
-        if args in (["start"], ["cue", "start"]):
-            engine = ctx.host.engine
-            if args[0] == "cue":
-                devices = [device for device, reason in ctx.host.cue.device_choices() if reason is None]
-            else:
-                devices = [device for device in engine.audio_devices if device["max_output_channels"] > 0]
-            values = [str(device["index"]) for device in devices]
-            if not prefix.isdecimal():
-                values.extend(device["name"] for device in devices)
-            return choices(values)
-        return empty
+            return choices(("input", "output", "master", "cue"))
+        if args[0] not in ("master", "cue") or len(args) > 3:
+            return empty
+        devices = ctx.host.audio_devices("output")  # cached only; never refresh on Tab
+        if len(args) == 1:
+            endpoints = (device["selector"] for device in devices
+                         if device["selector"] is not None and device["max_output_channels"] >= 2)
+            actions = ("stop", "on", "off", "level", "mix") if args[0] == "cue" else ("stop",)
+            return choices((*actions, *endpoints))
+        try:
+            count = resolve_endpoint(devices, args[1])["max_output_channels"]
+        except ValueError:
+            return empty
+        if count < 2:
+            return empty
+        if len(args) == 2:
+            return choices(range(1, count + 1))
+        if args[2].isdecimal() and 1 <= (left := int(args[2])) <= count:
+            return choices(ch for ch in range(1, count + 1) if ch != left)
     return empty
 
 
 def _complete_midi(ctx):
-    args, prefix = ctx.args, ctx.prefix
+    args = ctx.args
     choices = ctx.choices
     empty = {"start_position": 0, "matches": []}
     if not args:
-        return choices(("ports", *MIDI_TEMPLATES))
-    if args == ["ports"]:
-        return choices(MIDI_TEMPLATES)
-    templates = MIDI_TEMPLATES.get(args[0])
-    if templates is None:
-        return empty
-    if len(args) == 1:
-        return choices(templates)
-    if args[1] not in templates:
-        return empty
-    if len(args) == 2:
-        return choices(("close", *_port_choices(args[0], prefix)))
-    if args == ["input", "generic", "close"]:
-        return choices(_indexes(ctx.host.midi_inputs))
+        return choices(("input", "output", *MIDI_ROLES))
+    if len(args) == 1 and args[0] in MIDI_ROLES:
+        ports = _port_choices(MIDI_ROLES[args[0]])
+        result = choices(("stop", *ports))
+        if "stop" in ports and "stop" in result["matches"]:
+            result["matches"].append(quote_endpoint("stop"))
+        return result
+    if args == ["generic", "stop"] and ctx.rest.split(None, 2)[1] == "stop":
+        return choices(ctx.host.midi_input_names)
     return empty
 
 
@@ -471,9 +472,7 @@ def complete_line(cli: HostCLI, before: str) -> dict:
     prefix = current.value
     start = rest_start + current.start
     # Match the case handling of each existing execution parser.
-    if command == "midi":
-        args[:3] = [part.lower() for part in args[:3]]
-    elif args and command == "seq":
+    if args and command == "seq":
         args[0] = args[0].lower()
 
     handler = _GROUP_HANDLERS.get(command)

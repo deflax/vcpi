@@ -12,7 +12,7 @@ start/stop. Create up to sixteen ordinary mixer tracks:
 track 1 deck "/music/Live Set" --name Deck-A
 track 2 deck /music/other.mp3 --name Deck-B
 tempo 120
-audio start
+audio master "Your output device" 1 2
 set 1 play true
 set 2 play true
 ```
@@ -542,7 +542,7 @@ scratching, reverse, loop-point editing, waveform UI or crossfader.
 
 Routed generic MIDI input uses the following local deck mapping. Route the device
 channel explicitly with `set <track> .midi_in <channel>`, then open its port
-with `midi input generic <port>`.
+with `midi generic <port>`.
 Other source types retain their usual MIDI behaviour.
 
 | MIDI message | Deck action |

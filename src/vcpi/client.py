@@ -89,16 +89,18 @@ def connect(sock_path: str | Path | None = None):
                 print()
                 break
 
-            # Only presentation differs from the daemon's shared show grammar.
+            # Explicit audio diagnostics use the daemon's command response.
             command = line.strip().split(maxsplit=1)
             if console is not None and command and command[0] == "show":
                 try:
                     view = parse_show(command[1] if len(command) > 1 else "")
-                    snapshot = _fetch_flow_snapshot(rfile, wfile)
-                    display_flow(console, snapshot, view)
+                    if view != "audio":
+                        snapshot = _fetch_flow_snapshot(rfile, wfile)
+                        display_flow(console, snapshot, view)
+                        continue
                 except (OSError, ValueError) as error:
                     console.print(f"Error: {error}", markup=False, style="bold red")
-                continue
+                    continue
 
             try:
                 wfile.write(line + "\n")

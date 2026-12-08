@@ -133,7 +133,7 @@ class DeckSessionTests(unittest.TestCase):
                 host.save_session()
                 data = json.loads(self.session.read_text())
                 saved = data["tracks"][0]["deck"]
-                self.assertEqual(data["version"], 3)
+                self.assertEqual(data["version"], 4)
                 self.assertIs(saved["sync_filter"], enabled)
                 for field in ("song_bpms", "analyzing_track_id", "bpm", "beat_confidence"):
                     self.assertNotIn(field, saved)
@@ -222,7 +222,7 @@ class DeckSessionTests(unittest.TestCase):
         host.save_session()
         saved = json.loads(self.session.read_text())
         entry = saved["tracks"][0]
-        self.assertEqual(saved["version"], 3)
+        self.assertEqual(saved["version"], 4)
         self.assertEqual(saved["focus"], 6)
         self.assertNotIn("native_state", entry)
         self.assertEqual((entry["eq_low"], entry["eq_mid"], entry["eq_high"]), (-12, 3, -6))
@@ -320,7 +320,7 @@ class DeckSessionTests(unittest.TestCase):
         self.assertEqual(track.deck["song_states"][second["id"]], inactive)
         self.assertEqual(track.deck["song_states"][first]["loop"]["loop_start"], 31)
 
-    def test_mixed_bpm_hints_roundtrip_in_format_three(self):
+    def test_mixed_bpm_hints_roundtrip_in_current_format(self):
         host = self.host()
         host.load_deck(0, str(self.root), bpm_hint=174, sync_filter=False)
         deck = snapshot(host)["tracks"][0]["deck"]
@@ -332,7 +332,7 @@ class DeckSessionTests(unittest.TestCase):
         host.restore_deck(0, deck)
         host.save_session()
         saved = json.loads(self.session.read_text())
-        self.assertEqual(saved["version"], 3)
+        self.assertEqual(saved["version"], 4)
         self.assertEqual(saved["tracks"][0]["deck"]["tracks"], entries)
         self.assertNotIn("bpm_hint", saved["tracks"][0]["deck"])
         self.assertNotIn("bpm_hint", saved["tracks"][0]["deck"]["tracks"][2])
@@ -662,7 +662,7 @@ class DeckSessionTests(unittest.TestCase):
                 {"tracks": []}):
             with self.subTest(fields=fields):
                 self.session.write_text(json.dumps({
-                    "version": 3, "tracks": [
+                    "version": 4, "tracks": [
                         {"kind": "deck", "name": "Invalid", "deck": {**deck, **fields}},
                         {"kind": "deck", "name": "Unaffected", "deck": deck},
                     ]}))
@@ -681,7 +681,7 @@ class DeckSessionTests(unittest.TestCase):
                 "cue": 0, "pitch": 0, "position": 0, "play": False,
                 "sync": True, "phase_offset": 0, "song_states": {}, "sync_filter": False}
         self.session.write_text(json.dumps({
-            "version": 3, "tracks": [
+            "version": 4, "tracks": [
                 {"kind": "deck", "name": "Manifest", "path": str(bank), "deck": deck},
                 {"kind": "deck", "name": "Unaffected",
                  "deck": {**deck, "tracks": self.entries}},

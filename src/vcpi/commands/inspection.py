@@ -7,7 +7,7 @@ from vcpi.models import SCREEN_MODES
 from vcpi.processes import render_processes
 from vcpi.presentation.signal_flow import build_flow_snapshot, render_flow_snapshot
 from vcpi.presentation.show_request import parse_show
-from vcpi.presentation.status import render_status
+from vcpi.presentation.status import format_realtime, render_status
 
 from .help import HELP_TOPICS
 
@@ -21,8 +21,37 @@ def show(ctx, arg):
         view = parse_show(arg)
         snapshot = build_flow_snapshot(ctx.host)
         ctx.emit(render_flow_snapshot(snapshot, None if view == "all" else view))
+        if view == "audio":
+            _live_audio(ctx)
     except ValueError as error:
         ctx.emit(f"Error: {error}")
+
+
+def _live_audio(ctx):
+    """Supplement the cached audio view with counters from its owner."""
+    try:
+        diagnosis = ctx.host.engine.request("diagnose")
+    except Exception as error:
+        ctx.emit(f"  Live audio diagnostics unavailable: {error}")
+        return
+    output = diagnosis["output"]
+    ctx.emit(f"  Output: backend={output['backend_label']} | running={output['running']} "
+             f"| master gain={output['master_gain']:.3f}")
+    ctx.emit(f"  Output realtime: {format_realtime(output['realtime'])}")
+    ctx.emit(f"  Callbacks={output['callback_count']} | render errors={output['render_errors']} "
+             f"| underruns={output['underruns']} | deadline misses={output['deadline_misses']}")
+    ctx.emit("  Peaks are absolute-sample high-water marks, not current levels.")
+    ctx.emit(f"  Output peak since audio-owner creation (final device samples): {output['output_peak']:.6g}")
+    if not diagnosis["tracks"]:
+        ctx.emit("  No loaded tracks.")
+    for track in diagnosis["tracks"]:
+        ctx.emit(f"  Track {track['index']}: {track['name']} | gain={track['gain']:.3f} "
+                 f"| muted={track['muted']} | solo={track['solo']}")
+        ctx.emit(f"    MIDI sent={track['midi_sent']} consumed={track['midi_consumed']} "
+                 f"pending={track['midi_pending']} | missing blocks={track['misses']}")
+        ctx.emit(f"    Audio peak since track creation (before mixer gain/mute/solo): {track['audio_peak']:.6g}")
+        ctx.emit(f"    Worker failure: {track['worker_failure'] or 'none'}")
+        ctx.emit(f"    Realtime: {format_realtime(track['realtime'])}")
 
 
 def screen(ctx, arg):

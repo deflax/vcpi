@@ -157,12 +157,13 @@ with `passwd` after your first login.
 Run `vcpi` as `pi` from any directory. The installed command connects to
 `/run/vcpi/vcpi.sock` by default, matching `payload.service` regardless of your
 login shell's `XDG_RUNTIME_DIR`. Pass `vcpi --socket <path>` to connect to a
-different socket. Audio is still started explicitly from the CLI:
+different socket. If no route is saved, use `audio output` to find your device
+selector and replace `Your output device` in the examples:
 
 ```text
 track 1 vcv default
 set 1 .midi_in 1
-audio start
+audio master "Your output device" 1 2
 ```
 
 Or use the included plugdata patch; no plugin-path environment setting is needed:
@@ -170,7 +171,7 @@ Or use the included plugdata patch; no plugin-path environment setting is needed
 ```text
 track 1 pd sine
 set 1 .midi_in 1
-audio start
+audio master "Your output device" 1 2
 note 1 60 --velocity 100 --duration-ms 500
 ```
 
@@ -199,7 +200,7 @@ inherited by its child processes; it does not promote the whole daemon or its
 children. It does not set `CPUSchedulingPolicy`, run vcpi as root, or add
 `CAP_SYS_NICE`.
 
-Use `status` or `audio diagnose` to inspect output and track realtime state,
+Use `status` or `show audio` to inspect output and track realtime state,
 actual policy/priority, requested priority, native thread ID, and any errno.
 `active` means the live thread actually has the requested FIFO priority.
 `denied`, for example `SCHED_OTHER priority 0`, `errno=1 (Operation not permitted)`,

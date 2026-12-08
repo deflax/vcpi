@@ -116,25 +116,22 @@ These flags apply when starting the host server (`python -m vcpi serve`).
 | `--bpm <value>` | restored, otherwise `120.0` | Positive finite tempo in beats per minute |
 | `--link` / `--no-link` | restored, otherwise off | Explicitly enable or disable Ableton Link |
 | `--clock-source <source>` | restored, otherwise `auto` | Timing authority: `auto`, `internal`, `link`, or `beatstep` |
-| `--midi-input <port> [port ...]` | restored | MIDI input indexes or quoted names; repeatable, occurrences accumulate |
-| `--midimix-input <port>` | restored | MIDI Mix input index or quoted name |
-| `--midimix-output <port>` | restored | MIDI Mix output index or quoted name (LED feedback) |
-| `--beatstep-input <port>` | restored, otherwise discovered | Dedicated BeatStep Pro input index or quoted name |
-| `--output <device>` | restored, otherwise unopened | Start audio on this output index or quoted name, overriding the saved output |
+| `--midi-input <port> [port ...]` | restored | Named MIDI inputs; repeatable, occurrences accumulate |
+| `--midimix-input <port>` | restored | Named MIDI Mix input |
+| `--midimix-output <port>` | restored | Named MIDI Mix output for LED feedback |
+| `--beatstep-input <port>` | restored, otherwise discovered | Named BeatStep Pro input |
+| `--output <endpoint>` | restored, otherwise unopened | Start master on channels 1 and 2 of this named endpoint, overriding the saved master route |
 | `--session <path>` | `~/.config/vcpi/session.json` | Automatic session file path |
 | `--no-restore` | off | Skip restoring the automatic session at startup |
 
-When running `serve`, vcpi automatically reopens a saved audio output after
-restoring the session. An explicit `--output` starts that device instead, without
-opening the saved device first, including with `--no-restore`. A fresh session
-without a saved or explicit output stays stopped; use `audio start [device]`.
-This restores the previous saved-output behavior: no separate running/stopped
-flag is stored, so even an output stopped before saving is reopened on restart.
+When running `serve`, vcpi reopens saved master and cue routes by endpoint and
+channel pair. An explicit `--output` overrides only the master, without opening
+the saved master first. Without a saved or explicit route, audio stays stopped;
+use `audio output` and `audio master <endpoint> <left> <right>`.
 
-A saved headphone output reopens only after the master starts, including when
-`--output` overrides the master. It keeps its saved on/off state. If the
-headphone device is missing or matches the master, only the cue stays closed.
-`--no-restore` skips the saved cue as well.
+A saved headphone route can reopen on its own and keeps its saved on/off state.
+If the headphone endpoint is missing or its channels overlap the master on the
+same endpoint, only cue stays closed. `--no-restore` skips both saved routes.
 
 Precedence for tempo, timing source, Link, and device connections is **defaults → restored
 session → explicit startup options**. Overridden saved connections are not
@@ -144,7 +141,7 @@ buffer size come from startup options/defaults, not the session.
 
 ```bash
 ./vcpid --sample-rate 48000 --buffer-size 512 --bpm 128 --no-link
-./vcpid --midi-input 0 --midi-input "Keyboard MIDI" --output "USB Audio"
+./vcpid --midi-input "Pad Controller" --midi-input "Keyboard MIDI" --output "USB Audio"
 ```
 
 Only one server instance per user is allowed. If a server is already running

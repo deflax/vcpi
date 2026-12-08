@@ -44,9 +44,9 @@ class MidiInputController:
     def port_name(self) -> Optional[str]:
         return self._port.name
 
-    def open(self, port_index: int) -> str:
-        """Open a hardware MIDI input port by index."""
-        name = self._port.open_input_port(port_index, self.on_midi)
+    def open(self, port_name: str) -> str:
+        """Open a hardware MIDI input by exact endpoint name."""
+        name = self._port.open_input_port(port_name, self.on_midi)
         self.label = name
         return name
 

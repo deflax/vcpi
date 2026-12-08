@@ -1,221 +1,122 @@
 """Devices command handlers."""
 
+from collections import Counter
 import math
+import shlex
+
 from vcpi.midi import list_midi_input_ports, list_midi_output_ports
-from vcpi.presentation.status import format_headphone_cue, format_output_device, format_realtime
+from vcpi.presentation.status import format_headphone_cue, format_master_output
+
 from .context import track_index
+from .help import HELP_TOPICS
 
 
-_AUDIO_USAGE = "audio start [device] | audio stop | audio devices | audio diagnose | audio cue ..."
-_CUE_USAGE = "audio cue [devices | start <device> | stop | on | off | level <0..1> | mix <0..1>]"
-
-
-def _audio_cue(ctx, args):
-    try:
-        match args:
-            case []:
-                pass
-            case ["devices"]:
-                devices = ctx.host.cue.refresh_devices()
-                if not devices:
-                    ctx.emit("  No audio devices available.")
-                for device, reason in ctx.host.cue.device_choices():
-                    marker = f" [unavailable: {reason}]" if reason else ""
-                    ctx.emit(f"  [{device['index']}] {device['name']} ({device['max_output_channels']} out){marker}")
-                return
-            case ["start", device]:
-                ctx.host.start_cue(device)
-            case ["stop"]:
-                ctx.host.cue.stop()
-            case ["on" | "off" as setting]:
-                ctx.host.cue.arm(setting == "on")
-            case ["level", value]:
-                ctx.host.cue.set_level(float(value))
-            case ["mix", value]:
-                ctx.host.cue.set_mix(float(value))
-            case _:
-                ctx.emit(f"Usage: {_CUE_USAGE}")
-                return
-    except (ValueError, RuntimeError, OSError) as error:
-        ctx.emit(f"Error: {error}")
-        return
-    ctx.emit(f"  Headphone cue: {format_headphone_cue(ctx.host)}")
-
-
-def audio(ctx, arg):
-    """Audio commands: master output, headphone cue, devices and diagnostics.
-
-    Subcommands:
-      audio start [device]  -- start audio engine
-      audio stop            -- stop audio engine
-      audio devices         -- list available output devices
-      audio diagnose        -- inspect cue state, MIDI delivery and lifetime signal peaks
-      audio cue             -- inspect or control a separate focused-track headphone output
-    """
-    parts = ctx.tokens(arg, _AUDIO_USAGE)
-    if parts is None:
-        return
-    if not parts:
-        ctx.emit(f"Usage: {_AUDIO_USAGE}")
-        return
-
-    sub = parts[0]
-    if sub == "cue":
-        _audio_cue(ctx, parts[1:])
-        return
-    if (sub == "start" and len(parts) > 2) or (sub != "start" and len(parts) != 1):
-        ctx.emit(f"Usage: {_AUDIO_USAGE}")
-        return
-
-    if sub == "start":
-        dev = " ".join(parts[1:]) if len(parts) > 1 else None
-        if dev and dev.isdigit():
-            dev = int(dev)
-        try:
-            ctx.host.start_audio(dev)
-            engine = ctx.host.engine
-            device = format_output_device(engine.audio_output_name, engine.audio_output_index)
-            ctx.emit(f"  Audio started: {device} | backend={engine.backend_label}")
-        except Exception as e:
-            ctx.emit(f"Error: {e}")
-
-    elif sub == "stop":
-        ctx.host.stop_audio()
-
-    elif sub == "devices":
-        devices = ctx.host.engine.audio_devices
-        if not devices:
-            ctx.emit("  No audio devices available.")
-        for device in devices:
-            engine = ctx.host.engine
-            selected = device["index"] == engine.audio_output_index
-            marker = (" [active]" if engine.running else " [last opened]") if selected else ""
-            ctx.emit(
-                f"  [{device['index']}] {device['name']} "
-                f"({device['max_input_channels']} in, "
-                f"{device['max_output_channels']} out; {device['hostapi_name']}){marker}"
-            )
-
-    elif sub == "diagnose":
-        ctx.emit(f"  Headphone cue: {format_headphone_cue(ctx.host)}")
-        try:
-            diagnosis = ctx.host.engine.request("diagnose")
-        except Exception as e:
-            ctx.emit(f"Error: {e}")
-            return
-        output = diagnosis["output"]
-        ctx.emit(
-            f"  Output: {format_output_device(output['output_name'], output['output_index'])} "
-            f"| backend={output['backend_label']} "
-            f"| running={output['running']} "
-            f"| master gain={output['master_gain']:.3f}"
-        )
-        ctx.emit(f"  Output realtime: {format_realtime(output['realtime'])}")
-        ctx.emit(
-            f"  Callbacks={output['callback_count']} "
-            f"| render errors={output['render_errors']} "
-            f"| underruns={output['underruns']} "
-            f"| deadline misses={output['deadline_misses']}"
-        )
-        ctx.emit("  Peaks are absolute-sample high-water marks, not current levels.")
-        ctx.emit(
-            f"  Output peak since audio-owner creation "
-            f"(final device samples): {output['output_peak']:.6g}"
-        )
-        if not diagnosis["tracks"]:
-            ctx.emit("  No loaded tracks.")
-        for track in diagnosis["tracks"]:
-            ctx.emit(
-                f"  Track {track['index']}: {track['name']} "
-                f"| gain={track['gain']:.3f} "
-                f"| muted={track['muted']} | solo={track['solo']}"
-            )
-            ctx.emit(
-                f"    MIDI sent={track['midi_sent']} "
-                f"consumed={track['midi_consumed']} pending={track['midi_pending']} "
-                f"| missing blocks={track['misses']}"
-            )
-            ctx.emit(
-                f"    Audio peak since track creation "
-                f"(before mixer gain/mute/solo): {track['audio_peak']:.6g}"
-            )
-            ctx.emit(f"    Worker failure: {track['worker_failure'] or 'none'}")
-            ctx.emit(f"    Realtime: {format_realtime(track['realtime'])}")
-
-    else:
-        ctx.emit(f"Unknown audio subcommand: {sub}")
-
-
-MIDI_TEMPLATES = {"input": ("generic", "beatstep", "midimix", "xonek2"),
-                  "output": ("midimix", "xonek2")}
-_MIDI_USAGE = ("midi ports input|output | midi input generic|beatstep|midimix|xonek2 ... | "
-               "midi output midimix|xonek2 ...; see help midi")
-_MIDI_CONNECTION_USAGE = {
-    ("input", "generic"): "midi input generic <port> | midi input generic close <active-number>",
-    ("input", "beatstep"): "midi input beatstep [port] | midi input beatstep close",
-    ("input", "midimix"): "midi input midimix <port> | midi input midimix close",
-    ("output", "midimix"): "midi output midimix <port> | midi output midimix close",
-    ("input", "xonek2"): "midi input xonek2 [port] | midi input xonek2 close",
-    ("output", "xonek2"): "midi output xonek2 [port] | midi output xonek2 close",
+MIDI_ROLES = {
+    "generic": "input", "beatstep": "input", "midimix": "input", "xonek2": "input",
+    "midimix-leds": "output", "xonek2-leds": "output",
 }
 
 
-def midi(ctx, arg):
-    """List MIDI ports or open and close a port for a specific template."""
-    parts = ctx.tokens(arg, _MIDI_USAGE)
+def quote_endpoint(name):
+    # A quoted 'stop' is an endpoint, not the role stop action.
+    return "'stop'" if name == "stop" else shlex.quote(name)
+
+
+def _audio_devices(ctx, direction):
+    devices = ctx.host.audio_devices(direction, refresh=True)
+    if not devices:
+        ctx.emit(f"  No audio {direction} devices found.")
+    for device in devices:
+        channels = device[f"max_{direction}_channels"]
+        selector = device["selector"]
+        label = shlex.quote(device["name"] if selector is None else selector)
+        ambiguity = " [ambiguous; cannot select]" if selector is None else ""
+        ctx.emit(f"  {label} ({device['hostapi_name']}; {direction} channels 1–{channels}){ambiguity}")
+
+
+def audio(ctx, arg):
+    """Discover audio endpoints or control a master or headphone cue route."""
+    usage = HELP_TOPICS["audio"][1]
+    parts = ctx.tokens(arg, usage)
     if parts is None:
-        return
-    if not parts:
-        ctx.emit(f"Usage: {_MIDI_USAGE}")
-        return
-    direction = parts[0].lower()
-    if direction == "ports":
-        if len(parts) != 2 or parts[1].lower() not in MIDI_TEMPLATES:
-            ctx.emit("Usage: midi ports input | midi ports output")
-            return
-        direction = parts[1].lower()
-        try:
-            ports = list_midi_input_ports() if direction == "input" else list_midi_output_ports()
-        except Exception as error:
-            ctx.emit(f"Error: {error}")
-            return
-        if not ports:
-            ctx.emit(f"  No MIDI {direction} ports found.")
-        for index, name in enumerate(ports):
-            ctx.emit(f"  [{index}] {name}")
-        return
-    if direction not in MIDI_TEMPLATES:
-        ctx.emit(f"Usage: {_MIDI_USAGE}")
-        return
-    templates = MIDI_TEMPLATES[direction]
-    if len(parts) < 2 or parts[1].lower() not in templates:
-        ctx.emit(f"Usage: midi {direction} {'|'.join(templates)} ...; see help midi {direction}")
-        return
-    _midi_connection(ctx, direction, parts[1].lower(), parts[2:])
-
-
-def _midi_connection(ctx, direction, template, args):
-    closing = bool(args) and args[0].lower() == "close"
-    if closing:
-        valid = len(args) == (2 if template == "generic" else 1)
-    else:
-        valid = len(args) == 1 or (not args and template in ("beatstep", "xonek2"))
-    if not valid:
-        ctx.emit(f"Usage: {_MIDI_CONNECTION_USAGE[direction, template]}")
         return
     host = ctx.host
     try:
-        if closing:
-            if template == "generic":
-                index = int(args[1]) - 1
-                if not 0 <= index < len(host.midi_inputs):
-                    raise ValueError("active input number must identify an open generic input")
-                host.close_midi_input(index)
-                ctx.emit("  Closed.")
-            elif template == "beatstep":
+        match parts:
+            case ["input" | "output" as direction]:
+                _audio_devices(ctx, direction)
+                return
+            case ["master" | "cue" as role, endpoint, left, right]:
+                try:
+                    channels = int(left), int(right)
+                except ValueError:
+                    ctx.emit("Error: output channels must be integers (left, right)")
+                    ctx.emit(f"Usage: {usage}")
+                    return
+                start = host.start_audio if role == "master" else host.start_cue
+                start(endpoint, channels)
+            case ["master", "stop"]:
+                host.stop_audio()
+            case ["cue", "stop"]:
+                host.stop_cue()
+            case ["cue", "on" | "off" as setting]:
+                host.cue.arm(setting == "on")
+            case ["cue", "level", value]:
+                host.cue.set_level(float(value))
+            case ["cue", "mix", value]:
+                host.cue.set_mix(float(value))
+            case ["cue"]:
+                pass
+            case _:
+                ctx.emit(f"Usage: {usage}")
+                return
+        if parts[0] == "master":
+            ctx.emit(f"  Master output: {format_master_output(host)}")
+        else:
+            ctx.emit(f"  Headphone cue: {format_headphone_cue(host)}")
+    except Exception as error:
+        ctx.emit(f"Error: {error}")
+
+
+def midi(ctx, arg):
+    """Discover MIDI endpoints or connect and stop individual roles."""
+    usage = HELP_TOPICS["midi"][1]
+    parts = ctx.tokens(arg, usage)
+    if parts is None:
+        return
+    role = parts[0] if parts else ""
+    args = parts[1:]
+    host = ctx.host
+    try:
+        if role in ("input", "output") and not args:
+            ports = list_midi_input_ports() if role == "input" else list_midi_output_ports()
+            if not ports:
+                ctx.emit(f"  No MIDI {role} ports found.")
+            for name, count in Counter(ports).items():
+                ambiguity = f" [ambiguous; {count} ports]" if count > 1 else ""
+                ctx.emit(f"  {quote_endpoint(name)}{ambiguity}")
+            return
+        if role not in MIDI_ROLES:
+            ctx.emit(f"Usage: {usage}")
+            return
+        direction = MIDI_ROLES[role]
+        # Quoted and escaped spellings are names even for a port named "stop".
+        stopping = args and args[0] == "stop" and arg.split(None, 2)[1] == "stop"
+        if role == "generic" and stopping and len(args) == 2:
+            host.close_midi_input(args[1])
+            ctx.emit(f"  Closed: {args[1]}")
+            return
+        if len(args) != 1:
+            ctx.emit(f"Usage: {HELP_TOPICS['midi ' + role][1]}")
+            return
+        endpoint = args[0]
+        if stopping:
+            if role == "generic":
+                ctx.emit("Usage: midi generic stop <name>")
+            elif role == "beatstep":
                 host.close_beatstep_midi()
                 ctx.emit("  BeatStep Pro closed; automatic reconnection disabled.")
-            elif template == "xonek2":
+            elif role.startswith("xonek2"):
                 host.close_xonek2_midi(direction)
                 ctx.emit(f"  Xone:K2 MIDI {direction} closed.")
             elif direction == "input":
@@ -224,20 +125,20 @@ def _midi_connection(ctx, direction, template, args):
             else:
                 host.midimix.close_output()
                 ctx.emit("  MIDI Mix LED output closed.")
-        elif template == "generic":
-            controller = host.open_midi_input(args[0])
+        elif role == "generic":
+            controller = host.open_midi_input(endpoint)
             ctx.emit(f"  Opened: {controller.port_name}")
-        elif template == "beatstep":
-            host.open_beatstep_midi(args[0] if args else None)
+        elif role == "beatstep":
+            host.open_beatstep_midi(endpoint)
             ctx.emit(f"  BeatStep Pro opened: {host.beatstep.input_port_name}")
-        elif template == "xonek2":
-            name = host.open_xonek2_midi(direction, args[0] if args else None)
+        elif role.startswith("xonek2"):
+            name = host.open_xonek2_midi(direction, endpoint)
             ctx.emit(f"  Xone:K2 MIDI {direction} opened: {name}")
         elif direction == "input":
-            host.open_mixer_midi(args[0])
+            host.open_mixer_midi(endpoint)
             ctx.emit(f"  MIDI Mix input opened: {host.mixer_midi_name}")
         else:
-            host.open_mixer_midi_out(args[0])
+            host.open_mixer_midi_out(endpoint)
             ctx.emit(f"  MIDI Mix LED output opened: {host.mixer_midi_out_name}")
     except Exception as error:
         ctx.emit(f"Error: {error}")

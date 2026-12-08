@@ -43,17 +43,7 @@ def _discover_devices():
 
     if not audio_deps.HAS_NATIVE:
         return []
-    devices = []
-    apis = audio_deps.native.hostapis()
-    for index, info in enumerate(audio_deps.native.devices()):
-        entry = dict(info)
-        entry.setdefault("index", index)
-        try:
-            entry["hostapi_name"] = str(apis[entry["hostapi"]]["name"])
-        except Exception:
-            entry["hostapi_name"] = "unknown"
-        devices.append(entry)
-    return devices
+    return audio_deps.native.devices()
 
 
 class _OwnerRuntime:
@@ -399,10 +389,16 @@ class _OwnerRuntime:
             self.master_snapshots = state["master_effects"]
         return state
 
-    def state_reply(self, result=None, inspect_master=False, *, capture_native_state=False):
+    def state_reply(self, result=None, *, state=None, capture_native_state=False):
         self.send_updates()
         self.epoch += 1
-        state = self.snapshot(inspect_master, capture_native_state=capture_native_state)
+        if state is None:
+            state = self.snapshot(capture_native_state=capture_native_state)
+        else:
+            # Plugin metadata was captured while quiescent; the resumed
+            # stream can have a different hardware width or PortAudio index.
+            state.update(self.audio_info())
+            state["epoch"] = self.epoch
         reply = {"ok": True, "result": result, "state": state,
                  "update_serial": self.update_serial}
         return (encode_native_message(reply, STATE_LIMIT) if capture_native_state
@@ -441,7 +437,7 @@ class _OwnerRuntime:
             "backend_label": self.engine.backend_label,
             "audio_output_name": self.owner.audio_output_name,
             "audio_output_index": self.engine.output_index,
-            "audio_devices": self.devices,
+            "output_channels": self.engine.output_channels,
         }
 
     def diagnose(self):
@@ -504,7 +500,7 @@ class _OwnerRuntime:
 
     def execute(self, operation, arguments):
         if operation in LIFECYCLE_OPERATIONS or operation in {
-            "start_audio", "stop_audio", "load_plugin_state",
+            "start_audio", "stop_audio", "set_output_channels", "load_plugin_state",
         }:
             # Preserve evidence of stop/restart or replace/restore between samples.
             self.benchmark_revision += 1
@@ -568,7 +564,7 @@ class _OwnerRuntime:
                 self.engine.load_plugin_state(**arguments)
                 state = self.snapshot(inspect_master=True)
                 result = state["master_effects"][arguments["fx_index"]]
-                return self.state_reply(result)
+            return self.state_reply(result, state=state)
         if operation == "sync_state":
             if self.engine.running:
                 self.engine.flush_controls()
@@ -592,20 +588,22 @@ class _OwnerRuntime:
                 self.send_updates()
                 if operation != "sync_state":
                     getattr(self.owner, operation)(**arguments)
-                return self.state_reply(
-                    inspect_master=True, capture_native_state=operation == "sync_state")
+                state = self.snapshot(inspect_master=True, capture_native_state=operation == "sync_state")
+            return self.state_reply(state=state, capture_native_state=operation == "sync_state")
         if operation == "start_audio":
             self.engine.stop()
             self.engine.apply_pending_controls()
             self.send_updates()
-            self.devices = _discover_devices()
             self.owner.start_audio(**arguments)
             result = None
         elif operation == "stop_audio":
             self.owner.stop_audio()
             self.engine.apply_pending_controls()
-            self.devices = _discover_devices()
             result = None
+        elif operation == "set_output_channels":
+            result = self.engine.set_output_channels(**arguments)
+        elif operation == "silence_cue":
+            result = self.engine.set_cue(-1, 0, 0)
         elif operation == "attach_cue":
             result = self.engine.attach_cue(**arguments)
         elif operation == "set_parameter":

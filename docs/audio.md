@@ -4,17 +4,16 @@
 
 ## Audio Commands
 
-All audio operations are subcommands of `audio`:
+Use `audio` to manage device routes and `show audio` to inspect them:
 
 | Command | Description |
 |---|---|
-| `audio start [device]` | Start audio using the preferred/restored output, or select an index or quoted full name; report opened device/backend |
-| `audio stop` | Stop audio engine |
-| `audio devices` | List audio devices, channel capacities, and backend; mark the active or last-opened entry |
-| `audio diagnose` | Show opened output, headphone cue state, mixer controls, realtime scheduling, MIDI delivery counters, and lifetime signal peaks |
+| `audio input` | List endpoints with input channels; discovery only, no capture |
+| `audio output` | List endpoints with output channels and their selectors |
+| `audio master <endpoint> <left> <right>` / `audio master stop` | Route the master to two device-local channels, or stop just the master route |
+| `show audio` | Inspect routes, mixer controls, realtime scheduling, MIDI delivery counters, and lifetime signal peaks |
 | `audio cue` | Show the headphone device, source, volume and cue/master mix, or a cue failure |
-| `audio cue devices` | Refresh the headphone device list without stopping or reconfiguring master audio |
-| `audio cue start <device>` / `audio cue stop` | Start focused-track preview on a separate headphone output, or close it without changing the master |
+| `audio cue <endpoint> <left> <right>` / `audio cue stop` | Route focused-track preview to two device-local channels, or stop just the cue route |
 | `audio cue on` / `audio cue off` | Arm preview of the focused track, or silence it without closing the device |
 | `audio cue level <0..1>` | Set the open preview's linear gain independently of master and track gain |
 | `audio cue mix <0..1>` | Headphone blend: 0 focused cue, 0.5 equal blend, 1 master-only |
@@ -28,49 +27,41 @@ never waits for track rendering, command responses, display work, or filesystem
 operations. Python API entry points constructing `VcpiCore` must use the usual
 `if __name__ == "__main__":` spawn guard.
 
-`audio devices` displays the cached device catalog, refreshed at audio-owner
-startup and while stopped during `audio start`/`audio stop`. After replugging
-devices, stop audio before using the catalog's current indexes.
-The catalog includes input-only devices; choose an entry with at least two
-output channels for stereo playback. Channel capacities come from PortAudio's
-device metadata, including CoreAudio devices on macOS.
+Use the selector printed by `audio output`. Quote names with spaces. The list
+includes the backend and channel capacity. Use `backend::name` to distinguish
+matching names across backends. If a selector is ambiguous, vcpi does not guess.
+Discovery refreshes these lists without stopping playback.
 
-`audio start` without an argument uses PortAudio's default output. After a
-successful start, vcpi prints the opened entry as `[index] name` with its
-backend. The same index/name appears in `status`, `audio diagnose`, and the
-`show` output views; `audio devices` marks it `[active]`. Once stopped, the
-cached identity is retained as the last-opened device, not an active stream.
-The identity changes only after a replacement stream starts successfully.
+Channel numbers start at **1 on each endpoint**, and their order determines left
+and right. An interface with four output channels can carry both routes:
 
-On ALSA, a device named `default` is a system alias: PortAudio does not identify
-the physical output behind it. vcpi labels that limitation explicitly rather
-than guessing a sound card. To select an unambiguous hardware output, use
-`audio devices`, then `audio start <index>` for the desired stereo output
-entry. Full names containing spaces are also accepted without quotes:
-`audio start USB Audio Device`.
+```text
+audio master "Studio Interface" 1 2
+audio cue "Studio Interface" 3 4
+```
 
-Running `audio start` again stops and closes the previous output stream before
-opening the new one, including when changing devices. If opening or starting
-the replacement fails, audio remains stopped.
+The two channels of a route must be distinct, and routes on the same endpoint
+must not overlap. On one endpoint, the routes share a multichannel stream.
+On different endpoints, they use separate outputs. A change that needs a
+different stream configuration may briefly interrupt playback; stopping one
+role does not stop the other.
+
+An output named `default` on ALSA is a system alias, not a physical socket.
+Use the actual hardware endpoint when selecting multiple output pairs.
 
 ### Headphone preview on the Xone:K2
 
-Start the Pi DAC as the **master** first. From `audio cue devices`, choose the K2's
-USB **audio** output (not its MIDI port) for cue. For example, if the Pi DAC is
-entry 1 and the K2 is entry 4:
+Choose the Pi DAC as **master** and the K2's USB **audio** output (not its MIDI
+port) for cue. Replace these example names with the selectors in your list:
 
 ```text
-audio start 1
-audio cue devices
-audio cue start 4
+audio output
+audio master "Pi DAC" 1 2
+audio cue "Xone:K2" 1 2
 audio cue level 0.05
 focus 2
 ```
 
-Use the listed index or quote the full K2 audio device name. Cue rejects
-`default`, `sysdefault` and common mixer/audio-server aliases on either side:
-choose the physical DAC and headphone endpoints instead. Do not select two names
-for the same physical output.
 Plug headphones into the K2's front jack: preview uses USB playback **1–2**;
 the rear RCA pair **3–4** stays silent. Start with a low software cue level.
 
@@ -93,21 +84,15 @@ pressing the lower-left encoder resets deck phase without changing preview.
 resumes preview. `audio cue stop` releases and forgets the device but keeps
 the cue level and mix.
 
-Sessions save the headphone device by name, whether preview was armed, the
-level, and the mix. The device reopens after master audio starts, staying
-silent if it was saved with `audio cue off`. Stopping master audio releases the
-headphone device until the master starts again.
-
-If the saved cue device is unavailable or conflicts with the master, the master
-still runs. `audio cue`, `status`, and `audio diagnose` show the cue failure or
-the device, source, level and mix when open. To reconnect it without restarting
-the master, use `audio cue devices` to get fresh indexes, then `audio cue start`
-to select it. Until you request a fresh cue list, manual cue start uses the
-master's cached `audio devices` catalog.
+Sessions save the cue endpoint and its channel pair, whether preview was armed,
+the level, and the mix. A saved cue can reopen without a master route and stays
+silent if it was saved with `audio cue off`. On an unavailable or conflicting
+route, `audio cue`, `status`, and `show audio` report the problem. Run
+`audio output` and select the intended endpoint and channels to reconnect.
 
 ### Diagnosing a running but silent engine
 
-`audio diagnose` reads native engine/track transport counters and cached track
+`show audio` reads native engine/track transport counters and cached track
 metadata through the audio owner's control channel. It does not inspect plugins,
 refresh the device catalog, or stop rendering. The output includes the selected
 output index/name/backend, running state, master gain, callback errors/underruns,
@@ -139,10 +124,10 @@ For a concrete test, use an already loaded instrument track and take before/afte
 snapshots (replace `1` with its track number):
 
 ```text
-vcpi> audio diagnose
+vcpi> show audio
 vcpi> note 1 60 --velocity 100 --duration-ms 1000
 # Wait at least a second for the note and note-off to reach the renderer.
-vcpi> audio diagnose
+vcpi> show audio
 ```
 
 Compare the MIDI counters and inspect the signal chain in order:
@@ -164,7 +149,7 @@ Compare the MIDI counters and inspect the signal chain in order:
    and physical connections. This result does not certify the current note or
    hardware playback.
 
-When reporting silence, include both `audio diagnose` snapshots and the exact
+When reporting silence, include both `show audio` snapshots and the exact
 test-note command. If old peaks obscure a fresh test, use a newly loaded track
 for its peak, or restart the daemon to reset the output owner's peak.
 
@@ -201,8 +186,8 @@ complete. If reopening fails, audio remains stopped; failed native teardown is
 terminal when callback quiescence cannot be established.
 
 For persistent underruns, restart the daemon with `./vcpid --buffer-size 1024` (or
-`2048`), reconnect, and issue `audio start`. Larger buffers provide more
-scheduling headroom at the cost of note-to-sound latency.
+`2048`), reconnect, and reopen your master route if it wasn't restored. Larger
+buffers provide more scheduling headroom at the cost of note-to-sound latency.
 
 ### Audio benchmarking
 
@@ -427,7 +412,7 @@ There is no whole-daemon realtime-priority flag. Other platforms report
 platform as described in `README.md`.
 
 `status` displays cached output/track scheduling health, without RPC to native
-owners. `audio diagnose` requests fresh native stats through the control
+owners. `show audio` requests fresh native stats through the control
 channel. On Linux, live OS policy/priority queries happen on the control side,
 not in the render callback. Both commands show the scheduling state, policy,
 requested policy, native thread ID (TID), and any platform-specific error;

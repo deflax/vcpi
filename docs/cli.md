@@ -9,8 +9,8 @@
 - `fx_index` values are **1-based** in CLI commands.
 - `master` targets the global effects bus; `master .gain` targets its mixer gain.
 - MIDI Mix has eight physical strips; Bank Left controls tracks **1–8** and Bank Right controls **9–16**.
-- Hardware audio/MIDI port indexes are **0-based**; use the indexes printed by discovery.
-- Closing a MIDI input uses its **1-based active-input number**, not its hardware port index.
+- Interactive device commands use endpoint selectors from `audio input`, `audio output`, `midi input`, or `midi output`, not hardware indexes.
+- Audio route channels are **1-based on each endpoint**, in left/right order.
 - Main targets and values are positional; optional labels and modifiers use `--flags`.
 - Quote paths, session names, labels, and device names containing spaces.
 - Fixed-arity commands reject unexpected arguments. Options cannot be silently ignored.
@@ -29,17 +29,17 @@ Commands follow an explicit order within each group: `save`, `load`; `status`,
 `clock`, `ableton`, `seq`. The `exit` alias appears in the description of `quit`,
 not as a separate row; it remains available as a command and completion.
 Use `help <command>` for detailed syntax, defaults, and usage. Nested topics
-such as `help track deck`, `help audio start`, and `help midi input generic close`
+such as `help track deck`, `help audio master`, and `help midi generic`
 focus on one operation; Tab completes valid topics. Unknown topics are errors.
 The interactive overview uses one compact table, with a different colour for each
 category's heading and command names; descriptions remain neutral. Descriptions
 wrap to the terminal width; detailed help remains readable plain text.
 
 The interactive client uses `prompt_toolkit` for the `vcpi>` command line
-and Rich for terminal presentation. `help`, `get`, `status`, and
-`show` use tables. Bare `show` prints a compact overview at the prompt.
-Piped output remains plain text.
-Other responses, including `help <command>`, retain their text.
+and Rich for terminal presentation. `help`, `get`, `status`, and the cached
+`show` views use tables. Bare `show` prints a compact overview at the prompt.
+Piped output remains plain text. Detailed responses such as `help <command>`
+and `show audio` use the daemon's text.
 Switch values use green for `true`/`on` and red for `false`/`off`.
 Bare `1` and `0` in parameter values or binary choices follow the same colours;
 track numbers, ranges and other measurements aren't switches.
@@ -60,8 +60,8 @@ parameters.
 |---|---|
 | Command name / `help` | Available commands and help topics |
 | `focus` | Track numbers 1–16, including empty tracks |
-| `audio` / `audio start` / `audio cue start` | Subcommands and cached device indexes or quoted names; cue offers separate stereo outputs |
-| `midi` | Port directions, input/output templates, hardware ports, and active generic input numbers |
+| `audio` / `audio master` / `audio cue` | Directions, roles, cached endpoint names, and device-local output channels |
+| `midi` | Directions, roles, directional port names, and open generic inputs for `stop` |
 | `seq` | Actions, sequence banks, and target tracks |
 | `ableton` / `debug` | Link actions and debug on/off |
 | `clock` / `clock source` | Transport actions and timing sources |
@@ -200,15 +200,16 @@ tracks 9–16. The mixer starts on Bank Left. Switching banks preserves focus
 and mixer values, and updates the bank and strip LEDs. After switching, each
 strip fader waits until it reaches or crosses the new track's current gain.
 Knobs remain direct and the master fader is global. LED feedback requires
-`midi output midimix <port>`.
+`midi midimix-leds <port>`.
 
-These views perform no hardware discovery, native-owner requests, or routing
-changes. They show cached applied values and routing eligibility, **not live
-meters or proof of audible sound**. Link tempo is the cached configured tempo,
-not a fresh peer-tempo reading. There is no external audio-input path.
+Except for `show audio`, these views read cached applied values and routing
+eligibility without native-owner requests. `show audio` also reads render
+counters and lifetime peaks, **not live meters or proof of audible sound**.
+No view scans hardware or changes routing. Link tempo is the cached configured
+tempo, not a fresh peer-tempo reading. Audio input discovery does not open capture.
 
-`show` deliberately reads cached owner health; `status` may detect a newly exited
-owner before a `show` snapshot does. Missing cached values are marked as such.
+Cached views can lag behind a newly exited owner; `status` may detect it before
+the next `show` snapshot. Missing cached values are marked as such.
 `show <track>` includes worker diagnostics and cached instrument metadata:
 vendor, version, category, type, ID, latency, description and parameter counts.
 **Path** is the plugin location on instrument and effect views; **VCV patch**
@@ -313,9 +314,9 @@ eligible track count in the last callback. `Track buffering` states added latenc
 Each `Track N worker` row shows its PID, failure, and cumulative missing blocks;
 these cached worker-health fields refresh approximately every 100 ms.
 
-`Preferred output` shows the selected index/name that a bare `audio start` will
-use, or `(system default)`. This is distinct from the actual last-opened output
-device; selecting a preference does not open an audio stream.
+The preferred master route is stored by endpoint and channels, not by its
+position in a hardware list. Inspect the active master and cue routes with
+`show audio`.
 
 `Output realtime` and each `Track N realtime` row report the selective scheduling
 state and, for live threads, actual versus requested priority, policy, TID, and

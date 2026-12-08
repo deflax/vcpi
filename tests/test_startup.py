@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from vcpi.audio.control import AudioEngine
+from vcpi.audio.routes import AudioRoute
 from vcpi.commands.cli import HostCLI
 from vcpi.deps import HAS_MIDO
 from vcpi.host import VcpiCore
@@ -17,6 +18,10 @@ from vcpi.link import LinkSync, validate_bpm
 from vcpi.main import _boot_host, _build_parser
 from vcpi.models import InstrumentTrack
 from vcpi.presentation.screen_dashboard import DecksState, TrackState, screen_state
+
+
+def route_data(name, channels=(1, 2)):
+    return {"name": name, "hostapi_name": "Test", "channels": list(channels)}
 
 
 class DeviceEngine(AudioEngine):
@@ -30,6 +35,13 @@ class DeviceEngine(AudioEngine):
         self.audio_output_name = None
         self.listeners = []
         self.opened_outputs = []
+        self.audio_devices = [
+            dict(index=index, name=name, hostapi_name="Test", max_input_channels=0,
+                 max_output_channels=4)
+            for index, name in enumerate(self.outputs)
+        ]
+        self.opened_pairs = []
+        self.output_channels = 0
         self.failure = None
 
     def add_state_listener(self, listener):
@@ -44,16 +56,18 @@ class DeviceEngine(AudioEngine):
     def request(self, operation, **arguments):
         if operation == "stop_audio":
             self._running = False
+            self.output_channels = 0
             return
         if operation != "start_audio":
             raise AssertionError(operation)
-        selected = arguments["output_device"]
-        if selected is None:
-            selected = 0
-        name = self.outputs[selected] if isinstance(selected, int) else selected
+        name = arguments["output_device"]["name"]
         if name not in self.outputs:
             raise ValueError("output unavailable")
         self.audio_output_name = name
+        self.audio_output_index = self.outputs.index(name)
+        pair = arguments["master_channels"]
+        self.opened_pairs.append(pair)
+        self.output_channels = max(pair)
         self.opened_outputs.append(name)
         self._running = True
 
@@ -122,7 +136,7 @@ class StartupTests(unittest.TestCase):
         MidiHardware.opened = []
 
     def session(self, **fields):
-        self.path.write_text(json.dumps({"version": 3, **fields}))
+        self.path.write_text(json.dumps({"version": 4, **fields}))
 
     def boot(self, *options):
         args = self.parser.parse_args(["serve", "--session", str(self.path), *options])
@@ -188,29 +202,30 @@ class StartupTests(unittest.TestCase):
     def test_restore_preserves_setup_and_reopens_saved_audio(self):
         self.session(bpm=93, link_enabled=True, master_gain=0.45,
                      sample_rate=22050, buffer_size=64,
-                     connections={"audio_output": "Studio Output"})
+                     connections={"audio_output": route_data("Studio Output", (4, 3))})
         host = self.boot()
         self.assertEqual(host.link.bpm, 93)
         self.assertTrue(host.link.enabled)
         self.assertEqual(host.engine.master_gain, 0.45)
         self.assertEqual((host.sample_rate, host.buffer_size), (44100, 512))
-        self.assertEqual(host.preferred_output_device, "Studio Output")
+        self.assertEqual(host.preferred_master_route, AudioRoute("Studio Output", "Test", (4, 3)))
         self.assertTrue(host.engine.running)
         self.assertEqual(host.engine.opened_outputs, ["Studio Output"])
+        self.assertEqual(host.engine.opened_pairs, [(4, 3)])
         self.assertEqual(host.audio_output_name, "Studio Output")
 
     def test_explicit_settings_override_without_opening_saved_devices(self):
         self.session(bpm=93, link_enabled=True, connections={
-            "audio_output": "Saved unavailable output", "midi_inputs": ["Saved Keyboard"],
+            "audio_output": route_data("Saved unavailable output"), "midi_inputs": ["Saved Keyboard"],
             "midi_mix_in": "Saved Keyboard", "midi_mix_out": "Saved Keyboard"})
-        host = self.boot("--bpm", "147", "--no-link", "--output", "1",
-                         "--midi-input", "Live Keyboard", "--midi-input", "2",
-                         "--midimix-input", "MIDI Mix", "--midimix-output", "2",
+        host = self.boot("--bpm", "147", "--no-link", "--output", "Studio Output",
+                         "--midi-input", "Live Keyboard",
+                         "--midimix-input", "MIDI Mix", "--midimix-output", "MIDI Mix",
                          "--sample-rate", "48000", "--buffer-size", "256")
         self.assertEqual(host.link.bpm, 147)
         self.assertFalse(host.link.enabled)
         self.assertEqual(LinkHardware.created_tempos, [])
-        self.assertEqual(host.midi_input_names, ["Live Keyboard", "MIDI Mix"])
+        self.assertEqual(host.midi_input_names, ["Live Keyboard"])
         self.assertEqual(host.mixer_midi_name, "MIDI Mix")
         self.assertEqual(host.mixer_midi_out_name, "MIDI Mix")
         self.assertNotIn("Saved Keyboard", MidiHardware.opened)
@@ -232,13 +247,13 @@ class StartupTests(unittest.TestCase):
 
     def test_no_restore_uses_defaults_and_explicit_flags(self):
         self.session(bpm=81, link_enabled=True, master_gain=0.1,
-                     connections={"audio_output": "Studio Output"})
+                     connections={"audio_output": route_data("Studio Output")})
         host = self.boot("--no-restore")
         self.assertEqual(host.link.bpm, 120)
         self.assertFalse(host.link.enabled)
-        self.assertIsNone(host.preferred_output_device)
+        self.assertIsNone(host.preferred_master_route)
         self.assertEqual(host.engine.opened_outputs, [])
-        explicit = self.boot("--no-restore", "--bpm", "142", "--link", "--output", "0")
+        explicit = self.boot("--no-restore", "--bpm", "142", "--link", "--output", "Built-in")
         self.assertTrue(explicit.link.enabled)
         self.assertEqual(explicit.link.bpm, 142)
         self.assertTrue(explicit.engine.running)
@@ -269,10 +284,10 @@ class StartupTests(unittest.TestCase):
             host.save_session()
             restored = self.boot()
             self.assertIsNone(restored.beatstep.input_port_name)
-            host.open_beatstep_midi()
+            host.open_beatstep_midi("Arturia BeatStep Pro")
             self.assertEqual(host.beatstep.input_port_name, "Arturia BeatStep Pro")
 
-    def test_midi_cli_keeps_controller_ports_and_generic_close_numbers_separate(self):
+    def test_midi_cli_selects_exact_names_and_stops_roles_independently(self):
         host = self.boot("--no-restore")
         output = io.StringIO()
         cli = HostCLI(host, stdout=output, owns_host=False)
@@ -283,37 +298,37 @@ class StartupTests(unittest.TestCase):
             cli.onecmd(text)
             return output.getvalue()
 
-        self.assertIn("[2] MIDI Mix", command("midi ports output"))
-        self.assertIn("generic|beatstep|midimix|xonek2", command("midi input 0"))
-        self.assertIn("Usage:", command("midi output generic 2"))
+        self.assertIn("MIDI Mix", command("midi output"))
+        self.assertIn("Live Keyboard", command("midi input"))
+        self.assertIn("Error:", command("midi generic 1"))
+        self.assertIn("Error:", command("midi generic Live"))
         self.assertEqual(MidiHardware.opened, [])
-        self.assertIn("Opened: Live Keyboard", command("midi input generic 1"))
-        self.assertIn("Opened: Saved Keyboard", command('midi input generic "Saved Keyboard"'))
-        self.assertIn("Error:", command("midi input generic close 0"))
+        self.assertIn("Opened: Live Keyboard", command('midi generic "Live Keyboard"'))
+        self.assertIn("Opened: Saved Keyboard", command('midi generic "Saved Keyboard"'))
+        self.assertIn("Error:", command("midi generic stop 0"))
         self.assertEqual(host.midi_input_names, ["Live Keyboard", "Saved Keyboard"])
-        command("midi input generic close 1")
+        with patch.object(MidiHardware, "names", ("Saved Keyboard", "MIDI Mix")):
+            command('midi generic stop "Live Keyboard"')
         self.assertEqual(host.midi_input_names, ["Saved Keyboard"])
 
-        self.assertIn("MIDI Mix input opened: MIDI Mix", command('midi input midimix "MIDI Mix"'))
-        self.assertIn("MIDI Mix LED output opened: MIDI Mix", command("midi output midimix 2"))
-        command("midi input midimix close")
+        self.assertIn("MIDI Mix input opened: MIDI Mix", command('midi midimix "MIDI Mix"'))
+        self.assertIn("MIDI Mix LED output opened: MIDI Mix", command('midi midimix-leds "MIDI Mix"'))
+        command("midi midimix stop")
         self.assertIsNone(host.mixer_midi_name)
         self.assertEqual(host.mixer_midi_out_name, "MIDI Mix")
-        command("midi input midimix 2")
-        command("midi output midimix close")
+        command('midi midimix "MIDI Mix"')
+        command("midi midimix-leds stop")
         self.assertIsNone(host.mixer_midi_out_name)
         self.assertEqual(host.mixer_midi_name, "MIDI Mix")
 
-        self.assertIn("Expected one BeatStep Pro", command("midi input beatstep"))
+        self.assertIn("Usage:", command("midi beatstep"))
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro", "BeatStep Pro 2")):
-            self.assertIn("Expected one BeatStep Pro", command("midi input beatstep"))
-            self.assertIn("BeatStep Pro opened: BeatStep Pro 2",
-                          command('midi input beatstep "BeatStep Pro 2"'))
-            self.assertIn("automatic reconnection disabled", command("midi input beatstep close"))
+            self.assertIn("BeatStep Pro opened: BeatStep Pro 2", command('midi beatstep "BeatStep Pro 2"'))
+            self.assertIn("automatic reconnection disabled", command("midi beatstep stop"))
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro")):
             host._discover_beatstep()
             self.assertIsNone(host.beatstep.input_port_name)
-            self.assertIn("BeatStep Pro opened: Arturia BeatStep Pro", command("midi input beatstep"))
+            self.assertIn("BeatStep Pro opened: Arturia BeatStep Pro", command('midi beatstep "Arturia BeatStep Pro"'))
         self.assertEqual(host.midi_input_names, ["Saved Keyboard"])
 
     def test_xonek2_cli_rejects_ambiguous_ports_and_cleans_up_on_unplug(self):
@@ -327,27 +342,29 @@ class StartupTests(unittest.TestCase):
             cli.onecmd(text)
             return output.getvalue()
 
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "XONE:K2 A", "XONE:K2 A")):
+            self.assertIn("ambiguous", command('midi xonek2 "XONE:K2 A"').lower())
+            self.assertEqual(MidiHardware.opened, [])
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "XONE:K2 A", "Xone K2 B")):
-            self.assertIn("Expected one Xone:K2 input", command("midi input xonek2"))
-            self.assertIn("Xone:K2 MIDI input opened: XONE:K2 A", command("midi input xonek2 3"))
-            self.assertIn("already owned", command('midi input generic "XONE:K2 A"'))
+            self.assertIn("Xone:K2 MIDI input opened: XONE:K2 A", command('midi xonek2 "XONE:K2 A"'))
+            self.assertIn("already owned", command('midi generic "XONE:K2 A"'))
             self.assertIn("Xone:K2 MIDI output opened: XONE:K2 A",
-                          command('midi output xonek2 "XONE:K2 A"'))
-            self.assertIn("Xone:K2 MIDI output closed", command("midi output xonek2 close"))
+                          command('midi xonek2-leds "XONE:K2 A"'))
+            self.assertIn("Xone:K2 MIDI output closed", command("midi xonek2-leds stop"))
             self.assertEqual(host.xonek2.input_port_name, "XONE:K2 A")
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Xone K2 B")):
             host._check_xonek2_ports()
             self.assertIsNone(host.xonek2.input_port_name)
-            self.assertIn("Xone:K2 MIDI input opened: Xone K2 B", command("midi input xonek2"))
-            self.assertIn("Xone:K2 MIDI input closed", command("midi input xonek2 close"))
+            self.assertIn("Xone:K2 MIDI input opened: Xone K2 B", command('midi xonek2 "Xone K2 B"'))
+            self.assertIn("Xone:K2 MIDI input closed", command("midi xonek2 stop"))
 
     def test_xonek2_ports_reopen_by_name_after_daemon_restart(self):
         controls, leds = "Xone:K2 Controls", "Xone:K2 LEDs"
         host = self.boot("--no-restore")
         cli = HostCLI(host, stdout=io.StringIO(), owns_host=False)
         with patch.object(MidiHardware, "names", (*MidiHardware.names, f"{controls} 21:0", f"{leds} 21:1")):
-            cli.onecmd("midi input xonek2 3")
-            cli.onecmd("midi output xonek2 4")
+            cli.onecmd(f'midi xonek2 "{controls} 21:0"')
+            cli.onecmd(f'midi xonek2-leds "{leds} 21:1"')
             host.shutdown()
 
         input_name, output_name = f"{controls} 28:0", f"{leds} 28:1"
@@ -358,7 +375,7 @@ class StartupTests(unittest.TestCase):
             restored = self.boot()
             self.assertEqual(restored.xonek2.input_port_name, input_name)
             self.assertEqual(restored.xonek2.output_port_name, output_name)
-            HostCLI(restored, stdout=io.StringIO(), owns_host=False).onecmd("midi output xonek2 close")
+            HostCLI(restored, stdout=io.StringIO(), owns_host=False).onecmd("midi xonek2-leds stop")
             restored.shutdown()
             restarted = self.boot()
             self.assertEqual(restarted.xonek2.input_port_name, input_name)
@@ -394,41 +411,40 @@ class StartupTests(unittest.TestCase):
             host._discover_beatstep()
             self.assertIsNone(host.beatstep.input_port_name)
 
-    def test_deferred_numeric_controller_selection_resolves_after_device_arrives(self):
+    def test_deferred_named_controller_selection_resolves_after_device_arrives(self):
+        target = "Stage BeatStep Pro"
         with self.assertLogs("vcpi.main", level="WARNING"):
-            host = self.boot("--no-restore", "--beatstep-input", "3")
+            host = self.boot("--no-restore", "--beatstep-input", target)
         self.assertIsNone(host.beatstep.input_port_name)
-        with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro")):
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "Other BeatStep Pro", target)):
             host._discover_beatstep()
-        self.assertEqual(host.beatstep.input_port_name, "Arturia BeatStep Pro")
-        self.assertEqual(host.preferred_beatstep_input, "Arturia BeatStep Pro")
+        self.assertEqual(host.beatstep.input_port_name, target)
+        self.assertEqual(host.preferred_beatstep_input, target)
 
 
 
-    def test_numeric_preference_round_trips_and_reopens_on_restart(self):
+    def test_named_route_survives_reordering_and_explicit_stop_clears_it(self):
         host = self.boot("--no-restore")
-        host.preferred_output_device = 1
+        host.start_audio("Studio Output", (3, 4))
         host.save_session()
-        self.assertEqual(json.loads(self.path.read_text())["connections"]["audio_output"], 1)
-        restored = self.boot()
-        self.assertTrue(restored.engine.running)
-        self.assertEqual(restored.audio_output_name, "Studio Output")
-        restored.stop_audio()
-        restored.start_audio(0)
-        restored.stop_audio()
-        restored.start_audio()
-        self.assertEqual(restored.audio_output_name, "Built-in")
-        self.assertEqual(restored.preferred_output_device, "Built-in")
+        self.assertEqual(json.loads(self.path.read_text())["connections"]["audio_output"],
+                         route_data("Studio Output", (3, 4)))
+        with patch.object(DeviceEngine, "outputs", tuple(reversed(DeviceEngine.outputs))):
+            restored = self.boot()
+            self.assertEqual(restored.audio_output_name, "Studio Output")
+            self.assertEqual(restored.engine.audio_output_index, 0)
+            self.assertEqual(restored.engine.opened_pairs, [(3, 4)])
         with self.assertRaises(ValueError):
             restored.start_audio("unavailable")
-        self.assertEqual(restored.preferred_output_device, "Built-in")
+        self.assertEqual(restored.master_route, AudioRoute("Studio Output", "Test", (3, 4)))
+        restored.stop_audio()
         restored.save_session()
-        self.assertEqual(json.loads(self.path.read_text())["connections"]["audio_output"],
-                         "Built-in")
+        self.assertIsNone(json.loads(self.path.read_text())["connections"]["audio_output"])
+        self.assertFalse(self.boot().engine.running)
 
     def test_shutdown_saves_active_output_for_automatic_restart(self):
         host = self.boot("--no-restore")
-        host.start_audio()
+        host.start_audio("Built-in")
         host.shutdown()
         restored = self.boot()
         self.assertTrue(restored.engine.running)
@@ -439,7 +455,7 @@ class StartupTests(unittest.TestCase):
         fresh = self.boot()
         self.assertFalse(fresh.engine.running)
         self.assertEqual(fresh.engine.opened_outputs, [])
-        for connections in ({}, {"audio_output": None}, {"audio_output": ""}):
+        for connections in ({}, {"audio_output": None}):
             with self.subTest(connections=connections):
                 self.session(connections=connections)
                 host = self.boot()
@@ -448,7 +464,7 @@ class StartupTests(unittest.TestCase):
 
     def test_runtime_load_disables_saved_link_and_retains_running_default_output(self):
         host = self.boot("--no-restore", "--link")
-        host.start_audio(1)
+        host.start_audio("Studio Output")
         self.session(bpm=97, link_enabled=False)
         host.restore_session()
         self.assertFalse(host.link.enabled)
@@ -458,7 +474,7 @@ class StartupTests(unittest.TestCase):
 
     def test_invalid_saved_tempo_rejected_before_mutating_live_state(self):
         host = self.boot("--no-restore")
-        host.start_audio(1)
+        host.start_audio("Studio Output")
         for value in (0, -1, float("nan"), float("inf"), "bad", None):
             with self.subTest(value=value):
                 self.session(bpm=value, master_gain=0.1)
@@ -471,9 +487,9 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(override.link.bpm, 1000000)
 
     def test_parser_repeated_ports_names_and_socket(self):
-        args = self.parser.parse_args(["serve", "--midi-input", "0", "Live Keyboard",
-                                       "--midi-input", "2", "--socket", "/tmp/live socket"])
-        self.assertEqual(args.midi_input, ["0", "Live Keyboard", "2"])
+        args = self.parser.parse_args(["serve", "--midi-input", "Saved Keyboard", "Live Keyboard",
+                                       "--midi-input", "MIDI Mix", "--socket", "/tmp/live socket"])
+        self.assertEqual(args.midi_input, ["Saved Keyboard", "Live Keyboard", "MIDI Mix"])
         self.assertEqual(args.socket, "/tmp/live socket")
         self.assertIsNone(args.bpm)
         self.assertIsNone(args.link)

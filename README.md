@@ -47,13 +47,13 @@ these commands at the `vcpi>` prompt to hear a bundled patch:
 
 ```text
 track 1 pd sine
-audio devices
-audio start
+audio output
+audio master "Your output device" 1 2
 note 1 60 --velocity 100 --duration-ms 500
 ```
 
-Use `audio start <device>` to select an output from `audio devices`. Later
-launches reopen the saved output. At the prompt, `help <command>` shows usage,
+Replace `Your output device` with the selector shown by `audio output`. Later
+launches reopen the saved route. At the prompt, `help <command>` shows usage,
 `quit` disconnects the client, and `shutdown` saves the session and stops the
 daemon.
 

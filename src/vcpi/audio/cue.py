@@ -1,4 +1,4 @@
-"""Optional headphone output. Only its spawned process opens the second device."""
+"""Headphone monitoring on the primary stream or an isolated second device."""
 
 from __future__ import annotations
 
@@ -9,61 +9,28 @@ import multiprocessing as mp
 from multiprocessing.reduction import DupFd
 import os
 from pathlib import Path
-import re
 import signal
 import tempfile
 import threading
 from typing import Literal
 
 from vcpi.native_output import native_output, output_destination
+from .routes import AudioRoute
 
 logger = logging.getLogger(__name__)
 _START_TIMEOUT = 5.0
 _STALL_TIMEOUT = 3.0
 _MESSAGE_LIMIT = 500  # Below POSIX PIPE_BUF, including the multiprocessing frame header.
 _CATALOG_LIMIT = 1024 * 1024
-_ROUTE_ALIASES = frozenset(('default', 'sysdefault', 'dmix', 'pulse', 'pipewire', 'jack'))
-_ALSA_HW = re.compile(r'\s*\(hw:(\d+(?:,\d+)*)\)\s*$', re.IGNORECASE)
-
-
-def _named_endpoint(name):
-    return bool(name) and name.casefold().partition(':')[0].strip() not in _ROUTE_ALIASES
-
-
-def _same_endpoint(left, right):
-    left, right = left.casefold().strip(), right.casefold().strip()
-    a, b = _ALSA_HW.search(left), _ALSA_HW.search(right)
-    if a and b and a.group(1) == b.group(1):
-        return True
-    return (left[:a.start()] if a else left) == (right[:b.start()] if b else right)
-
-
-def _device_error(engine, device, same_catalog):
-    """Validate cached identities only; opening the cue must never probe the master."""
-    if not engine.running:
-        return 'start master audio before opening a cue device'
-    if engine.audio_output_index is None or not _named_endpoint(engine.audio_output_name):
-        return 'select the physical master device, not a default or server alias'
-    if not _named_endpoint(device['name']):
-        return 'select the physical headphone device, not a default or server alias'
-    if ((same_catalog and device['index'] == engine.audio_output_index)
-            or _same_endpoint(device['name'], engine.audio_output_name)):
-        return 'cue and master must use different audio devices'
-    if device['max_output_channels'] < 2:
-        return 'cue device needs at least two output channels'
-    return None
-
 
 @dataclass(frozen=True)
 class CueStatus:
-    index: int | None = None
-    name: str | None = None
+    route: AudioRoute | None = None
     armed: bool = False
     level: float = 0.1
     mix: float = 0.0
     error: str | None = None
-    # Remember the requested route even while the master or cue is unavailable.
-    preferred_device: str | None = None
+    preferred_route: AudioRoute | None = None
     preferred_armed: bool = False
 
 
@@ -86,7 +53,7 @@ def _parent_watch(path):
         os._exit(1)
 
 
-def _cue_child(path, rate, frames, index, name, reports, stop, destination):
+def _cue_child(path, rate, frames, route, reports, stop, destination):
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     threading.Thread(target=_parent_watch, args=(path,), daemon=True).start()
     try:
@@ -99,7 +66,7 @@ def _cue_child(path, rate, frames, index, name, reports, stop, destination):
             Path(path).unlink(missing_ok=True)
             output = native.CueOutput(buffer, rate, frames)
             try:
-                output.start(index, name)
+                output.start(-1, route.name, route.channels, route.hostapi_name)
                 previous = 0
                 while True:
                     stats = output.stats()
@@ -163,14 +130,12 @@ def _probe_child(result_fd, destination):
     signal.alarm(int(_START_TIMEOUT) + 2)
     with os.fdopen(result_fd.detach(), 'wb') as result:
         try:
-            with native_output('cue devices', destination):
+            with native_output('audio devices', destination):
                 from .owner import _discover_devices
 
-                devices = [{key: entry[key] for key in ('index', 'name', 'max_output_channels')}
-                           for entry in _discover_devices()]
-                data = json.dumps(devices).encode()
+                data = json.dumps(_discover_devices()).encode()
                 if len(data) > _CATALOG_LIMIT:
-                    raise ValueError('cue device catalog exceeds size limit')
+                    raise ValueError('audio device catalog exceeds size limit')
         except Exception as error:
             data = json.dumps(str(error)[:_MESSAGE_LIMIT] or type(error).__name__).encode()
         result.write(data)
@@ -181,17 +146,17 @@ def _probe_devices():
     # Anonymous: if either process dies there is no leftover result path.
     with tempfile.TemporaryFile() as result:
         process = ctx.Process(target=_probe_child, args=(_SpawnFd(result.fileno()), _SpawnFd()),
-                              name='vcpi-cue-devices')
+                              name='vcpi-audio-devices')
         process.start()
         try:
             process.join(_START_TIMEOUT)
             if process.exitcode is None:
-                raise RuntimeError('cue device discovery timed out')
+                raise RuntimeError('audio device discovery timed out')
             if process.exitcode != 0:
-                raise RuntimeError('cue device discovery process exited')
+                raise RuntimeError('audio device discovery process exited')
             result.seek(0)
             if os.fstat(result.fileno()).st_size > _CATALOG_LIMIT:
-                raise ValueError('cue device catalog exceeds size limit')
+                raise ValueError('audio device catalog exceeds size limit')
             catalog = json.load(result)
             if isinstance(catalog, str):
                 raise RuntimeError(catalog)
@@ -203,12 +168,12 @@ def _probe_devices():
 class _CueProcess:
     """A lifeline and a one-way pipe carrying bounded progress/error reports."""
 
-    def __init__(self, path, rate, frames, index, name):
+    def __init__(self, path, rate, frames, route):
         ctx = mp.get_context('spawn')
         self.reports, writer = ctx.Pipe(duplex=False)
         reader, self.stop = ctx.Pipe(duplex=False)
         self.process = ctx.Process(target=_cue_child, name='vcpi-cue-output', args=(
-            path, rate, frames, index, name, writer, reader, _SpawnFd()))
+            path, rate, frames, route, writer, reader, _SpawnFd()))
         try:
             self.process.start()
         finally:
@@ -240,84 +205,46 @@ class _CueProcess:
 
 
 class HeadphoneCue:
-    def __init__(self, engine, focus):
+    def __init__(self, engine, focus, *, on_integrated_failure=None):
         self._engine = engine
         self._focus = focus
+        self._on_integrated_failure = on_integrated_failure
         self._lifecycle = threading.Lock()
-        self._probe_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._state = DEFAULT_CUE_STATUS
-        self._catalog = None
         self._worker = None
 
     def snapshot(self) -> CueStatus:
         return self._state  # Immutable; readers never take a lifecycle or routing lock.
 
-    def refresh_devices(self):
-        if not self._probe_lock.acquire(blocking=False):
-            raise RuntimeError('cue device discovery already in progress')
-        try:
-            self._catalog = _probe_devices()  # No master RPC, routing lock, or stream changes.
-            return self._catalog
-        finally:
-            self._probe_lock.release()
-
-    def device_choices(self):
-        catalog = self._catalog
-        devices = self._engine.audio_devices if catalog is None else catalog
-        return ((dev, _device_error(self._engine, dev, catalog is None)) for dev in devices)
-
-    def _device(self, selector: int | str, catalog=None):
-        if not self._engine.running:
-            raise ValueError('start master audio before opening a cue device')
-        devices = self._engine.audio_devices if catalog is None else catalog
-        key = 'index' if isinstance(selector, int) else 'name'
-        matches = [dev for dev in devices if dev[key] == selector]
-        if len(matches) != 1:
-            raise ValueError(f'cue device {selector!r} is missing or ambiguous; see audio cue devices')
-        device, = matches
-        if reason := _device_error(self._engine, device, catalog is None):
-            raise ValueError(reason)
-        return device
-
-    def start(self, selector):
-        token = str(selector)
+    def open(self, route, *, integrated, armed):
         with self._lifecycle:
-            device = self._device(int(token) if token.isdecimal() else token, self._catalog)
-            self._close_locked()
-            self._open_locked(device, armed=True)
-
-    def resume(self):
-        """Try the saved name after a master start, using its new device catalog."""
-        with self._lifecycle:
-            state = self._state
-            name = state.preferred_device
-            if name is None:
-                return
-            try:
-                self._open_locked(self._device(name), armed=state.preferred_armed)
-            except (ValueError, RuntimeError, OSError) as exc:
-                error = f"could not reopen {name!r}: {exc}"
+            if self._worker is not None:
+                self._close_locked()  # A failed worker may still be awaiting its watchdog.
+            if integrated:
                 with self._state_lock:
-                    self._state = replace(self._state, error=error)
-                logger.warning('[Cue] %s', error)
+                    self._activate_locked(route, armed)
+            else:
+                self._open_worker(route, armed)
 
-    def _open_locked(self, device, *, armed):
+    def _activate_locked(self, route, armed):
+        self._route_locked(replace(self._state, route=route, error=None, armed=armed,
+                                   preferred_route=route, preferred_armed=armed))
+        if self._state.error:
+            raise RuntimeError(self._state.error)
+
+    def _open_worker(self, route, armed):
         # The native owner exclusively creates this path; the reader
         # opens it only after attachment succeeds.
         with tempfile.TemporaryDirectory(prefix='vcpi-cue-') as directory:
             path = str(Path(directory) / 'ring')
             self._engine.attach_cue(path)
             try:
-                name = device['name']
-                index = device['index']
                 worker = _CueProcess(path, self._engine.sample_rate, self._engine.buffer_size,
-                                     index, name)
+                                     route)
                 with self._state_lock:
                     self._worker = worker
-                    self._route_locked(replace(
-                        self._state, index=index, name=name, armed=armed,
-                        preferred_device=name, preferred_armed=armed))
+                    self._activate_locked(route, armed)
                 threading.Thread(target=self._watch, args=(worker,), name='vcpi-cue-watch',
                                  daemon=True).start()
             except BaseException as error:
@@ -350,8 +277,8 @@ class HeadphoneCue:
             state = self._state
             worker, self._worker = self._worker, None
             self._state = replace(
-                state, index=None, name=None, armed=False, error=error,
-                preferred_device=None if forget else state.preferred_device,
+                state, route=None, armed=False, error=error,
+                preferred_route=None if forget else state.preferred_route,
                 preferred_armed=False if forget else state.preferred_armed)
         if worker is not None:
             try:
@@ -368,9 +295,11 @@ class HeadphoneCue:
                     self._engine.attach_cue(None)
                 except RuntimeError:
                     logger.warning('[Cue] Could not detach from output owner', exc_info=True)
+        elif state.route is not None and self._engine.running:
+            self._engine.request('silence_cue')
 
     def stop(self, *, forget=True):
-        """Close the worker; only an explicit cue stop forgets the route."""
+        """Retire the route; an explicit stop also clears its saved preference."""
         with self._lifecycle:
             self._close_locked(forget=forget)
 
@@ -381,15 +310,33 @@ class HeadphoneCue:
         except (BufferError, RuntimeError) as error:
             # A missed disarm/focus must never leave the old track audible.
             # Signal EOF; the watchdog does the blocking cleanup.
-            self._state = replace(state, index=None, name=None, armed=False, error=str(error))
-            self._worker.stop.close()
+            failed = replace(state, route=None, armed=False, error=str(error))
+            self._state = failed
+            if self._worker is not None:
+                self._worker.stop.close()
+            else:
+                threading.Thread(target=self._silence_failed, args=(failed,),
+                                 name='vcpi-cue-disarm', daemon=True).start()
             return
         self._state = state
+
+    def _silence_failed(self, failed):
+        # A focus listener cannot block on owner IPC. Serialize the fallback
+        # disarm with openings so it can never mute a subsequent replacement.
+        with self._lifecycle:
+            if self._state is not failed:
+                return
+            try:
+                self._engine.request('silence_cue')
+            except RuntimeError:
+                logger.warning('[Cue] Could not silence failed output', exc_info=True)
+        if self._on_integrated_failure is not None:
+            self._on_integrated_failure(failed)
 
     def arm(self, enabled: bool):
         with self._state_lock:
             state = self._state
-            if state.index is None:
+            if state.route is None:
                 raise ValueError('cue output is not open')
             self._route_locked(replace(state, armed=enabled, preferred_armed=enabled))
 
@@ -399,13 +346,11 @@ class HeadphoneCue:
     def set_mix(self, mix: float):
         self._set_knob("mix", mix)
 
-    def restore_settings(self, *, level: float, mix: float, device: str | None, armed: bool):
-        """Replace the preferred route without opening it before the master."""
-        with self._lifecycle:
-            self._close_locked()
-            with self._state_lock:
-                self._state = CueStatus(level=level, mix=mix, preferred_device=device,
-                                        preferred_armed=armed)
+    def restore_settings(self, *, level, mix, route, armed, error=None):
+        """Record controls and the desired route while the outputs are paused."""
+        with self._state_lock:
+            self._state = CueStatus(level=level, mix=mix, preferred_route=route,
+                                    preferred_armed=armed, error=error)
 
     def adjust(self, name: Literal["level", "mix"], delta: float):
         """Adjust a relative control without opening or arming the output."""
@@ -416,7 +361,7 @@ class HeadphoneCue:
             raise ValueError(f'cue {name} must be between 0 and 1')
         with self._state_lock:
             state = self._state
-            if state.index is None:
+            if state.route is None:
                 if relative:
                     return
                 raise ValueError('cue output is not open')

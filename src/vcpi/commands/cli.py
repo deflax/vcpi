@@ -124,7 +124,7 @@ class HostCLI(cmd.Cmd):
         return tracks.focus(CommandContext(self.host, self._print), arg)
 
     def do_audio(self, arg):
-        """Audio commands: audio start [device] | audio stop | audio devices | audio diagnose"""
+        """Discover audio inputs/outputs and route the stereo master or headphone cue."""
         return devices.audio(CommandContext(self.host, self._print), arg)
 
     def do_midi(self, arg):

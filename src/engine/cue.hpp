@@ -1,5 +1,5 @@
 #pragma once
-#include <portaudio.h>
+#include "output_routing.hpp"
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -17,10 +17,16 @@ public:
     CueBuffer(const CueBuffer&) = delete;
     CueBuffer& operator=(const CueBuffer&) = delete;
     void reset() noexcept;
-    // Null inputs are silent. Master samples are already interleaved stereo.
+    struct MasterView {
+        const float* left;
+        const float* right;
+        std::size_t stride;
+    };
+    // Null inputs are silent. Master samples include master gain and clipping.
     void write(int frames, const float* left, const float* right, float cueGain,
-               const float* master, float masterGain) noexcept;
-    void read(float* interleaved, unsigned long frames, int channels, double ratio) noexcept;
+               MasterView master, float masterGain) noexcept;
+    void read(float* interleaved, unsigned long frames, int channels, double ratio,
+              StereoChannels pair = {0, 1}) noexcept;
 private:
     struct Header;
     using Slot = std::atomic<std::uint64_t>;
@@ -46,7 +52,7 @@ class CueOutput {
 public:
     CueOutput(std::shared_ptr<CueBuffer> buffer, double masterRate, int frames);
     ~CueOutput();
-    void start(int deviceIndex, const std::string& expectedName);
+    void start(int deviceIndex, const std::string& expectedName, ChannelPair pair, const std::string& backend);
     void stop();
     CueOutputStats stats();
 private:
@@ -58,9 +64,11 @@ private:
     const int frames;
     std::mutex controls;
     PaStream* stream = nullptr;
-    bool initialized = false, ownershipLost = false;
+    std::optional<PortAudioSession> outputSession;
+    bool ownershipLost = false;
     // Immutable between stream start and proven callback termination.
     int channels = 0;
+    StereoChannels outputPair{0, 1};
     double sampleRate = 0, ratio = 1;
     std::atomic<std::uint64_t> callbacks{0};
 };

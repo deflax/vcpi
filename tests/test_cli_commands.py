@@ -278,15 +278,15 @@ class CLICommandTests(unittest.TestCase):
     def test_fixed_arity_commands_reject_trailing_words_before_host_access(self):
         commands = (
             "status extra", "quit extra", "exit extra",
-            "shutdown extra", "audio stop extra", "audio devices extra", "audio diagnose extra",
-            "audio cue start", "audio cue start Output With Spaces", "audio cue on extra",
+            "shutdown extra", "audio master stop extra", "audio input extra", "audio output extra",
+            "audio cue Output", "audio cue Output With Spaces 1 2", "audio cue on extra",
             "audio cue stop extra", "audio cue level", "audio cue level 0.2 extra",
             "audio cue mix", "audio cue mix 0.5 extra",
-            "audio start 1 extra", "midi ports input extra", "midi ports output extra",
-            "midi input generic 0 extra", "midi input generic close 1 extra",
-            "midi input beatstep 0 extra", "midi input beatstep close extra",
-            "midi input midimix 0 extra", "midi input midimix close extra",
-            "midi output midimix 0 extra", "midi output midimix close extra",
+            'audio master "USB Audio" 1 2 extra', "midi input extra", "midi output extra",
+            "midi generic Keyboard extra", "midi generic stop Keyboard extra",
+            "midi beatstep BeatStep extra", "midi beatstep stop extra",
+            "midi midimix Controller extra", "midi midimix stop extra",
+            "midi midimix-leds Controller extra", "midi midimix-leds stop extra",
             "seq link 1 1 extra", "seq cut 1 extra", "seq clear 1 extra",
             "track 1 clear extra", "track 1 fx clear 1 extra", "track master fx clear 1 extra",
             "ableton cut extra", "ableton link 120 extra", "clock 120 extra",
@@ -344,7 +344,7 @@ class CLICommandTests(unittest.TestCase):
                                 self.host.load_effect.reset_mock()
 
     def test_malformed_quotes_are_errors_not_exceptions(self):
-        for command in ("track", "get", "set", "focus", "audio", "midi", "midi input midimix",
+        for command in ("track", "get", "set", "focus", "audio", "midi", "midi midimix",
                         "note", "seq", "ableton", "clock", "save", "load", "ps", "help"):
             _, text = self.execute(command + ' "unterminated')
             self.assertIn("Error:", text)

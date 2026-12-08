@@ -161,13 +161,13 @@ class MidiMixController:
     def port_name(self) -> Optional[str]:
         return self.input_port_name
 
-    def open_input(self, port_index: int) -> str:
-        return self._in_port.open_input_port(port_index, self.on_midi)
+    def open_input(self, port_name: str) -> str:
+        return self._in_port.open_input_port(port_name, self.on_midi)
 
-    def open_output(self, port_index: int) -> str:
+    def open_output(self, port_name: str) -> str:
         with self._led_lock:
             self._sent_leds.clear()
-            name = self._out_port.open_output_port(port_index)
+            name = self._out_port.open_output_port(port_name)
             self.refresh_leds()
             self._refresh_focus_leds()
             self._refresh_bank_leds()

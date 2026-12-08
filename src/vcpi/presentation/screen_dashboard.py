@@ -20,6 +20,7 @@ from vcpi.presentation.logo import logo_colour
 from vcpi.presentation.screen_session import SessionColumn, SessionState, session_state
 from vcpi.presentation.screen_signal_check import SignalCheckState, signal_check_state
 from vcpi.presentation.screen_svg import SvgTile, svg_wordmark
+from vcpi.presentation.status import format_audio_route
 from vcpi.timeline import MusicalTimeline, TimelineSnapshot
 
 if TYPE_CHECKING:
@@ -283,13 +284,11 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> Dashboa
     bpm = sample.bpm
     tempo = f"{bpm:.1f}" if 0.1 <= bpm < 1000 else f"{bpm:.3g}"
     engine = host.engine
-    name = engine.audio_output_name
     failure = engine.failure
     running = engine.running and not failure
-    audio = "FAILED" if failure else "LIVE" if running else "STOPPED"
-    output = " ".join(name.split()) if name else "No device open"
-    if name and not running:
-        output = f"Last: {output}"
+    master_live = running and host.master_route is not None
+    audio = "FAILED" if failure else "LIVE" if master_live else "STOPPED"
+    output = format_audio_route(host.master_route) if master_live else "No device open"
     warning = None
     if failure:
         warning = Notice(f"Audio: {' '.join(failure.split())}", _RED)
@@ -307,16 +306,16 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> Dashboa
         beat = whole_beat + 1
         bar_phase = whole_beat % _BAR_BEATS
     cue = host.cue.snapshot()
-    cue_name = cue.name or cue.preferred_device
+    cue_route = cue.route or cue.preferred_route
     if cue.error:
         cue_status = "FAILED"
-    elif cue_name and not running:
+    elif cue_route and not running:
         cue_status = "WAITING"
-    elif cue.index is None:
+    elif cue.route is None:
         cue_status = "CLOSED"
     else:
         cue_status = "ARMED" if cue.armed else "OFF"
-    cue_device = " ".join(cue_name.split()) if cue_name else "No device open"
+    cue_device = format_audio_route(cue_route) if cue_route else "No device open"
     return DashboardState(tempo, _CLOCKS[sample.active_source],
                           "RUNNING" if sample.running else "STOPPED", beat, bar_phase,
                           OutputRow(output, audio), OutputRow(cue_device, cue_status),

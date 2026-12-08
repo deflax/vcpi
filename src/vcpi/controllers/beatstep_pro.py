@@ -272,9 +272,9 @@ class BeatStepProController:
             ))
         return bindings
 
-    def open_input(self, port_index: int) -> str:
+    def open_input(self, port_name: str) -> str:
         self.close()
-        return self._port.open_input_port(port_index, self.on_midi)
+        return self._port.open_input_port(port_name, self.on_midi)
 
     def close(self):
         self._port.close()

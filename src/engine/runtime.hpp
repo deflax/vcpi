@@ -1,6 +1,6 @@
 #pragma once
 #include "transport.hpp"
-#include <portaudio.h>
+#include "output_routing.hpp"
 #include <array>
 #include <atomic>
 #include <memory>
@@ -47,13 +47,13 @@ private:
 struct DeviceInfo {
     std::string name;
     int maxOutputChannels = 0, hostapi = 0, index = 0, maxInputChannels = 0;
+    std::string hostapiName;
 };
 std::vector<DeviceInfo> devices();
-std::vector<std::string> hostapis();
 struct EngineStats {
     bool running = false;
     int eligibleTracks = 0;
-    int outputIndex = -1;
+    int outputIndex = -1, outputChannels = 0;
     std::uint64_t underruns = 0, renderErrors = 0, callbackCount = 0, deadlineMisses = 0;
     double lastCallbackMs = 0.0, peakCallbackMs = 0.0, blockPeriodMs = 0.0;
     float outputPeak = 0.0f;
@@ -74,17 +74,18 @@ public:
     void setMasterEffects(const std::vector<std::shared_ptr<Plugin>>& effects);
     void attachCue(std::shared_ptr<CueBuffer> buffer);
     void setCue(int index, double gain, double mix);
-    void start(int deviceIndex = -1, const std::string& deviceName = {});
+    void start(int deviceIndex, const std::string& deviceName, const std::string& backend, OutputRouting routes);
+    void setOutputChannels(OutputRouting routes);
     void stop();
     void shutdown();
     void barrier();
     EngineStats stats();
     std::array<float, trackCount> trackPeaks() const noexcept;
     float masterPeak() const noexcept;
-    std::vector<float> renderBlock();
+    std::vector<float> renderBlock(OutputRouting routes);
 private:
     static constexpr std::size_t commandCapacity = 128;
-    enum class CommandType { Attach, Track, MasterGain, Mixer, CueBuffer, CueRoute, Barrier };
+    enum class CommandType { Attach, Track, MasterGain, Mixer, CueBuffer, CueRoute, OutputChannels, Barrier };
     struct EqCoefficients {
         double db = 0;
         double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
@@ -116,6 +117,7 @@ private:
         Eq attachEq{};
         CueBuffer* cue = nullptr;
         float cueMix = 0.0f;
+        OutputRouting routes{};
     };
     struct PeakWindow {
         // Only the render owner advances the two sample-clock buckets.
@@ -145,7 +147,7 @@ private:
     void resetPeaks() noexcept;
     void resetCue() noexcept;
     void reconcileRetained();
-    void render(float* output) noexcept;
+    void render(float* output, int channels, const OutputRouting& routes) noexcept;
     void stopUnlocked();
     void checkOperational() const;
     void recordTiming(std::uint64_t elapsed) noexcept;
@@ -179,6 +181,9 @@ private:
     std::vector<float> left, right, trackLeft, trackRight;
     juce::MidiBuffer masterMidi;
     PaStream* stream = nullptr;
+    std::optional<PortAudioSession> outputSession;
+    int outputChannels = 0; // Immutable while the callback is running.
+    OutputRouting outputRoutes{};
     std::atomic<bool> running{false};
     RealtimeRecord realtime;
     std::uint64_t realtimeStart = 0;

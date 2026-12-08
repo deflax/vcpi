@@ -150,7 +150,7 @@ class HostShutdownTests(unittest.TestCase):
     def test_shutdown_without_save_preserves_file_and_closes_resources(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "session.json"
-            original = b'{"version": 3, "master_gain": 0.75}\n'
+            original = b'{"version": 4, "master_gain": 0.75}\n'
             path.write_bytes(original)
             host = self._host(path)
             host.engine.snapshot_error = RuntimeError("native owner unavailable")
@@ -178,7 +178,7 @@ class HostShutdownTests(unittest.TestCase):
     def test_save_failure_still_closes_resources_and_preserves_error(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "session.json"
-            original = b'{"version": 3}\n'
+            original = b'{"version": 4}\n'
             path.write_bytes(original)
             host = self._host(path)
             failure = RuntimeError("native snapshot failed")
@@ -192,7 +192,7 @@ class HostShutdownTests(unittest.TestCase):
     def test_audio_save_error_is_not_ignored_without_terminal_owner_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "session.json"
-            original = b'{"version": 3}\n'
+            original = b'{"version": 4}\n'
             path.write_bytes(original)
             host = self._host(path)
             failure = AudioProcessError("audio control channel is busy")
@@ -214,7 +214,7 @@ class HostShutdownTests(unittest.TestCase):
                 ), tempfile.TemporaryDirectory() as directory:
                     path = Path(directory) / "session.json"
                     original = (
-                        b'{\n  "version": 3, "bpm": 91.0, "master_gain": 0.75,\n'
+                        b'{\n  "version": 4, "bpm": 91.0, "master_gain": 0.75,\n'
                         b'  "tracks": [null], "routing": {"1": 1}\n}\n'
                     )
                     path.write_bytes(original)
@@ -360,6 +360,9 @@ class ShutdownLifecycleTests(unittest.TestCase):
         event = ([0x90, 60, 127], 0.25)
 
         class Hardware:
+            def get_port_count(self):
+                return 1
+
             def get_port_name(self, index):
                 return "Test MIDI"
 
@@ -384,7 +387,7 @@ class ShutdownLifecycleTests(unittest.TestCase):
         port = MidiInPort()
         closer = threading.Thread(target=port.close, daemon=True)
         with patch("vcpi.midi.HAS_RTMIDI", True), patch("vcpi.midi.rtmidi", SimpleNamespace(MidiIn=Hardware)):
-            port.open_input_port(0, callback)
+            port.open_input_port("Test MIDI", callback)
             try:
                 self.assertTrue(arrived.wait(1))
                 closer.start()

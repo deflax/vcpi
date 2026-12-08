@@ -16,7 +16,7 @@ import unittest
 import wave
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 import numpy as np
 
@@ -25,6 +25,7 @@ from vcpi.audio.control import AudioEngine
 from vcpi.audio.cue import CueStatus
 from vcpi.audio.owner import _OwnerRuntime
 from vcpi.audio.protocol import AudioProcessError, TRACK_PEAKS_OFFSET
+from vcpi.audio.routes import AudioRoute
 from vcpi.audio_deps import require_native
 from vcpi.commands.cli import HostCLI
 from vcpi.deck_bank import make_catalog
@@ -46,7 +47,7 @@ class MeterCacheTests(unittest.TestCase):
             stats = {"running": False, "realtime": {}}
             device.stats.return_value = stats
             device.stop.side_effect = lambda: stats.update(running=False)
-            device.start.side_effect = lambda _: stats.update(running=True)
+            device.start.side_effect = lambda *_: stats.update(running=True)
             engine = AudioEngine(health_buffer=health)
         self.addCleanup(engine.shutdown)
         with patch("vcpi.audio.owner._discover_devices", return_value=[]):
@@ -133,29 +134,36 @@ class AudioProcessTests(unittest.TestCase):
         HostCLI(self.host, stdout=output, owns_host=False).onecmd(command)
         return output.getvalue()
 
-    def test_status_and_diagnose_report_headphone_cue_state(self):
+    def test_status_and_show_audio_report_headphone_cue_state(self):
         self.host.track_focus.select(3)
-        for cue, expected in (
-            (CueStatus(), "closed"),
-            (CueStatus(0, "USB Phones", True, 0.25, 0.5),
-             "[0] USB Phones | on (track 4) | level=0.25 | mix=0.5"),
-            (CueStatus(0, "USB Phones", True, 0.25, 1),
-             "[0] USB Phones | on (master) | level=0.25 | mix=1"),
-            (CueStatus(0, "USB Phones", False, 0.25, 0.5),
-             "[0] USB Phones | off | level=0.25 | mix=0.5"),
-            (CueStatus(error="cue device disconnected"), "closed | cue device disconnected"),
+        route = AudioRoute("USB Phones", "ALSA", (3, 4))
+        for cue, expected, detail in (
+            (CueStatus(), "closed", "not opened"),
+            (CueStatus(route=route, armed=True, level=0.25, mix=0.5),
+             "USB Phones (ALSA) ch 3 4 | on (track 4) | level=0.25 | mix=0.5", "pre-fader"),
+            (CueStatus(route=route, armed=True, level=0.25, mix=1),
+             "USB Phones (ALSA) ch 3 4 | on (master) | level=0.25 | mix=1", "master mix"),
+            (CueStatus(route=route, level=0.25, mix=0.5),
+             "USB Phones (ALSA) ch 3 4 | off | level=0.25 | mix=0.5", "disarmed"),
+            (CueStatus(error="cue device disconnected"),
+             "closed | cue device disconnected", "cue device disconnected"),
         ):
-            with self.subTest(cue=cue), patch.object(self.host.cue, "snapshot", return_value=cue):
+            with (
+                self.subTest(cue=cue),
+                patch.object(self.host.cue, "snapshot", return_value=cue),
+                patch.object(type(self.host.engine), "running", new_callable=PropertyMock, return_value=True),
+                patch("vcpi.presentation.signal_flow.cached_audio_health", return_value=(True, None)),
+            ):
                 self.assertIn(f": {expected}", next(
                     line for line in self.command_output("status").splitlines() if "Headphone cue" in line))
-                diagnose = self.command_output("audio diagnose")
-                self.assertIn(f"Headphone cue: {expected}\n", diagnose)
+                diagnose = self.command_output("show audio")
+                self.assertIn(detail, diagnose)
                 self.assertIn("Output peak since audio-owner creation", diagnose)
 
         with patch.object(self.host.engine, "request", side_effect=AudioProcessError("owner unavailable")):
-            diagnose = self.command_output("audio diagnose")
-        self.assertIn("Headphone cue: closed\n", diagnose)
-        self.assertIn("Error: owner unavailable", diagnose)
+            diagnose = self.command_output("show audio")
+        self.assertRegex(diagnose, r"Headphone cue\s+\|\s+closed")
+        self.assertIn("Live audio diagnostics unavailable: owner unavailable", diagnose)
 
     def test_status_reports_xonek2_midi_ports_independently(self):
         self.host._stop_deck_clock()
@@ -308,7 +316,7 @@ class AudioProcessTests(unittest.TestCase):
         host.engine.enqueue_master_gain(0.7)
         host.save_session()
         saved = json.loads(host.session_path.read_text())
-        self.assertEqual(saved["version"], 3)
+        self.assertEqual(saved["version"], 4)
         self.assertNotIn("params", saved["tracks"][15])
         self.assertNotIn("native_state", saved["tracks"][15])
         self.assertEqual(saved["tracks"][15]["gain"], 0.25)
@@ -432,7 +440,7 @@ class AudioProcessTests(unittest.TestCase):
             host.save_session()
             saved = json.loads(host.session_path.read_text())
             entry = saved["tracks"][0]
-            self.assertEqual(saved["version"], 3)
+            self.assertEqual(saved["version"], 4)
             self.assertNotIn("params", entry)
             main.unlink()
             host.engine.shutdown()

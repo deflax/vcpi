@@ -13,6 +13,7 @@ from xml.etree import ElementTree as ET
 from PIL import Image, ImageChops, ImageColor
 
 from vcpi.audio.cue import CueStatus
+from vcpi.audio.routes import AudioRoute
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.deck_bank import read_song_labels
@@ -44,7 +45,7 @@ class ScreenDashboardTests(unittest.TestCase):
         engine = SimpleNamespace(running=False, failure="owner exited", audio_output_name="USB Audio")
         host = SimpleNamespace(timeline=timeline, engine=engine, cue=SimpleNamespace(snapshot=CueStatus))
         state = dashboard_state(cast("VcpiCore", host))
-        self.assertEqual((state.clock, state.master_output), ("Internal", OutputRow("Last: USB Audio", "FAILED")))
+        self.assertEqual((state.clock, state.master_output), ("Internal", OutputRow("No device open", "FAILED")))
         assert state.clock_health is not None and state.warning is not None
         self.assertEqual((state.clock_health.text, state.warning.text), ("WAITING", "Audio: owner exited"))
 
@@ -95,6 +96,7 @@ class ScreenDashboardTests(unittest.TestCase):
                                  failure="audio callback stopped making progress; owner stopped",
                                  tracks=[None, track])
         host = cast("VcpiCore", SimpleNamespace(timeline=SimpleNamespace(cached_snapshot=sample),
+                                                master_route=AudioRoute("Studio USB", "ALSA"),
                                                 engine=engine, cue=SimpleNamespace(snapshot=CueStatus)))
 
         def warning():
@@ -179,8 +181,10 @@ class ScreenDashboardTests(unittest.TestCase):
         sample = SimpleNamespace(bpm=120.0, active_source="internal", source="internal",
                                  status="internal", running=False, beat=0.0)
         cue = CueStatus()
+        phones = AudioRoute("USB Headphones", "ALSA")
         engine = SimpleNamespace(running=True, failure=None, audio_output_name="Master DAC", tracks=())
         host = cast("VcpiCore", SimpleNamespace(timeline=SimpleNamespace(cached_snapshot=sample),
+                                                master_route=AudioRoute("Master DAC", "ALSA"),
                                                 engine=engine, cue=SimpleNamespace(snapshot=lambda: cue)))
         ui = Dashboard((480, 320))
         before = dashboard_state(host)
@@ -188,14 +192,14 @@ class ScreenDashboardTests(unittest.TestCase):
         (_, _, image), = ui.updates(before)
 
         for cue, status in (
-            (CueStatus(index=2, name="USB Headphones", armed=True), "ARMED"),
-            (CueStatus(index=2, name="USB Headphones"), "OFF"),
-            (CueStatus(preferred_device="USB Headphones", error="disconnected"), "FAILED"),
+            (CueStatus(route=phones, armed=True), "ARMED"),
+            (CueStatus(route=phones), "OFF"),
+            (CueStatus(preferred_route=phones, error="disconnected"), "FAILED"),
         ):
             with self.subTest(status=status):
                 after = dashboard_state(host)
-                self.assertEqual(after.master_output, OutputRow("Master DAC", "LIVE"))
-                self.assertEqual(after.cue_output, OutputRow("USB Headphones", status))
+                self.assertEqual(after.master_output, OutputRow("Master DAC (ALSA) ch 1 2", "LIVE"))
+                self.assertEqual(after.cue_output, OutputRow("USB Headphones (ALSA) ch 1 2", status))
                 (x, y, tile), = ui.updates(after, before)
                 image.paste(tile, (x, y))
                 (_, _, expected), = ui.updates(after)
@@ -203,10 +207,10 @@ class ScreenDashboardTests(unittest.TestCase):
                 before = after
 
         engine.running = False
-        cue = CueStatus(preferred_device="USB Headphones", preferred_armed=True)
+        cue = CueStatus(preferred_route=phones, preferred_armed=True)
         waiting = dashboard_state(host)
-        self.assertEqual(waiting.master_output, OutputRow("Last: Master DAC", "STOPPED"))
-        self.assertEqual(waiting.cue_output, OutputRow("USB Headphones", "WAITING"))
+        self.assertEqual(waiting.master_output, _STOPPED_MASTER)
+        self.assertEqual(waiting.cue_output, OutputRow("USB Headphones (ALSA) ch 1 2", "WAITING"))
 
     def test_overview_repaints_each_cue_value_even_with_the_device_closed(self):
         sample = SimpleNamespace(bpm=120.0, active_source="internal", source="internal",
@@ -712,6 +716,7 @@ class ScreenDashboardTests(unittest.TestCase):
                                  master_gain=1.0, master_effects=[], audio_output_name="Stage Box",
                                  audio_output_index=3)
         host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus, engine=engine,
+                                               master_route=AudioRoute("Stage Box", "ALSA"),
                                                channel_map={0: 1}, midi_inputs=[],
                                                sequencer=SimpleNamespace(banks=[]),
                                                beatstep=SimpleNamespace(input_port_name=None)))

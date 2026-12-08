@@ -32,7 +32,7 @@
   to an empty instance.
 - Session saves capture the loaded plugin state, so restoring a current-format
   session does not require re-importing the original `.vcv` file.
-- If `audio diagnose` shows MIDI consumed but a track peak of zero, inspect the
+- If `show audio` shows MIDI consumed but a track peak of zero, inspect the
   patch import and internal MIDI/audio wiring before changing output devices.
 
 ## plugdata/Pure Data helpers
@@ -80,7 +80,7 @@
 ```text
 track 1 pd sine
 set 1 .midi_in 1
-audio start
+audio master "Your output device" 1 2
 note 1 60 --velocity 100 --duration-ms 500
 ```
 
@@ -89,7 +89,7 @@ Load the polyphonic pad and play it from MIDI channel 1:
 ```text
 track 1 pd poly-pad
 set 1 .midi_in 1
-audio start
+audio master "Your output device" 1 2
 note 1 60 --velocity 100 --duration-ms 3000
 ```
 
@@ -141,7 +141,7 @@ Colundi pitches.
 ```text
 track 1 pd colundi
 set 1 .midi_in 1
-audio start
+audio master "Your output device" 1 2
 note 1 78 --velocity 100 --duration-ms 800
 ```
 
@@ -157,7 +157,7 @@ MIDI input. The `.scl` file is not needed at playback or session restore.
 ```text
 track 1 pd tb-303 --name Acid
 set 1 .midi_in 1
-audio start
+audio master "Your output device" 1 2
 note 1 36 --velocity 85 --duration-ms 150
 note 1 36 --velocity 115 --duration-ms 150
 ```
@@ -190,7 +190,7 @@ than the pad's slow swell. For example:
 
 ```text
 track 1 pd classic-subtractive-synth
-audio start
+audio master "Your output device" 1 2
 note 1 60 --velocity 127 --duration-ms 100
 ```
 

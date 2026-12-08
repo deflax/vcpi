@@ -16,20 +16,21 @@ if TYPE_CHECKING:
     from vcpi.host import VcpiCore
 
 
-def format_output_device(name, index) -> str:
-    """Identify the opened PortAudio entry without guessing alias destinations."""
-    if name is None:
-        return "(not opened)"
-    label = f"[{index}] {name}" if index is not None else name
-    if name.lower() == "default":
-        label += " (system alias; physical output not identified)"
-    return label
+def format_audio_route(route) -> str:
+    if route is None:
+        return "closed"
+    left, right = route.channels
+    return f"{route.name} ({route.hostapi_name}) ch {left} {right}"
+
+
+def format_master_output(host: VcpiCore) -> str:
+    return format_audio_route(host.master_route if host.engine.running else None)
 
 
 def format_headphone_cue(host: VcpiCore) -> str:
     """Describe the cached headphone output without querying either audio process."""
     cue = host.cue.snapshot()
-    if cue.index is None:
+    if cue.route is None or not host.engine.running:
         return f"closed | {cue.error}" if cue.error else "closed"
 
     source = "off"
@@ -39,7 +40,7 @@ def format_headphone_cue(host: VcpiCore) -> str:
         else:
             focus, _ = host.track_focus.snapshot()
             source = f"on (track {focus + 1})"
-    device = format_output_device(cue.name, cue.index)
+    device = format_audio_route(cue.route)
     return f"{device} | {source} | level={cue.level:g} | mix={cue.mix:g}"
 
 
@@ -111,12 +112,8 @@ def render_status(host: VcpiCore) -> str:
     rows.append(("Audio", f"{audio_state}  (sr={host.sample_rate} buf={host.buffer_size})"))
     rows.append(("Audio owner", f"PID {engine.owner_pid} (output mixer and master effects)"))
     rows.append(("Audio failure", str(failure) if failure else "(none)"))
-    device = format_output_device(engine.audio_output_name, engine.audio_output_index)
-    if engine.audio_output_name and audio_state == "STOPPED":
-        device += " (last opened; stopped)"
-    rows.append(("Output device", device))
-    preferred = getattr(host, "preferred_output_device", None)
-    rows.append(("Preferred output", str(preferred) if preferred is not None else "(system default)"))
+    rows.append(("Master output", format_master_output(host)))
+    rows.append(("Preferred master", format_audio_route(host.preferred_master_route)))
     rows.append(("Backend", engine.backend_label))
     rows.append(("Output realtime", format_realtime(engine.output_realtime)))
     rows.append(("Headphone cue", format_headphone_cue(host)))
@@ -165,9 +162,8 @@ def render_status(host: VcpiCore) -> str:
 
     # -- MIDI ----------------------------------------------------------------
     if host.midi_inputs:
-        for i, ctrl in enumerate(host.midi_inputs):
-            label = f"MIDI IN[{i + 1}]"
-            rows.append((label, ctrl.port_name or getattr(ctrl, "label", "?")))
+        for ctrl in host.midi_inputs:
+            rows.append(("MIDI IN", ctrl.port_name or getattr(ctrl, "label", "?")))
     else:
         rows.append(("MIDI IN", "(none)"))
 

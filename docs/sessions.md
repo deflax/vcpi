@@ -32,10 +32,10 @@ Saved/restored session state includes:
 - MIDI channel routing
 - BPM, timing-source selection and Ableton Link enabled state (not live position/transport)
 - Sequencer banks and links
-- Audio output and MIDI connections, including the BeatStep Pro target or explicit disabled state
-  and Xone:K2 control input and LED output ports
+- Master and headphone endpoints with their local channel pairs; MIDI connections,
+  including the BeatStep Pro target or explicit disabled state and Xone:K2 control and LED ports
 
-Sessions use only format **3**: each Cardinal/VCV or plugdata/Pd instrument, track
+Sessions use only format **4**: each Cardinal/VCV or plugdata/Pd instrument, track
 insert, and master effect stores a base64-encoded native state chunk. This preserves plugin-owned
 settings, including settings not exposed as parameters, without replaying MIDI
 helpers or action controls.
@@ -61,11 +61,11 @@ restored. Missing audio or song IDs are reported per track; unaffected tracks
 continue restoring. A pending selection is never persisted in place of the committed track.
 
 
-Format 3 stores mixer instruments under `tracks` and sequencer destinations
-under `sequences[].linked_track`. Older, unknown, missing, or non-integer session
+Format 4 stores audio routes by endpoint and local channel pair. Mixer
+instruments are under `tracks` and sequencer destinations under
+`sequences[].linked_track`. Older, unknown, missing, or non-integer session
 versions are rejected before changing live state. Session formats have no
-backward-compatibility guarantee: future format changes may require recreating
-sessions rather than migrating them.
+backward-compatibility guarantee: future changes may require recreating sessions.
 
 Saving waits for prior controls/MIDI and captures each track between render jobs.
 Pending VST3 parameter edits require one MIDI-free processing block before

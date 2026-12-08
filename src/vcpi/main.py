@@ -40,7 +40,7 @@ def _positive_int(value: str) -> int:
 
 def _device_selector(value: str) -> str:
     if not value.strip():
-        raise argparse.ArgumentTypeError("device index or name must not be empty")
+        raise argparse.ArgumentTypeError("endpoint name must not be empty")
     return value
 
 
@@ -51,9 +51,9 @@ def _add_host_args(parser: argparse.ArgumentParser):
                        metavar="HZ", help="Startup sample rate in Hz (default: 44100)")
     audio.add_argument("--buffer-size", type=_positive_int, default=512,
                        metavar="FRAMES", help="Startup buffer size in frames (default: 512)")
-    audio.add_argument("--output", type=_device_selector, metavar="INDEX_OR_NAME",
-                       help="Start audio on this output, overriding the saved device; "
-                            "zero-based index or quoted name (default: restore saved output)")
+    audio.add_argument("--output", type=_device_selector, metavar="ENDPOINT",
+                       help="Open master channels 1 and 2 on this exact audio output name "
+                            "(default: restore saved master route)")
 
     tempo = parser.add_argument_group(
         "Tempo and synchronization",
@@ -69,16 +69,16 @@ def _add_host_args(parser: argparse.ArgumentParser):
     tempo.add_argument("--clock-source", choices=("auto", "internal", "link", "beatstep"),
                        help="Timing authority (default: saved selection or auto)")
 
-    midi = parser.add_argument_group("MIDI connections (zero-based hardware indexes or names)")
+    midi = parser.add_argument_group("MIDI connections (exact endpoint names)")
     midi.add_argument("--midi-input", nargs="+", action="extend", type=_device_selector,
-                      metavar="INDEX_OR_NAME",
+                      metavar="NAME",
                       help="Open one or more MIDI inputs; repeat to accumulate. "
                            "Replaces saved inputs when supplied (default: saved inputs or none)")
-    midi.add_argument("--midimix-input", type=_device_selector, metavar="INDEX_OR_NAME",
+    midi.add_argument("--midimix-input", type=_device_selector, metavar="NAME",
                       help="MIDI Mix input (default: saved connection)")
-    midi.add_argument("--midimix-output", type=_device_selector, metavar="INDEX_OR_NAME",
+    midi.add_argument("--midimix-output", type=_device_selector, metavar="NAME",
                       help="MIDI Mix LED-feedback output (default: saved connection)")
-    midi.add_argument("--beatstep-input", type=_device_selector, metavar="INDEX_OR_NAME",
+    midi.add_argument("--beatstep-input", type=_device_selector, metavar="NAME",
                       help="BeatStep Pro input (default: saved connection or automatic discovery)")
 
     session = parser.add_argument_group("Session restoration")
@@ -110,11 +110,8 @@ def _boot_host(args) -> "VcpiCore":
                 logger.warning("session restore failed: %s", e)
 
         if args.output is not None:
-            host.preferred_output_device = args.output
-            try:
-                host.start_audio()
-            except Exception as e:
-                logger.warning("audio startup failed for '%s': %s", args.output, e)
+            for error in host.resume_outputs(master_override=args.output):
+                logger.warning("audio startup: %s", error)
         if args.link is not None:
             try:
                 if args.link:
@@ -234,7 +231,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Restore the host setup, reopen saved audio output, and serve commands.",
         epilog="Explicit options override saved settings; omitted options preserve them. "
                "Sample rate and buffer size are startup-only, never restored. "
-               "Without a saved or explicit output, use audio start in the interactive CLI. "
+               "Use audio output to list endpoints, then audio master or audio cue to open one. "
                "Quote device names or paths containing spaces.",
         allow_abbrev=False)
     _add_host_args(sp_serve)

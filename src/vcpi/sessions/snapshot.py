@@ -10,6 +10,8 @@ from .plugin_state import _saved_plugin_state
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
 
+SESSION_VERSION = 4
+
 
 def _fx_path(plugin) -> str:
     """Return the effect path captured by the audio process."""
@@ -98,10 +100,7 @@ def _snapshot_cached(host: VcpiCore) -> dict:
     routing = {str(ch + 1): idx + 1 for ch, idx in host.channel_map.items()}
 
     connections = {
-        "audio_output": (
-            host.preferred_output_device
-            if host.preferred_output_device is not None else host.audio_output_name
-        ),
+        "audio_output": host.preferred_master_route.saved() if host.preferred_master_route else None,
         "midi_inputs": host.midi_input_names,
         "midi_mix_in": host.mixer_midi_name,
         "midi_mix_out": host.mixer_midi_out_name,
@@ -112,7 +111,7 @@ def _snapshot_cached(host: VcpiCore) -> dict:
 
     cue = host.cue.snapshot()
     return {
-        "version": 3,
+        "version": SESSION_VERSION,
         "focus": host.track_focus.snapshot()[0] + 1,
         "sample_rate": host.sample_rate,
         "buffer_size": host.buffer_size,
@@ -120,8 +119,8 @@ def _snapshot_cached(host: VcpiCore) -> dict:
         "link_enabled": host.link.enabled,
         "clock_source": host.timeline.source,
         "master_gain": host.engine.master_gain,
-        "headphone_cue": {"device": cue.preferred_device, "armed": cue.preferred_armed,
-                          "level": cue.level, "mix": cue.mix},
+        "headphone_cue": {"device": cue.preferred_route.saved() if cue.preferred_route else None,
+                          "armed": cue.preferred_armed, "level": cue.level, "mix": cue.mix},
         "routing": routing,
         "tracks": tracks_data,
         "master_effects": master_fx_data,

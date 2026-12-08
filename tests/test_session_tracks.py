@@ -64,6 +64,7 @@ class TrackSessionTests(unittest.TestCase):
     def test_patch_eq_survives_session_snapshot_and_restore(self):
         host = Mock()
         host.channel_map = {}
+        host.preferred_master_route = None
         host.preferred_xonek2_ports = {"input": None, "output": None}
         host.engine.state_lock = nullcontext()
         host.engine.master_effects = []
@@ -89,7 +90,7 @@ class TrackSessionTests(unittest.TestCase):
     def test_unsupported_versions_reject_before_touching_host_or_file(self):
         with tempfile.TemporaryDirectory(prefix="vcpi-session-version-") as directory:
             path = Path(directory) / "session.json"
-            for version in (None, 0, 1, 2, 4, True, 3.0, "3"):
+            for version in (None, 0, 1, 2, 3, 5, True, 4.0, "4"):
                 with self.subTest(version=version):
                     data = {"master_gain": 0.1, "bpm": 99, "tracks": []}
                     if version is not None:
@@ -206,7 +207,7 @@ class TrackSessionTests(unittest.TestCase):
                 stop_audio=Mock(), timeline=SimpleNamespace(bpm=123))
             for value in (0, NUM_TRACKS + 1, -1, True, False, 1.0, "1", None):
                 with self.subTest(value=value):
-                    path.write_text(json.dumps({"version": 3, "focus": value, "bpm": 99}))
+                    path.write_text(json.dumps({"version": 4, "focus": value, "bpm": 99}))
                     with self.assertRaisesRegex(ValueError, "focus"):
                         restore(host, path)
                     host.stop_audio.assert_not_called()
@@ -224,7 +225,7 @@ class TrackSessionTests(unittest.TestCase):
                 for value in (None, True, "0.5", -0.01, 1.01, float("nan"), float("inf"))
             )):
                 with self.subTest(payload=payload):
-                    path.write_text(json.dumps({"version": 3, "headphone_cue": payload}))
+                    path.write_text(json.dumps({"version": 4, "headphone_cue": payload}))
                     host = Mock()
                     with self.assertRaisesRegex(ValueError, "headphone_cue"):
                         restore(host, path)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from threading import Event, Thread
 from typing import Callable, Optional
 
@@ -11,22 +12,55 @@ from vcpi.deps import HAS_RTMIDI, rtmidi
 logger = logging.getLogger(__name__)
 
 
+def _port_names(port):
+    return (port.get_port_name(i) for i in range(port.get_port_count()))
+
+
+def resolve_midi_index(names, name, direction, *, restoring=False):
+    """Resolve one endpoint; only saved ALSA names may ignore a volatile client number."""
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"Expected a MIDI {direction} port name")
+    suffix = re.search(r" \d+:(\d+)\Z", name) if restoring else None
+    pattern = (re.compile(re.escape(name[:suffix.start()]) + r" \d+:" + suffix[1])
+               if suffix else None)
+    match = None
+    for index, candidate in enumerate(names):
+        if (pattern.fullmatch(candidate) if pattern else candidate == name):
+            if match is not None:
+                raise ValueError(f"Ambiguous MIDI {direction} port {name!r}")
+            match = index
+    if match is None:
+        raise ValueError(f"MIDI {direction} port {name!r} not found")
+    return match
+
+
+def _open_named_port(port, name, direction):
+    # Resolve on the actual handle that will open the port. Never reuse an
+    # index from discovery, another handle, a saved session, or user input.
+    index = resolve_midi_index(_port_names(port), name, direction)
+    port.open_port(index)
+    if port.get_port_name(index) != name:
+        raise RuntimeError(f"MIDI {direction} ports changed while opening {name!r}")
+
+
 def list_midi_input_ports() -> list[str]:
     if not HAS_RTMIDI:
         return []
     midi_in = rtmidi.MidiIn()
-    ports = [midi_in.get_port_name(i) for i in range(midi_in.get_port_count())]
-    midi_in.delete()
-    return ports
+    try:
+        return list(_port_names(midi_in))
+    finally:
+        midi_in.delete()
 
 
 def list_midi_output_ports() -> list[str]:
     if not HAS_RTMIDI:
         return []
     midi_out = rtmidi.MidiOut()
-    ports = [midi_out.get_port_name(i) for i in range(midi_out.get_port_count())]
-    midi_out.delete()
-    return ports
+    try:
+        return list(_port_names(midi_out))
+    finally:
+        midi_out.delete()
 
 
 class MidiInPort:
@@ -44,18 +78,21 @@ class MidiInPort:
     def list_ports() -> list[str]:
         return list_midi_input_ports()
 
-    def open_input_port(self, port_index: int, callback: Callable) -> str:
+    def open_input_port(self, name: str, callback: Callable) -> str:
         self.close()
         if not HAS_RTMIDI:
             raise RuntimeError("python-rtmidi not installed")
-        self._port = rtmidi.MidiIn()
-        if self._receive_clock or self._receive_sysex:
-            self._port.ignore_types(timing=not self._receive_clock,
-                                    sysex=not self._receive_sysex)
-        self._port.open_port(port_index)
-        self._name = self._port.get_port_name(port_index) or f"midi-in-{port_index}"
+        port = rtmidi.MidiIn()
+        try:
+            if self._receive_clock or self._receive_sysex:
+                port.ignore_types(timing=not self._receive_clock, sysex=not self._receive_sysex)
+            _open_named_port(port, name, "input")
+        except Exception:
+            port.delete()
+            raise
+        self._port, self._name = port, name
         self._start_reader(callback)
-        return str(self._name)
+        return name
 
     def open_virtual_input_port(self, name: str, callback: Callable) -> str:
         self.close()
@@ -122,14 +159,18 @@ class MidiOutPort:
     def list_ports() -> list[str]:
         return list_midi_output_ports()
 
-    def open_output_port(self, port_index: int) -> str:
+    def open_output_port(self, name: str) -> str:
         self.close()
         if not HAS_RTMIDI:
             raise RuntimeError("python-rtmidi not installed")
-        self._port = rtmidi.MidiOut()
-        self._port.open_port(port_index)
-        self._name = self._port.get_port_name(port_index) or f"midi-out-{port_index}"
-        return str(self._name)
+        port = rtmidi.MidiOut()
+        try:
+            _open_named_port(port, name, "output")
+        except Exception:
+            port.delete()
+            raise
+        self._port, self._name = port, name
+        return name
 
     def open_virtual_output_port(self, name: str) -> str:
         self.close()

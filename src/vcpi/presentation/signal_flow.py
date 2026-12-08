@@ -16,7 +16,7 @@ from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, current_song_label, deck_loo
 from vcpi.models import NUM_TRACKS
 from vcpi.presentation.plugin_info import plugin_metadata_rows
 from vcpi.presentation.show_request import select_flow_sections
-from vcpi.presentation.status import format_output_device
+from vcpi.presentation.status import format_audio_route
 from vcpi.sequencer import NUM_SEQ_BANKS, midi_to_note_name
 
 
@@ -166,8 +166,8 @@ def _build_flow_snapshot(host, engine):
     running, failure = cached_audio_health(engine)
     solo = first_solo(tracks)
     statuses = [_track_status(track, solo, running, failure, master_gain) for track in tracks]
-    inputs = [(index + 1, ctrl.port_name) for index, ctrl in enumerate(host.midi_inputs)]
-    open_names = [name for _, name in inputs if name]
+    inputs = [ctrl.port_name for ctrl in host.midi_inputs]
+    open_names = [name for name in inputs if name]
     midimix_input = host.midimix.input_port_name
     midimix_output = host.midimix.output_port_name
     beatstep_input = host.beatstep.input_port_name
@@ -184,9 +184,11 @@ def _build_flow_snapshot(host, engine):
     sample = host.timeline.cached_snapshot
     sequencer_running = host.sequencer._running and sample.running
     clock = f"{sample.active_source}; {_value(sample.bpm)} BPM; {sample.status}"
-    output = format_output_device(engine.audio_output_name, engine.audio_output_index)
+    master_live = running and host.master_route is not None
+    output = format_audio_route(host.master_route if master_live else None)
     backend = engine.backend_label or "not opened"
     audio_state = "failed" if failure else "running" if running else "stopped"
+    master_state = audio_state if master_live or failure else "stopped"
     audio_token = "error" if failure else "healthy" if running else "warning"
     stream = f"{engine.sample_rate} Hz; {engine.buffer_size} frames; {engine.output_channels} channels"
     master_chain = effect_chain(master_effects)
@@ -221,7 +223,7 @@ def _build_flow_snapshot(host, engine):
         problem_parts.append(f"{problems} blocked track{'s' if problems != 1 else ''}")
     overview.extend([
         ["Master", master_chain, f"gain {_value(master_gain)}", "gain zero" if master_gain == 0 else audio_state],
-        ["Output", output, f"{engine.sample_rate} Hz", audio_state],
+        ["Master output", output, f"{engine.sample_rate} Hz", master_state],
         ["Controls", ", ".join(connected) or "none connected", f"{len(open_names)} MIDI inputs", "connected" if connected else "-"],
         ["Problems", "; ".join(problem_parts) or "none cached", "", "see track/audio" if problem_parts else "-"],
     ])
@@ -241,8 +243,8 @@ def _build_flow_snapshot(host, engine):
 
     if not inputs:
         midi_row("Inputs", "none", "no generic input", "neutral")
-    for number, name in inputs:
-        midi_row(f"Input {number}", name or "disconnected", "shared .midi_in map" if name else "disconnected",
+    for name in inputs:
+        midi_row("Generic input", name or "disconnected", "shared .midi_in map" if name else "disconnected",
                  "healthy" if name else "warning")
     for channel in range(16):
         target = channel_map.get(channel)
@@ -329,15 +331,15 @@ def _build_flow_snapshot(host, engine):
         }[key]
         sections.append(section)
 
-    audio_rows = [["Output", output, audio_state], ["Backend", backend, "cached configuration"],
+    audio_rows = [["Master output", output, master_state], ["Backend", backend, "cached configuration"],
                   ["Stream", stream, "output only"], ["Master", f"{master_chain} -> gain {_value(master_gain)}", "gain zero" if master_gain == 0 else "track sum -> output"],
                   ["Problems", failure or ("audio stopped" if not running else "none cached"), audio_state]]
     audio_states = [audio_token, None, None, "warning" if master_gain == 0 else None, audio_token]
     cue = host.cue.snapshot()
-    cue_device = format_output_device(cue.name, cue.index)
+    cue_device = format_audio_route(cue.route if running else None)
     if cue.error:
         cue_state, cue_token = cue.error, "error"
-    elif cue.name is None:
+    elif cue.route is None or not running:
         cue_state, cue_token = "not opened", "neutral"
     elif not cue.armed:
         cue_state, cue_token = "disarmed", "neutral"
@@ -490,7 +492,7 @@ def _build_flow_snapshot(host, engine):
     master_rows = [["Input", "sum of eligible track outputs", "after track gain / mute / solo"],
                    ["Chain", master_chain, "-> master gain -> output"],
                    ["Master gain", _value(master_gain), "gain zero" if master_gain == 0 else "range 0 .. 1"],
-                   ["Output", output, audio_state]]
+                   ["Output", output, master_state]]
     master_states = [None, None, "warning" if master_gain == 0 else "healthy", audio_token]
     for (control, message, target, value, state), token in master_bindings:
         master_rows.append([control, f"{target}: {value}", f"{message}; {state}"])

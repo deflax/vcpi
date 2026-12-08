@@ -10,6 +10,7 @@ from unittest.mock import Mock, PropertyMock, patch
 from rich.console import Console
 
 from vcpi.audio.cue import CueStatus
+from vcpi.audio.routes import AudioRoute
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.commands.cli import HostCLI
 from vcpi.models import NUM_TRACKS, InstrumentTrack, ScreenPages, TrackFocus
@@ -63,6 +64,7 @@ class FlowTests(unittest.TestCase):
         )
         self.host = SimpleNamespace(
             engine=self.engine, channel_map=self.engine.channel_map,
+            master_route=AudioRoute("Output", "ALSA"),
             midi_inputs=[SimpleNamespace(port_name="Keyboard")],
             midimix=SimpleNamespace(input_port_name="Mixer", output_port_name=None, bank_offset=0),
             sequencer=SimpleNamespace(banks=[SequenceBank([60], linked_track=15)] + [None]*15,
@@ -95,7 +97,7 @@ class FlowTests(unittest.TestCase):
         labels = [row[0] for row in overview["rows"]]
         self.assertEqual([label for label in labels if label.startswith("Track ")],
                          [f"Track {index}" for index in range(1, 17)])
-        self.assertTrue({"Master", "Output", "Controls", "Problems", "Clock", "Scope"} <= set(labels))
+        self.assertTrue({"Master", "Master output", "Controls", "Problems", "Clock", "Scope"} <= set(labels))
         rendered = render_flow_snapshot(snapshot, "overview")
         self.assertNotIn("/plugins/", rendered)
         self.assertNotIn("worker", rendered.lower())
@@ -347,14 +349,14 @@ class FlowTests(unittest.TestCase):
 
     def test_headphone_cue_failure_does_not_mark_master_failed(self):
         self.track.muted = True
-        self.host.cue.snapshot = lambda: CueStatus(index=2, name="K2", armed=True, level=0.1)
+        self.host.cue.snapshot = lambda: CueStatus(route=AudioRoute("K2", "ALSA"), armed=True)
         cue = next(row for row in self.rows("audio") if row[0] == "Headphone cue")
         self.assertIn("Track 1: Lead; pre-fader; level 0.1", cue[-1])
         self.assertNotIn("silent", cue[-1])
         self.host.cue.snapshot = lambda: CueStatus(error="cue output disconnected")
         rows = {row[0]: row[1:] for row in self.rows("audio")}
         self.assertEqual(rows["Headphone cue"][-1], "cue output disconnected")
-        self.assertEqual(rows["Output"][-1], "running")
+        self.assertEqual(rows["Master output"][-1], "running")
 
     def test_mapping_targets_survive_muting_and_controller_disconnect(self):
         self.track.muted = True
@@ -511,7 +513,7 @@ class FlowTests(unittest.TestCase):
 
     def test_audio_is_output_configuration_not_repeated_track_chains(self):
         rows = self.rows("audio")
-        self.assertTrue({"Output", "Backend", "Stream", "Problems", "Scope"} <= {row[0] for row in rows})
+        self.assertTrue({"Master output", "Backend", "Stream", "Problems", "Scope"} <= {row[0] for row in rows})
         self.assertFalse(any(row[0].startswith("Track ") for row in rows))
         self.assertNotIn(self.track.plugin.name, str(rows))
 

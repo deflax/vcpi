@@ -11,7 +11,7 @@ from vcpi.deck_bank import current_song_label
 from vcpi.presentation.signal_flow import (
     cached_audio_health, effect_chain, first_solo, plugin_name, track_blockers,
 )
-from vcpi.presentation.status import format_output_device
+from vcpi.presentation.status import format_audio_route
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
@@ -63,12 +63,13 @@ def signal_check_state(host: VcpiCore) -> SignalCheckState:
         tracks = engine.tracks
         track = tracks[index]
         running, failure = cached_audio_health(engine)
+        running = running and host.master_route is not None
         blockers = track_blockers(track, first_solo(tracks), running, failure,
                                   engine.master_gain, detailed=True)
         reason, severity = next(blockers, ("no known blocker", "neutral"))
         notice = " ".join(reason.split())
         audio = "Failed" if failure else "Running" if running else "Stopped"
-        device = format_output_device(engine.audio_output_name, engine.audio_output_index)
+        device = format_audio_route(host.master_route if running else None)
         stages = (
             ("MIDI input", _midi_path(host, index, track is not None and track.source_type == "deck")),
             ("Source", _source_text(track)),

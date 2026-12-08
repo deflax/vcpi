@@ -9,39 +9,30 @@ should follow the track MIDI channel assignments.
 
 | Command | Description |
 |---|---|
-| `midi ports input` | List MIDI input ports |
-| `midi ports output` | List MIDI output ports |
-| `midi input generic <port>` | Open a generic MIDI input by 0-based hardware index or quoted name |
-| `midi input generic close <active-number>` | Close the generic input at its 1-based position in `show midi` |
-| `midi input midimix <port>` / `midi input midimix close` | Open or close Akai MIDI Mix controls |
-| `midi output midimix <port>` / `midi output midimix close` | Open or close the MIDI Mix LED feedback output |
-| `midi input beatstep [port]` | Open BeatStep Pro by port, or discover one unambiguous device |
-| `midi input beatstep close` | Close BeatStep Pro and disable automatic reconnection |
-| `midi input xonek2 [port]` / `midi input xonek2 close` | Open or close Xone:K2 red-layer controls |
-| `midi output xonek2 [port]` / `midi output xonek2 close` | Open or close Xone:K2 LED feedback |
+| `midi input` | List MIDI input port names |
+| `midi output` | List MIDI output port names |
+| `midi generic <port>` / `midi generic stop <port>` | Open or close a named generic MIDI input |
+| `midi midimix <port>` / `midi midimix stop` | Open or close Akai MIDI Mix controls |
+| `midi midimix-leds <port>` / `midi midimix-leds stop` | Open or close MIDI Mix LED feedback |
+| `midi beatstep <port>` | Open the named BeatStep Pro input |
+| `midi beatstep stop` | Close BeatStep Pro and disable automatic reconnection |
+| `midi xonek2 <port>` / `midi xonek2 stop` | Open or close Xone:K2 red-layer controls |
+| `midi xonek2-leds <port>` / `midi xonek2-leds stop` | Open or close Xone:K2 LED feedback |
 | `set <track> .midi_in <channels\|off>` | Replace or clear that track's generic input channels |
 | `get <track> .midi_in` | Read that track's generic input channels |
 | `show midi [midimix\|beatstep\|xonek2]` | Inspect open connections, routes and controller mappings |
 | `note <track> <note> [--velocity <value>] [--duration-ms <value>]` | Send a test MIDI note (0–127); velocity defaults to 100, duration to 300 ms |
 
-Index discovery:
+Use the exact port name shown by `midi input` for controller inputs and `midi
+output` for LED feedback. Quote names containing spaces. For example:
 
 ```text
-vcpi> midi ports input
-  [0] Arturia BeatStep Pro MIDI 1
-  [1] Novation 25 LE
-  [2] MIDI Mix MIDI 1
-
-vcpi> midi ports output
-  [0] MIDI Mix MIDI 1
+midi generic "Keyboard MIDI"
+midi generic stop "Keyboard MIDI"
 ```
 
-Use the zero-based number in `[]` from `midi ports input` to open an input and
-from `midi ports output` to open the MIDI Mix LED output. Indexes can change
-after reboot or replug. Quoted port names also work, for example
-`midi input generic "Keyboard MIDI"`.
-`midi input generic close 1` closes the first active generic input in `show midi`,
-not hardware port 1. Active-input numbers shift when an input is closed.
+`show midi` lists active names, including the names to pass to `generic stop`.
+An ambiguous name is not a connection selector.
 Note velocity must be 0–127 and duration must be positive and finite.
 
 Multiple generic inputs share the same channel assignments. Set a single
@@ -54,28 +45,29 @@ their own mappings, and there is no track MIDI output setting.
 ### Example: route instruments from a keyboard
 
 Install [plugdata](plugins.md#plugdatapure-data-helpers) and load the bundled
-patches. Run `midi ports input` first and replace the example input index with
-your keyboard's. Switch its transmit channel to select the track.
+patches. Run `midi input` and `audio output` first and replace the example names
+with your keyboard and stereo output. Switch the keyboard's transmit channel
+to select the track.
 
 ```text
 track 1 pd classic-subtractive-synth --name Lead
 track 2 pd sine --name Bass
 track 3 pd poly-pad --name Pad
-midi input generic 1
+midi generic "Keyboard MIDI"
 set 1 .midi_in 1
 set 2 .midi_in 2
 set 3 .midi_in 3
-audio start
+audio master "Your output device" 1 2
 show
 ```
 
-Connect a mixer with `midi input midimix <port>`, add a [VST3 effect](plugins.md#plugin-commands),
+Connect a mixer with `midi midimix <port>`, add a [VST3 effect](plugins.md#plugin-commands),
 or enable Link with `ableton link 120`.
 
 ## Akai MIDI Mix
 
-Use `midi input midimix <port>` for the dedicated control input and optionally
-`midi output midimix <port>` for LED feedback. The eight strips target tracks 1–8
+Use `midi midimix <port>` for the dedicated control input and optionally
+`midi midimix-leds <port>` for LED feedback. The eight strips target tracks 1–8
 or 9–16 depending on the selected bank. For banking, fader pickup, and LEDs, see
 the [controller views](cli.md#visualization-commands). Run
 `show midi midimix` to inspect the configured bindings.
@@ -95,10 +87,10 @@ the [controller views](cli.md#visualization-commands). Run
 ## BeatStep Pro Controller
 
 The dedicated controller is automatically discovered after startup when exactly
-one matching input is present. `--beatstep-input` or `midi input beatstep <port>`
-selects a specific input; `midi input beatstep` discovers it explicitly. Saved
-targets reconnect by name after replug, not by unstable hardware index.
-`midi input beatstep close` releases held notes/nudges and disables reconnection until explicitly opened.
+one matching input is present. `--beatstep-input` or `midi beatstep <port>`
+selects a specific input. Saved targets reconnect by name after replug, not by
+hardware index. `midi beatstep stop` releases held notes/nudges and disables
+reconnection until explicitly opened.
 Do not open the same port as generic MIDI input.
 
 The profile in `src/vcpi/controllers/beatstep_pro.py` matches a captured
@@ -239,9 +231,9 @@ Set the K2 to MIDI channel **15** and **All Controls** latching (option 5 in
 the [Xone:K2 User Guide](https://www.allen-heath.com/content/uploads/2023/06/XoneK2_UG_AP8509_3.pdf)).
 Select the **red** layer. Amber and green do not control vcpi.
 
-Run `midi input xonek2` for controls and `midi output xonek2` for LEDs, or
-give each command its own port index or quoted name if more than one device
-matches. Do not open the same K2 input as generic MIDI. Sessions remember both
+Run `midi xonek2 <input-name>` for controls and `midi xonek2-leds <output-name>`
+for LEDs, using names from the corresponding direction. Do not open the same K2
+input as generic MIDI. Sessions remember both
 ports by name and reopen them on load or daemon restart when available. If you
 replug the K2 while vcpi is running, reopen the ports manually. Use
 `show midi xonek2` to inspect them.
@@ -317,10 +309,9 @@ With MIDI output open, the button you pressed flashes once for an accepted
 one-bar jump or twice for an accepted four-bar jump. Rejected jumps stay dark.
 
 Nudge releases go to the deck that was focused when the key was pressed, even
-if focus has since moved. `audio cue start` opens a separate output and
-starts preview of the focused track. Phase and nudge controls don't change
-preview. The K2 headphone jack uses USB playback 1–2; the rear RCA outputs
-3–4 remain silent.
+if focus has since moved. `audio cue <endpoint> <left> <right>` routes preview of
+the focused track. Phase and nudge controls don't change preview. Use local
+USB playback channels 1–2 on the K2 for its headphone jack.
 See [headphone setup](audio.md#headphone-preview-on-the-xonek2).
 Tap **P** to switch the lower encoders to headphone controls without
 changing focus or the staged song. The left encoder adjusts volume by 2 percentage

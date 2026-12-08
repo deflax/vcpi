@@ -219,8 +219,7 @@ class DeckCLITests(unittest.TestCase):
         self.engine.state_lock = RLock()
         self.engine.master_gain = 1.0
         self.host.channel_map = {0: 0}
-        self.host.audio_output_name = None
-        self.host.preferred_output_device = None
+        self.host.preferred_master_route = None
         self.host.preferred_beatstep_input = None
         self.host.preferred_xonek2_ports = {"input": None, "output": None}
         self.host.midi_input_names = []

@@ -42,7 +42,7 @@ class RemoteAudioEngine:
     def __init__(self, sample_rate=44100, buffer_size=512):
         self.sample_rate = sample_rate
         self.buffer_size = buffer_size
-        self.output_channels = 2
+        self.output_channels = 0
         self.tracks = [None] * NUM_TRACKS
         self.master_effects = []
         self.master_gain = 1.0
@@ -534,7 +534,7 @@ class RemoteAudioEngine:
                     if track is not None:
                         track.midi_channels = {channel for channel, target in result.items() if target == index}
         if (notify := self.on_control_activity) is not None:
-            if operation in {"start_audio", "stop_audio"}:
+            if operation in {"start_audio", "stop_audio", "set_output_channels"}:
                 notify("overview", None, None)
             elif (operation == "set_master_gain" or
                   (operation == "set_track_state" and not _MIXER_FIELDS.isdisjoint(arguments))):
@@ -615,8 +615,9 @@ class RemoteAudioEngine:
     def any_solo(self):
         return any(track.solo for track in self.tracks if track is not None)
 
-    def start(self, output_device=None):
-        self.request("start_audio", output_device=output_device)
+    def start(self, output_device=None, master_channels=(1, 2), cue_channels=None):
+        self.request("start_audio", output_device=output_device,
+                     master_channels=master_channels, cue_channels=cue_channels)
 
     def stop(self):
         self.request("stop_audio")

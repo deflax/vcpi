@@ -30,9 +30,6 @@ std::uint64_t ringCapacity(int frames) {
 std::runtime_error fileError(const char* operation) {
     return std::runtime_error(std::string(operation) + ": " + std::strerror(errno));
 }
-float safeSample(float value) noexcept {
-    return std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) : 0.0f;
-}
 Stereo unpack(std::uint64_t bits) noexcept {
     Stereo sample;
     std::memcpy(&sample, &bits, sizeof(sample));
@@ -40,23 +37,6 @@ Stereo unpack(std::uint64_t bits) noexcept {
 }
 void checkCuePa(PaError error, const char* operation) {
     if (error != paNoError) throw std::runtime_error(std::string(operation) + ": " + Pa_GetErrorText(error));
-}
-int selectDevice(int requested, const std::string& name) {
-    const int count = Pa_GetDeviceCount();
-    if (count < 0) checkCuePa(count, "Enumerate cue outputs");
-    const auto matches = [&](int index) {
-        const auto* device = Pa_GetDeviceInfo(index);
-        return device && device->maxOutputChannels >= 2 && device->name && name == device->name;
-    };
-    if (requested < count && matches(requested)) return requested;
-    int match = paNoDevice;
-    for (int i = 0; i < count; ++i) {
-        if (!matches(i)) continue;
-        if (match != paNoDevice) throw std::invalid_argument("Ambiguous cue output device: " + name);
-        match = i;
-    }
-    if (match == paNoDevice) throw std::invalid_argument("Cue output device not found: " + name);
-    return match;
 }
 }
 
@@ -111,7 +91,7 @@ void CueBuffer::reset() noexcept {
     header->resetFloor.store(header->committed.load(std::memory_order_relaxed), std::memory_order_release);
 }
 void CueBuffer::write(int frames, const float* left, const float* right, float cueGain,
-                      const float* master, float masterGain) noexcept {
+                      MasterView master, float masterGain) noexcept {
     if (frames <= 0) return;
     const auto begin = header->committed.load(std::memory_order_relaxed);
     const auto end = begin + static_cast<unsigned>(frames);
@@ -120,22 +100,20 @@ void CueBuffer::write(int frames, const float* left, const float* right, float c
     // also see this reservation, even before the whole write is committed.
     std::atomic_thread_fence(std::memory_order_release);
     for (int i = std::max(0, frames - static_cast<int>(capacity)); i < frames; ++i) {
-        const auto channel = [=](const float* cue, int side) noexcept {
-            const auto focused = cue && std::isfinite(cue[i]) ? cue[i] * cueGain : 0.0f;
-            const auto mixed = master ? master[static_cast<std::size_t>(i) * 2 + side] * masterGain : 0.0f;
-            return safeSample(focused + mixed);
-        };
-        const Stereo sample{channel(left, 0), channel(right, 1)};
+        const auto offset = static_cast<std::size_t>(i) * master.stride;
+        const Stereo sample{cueSample(left ? left[i] : 0.0f, cueGain, master.left ? master.left[offset] : 0.0f, masterGain),
+                            cueSample(right ? right[i] : 0.0f, cueGain, master.right ? master.right[offset] : 0.0f, masterGain)};
         std::uint64_t bits;
         std::memcpy(&bits, &sample, sizeof(bits));
         slots[(begin + i) & (capacity - 1)].store(bits, std::memory_order_relaxed);
     }
     header->committed.store(end, std::memory_order_release);
 }
-void CueBuffer::read(float* out, unsigned long frames, int channels, double ratio) noexcept {
+void CueBuffer::read(float* out, unsigned long frames, int channels, double ratio, StereoChannels pair) noexcept {
     if (!out || !frames || channels < 1) return;
     auto* const limit = out + static_cast<std::size_t>(frames) * channels;
-    if (channels < 2 || !std::isfinite(ratio) || ratio < 1.0 / 96.0 || ratio > 96.0) {
+    if (pair.left < 0 || pair.right < 0 || std::max(pair.left, pair.right) >= channels ||
+        !std::isfinite(ratio) || ratio < 1.0 / 96.0 || ratio > 96.0) {
         std::fill(out, limit, 0.0f);
         return;
     }
@@ -166,12 +144,12 @@ void CueBuffer::read(float* out, unsigned long frames, int channels, double rati
     filteredError += std::min(1.0, frames * ratio / (64.0 * blockSize)) * (error - filteredError);
     const double step = ratio * (1.0 + std::clamp(0.02 * filteredError, -0.01, 0.01));
     auto* dest = out;
+    if (channels > 2) std::fill(out, limit, 0.0f);
     for (; dest != limit && end - cursor >= 2; dest += channels) {
         const auto a = unpack(slots[cursor & (capacity - 1)].load(std::memory_order_relaxed));
         const auto b = unpack(slots[(cursor + 1) & (capacity - 1)].load(std::memory_order_relaxed));
-        dest[0] = static_cast<float>(a.left + fraction * (b.left - a.left));
-        dest[1] = static_cast<float>(a.right + fraction * (b.right - a.right));
-        std::fill(dest + 2, dest + channels, 0.0f);
+        dest[pair.left] = static_cast<float>(a.left + fraction * (b.left - a.left));
+        dest[pair.right] = static_cast<float>(a.right + fraction * (b.right - a.right));
         fraction += step;
         const auto advance = static_cast<unsigned>(fraction);
         fraction -= advance;
@@ -202,45 +180,34 @@ CueOutput::~CueOutput() {
 void CueOutput::checkOwnership() const {
     if (ownershipLost) throw NativeOwnershipFailure("Cue callback ownership unproven; terminate the cue process");
 }
-void CueOutput::start(int deviceIndex, const std::string& expectedName) {
+void CueOutput::start(int /*deviceIndex*/, const std::string& expectedName, ChannelPair pair, const std::string& backend) {
     std::lock_guard<std::mutex> lock(controls);
     checkOwnership();
     if (stream) throw std::runtime_error("Cue output already started");
-    if (deviceIndex < 0 || expectedName.empty()) throw std::invalid_argument("Cue requires an explicit output index and name");
+    if (expectedName.empty()) throw std::invalid_argument("Cue requires an exact output name");
+    outputPair = StereoChannels::from(pair);
     // This process owns its PA lifetime; every start enumerates freshly, never
     // reinitializing or terminating PortAudio in the master audio process.
-    checkCuePa(Pa_Initialize(), "Initialize cue PortAudio");
-    initialized = true;
+    outputSession.emplace();
     try {
         PaStreamParameters output{};
-        output.device = selectDevice(deviceIndex, expectedName);
-        const auto* device = Pa_GetDeviceInfo(output.device);
-        output.sampleFormat = paFloat32;
-        output.suggestedLatency = device->defaultLowOutputLatency;
+        output.device = namedOutput(expectedName, backend);
         PaError last = paInvalidSampleRate;
         const std::array<double, 3> rates{masterRate, 48000.0, 44100.0};
         for (auto rate = rates.begin(); rate != rates.end(); ++rate) {
             if (std::find(rates.begin(), rate, *rate) != rate) continue;
             const auto period = static_cast<unsigned long>(std::max(1L, std::lround(frames * *rate / masterRate)));
-            for (int count : {2, 4}) {
-                if (count > device->maxOutputChannels) continue;
-                output.channelCount = count;
-                last = Pa_IsFormatSupported(nullptr, &output, *rate);
-                if (last != paNoError) continue;
-                PaStream* opened = nullptr;
-                last = Pa_OpenStream(&opened, nullptr, &output, *rate, period, paDitherOff | paClipOff, &CueOutput::callback, this);
-                if (last != paNoError) continue;
-                stream = opened;
-                const auto* info = Pa_GetStreamInfo(stream);
-                if (!info || !std::isfinite(info->sampleRate) || info->sampleRate <= 0)
-                    throw std::runtime_error("Cue stream has no valid sample rate");
-                sampleRate = info->sampleRate;
-                ratio = masterRate / sampleRate;
-                channels = count;
-                callbacks.store(0, std::memory_order_relaxed);
-                checkCuePa(Pa_StartStream(stream), "Start cue output");
-                return;
-            }
+            last = openOutput(&stream, output, std::max(pair[0], pair[1]), *rate, period, &CueOutput::callback, this);
+            if (last != paNoError) continue;
+            const auto* info = Pa_GetStreamInfo(stream);
+            if (!info || !std::isfinite(info->sampleRate) || info->sampleRate <= 0)
+                throw std::runtime_error("Cue stream has no valid sample rate");
+            sampleRate = info->sampleRate;
+            ratio = masterRate / sampleRate;
+            channels = output.channelCount;
+            callbacks.store(0, std::memory_order_relaxed);
+            checkCuePa(Pa_StartStream(stream), "Start cue output");
+            return;
         }
         checkCuePa(last, "No compatible cue output format");
     } catch (...) {
@@ -265,9 +232,10 @@ void CueOutput::stopUnlocked() {
     }
     channels = 0;
     sampleRate = 0;
-    if (initialized) {
-        initialized = false;
-        checkCuePa(Pa_Terminate(), "Terminate cue PortAudio");
+    if (outputSession) {
+        const auto error = outputSession->close();
+        outputSession.reset();
+        checkCuePa(error, "Terminate cue PortAudio");
     }
 }
 void CueOutput::stop() { std::lock_guard<std::mutex> lock(controls); stopUnlocked(); }
@@ -281,7 +249,7 @@ CueOutputStats CueOutput::stats() {
 int CueOutput::callback(const void*, void* output, unsigned long frames, const PaStreamCallbackTimeInfo*,
                         PaStreamCallbackFlags, void* context) noexcept {
     auto& self = *static_cast<CueOutput*>(context);
-    self.buffer->read(static_cast<float*>(output), frames, self.channels, self.ratio);
+    self.buffer->read(static_cast<float*>(output), frames, self.channels, self.ratio, self.outputPair);
     self.callbacks.fetch_add(1, std::memory_order_relaxed);
     return paContinue;
 }

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import importlib
-import re
 import threading
 import time
 from pathlib import Path
@@ -17,10 +16,12 @@ from vcpi.controllers.beatstep_pro import BeatStepProController
 from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.cue import HeadphoneCue
+from vcpi.audio import cue as cue_audio
+from vcpi.audio.routes import AudioRoute, directional_catalog, resolve_output
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
-from vcpi.midi import list_midi_input_ports, list_midi_output_ports
+from vcpi.midi import list_midi_input_ports, list_midi_output_ports, resolve_midi_index
 from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
 from vcpi.resources import configured_patches_root
 
@@ -34,7 +35,11 @@ class VcpiCore:
                  session_path: Optional[str] = None):
         self.sample_rate = sample_rate
         self.buffer_size = buffer_size
-        self.preferred_output_device: int | str | None = None
+        self.master_route: AudioRoute | None = None
+        self.preferred_master_route: AudioRoute | None = None
+        self._primary = None  # (backend-qualified endpoint, master pair, integrated cue pair)
+        self._audio_catalog = None
+        self._audio_probe_lock = threading.Lock()
         session_module = importlib.import_module("vcpi.sessions.persistence")
         self.session_path = Path(session_path) if session_path else session_module.DEFAULT_SESSION_PATH
         self.loaded_session_name: Optional[str] = None
@@ -48,7 +53,7 @@ class VcpiCore:
         self._controller_check_at = 0.0
         self.controller_discovery_enabled = False
         self._controller_lock = threading.RLock()
-        self._audio_device_lock = threading.Lock()
+        self._audio_device_lock = threading.RLock()
         self._shutdown_lock = threading.Lock()
         self._shutdown = False
         self._note_lock = threading.Lock()
@@ -57,7 +62,8 @@ class VcpiCore:
         self._deck_clock_thread: threading.Thread | None = None
         self.engine = RemoteAudioEngine(sample_rate, buffer_size)
         try:
-            self.cue = HeadphoneCue(self.engine, self.track_focus)
+            self.cue = HeadphoneCue(self.engine, self.track_focus,
+                                    on_integrated_failure=self._retire_failed_cue)
             self.engine.on_control_activity = pages.activity
             self.link = LinkSync()
             self.timeline = MusicalTimeline(self.link)
@@ -152,85 +158,13 @@ class VcpiCore:
 
     @property
     def audio_output_name(self) -> Optional[str]:
-        """Last successfully opened output name, from the audio child's cache."""
-        return self.engine.audio_output_name
+        """Active master, never the device clocking a cue-only configuration."""
+        return self.master_route.name if self.master_route and self.engine.running else None
 
     @staticmethod
-    def _strip_alsa_suffix(name: str) -> str:
-        """Strip ALSA numeric port suffixes that change across reboots.
-
-        Examples:
-            "ReMOTE LE:ReMOTE LE 24:0"  -> "ReMOTE LE:ReMOTE LE"
-            "MIDI Mix:MIDI Mix MIDI 1 20:0" -> "MIDI Mix:MIDI Mix MIDI 1"
-            "IQaudIODAC: DAC HiFi pcm512x-hifi-0 (hw:0,0)" ->
-                "IQaudIODAC: DAC HiFi pcm512x-hifi-0"
-        """
-        # Remove trailing " (hw:X,Y)" or "(hw:X,Y,Z)" etc.
-        s = re.sub(r"\s*\(hw:\d+(?:,\d+)*\)\s*$", "", name)
-        # Remove trailing " N:M" (ALSA client:port numbers)
-        s = re.sub(r"\s+\d+:\d+\s*$", "", s)
-        return s.strip()
-
-    @staticmethod
-    def _resolve_port_index_by_name(port_name: str, ports: list[str], kind: str) -> int:
-        """Resolve a saved port name to a current index.
-
-        Matching priority:
-          1. Exact match
-          2. Case-insensitive match
-          3. Match after stripping ALSA numeric suffixes
-          4. Substring containment (unique match only)
-        """
-        # 1) exact
-        if port_name in ports:
-            return ports.index(port_name)
-
-        # 2) case-insensitive
-        lower = port_name.lower()
-        for i, candidate in enumerate(ports):
-            if candidate.lower() == lower:
-                return i
-
-        # 3) stripped ALSA suffixes
-        stripped_target = VcpiCore._strip_alsa_suffix(port_name).lower()
-        for i, candidate in enumerate(ports):
-            stripped_candidate = VcpiCore._strip_alsa_suffix(candidate).lower()
-            if stripped_target and stripped_candidate == stripped_target:
-                return i
-
-        # 4) substring containment -- only if exactly one match
-        if stripped_target:
-            matches = [
-                i for i, candidate in enumerate(ports)
-                if stripped_target in VcpiCore._strip_alsa_suffix(candidate).lower()
-                or VcpiCore._strip_alsa_suffix(candidate).lower() in stripped_target
-            ]
-            if len(matches) == 1:
-                return matches[0]
-
-        raise ValueError(f"{kind} port '{port_name}' not found")
-
-    def _resolve_midi_input_port(self, port: int | str) -> int:
-        if isinstance(port, int):
-            return port
-
-        token = port.strip()
-        if token.isdigit():
-            return int(token)
-
-        ports = list_midi_input_ports()
-        return self._resolve_port_index_by_name(token, ports, "MIDI input")
-
-    def _resolve_midi_output_port(self, port: int | str) -> int:
-        if isinstance(port, int):
-            return port
-
-        token = port.strip()
-        if token.isdigit():
-            return int(token)
-
-        ports = list_midi_output_ports()
-        return self._resolve_port_index_by_name(token, ports, "MIDI output")
+    def _midi_name(port, direction, restoring=False):
+        names = list_midi_input_ports() if direction == "input" else list_midi_output_ports()
+        return names[resolve_midi_index(names, port, direction, restoring=restoring)]
 
     # -- plugin management ---------------------------------------------------
 
@@ -413,41 +347,38 @@ class VcpiCore:
 
     # -- MIDI controllers ----------------------------------------------------
 
-    def open_midi_input(self, port_index: int | str) -> MidiInputController:
-        """Open any MIDI input port and add it to the active inputs list."""
+    def open_midi_input(self, port: str, *, restoring=False) -> MidiInputController:
+        """Add one uniquely named hardware input to the generic MIDI map."""
         with self._controller_lock:
-            return self._open_midi_input(port_index)
+            name = self._midi_name(port, "input", restoring)
+            if name in self.midi_input_names:
+                raise ValueError(f"Generic MIDI input {name!r} is already open")
+            if self.beatstep.input_port_name == name:
+                raise ValueError("BeatStep Pro input is already owned by its controller integration")
+            if self.xonek2.input_port_name == name:
+                raise ValueError("Xone:K2 input is already owned by its controller integration")
+            ctrl = MidiInputController(self.engine)
+            ctrl.open(name)
+            self.midi_inputs.append(ctrl)
+            logger.info("[MIDI IN] Opened: %s", name)
+            return ctrl
 
-    def _open_midi_input(self, port_index):
-        ports = list_midi_input_ports()
-        port_index = self._resolve_midi_input_port(port_index)
-        if self.beatstep.input_port_name == ports[port_index]:
-            raise ValueError("BeatStep Pro input is already owned by its controller integration")
-        if self.xonek2.input_port_name == ports[port_index]:
-            raise ValueError("Xone:K2 input is already owned by its controller integration")
-        ctrl = MidiInputController(self.engine)
-        name = ctrl.open(port_index)
-        self.midi_inputs.append(ctrl)
-        logger.info("[MIDI IN] Opened: %s", name)
-        return ctrl
+    def close_midi_input(self, name: str):
+        """Close a generic input by its active name even after it is unplugged."""
+        with self._controller_lock:
+            index = resolve_midi_index((ctrl.port_name for ctrl in self.midi_inputs), name, "input")
+            ctrl = self.midi_inputs.pop(index)
+            ctrl.close()
+            logger.info("[MIDI IN] Closed: %s", name)
 
-    def close_midi_input(self, index: int):
-        """Close and remove a MIDI input by its position in midi_inputs."""
-        if not 0 <= index < len(self.midi_inputs):
-            raise ValueError(
-                f"MIDI input index must be 1-{len(self.midi_inputs)}")
-        ctrl = self.midi_inputs.pop(index)
-        ctrl.close()
-        logger.info("[MIDI IN] Closed: %s", ctrl.label)
-
-    def open_mixer_midi(self, port_index: int | str):
-        port_index = self._resolve_midi_input_port(port_index)
-        name = self.midimix.open_input(port_index)
+    def open_mixer_midi(self, port: str, *, restoring=False):
+        name = self._midi_name(port, "input", restoring)
+        self.midimix.open_input(name)
         logger.info("[MIDI Mix IN] Opened: %s", name)
 
-    def open_mixer_midi_out(self, port_index: int | str):
-        port_index = self._resolve_midi_output_port(port_index)
-        name = self.midimix.open_output(port_index)
+    def open_mixer_midi_out(self, port: str, *, restoring=False):
+        name = self._midi_name(port, "output", restoring)
+        self.midimix.open_output(name)
         logger.info("[MIDI Mix OUT] Opened: %s", name)
 
     def open_virtual_mixer_midi_out(self, name: str = "vcpi-MIDI-Mix-LED"):
@@ -457,30 +388,17 @@ class VcpiCore:
     def refresh_mixer_leds(self, track_indices: Optional[list[int]] = None):
         self.midimix.refresh_leds(track_indices)
 
-    def open_xonek2_midi(self, direction, port=None):
+    def open_xonek2_midi(self, direction, port: str, *, restoring=False):
         with self._controller_lock:
             is_input = direction == "input"
-            ports = list_midi_input_ports() if is_input else list_midi_output_ports()
-            if port is None:
-                matches = [i for i, name in enumerate(ports)
-                           if "xonek2" in re.sub(r"[^a-z0-9]", "", name.lower())]
-                if len(matches) != 1:
-                    raise ValueError(f"Expected one Xone:K2 {direction}; select a port explicitly")
-                index = matches[0]
-            elif isinstance(port, int) or port.isdigit():
-                index = int(port)
-                if not 0 <= index < len(ports):
-                    raise ValueError(f"MIDI {direction} port index {index} is not available")
-            else:
-                index = self._resolve_port_index_by_name(port, ports, f"MIDI {direction}")
-            name = ports[index]
+            name = self._midi_name(port, direction, restoring)
             if is_input and (name in self.midi_input_names or
                              name in (self.beatstep.input_port_name, self.midimix.input_port_name)):
                 raise ValueError("Close the existing MIDI input before opening Xone:K2")
             current = self.xonek2.input_port_name if is_input else self.xonek2.output_port_name
             if current != name:
                 open_port = self.xonek2.open_input if is_input else self.xonek2.open_output
-                name = open_port(index)
+                open_port(name)
             self.preferred_xonek2_ports[direction] = name
             return name
 
@@ -505,28 +423,18 @@ class VcpiCore:
                 if name not in ports:
                     close()
 
-    def open_beatstep_midi(self, port: int | str | None = None):
-        """Open the dedicated controller, optionally identifying its USB port."""
+    def open_beatstep_midi(self, port: str, *, restoring=False):
+        """Open the dedicated controller using one unambiguous endpoint name."""
         with self._controller_lock:
-            return self._open_beatstep_midi(port)
+            self._open_beatstep_midi(self._midi_name(port, "input", restoring))
 
-    def _open_beatstep_midi(self, port):
-        ports = list_midi_input_ports()
-        if port is None:
-            matches = [index for index, name in enumerate(ports)
-                       if "beatstep" in name.lower().replace(" ", "")]
-            if len(matches) != 1:
-                raise ValueError("Expected one BeatStep Pro input; select a port explicitly")
-            index = matches[0]
-        else:
-            index = self._resolve_midi_input_port(port)
-        name = ports[index]
+    def _open_beatstep_midi(self, name):
         if name in self.midi_input_names:
             raise ValueError("Close this generic MIDI input before opening BeatStep Pro")
         if name == self.xonek2.input_port_name:
             raise ValueError("Close the Xone:K2 input before opening BeatStep Pro")
         if self.beatstep.input_port_name != name:
-            self.beatstep.open_input(index)
+            self.beatstep.open_input(name)
         self.preferred_beatstep_input = name
         logger.info("[BeatStep Pro] Opened: %s", name)
 
@@ -556,24 +464,18 @@ class VcpiCore:
             self.beatstep.close()
         target = self.preferred_beatstep_input
         if target:
-            if isinstance(target, int) or target.strip().isdigit():
-                index = int(target)
-                if not 0 <= index < len(ports):
-                    return
-            else:
-                try:
-                    index = self._resolve_port_index_by_name(target, ports, "BeatStep Pro input")
-                except ValueError:
-                    return
+            try:
+                name = ports[resolve_midi_index(ports, target, "input", restoring=True)]
+            except ValueError:
+                return
         else:
-            matches = [index for index, name in enumerate(ports)
-                       if "beatstep" in name.lower().replace(" ", "")
+            matches = [name for name in ports if "beatstep" in name.lower().replace(" ", "")
                        and name not in self.midi_input_names]
             if len(matches) != 1:
                 return
-            index = matches[0]
+            name = matches[0]
         try:
-            self.open_beatstep_midi(index)
+            self._open_beatstep_midi(name)
         except Exception:
             logger.debug("[BeatStep Pro] Input not available", exc_info=True)
 
@@ -615,26 +517,167 @@ class VcpiCore:
 
     # -- audio / link --------------------------------------------------------
 
-    def start_cue(self, device):
-        with self._audio_device_lock:
-            if self._shutdown:
-                raise RuntimeError("host is shutting down")
-            self.cue.start(device)
+    def audio_devices(self, direction, *, refresh=False):
+        """List endpoints without probing or reconfiguring a live stream."""
+        if refresh:
+            if not self._audio_probe_lock.acquire(blocking=False):
+                raise RuntimeError("audio device discovery already in progress")
+            try:
+                self._audio_catalog = cue_audio._probe_devices()
+            finally:
+                self._audio_probe_lock.release()
+        catalog = self._audio_catalog
+        return directional_catalog(self.engine.audio_devices if catalog is None else catalog, direction)
 
-    def start_audio(self, output_device=None):
-        selected = self.preferred_output_device if output_device is None else output_device
-        if isinstance(selected, str) and selected.strip().isdigit():
-            selected = int(selected.strip())
-        with self._audio_device_lock:
+    def _apply_outputs(self, master, cue, armed):
+        """Move at most the sinks that actually need a different configuration."""
+        sink = master or cue  # A cue-only primary clocks the graph on the cue device.
+        primary = sink.endpoint if sink else None
+        shared = cue is not None and (master is None or master.shares_device(cue))
+        master_pair = master.channels if master else None
+        cue_pair = cue.channels if shared else None
+        target = (primary, master_pair, cue_pair) if primary else None
+        current = self.cue.snapshot()
+        was_shared = self._primary is not None and self._primary[2] is not None
+        keep_cue = current.route == cue and was_shared == shared
+        if not keep_cue and current.route is not None:
             self.cue.stop(forget=False)
-            self.engine.request("start_audio", output_device=selected)
-            self.preferred_output_device = self.engine.audio_output_name or selected
-            self.cue.resume()
+
+        if target != self._primary or (target is not None and not self.engine.running):
+            previous, self._primary = self._primary, None
+            self.master_route = None
+            if target is None:
+                self.engine.request("stop_audio")
+            else:
+                pairs = dict(master_channels=master_pair, cue_channels=cue_pair)
+                width = max(*(master_pair or (1, 2)), *(cue_pair or (1, 2)))
+                if (previous and previous[0] == primary and self.engine.running
+                        and width <= self.engine.output_channels):
+                    self.engine.request("set_output_channels", **pairs)
+                else:
+                    self.engine.request("start_audio", output_device=primary, **pairs)
+                self._primary = target
+                self.master_route = master
+
+        if cue is not None:
+            if not keep_cue:
+                self.cue.open(cue, integrated=shared, armed=armed)
+            elif current.armed != armed:
+                self.cue.arm(armed)
+
+    def _set_outputs(self, master, cue, *, armed):
+        if self._shutdown:
+            raise RuntimeError("host is shutting down")
+        if master and cue and master.conflicts(cue):
+            raise ValueError("master and cue channels overlap on this output")
+        old_master, old_cue = self.master_route, self.cue.snapshot()
+        try:
+            self._apply_outputs(master, cue, armed)
+        except Exception as error:
+            # A failed open can have already retired its predecessor. Rebuild
+            # the previous configuration, never just put back its cache.
+            try:
+                self._apply_outputs(old_master, old_cue.route, old_cue.armed)
+            except Exception:
+                logger.exception("[Audio] Could not restore previous outputs")
+                try:
+                    self.cue.stop(forget=False)
+                finally:
+                    self.master_route = self._primary = None
+                    if self.engine.running:
+                        self.engine.request("stop_audio")
+            if self.cue.snapshot().route is None:
+                self.cue.restore_settings(level=old_cue.level, mix=old_cue.mix,
+                                          route=old_cue.preferred_route,
+                                          armed=old_cue.preferred_armed,
+                                          error=str(error) if cue or old_cue.route else old_cue.error)
+            raise
+
+    def _retire_failed_cue(self, failed):
+        # Called off the focus listener and outside the cue lifecycle lock.
+        with self._audio_device_lock:
+            if self._shutdown or self.cue.snapshot() is not failed:
+                return
+            try:
+                self._apply_outputs(self.master_route, None, False)
+            except (ValueError, RuntimeError, OSError):
+                logger.warning("[Cue] Could not retire failed integrated route", exc_info=True)
+
+    def start_audio(self, endpoint, channels=(1, 2)):
+        with self._audio_device_lock:
+            master = resolve_output(self.audio_devices("output"), endpoint, channels)
+            cue = self.cue.snapshot()
+            self._set_outputs(master, cue.route, armed=cue.armed)
+            self.preferred_master_route = master
+
+    def start_cue(self, endpoint, channels=(1, 2), *, armed=True):
+        with self._audio_device_lock:
+            cue = resolve_output(self.audio_devices("output"), endpoint, channels)
+            self._set_outputs(self.master_route, cue, armed=armed)
 
     def stop_audio(self):
         with self._audio_device_lock:
-            self.cue.stop(forget=False)
-            self.engine.request("stop_audio")
+            cue = self.cue.snapshot()
+            self._set_outputs(None, cue.route, armed=cue.armed)
+            self.preferred_master_route = None
+
+    def stop_cue(self):
+        with self._audio_device_lock:
+            self._set_outputs(self.master_route, None, armed=False)
+            self.cue.stop()
+
+    def pause_outputs(self):
+        """Retire both sinks before loading session state."""
+        with self._audio_device_lock:
+            self._set_outputs(None, None, armed=False)
+
+    def resume_outputs(self, *, master_override=None):
+        """Restore each available role, without substituting a default device."""
+        errors = []
+        with self._audio_device_lock:
+            desired_master = self.preferred_master_route
+            desired_cue = self.cue.snapshot()
+            if master_override is None and not desired_master and not desired_cue.preferred_route:
+                return errors
+            catalog = self.audio_devices("output")
+            master = cue = None
+            if master_override is not None or desired_master:
+                try:
+                    master = (resolve_output(catalog, master_override, (1, 2))
+                              if master_override is not None else
+                              resolve_output(catalog, desired_master, desired_master.channels))
+                    self.preferred_master_route = master
+                except ValueError as exc:
+                    errors.append(f"audio master: {exc}")
+            if desired_cue.preferred_route:
+                try:
+                    saved = desired_cue.preferred_route
+                    cue = resolve_output(catalog, saved, saved.channels)
+                except ValueError as exc:
+                    errors.append(f"audio cue: {exc}")
+            armed = desired_cue.preferred_armed
+            if master and cue and master.shares_device(cue):
+                # The normal shared-device restore is a single hardware open.
+                try:
+                    self._set_outputs(master, cue, armed=armed)
+                    return errors
+                except (ValueError, RuntimeError, OSError) as exc:
+                    errors.append(f"shared audio output: {exc}")
+            if master:
+                try:
+                    self._set_outputs(master, None, armed=False)
+                except (ValueError, RuntimeError, OSError) as exc:
+                    errors.append(f"audio master: {exc}")
+            if cue and (not self.master_route or not self.master_route.shares_device(cue)):
+                try:
+                    self._set_outputs(self.master_route, cue, armed=armed)
+                except (ValueError, RuntimeError, OSError) as exc:
+                    errors.append(f"audio cue: {exc}")
+            if desired_cue.preferred_route and self.cue.snapshot().route is None:
+                self.cue.restore_settings(level=desired_cue.level, mix=desired_cue.mix,
+                                          route=desired_cue.preferred_route, armed=armed,
+                                          error="; ".join(errors))
+        return errors
 
     def start_link(self, bpm: Optional[float] = None):
         if bpm is not None:
@@ -658,14 +701,16 @@ class VcpiCore:
         """Save current state to a JSON session file."""
         session_module = importlib.import_module("vcpi.sessions.persistence")
         p = Path(path) if path else self.session_path
-        session_module.save(self, p)
+        with self._audio_device_lock:
+            session_module.save(self, p)
 
     def restore_session(self, path: Optional[str] = None, *,
                         start_audio: bool = True, skip_settings=()):
         """Restore a session; startup may defer audio and override saved settings."""
         session_module = importlib.import_module("vcpi.sessions.persistence")
         p = Path(path) if path else self.session_path
-        session_module.restore(self, p, start_audio=start_audio, skip_settings=skip_settings)
+        with self._audio_device_lock:
+            session_module.restore(self, p, start_audio=start_audio, skip_settings=skip_settings)
 
     # -- shutdown ------------------------------------------------------------
 
@@ -728,9 +773,10 @@ class VcpiCore:
     def shutdown(self, *, save: bool = True):
         """Release all resources, optionally saving a fully initialized session."""
         with self._shutdown_lock:
-            if self._shutdown:
-                return
-            self._shutdown = True
+            with self._audio_device_lock:
+                if self._shutdown:
+                    return
+                self._shutdown = True
             save_error = None
             if save:
                 try:
