@@ -115,6 +115,23 @@ In standalone Pure Data, enable DSP and configure a MIDI input; vcpi handles
 audio processing when hosted in plugdata. The patch itself accepts all MIDI
 channels, so use vcpi's routing to select which channel reaches the track.
 
+### Colundi sine
+
+`colundi-sine` plays up to four notes at once using pure sine waves. It embeds
+the tuning from `patches/Colundi-full-everyOne.scl`: MIDI note 0 is 10.8 Hz
+and MIDI note 78 is 440 Hz. The steps are uneven and do not repeat by octave.
+Velocity controls loudness, and the lowest notes may be inaudible on your speakers.
+
+```text
+track 1 pd colundi-sine
+set 1 .midi_in 1
+audio start
+note 1 78 --velocity 100 --duration-ms 800
+```
+
+In standalone Pure Data, open `patches/colundi-sine.pd`, enable DSP, and select
+a MIDI input. The `.scl` file is not needed at playback or session restore.
+
 ### TB-303-style acid bass
 
 ```text
