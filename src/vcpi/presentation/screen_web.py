@@ -22,6 +22,7 @@ _Frame = tuple[str, bytes]  # ETag and standalone SVG, published together
 _PAGE = b'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>vcpi dashboard</title>
 <style>
 * { box-sizing: border-box }
@@ -29,21 +30,49 @@ body { margin: 0; height: 100vh; height: 100dvh;
        background: #07090c; color: white; font: 1rem system-ui, sans-serif }
 main { height: 100% }
 img { width: 100%; height: 100%; display: block; object-fit: contain }
-#status, button { position: fixed; padding: .45em .8em; border-radius: .4em }
-#status { bottom: .6rem; left: .6rem; background: #762f1b }
-button { top: .6rem; right: .6rem; background: #111b; color: white; border: 1px solid #aaa8 }
-:fullscreen button { display: none }
+#status, #fullscreen, #fullscreen-help { padding: .45em .8em; border-radius: .4em }
+#status { position: fixed; bottom: .6rem; left: .6rem; background: #762f1b }
+#fullscreen-controls { position: fixed; top: .6rem; right: .6rem;
+                       max-width: calc(100% - 1.2rem); text-align: right }
+#fullscreen { min-height: 44px; background: #111b; color: white; border: 1px solid #aaa8 }
+#fullscreen-help { max-width: 22rem; margin: .4rem 0 0;
+                   background: #111; border: 1px solid #aaa8; text-align: left }
+:fullscreen #fullscreen-controls { display: none }
+:-webkit-full-screen #fullscreen-controls { display: none }
 </style></head>
 <body><main id="screen" aria-label="Dashboard"></main>
 <div id="status" role="status">Connecting to vcpi</div>
-<button id="fullscreen" hidden>Fullscreen</button>
+<div id="fullscreen-controls">
+<button id="fullscreen" type="button" aria-controls="fullscreen-help" hidden>Fullscreen</button>
+<p id="fullscreen-help" hidden>This browser can't make the dashboard fullscreen
+from this tab. On iPhone or iPad, open it in Safari, then choose
+<strong>Share &rarr; Add to Home Screen</strong>. Leave <strong>Open as Web App</strong>
+on if shown, then launch the dashboard from its Home Screen icon.</p>
+</div>
 <script>
 const screenView = document.getElementById('screen');
 const statusLabel = document.getElementById('status');
 const fullscreen = document.getElementById('fullscreen');
-if (document.fullscreenEnabled && document.documentElement.requestFullscreen) {
+const fullscreenHelp = document.getElementById('fullscreen-help');
+if (!navigator.standalone && !matchMedia('(display-mode: standalone)').matches) {
+  const root = document.documentElement;
+  const enterFullscreen = (document.fullscreenEnabled && root.requestFullscreen) ||
+                          (document.webkitFullscreenEnabled && root.webkitRequestFullscreen);
+  function showFullscreenHelp(open) {
+    fullscreenHelp.hidden = !open;
+    fullscreen.setAttribute('aria-expanded', String(open));
+  }
   fullscreen.hidden = false;
-  fullscreen.onclick = () => document.documentElement.requestFullscreen().catch(() => {});
+  if (!enterFullscreen) showFullscreenHelp(false);
+  root.addEventListener('webkitfullscreenerror', () => showFullscreenHelp(true));
+  fullscreen.onclick = async () => {
+    if (!enterFullscreen || !fullscreenHelp.hidden) {
+      showFullscreenHelp(fullscreenHelp.hidden);
+      return;
+    }
+    try { await enterFullscreen.call(root); }
+    catch (error) { showFullscreenHelp(true); }
+  };
 }
 const wide = matchMedia('(min-aspect-ratio: 5/3)');
 let tag = null, picture = null, displayedWide = null;

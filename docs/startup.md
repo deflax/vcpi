@@ -41,8 +41,11 @@ network. The daemon starts this read-only display automatically, even without
 a USB screen. It shows the same dashboard page and follows the same `screen`
 commands and controller activity. The vector display switches automatically to
 a 16:9 layout in wide windows and keeps the compact layout in narrow or portrait
-windows. Use the fullscreen control where your browser supports it. If the
-daemon disconnects, the display reconnects automatically.
+windows. Tap **Fullscreen** to hide the browser controls. If your browser can't
+enter fullscreen from a tab, the button shows a workaround. On iPhone or iPad,
+open the dashboard in Safari, choose **Share → Add to Home Screen**, leave
+**Open as Web App** on if shown, and launch the new icon. If the daemon
+disconnects, the display reconnects automatically.
 
 See [Dashboard Examples](dashboard.md) for all seven pages, including the wide
 and compact layouts.
