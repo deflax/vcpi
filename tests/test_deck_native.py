@@ -128,7 +128,10 @@ class NativeDeckTests(unittest.TestCase):
                 output.writeframes((np.column_stack((samples, -samples)) * 32767).astype("<i2").tobytes())
             paths.append(path)
         plugin, runner, _ = self.deck(paths)
-        first = self.await_state(plugin, runner, lambda state: state["waveform"])["waveform"]
+        first_status = self.await_state(plugin, runner, lambda state: state["waveform"])
+        first = first_status["waveform"]
+        # A song shorter than the cue window stays fully in view, with the head at its start.
+        self.assertEqual(first_status["waveform_detail"][1], 0)
         self.assertEqual(first[0], 0)
         self.assertLess(first[0], first[len(first) // 2])
         self.assertLess(first[len(first) // 2], first[-1])
@@ -137,9 +140,40 @@ class NativeDeckTests(unittest.TestCase):
         self.assertEqual(plugin.deck_status()["waveform"], first)  # Pending request doesn't change the overview.
         second = self.await_state(plugin, runner, lambda state: state["track_id"] == "track-2" and state["waveform"])
         self.assertEqual(second["waveform"], first[::-1])
+        self.assertGreater(second["waveform_detail"][0][0], second["waveform_detail"][0][-1])
 
         plugin.set_parameter("seek", 2.5)
         self.assertEqual(self.await_state(plugin, runner, lambda state: not state["loading"])["waveform"], first[::-1])
+
+    def test_paused_waveform_resolves_a_transient_and_clamps_the_window_at_song_edges(self):
+        path = self.root / "transient.wav"
+        samples = np.zeros(24 * 8000, dtype="<i2")
+        samples[12 * 8000:12 * 8000 + 800] = 16384
+        with wave.open(str(path), "wb") as output:
+            output.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+            output.writeframes(samples.tobytes())
+        plugin, runner, _ = self.deck([path], sync=False)
+        start = self.await_state(plugin, runner, lambda state: state["waveform_detail"])
+        levels, head = start["waveform_detail"]
+        self.assertEqual(head, 0)
+        self.assertFalse(any(levels))
+
+        for position, offset in ((12, 0.5), (12.125, 0.5), (23, 0.875)):
+            with self.subTest(position=position):
+                plugin.set_parameter("seek", position)
+                state = self.await_state(plugin, runner, lambda status: not status["loading"])
+                self.assertAlmostEqual(state["position"], position, places=3)
+                detail, head = state["waveform_detail"]
+                self.assertAlmostEqual(head, offset, delta=0.005)
+                if position == 23:
+                    self.assertFalse(any(detail))
+                else:
+                    first_peak = next(i for i, level in enumerate(detail) if level)
+                    self.assertAlmostEqual(first_peak / len(detail), 0.5 + (12 - position) / 8, delta=0.005)
+                    self.assertLess(sum(level > 0 for level in detail), len(detail) / 20)
+                self.assertEqual(state["waveform"], start["waveform"])
+        plugin.set_parameter("play", 1)
+        self.assertIsNone(self.await_state(plugin, runner, lambda status: status["play"])["waveform_detail"])
 
     def test_song_switch_restores_independent_state_and_resumes_playback(self):
         paths = [self.tone("first", seconds=8), self.tone("second", seconds=8)]

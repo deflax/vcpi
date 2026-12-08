@@ -90,6 +90,9 @@ py::dict deckDict(const DeckStatus& info) {
     result["sync_error"] = info.syncError;
     result["playback_speed"] = info.playbackSpeed;
     result["waveform"] = info.waveform ? py::object(py::bytes(*info.waveform)) : py::none();
+    result["waveform_detail"] = info.waveformDetail
+        ? py::object(py::make_tuple(py::bytes(info.waveformDetail->first), info.waveformDetail->second))
+        : py::none();
     result["beat_phase_error"] = info.beatPhaseError;
     result["error"] = info.error;
     result["song_bpms"] = py::cast(info.songBpms);

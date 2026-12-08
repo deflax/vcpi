@@ -12,6 +12,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 #include <unordered_map>
 
@@ -44,6 +45,7 @@ struct DeckStatus {
     bool sync = true, syncActive = false, syncFilter = true;
     double bpm = 0, beatOffset = 0, beatConfidence = 0, playbackSpeed = 1, beatPhaseError = 0;
     std::optional<std::string> waveform; // Fixed-resolution RMS levels, one byte per time bin.
+    std::optional<std::pair<std::string, double>> waveformDetail; // Paused window and relative playhead.
     std::unordered_map<std::string, DeckSongState> songStates;
     std::unordered_map<std::string, std::optional<double>> songBpms;
     std::string analyzingTrackId;
@@ -97,12 +99,15 @@ private:
         std::atomic<double> bpm{-1};
         std::atomic<bool> force{false};
     };
+    struct Waveform {
+        std::string overview, detail;
+    };
     struct Track {
         std::string id, path, title;
         std::optional<double> bpmHint;
         std::optional<BeatAnalysis> grid;
         std::shared_ptr<BeatAnalysisCache> gridSource;
-        std::optional<std::string> waveform;
+        std::optional<Waveform> waveform;
         std::unique_ptr<SongMemory> memory = std::make_unique<SongMemory>();
         std::unique_ptr<AnalysisMemory> analysis = std::make_unique<AnalysisMemory>();
     };
@@ -143,9 +148,9 @@ private:
     struct WaveformScan {
         int track = 0;
         std::unique_ptr<juce::AudioFormatReader> reader;
-        juce::int64 offset = 0;
-        double energy = 0;
-        std::string levels;
+        juce::int64 offset = 0, bins = 0, subdivisions = 0;
+        double energy = 0, overviewEnergy = 0;
+        Waveform levels;
     };
     struct LoopTrace {
         std::uint64_t wrap, waitFrames;

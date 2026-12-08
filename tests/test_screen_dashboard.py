@@ -382,7 +382,7 @@ class ScreenDashboardTests(unittest.TestCase):
     def test_waveform_colours_follow_energy_and_playhead_follows_the_seek_bar(self):
         pages = ScreenPages()
         pages.select("decks")
-        deck = {"track_title": "Breaks", "duration": 120, "position": 30}
+        deck = {"track_title": "Breaks", "duration": 120, "position": 30, "play": True}
         track = SimpleNamespace(name="Deck", source_type="deck", deck=deck)
         host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
                                                engine=SimpleNamespace(tracks=[track]),
@@ -419,6 +419,51 @@ class ScreenDashboardTests(unittest.TestCase):
         frame = svg.frame(screen_state(host), now=5)
         assert frame is not None
         self.assertIn(b">WAVEFORM UNAVAILABLE</text>", frame)
+
+    def test_paused_waveform_seeks_locally_without_zooming_the_song_progress_bar(self):
+        pages = ScreenPages()
+        pages.select("decks")
+        overview = bytes((0, 0, 0, 255))
+        detail = bytes((0, 255, 0, 0))
+        deck = {"track_title": "Cue check", "duration": 120, "position": 30, "play": True,
+                "waveform": overview}
+        track = SimpleNamespace(name="Deck", source_type="deck", deck=deck)
+        host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
+                                               engine=SimpleNamespace(tracks=[track]),
+                                               timeline=SimpleNamespace(cached_snapshot=SimpleNamespace(bpm=120))))
+        panel = Dashboard((480, 320))
+        svg = SvgDashboard(wide=True)
+        previous = screen_state(host)
+        (_, _, image), = panel.updates(previous)
+        for playing, seconds, zoom, head, peak in (
+            (False, 30, (detail, 0.5), 240, 160),
+            # A scrub smaller than one overview pixel still updates the waveform.
+            (False, 30.1, (detail, 0.52), 248, 160),
+            (False, 31, (detail[::-1], 0.52), 248, 300),
+            (False, 0, (detail, 0), 32, 160),
+            (False, 120, (detail[::-1], 1), 447, 300),
+            (True, 120, None, 447, 400),
+        ):
+            with self.subTest(playing=playing, seconds=seconds):
+                deck.update(play=playing, position=seconds, waveform_detail=zoom)
+                state = screen_state(host)
+                for x, y, tile in panel.updates(state, previous):
+                    self.assertEqual((x % 32, tile.width % 32), (0, 0))
+                    image.paste(tile, (x, y))
+                (_, _, fresh), = panel.updates(state)
+                self.assertIsNone(ImageChops.difference(image, fresh).getbbox())
+                self.assertEqual(image.getpixel((head, 257)), (255, 255, 255))
+                self.assertGreater(image.getpixel((peak, 268))[1], 0)
+                seek = 32 + round(round(seconds * 512 / 120) * 415 / 512)
+                colour = ImageColor.getrgb("#ffe037")
+                if seconds:
+                    self.assertEqual(image.getpixel((seek, 252)), colour)
+                if seek < 447:
+                    self.assertNotEqual(image.getpixel((seek + 1, 252)), colour)
+                frame = svg.frame(state, now=seconds)
+                assert frame is not None
+                self.assertEqual(b">CUE ZOOM</text>" in frame, not playing)
+                previous = state
 
     def test_decks_page_repaints_when_only_the_loop_size_changes(self):
         pages = ScreenPages()

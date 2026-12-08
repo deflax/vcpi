@@ -169,6 +169,7 @@ class DecksState(NamedTuple):
     tempo: _DeckTempo | None
     progress: int
     waveform: bytes | None
+    waveform_progress: int | None = None  # Local playhead in cue view; otherwise use song progress.
 
 
 class MixerControls(NamedTuple):
@@ -349,8 +350,12 @@ def decks_state(host: VcpiCore) -> DecksState:
         (round((speed - 1) * 100, 2) or 0.0) if speed is not None else None,
         (round(playback - clock, 1) or 0.0) if playback is not None else None,
     )
+    waveform, waveform_progress = deck.get("waveform"), None
+    if not featured.playing and (detail := deck.get("waveform_detail")) is not None:
+        waveform, head = detail
+        waveform_progress = round(head * _DECK_PROGRESS_STEPS)
     return DecksState(featured, (int(elapsed), int(duration)), adjustment, tempo,
-                      progress, deck.get("waveform"))
+                      progress, waveform, waveform_progress)
 
 
 def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
@@ -1034,7 +1039,8 @@ class _Dashboard(Generic[_Tile]):
             if not level:
                 continue
             left = i * width // len(levels)
-            right = (i + 1) * width // len(levels) - 2
+            end = (i + 1) * width // len(levels)
+            right = end - (2 if end - left >= 3 else 1)
             fraction = level / 255
             half = 1 + round(fraction * (center - 3))
             fade = max(1, half // 4)
@@ -1140,9 +1146,12 @@ class _Dashboard(Generic[_Tile]):
                     self._centered_meter(draw, width // 2, 43, phase * 2)  # ±0.5 beat.
             yield 32, _DECK_STATUS_Y, tile
 
-        playhead = round(state.progress * (width - 1) / _DECK_PROGRESS_STEPS)
-        old_playhead = round(previous.progress * (width - 1) / _DECK_PROGRESS_STEPS) if previous is not None else 0
-        if full or previous is None or state.timing != previous.timing or playhead != old_playhead:
+        scale = (width - 1) / _DECK_PROGRESS_STEPS
+        seek = round(state.progress * scale)
+        old_seek = round(previous.progress * scale) if previous is not None else 0
+        cue_view = state.waveform_progress is not None
+        old_progress = previous.waveform_progress if previous is not None else None
+        if reset or state.timing != previous.timing or seek != old_seek or cue_view != (old_progress is not None):
             tile = self._image((width, 24), _BACKGROUND)
             if state.timing is not None:
                 draw = self._draw(tile)
@@ -1151,11 +1160,15 @@ class _Dashboard(Generic[_Tile]):
                 remaining = f"-{_time_label(total - elapsed)}" if total else "--:--"
                 draw.text((width - 1, 8), remaining, _MUTED, font=self._fonts[17], anchor="rm")
                 draw.rectangle((0, 18, width - 1, 22), fill=_LINE)
-                if playhead:
-                    draw.rectangle((0, 18, playhead, 22), fill=_TIMING)
+                if seek:
+                    draw.rectangle((0, 18, seek, 22), fill=_TIMING)
+                if cue_view:
+                    draw.text((width // 2, 8), "CUE ZOOM", _ACCENT, font=self._fonts[13], anchor="mm")
             yield 32, 232, tile
 
-        wave_changed = (full or previous is None or (deck is None) != (old_deck is None)
+        playhead = round(state.waveform_progress * scale) if state.waveform_progress is not None else seek
+        old_playhead = round(old_progress * scale) if old_progress is not None else old_seek
+        wave_changed = (reset or (deck is None) != (old_deck is None)
                         or state.waveform != previous.waveform)
         if wave_changed or (state.waveform and playhead != old_playhead):
             left, right = 0, width

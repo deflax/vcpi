@@ -583,11 +583,17 @@ class DeckSessionTests(unittest.TestCase):
         host = self.host()
         host.load_deck(0, str(self.root / "first.wav"), sync_filter=False)
         with patch.object(host.engine, "request", side_effect=AssertionError("unexpected RPC")):
-            waveform = self.await_status(host, 0, lambda state: state.get("waveform"))["waveform"]
-        self.assertIsInstance(waveform, bytes)
-        self.assertGreater(min(waveform), 0)
+            status = self.await_status(host, 0, lambda state: state.get("waveform"))
+        self.assertIsInstance(status["waveform"], bytes)
+        self.assertGreater(min(status["waveform"]), 0)
+        detail, head = status["waveform_detail"]
+        self.assertIsInstance(detail, bytes)
+        self.assertGreater(min(detail), 0)
+        self.assertEqual(head, 0)
         host.save_session()
-        self.assertNotIn("waveform", json.loads(self.session.read_text())["tracks"][0]["deck"])
+        deck = json.loads(self.session.read_text())["tracks"][0]["deck"]
+        self.assertNotIn("waveform", deck)
+        self.assertNotIn("waveform_detail", deck)
 
     def test_large_song_maps_propagate_through_live_status_channels(self):
         host = self.host()

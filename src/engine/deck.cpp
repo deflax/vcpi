@@ -17,6 +17,8 @@ namespace vcpi {
 namespace {
 constexpr double minimumSyncSpeed = 0.5, maximumSyncSpeed = 2.0;
 constexpr double clockSnapThreshold = 0.08; // Beats; routine clock correction stays continuous.
+constexpr int waveformOverviewBins = 96, waveformDetailBinsPerSecond = 32;
+constexpr double cueWaveformSeconds = 8;
 bool phaseSnapEnabled() noexcept {
     const auto* setting = std::getenv("VCPI_DECK_PHASE_SNAP");
     return setting == nullptr || std::string_view(setting) != "0";
@@ -520,33 +522,55 @@ bool Deck::scanWaveform(WaveformScan& scan) {
     try {
         // A separate sequential reader avoids disturbing playback or doing
         // costly random seeks in compressed files. Process one chunk at a time.
-        if (!scan.reader) scan.reader = openReader(song);
+        if (!scan.reader) {
+            scan.reader = openReader(song);
+            const auto length = scan.reader->lengthInSamples;
+            const auto overviewBins = std::min<juce::int64>(waveformOverviewBins, length);
+            const auto wanted = std::ceil(length / scan.reader->sampleRate * waveformDetailBinsPerSecond
+                                          / overviewBins);
+            scan.subdivisions = static_cast<juce::int64>(
+                std::clamp(wanted, 1.0, static_cast<double>(std::min<juce::int64>(128, length / overviewBins))));
+            scan.bins = overviewBins * scan.subdivisions;
+            scan.levels.overview.reserve(overviewBins);
+            scan.levels.detail.reserve(scan.bins);
+        }
         const auto length = scan.reader->lengthInSamples;
-        const auto bins = std::min<juce::int64>(96, length);
-        const auto bin = static_cast<juce::int64>(scan.levels.size());
-        const auto boundary = [length, bins](juce::int64 index) {
+        const auto boundary = [length, bins = scan.bins](juce::int64 index) {
             return (length / bins) * index + (length % bins) * index / bins;
         };
-        const auto end = boundary(bin + 1);
-        const auto count = static_cast<int>(std::min<juce::int64>(decodeFrames, end - scan.offset));
+        const auto count = static_cast<int>(std::min<juce::int64>(decodeFrames, length - scan.offset));
         if (!scan.reader->read(&decode, 0, count, scan.offset, true, true))
             throw std::runtime_error("Failed reading deck waveform");
         const auto channels = scan.reader->numChannels;
-        for (unsigned channel = 0; channel < channels; ++channel) {
-            const auto* samples = decode.getReadPointer(channel);
-            for (int i = 0; i < count; ++i)
-                scan.energy += static_cast<double>(samples[i]) * samples[i];
+        const auto level = [channels](double energy, juce::int64 frames) {
+            const auto mean = energy / (frames * static_cast<double>(channels));
+            const auto scaled = std::isfinite(mean) && mean > 0
+                ? std::clamp(1.0 + std::log10(mean) / 6, 0.0, 1.0) : 0.0; // -60 to 0 dBFS.
+            return static_cast<char>(std::lround(255 * scaled));
+        };
+        for (int start = 0; start < count;) {
+            const auto bin = static_cast<juce::int64>(scan.levels.detail.size());
+            const auto end = boundary(bin + 1);
+            const auto frames = static_cast<int>(std::min<juce::int64>(count - start, end - scan.offset));
+            for (unsigned channel = 0; channel < channels; ++channel) {
+                const auto* samples = decode.getReadPointer(channel, start);
+                for (int i = 0; i < frames; ++i)
+                    scan.energy += static_cast<double>(samples[i]) * samples[i];
+            }
+            start += frames;
+            scan.offset += frames;
+            if (scan.offset != end) break;
+            scan.levels.detail.push_back(level(scan.energy, end - boundary(bin)));
+            scan.overviewEnergy += scan.energy;
+            scan.energy = 0;
+            if ((bin + 1) % scan.subdivisions == 0) {
+                scan.levels.overview.push_back(level(scan.overviewEnergy, end - boundary(bin + 1 - scan.subdivisions)));
+                scan.overviewEnergy = 0;
+            }
         }
-        scan.offset += count;
-        if (scan.offset != end) return true;
-        const auto mean = scan.energy / ((end - boundary(bin)) * static_cast<double>(channels));
-        const auto level = std::isfinite(mean) && mean > 0
-            ? std::clamp(1.0 + std::log10(mean) / 6, 0.0, 1.0) : 0.0; // -60 to 0 dBFS.
-        scan.levels.push_back(static_cast<char>(std::lround(255 * level)));
-        scan.energy = 0;
         if (scan.offset != length) return true;
     } catch (const std::exception&) {
-        scan.levels.clear();  // Optional display data must never fail a playable deck.
+        scan.levels = {};  // Optional display data must never fail a playable deck.
     }
     scan.reader.reset();
     std::lock_guard<std::mutex> lock(controlMutex);
@@ -1716,7 +1740,21 @@ DeckStatus Deck::status() const {
             result.requestedTrackSelect = requestedTrack.load(std::memory_order_acquire);
             result.requestId = latestRequest.load(std::memory_order_acquire);
             result.loading = result.requestId != finishedRequest.load(std::memory_order_acquire);
-            result.waveform = tracks[static_cast<std::size_t>(result.trackSelect - 1)].waveform;
+            const auto& waveform = tracks[static_cast<std::size_t>(result.trackSelect - 1)].waveform;
+            result.waveform.reset();
+            result.waveformDetail.reset();
+            if (waveform) {
+                result.waveform = waveform->overview;
+                if (!result.play && result.duration > 0 && !waveform->detail.empty()) {
+                    // Send only the visible slice, not the song's detail bins on every status poll.
+                    const auto bins = static_cast<long>(waveform->detail.size());
+                    const auto count = std::clamp(
+                        std::lround(bins * std::min(1.0, cueWaveformSeconds / result.duration)), 1L, bins);
+                    const auto head = bins * std::clamp(result.position / result.duration, 0.0, 1.0);
+                    const auto first = std::clamp(std::lround(head - count / 2.0), 0L, bins - count);
+                    result.waveformDetail.emplace(waveform->detail.substr(first, count), (head - first) / count);
+                }
+            }
         }
         for (const auto& track : tracks) result.songStates.at(track.id) = track.memory->load();
         result.songStates.at(tracks[static_cast<std::size_t>(result.trackSelect - 1)].id) = {
