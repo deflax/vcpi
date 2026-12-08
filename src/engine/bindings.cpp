@@ -226,7 +226,8 @@ PYBIND11_MODULE(_vcpi_native, module) {
             return deckDict(result);
         })
         .def("deck_command", &Plugin::deckCommand, py::arg("action"), py::arg("value") = 0.0,
-             "Return whether a beat jump was queued; other deck actions return None.",
+             py::arg("seek_scale") = 1.0,
+             "Return whether a beat jump or paused jog seek was queued; other deck actions return None.",
              py::call_guard<py::gil_scoped_release>())
         .def("set_deck_clock",
              [monotonic = py::object(py::module_::import("time").attr("monotonic"))](

@@ -99,6 +99,25 @@ class NativeDeckSyncTests(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, status)
             time.sleep(0.001)
 
+    def test_paused_jog_uses_source_beats_with_or_without_sync(self):
+        deck = self.deck([self.percussion("jog-grid", 100, seconds=16)], bpm_hint=100,
+                         position=4, cue=0.25, phase_offset=0.125)
+        plugin, _ = deck
+        self.clock([deck], 140)
+        before = plugin.deck_status()
+        beat_seconds = 60 / before["bpm"]
+        position = before["position"]
+        for sync in (True, False):
+            plugin.set_parameter("sync", sync)
+            for detents, scale, beats in ((1, 1, 0.25), (1, 4, 1), (-1, 10, -2.5)):
+                with self.subTest(sync=sync, scale=scale):
+                    self.assertIs(plugin.deck_command("jog", detents, seek_scale=scale), True)
+                    position += beats * beat_seconds
+                    status = self.settle_request(deck)
+                    self.assertAlmostEqual(status["position"], position)
+                    self.assertEqual((status["play"], status["cue"], status["phase_offset"]),
+                                     (False, 0.25, 0.125))
+
     def test_beat_jumps_use_song_grid_and_stack_while_pending(self):
         deck = self.deck([self.percussion("jump-grid", 100, seconds=28)], bpm_hint=100,
                          position=14, cue=0.25, sync=False)
@@ -1156,7 +1175,7 @@ class NativeDeckSyncTests(unittest.TestCase):
             with self.subTest(offset=offset):
                 before = plugin.deck_status()
                 if offset == 0.125:
-                    plugin.deck_command("phase_adjust", offset - before["phase_offset"])
+                    plugin.deck_command("jog", 16)
                 elif offset:
                     plugin.set_parameter("phase_offset", offset)
                 else:

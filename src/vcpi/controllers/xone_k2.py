@@ -23,7 +23,8 @@ PHASE_CC, SONG_CC, SONG_LOAD = 20, 21, 14
 PHASE_RESET = 13
 EXIT_SETUP = 15  # Bottom-right switch, red return note D#0.
 CLIP_HZ = 4.0
-PHASE_STEP = 1 / 128  # Beats per detent.
+JOG_FAST_INTERVAL = 0.040
+JOG_MEDIUM_INTERVAL = 0.080
 PLAY = 36
 NUDGE_DOWN, PHASE_CYCLE, NUDGE_UP = 24, 25, 26
 PAD_ACTIONS = {PLAY: "play_toggle", 37: "cue_jump", 38: "cue_set", 39: "sync",
@@ -80,6 +81,8 @@ class XoneK2Controller:
         self._jump_target: tuple[int, int, int] | None = None
         self._jump_flashes: dict[int, float] = {}
         self._jump_hold: _JumpHold | None = None
+        self._jog_target = None
+        self._jog_elapsed = 0.0
         self._pressed = set()
         self._phones_shift = False
         self._holds = {}
@@ -112,6 +115,7 @@ class XoneK2Controller:
         with self._lock:
             self._pressed.clear()
             self._faders.clear()
+            self._jog_target = None
             self.clear_deck_holds()
             if self._phones_shift:
                 self._phones_shift = False
@@ -268,12 +272,15 @@ class XoneK2Controller:
             self._refresh_jump_leds(focused, revision, track, now)
 
     def on_midi(self, event):
-        raw, _ = event
-        if len(raw) != 3 or (raw[0] & 15) != CHANNEL - 1:
-            return
-        status, number, value = raw
-        kind = status & 0xF0
+        raw, elapsed = event
         with self._lock:
+            if self._jog_target is not None:
+                # RtMidi supplies time since the previous message, even if we ignore it.
+                self._jog_elapsed += elapsed
+            if len(raw) != 3 or (raw[0] & 15) != CHANNEL - 1:
+                return
+            status, number, value = raw
+            kind = status & 0xF0
             if kind == 0xB0:
                 self._cc(number, value)
             elif kind in (0x80, 0x90) and number in HANDLED_NOTES:
@@ -298,11 +305,7 @@ class XoneK2Controller:
                         self._cue.adjust("mix", delta * 0.05)
                 self._pages.activity("overview")
             elif cc == PHASE_CC:
-                index, _ = self._focus.snapshot()
-                track = self._engine.tracks[index]
-                if _deck(track) is not None:
-                    self._engine.enqueue_deck_command(index, "phase_adjust", delta * PHASE_STEP,
-                                                      generation=track.generation)
+                self._jog(delta)
             else:
                 self._song(delta)
             return
@@ -338,6 +341,23 @@ class XoneK2Controller:
                                                           **{field: mixer_eq_from_cc(value)})
                     break
 
+    def _jog(self, delta):
+        index, revision = self._focus.snapshot()
+        track = self._engine.tracks[index]
+        deck = _deck(track)
+        if deck is None:
+            return
+        target = index, revision, track.generation, deck.get("track_id"), delta > 0
+        scale = 1
+        if self._jog_target == target:
+            steps = abs(delta)
+            if self._jog_elapsed < JOG_FAST_INTERVAL * steps:
+                scale = 10
+            elif self._jog_elapsed < JOG_MEDIUM_INTERVAL * steps:
+                scale = 4
+        self._jog_target, self._jog_elapsed = target, 0.0
+        self._engine.enqueue_deck_command(index, "jog", (delta, scale), generation=track.generation)
+
     def _param_state(self, index, track, field, default):
         key = (index, track.generation, field)
         observed = track.deck.get(field, default)
@@ -358,6 +378,7 @@ class XoneK2Controller:
     def _press(self, note):
         if note == PHONES_SHIFT:
             self._phones_shift = not self._phones_shift
+            self._jog_target = None
             self.refresh_leds()
             return
         if note in FOCUS_NOTES:
@@ -493,9 +514,10 @@ class XoneK2Controller:
         deck = _deck(track)
         deck_available = available if deck is not None else ("unavailable", "focus requires deck")
         label = f"Track {index + 1}"
-        bind("Left lower encoder", f"CC {PHASE_CC} / Note {PHASE_RESET}", f"{label} phase offset",
+        bind("Left lower encoder", f"CC {PHASE_CC} / Note {PHASE_RESET}", f"{label} phase / seek",
              deck.get("phase_offset", 0.0) if deck is not None else "-", index + 1,
-             deck_available, "turn ±1/128 beat per step; press to reset; unshifted")
+             deck_available, "turn: 1/128 beat/step playing; paused: ¼–2½ beats/step "
+                             "(0.1–1 s/step without grid); press: reset phase")
         cue = self._cue.snapshot() if self._cue is not None else None
         cue_open = cue is not None and cue.index is not None
         cue_available = available if cue_open else ("unavailable", "open audio cue first")

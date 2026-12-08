@@ -356,15 +356,19 @@ bool Deck::request(int track, double seconds, Mode mode) {
     const auto previous = latestRequest.load(std::memory_order_relaxed);
     if (mode == selection && track == appliedTrack.load(std::memory_order_acquire) &&
         previous == finishedRequest.load(std::memory_order_acquire)) return false;
-    if (mode == beatJump) {
-        const auto& stream = streams[current];
-        if (stream.grid.bpm <= 0 || loopState.load(std::memory_order_relaxed) != loopOff) return false;
+    double origin = 0;
+    if (mode == beatJump || mode == jogSeek) {
         const bool waiting = previous != finishedRequest.load(std::memory_order_acquire);
-        if (waiting && (requested.mode != beatJump || requested.track != track)) return false;
-        // Stack rapid presses at the pending jump target, not the outgoing playhead.
-        const auto origin = waiting ? requested.seconds : cursor / stream.rate;
-        seconds = origin + seconds * 60 / stream.grid.bpm;
-        if (seconds < 0 || seconds >= stream.length / stream.rate) return false;
+        if (waiting && (requested.mode != mode || requested.track != track)) return false;
+        const auto& stream = streams[current];
+        // Stack relative moves at the pending target, not the outgoing playhead.
+        origin = waiting ? requested.seconds : cursor / stream.rate;
+        const auto duration = stream.length / stream.rate;
+        if (mode == beatJump) {
+            if (stream.grid.bpm <= 0 || loopState.load(std::memory_order_relaxed) != loopOff) return false;
+            seconds = origin + seconds * 60 / stream.grid.bpm;
+            if (seconds < 0 || seconds >= duration) return false;
+        } else seconds = std::clamp(origin + seconds, 0.0, duration);
     }
     if (mode != selection) {
         const auto loop = savedLoop();
@@ -373,6 +377,7 @@ bool Deck::request(int track, double seconds, Mode mode) {
             if (seconds < loop.start || seconds >= loopEnd / stream.rate) seconds = loop.start;
         }
     }
+    if (mode == jogSeek && seconds == origin) return false;
     DeckSongState song;
     if (mode == selection) song = tracks[static_cast<std::size_t>(track - 1)].memory->load();
     else if (mode == reanalysis) song.loop = savedLoop();
@@ -1543,7 +1548,7 @@ void Deck::setClock(double bpm, double beat, double sampledAtSeconds) {
     clockUpdated = true;
     clockReceived.store(true, std::memory_order_release);
 }
-std::optional<bool> Deck::command(const std::string& action, double value) {
+std::optional<bool> Deck::command(const std::string& action, double value, double seekScale) {
     if (!std::isfinite(value)) throw std::invalid_argument("Deck command value must be finite");
     if (action == "slice_press" || action == "slice_release") {
         if (value < 1 || value > deckSliceCount || value != std::floor(value))
@@ -1554,8 +1559,17 @@ std::optional<bool> Deck::command(const std::string& action, double value) {
     } else if (action == "phase_cycle") {
         const auto phase = phaseOffset.load(std::memory_order_relaxed);
         setPhase(phase == 0 ? 0.5 : phase == 0.5 ? -0.5 : 0.0);
-    } else if (action == "phase_adjust") {
-        setPhase(std::clamp(phaseOffset.load(std::memory_order_relaxed) + value, -0.5, 0.5));
+    } else if (action == "jog") {
+        if (!std::isfinite(seekScale) || seekScale <= 0)
+            throw std::invalid_argument("Deck jog seek scale must be positive and finite");
+        if (!playing.load(std::memory_order_relaxed)) {
+            if (value == 0) return false;
+            const auto bpm = streams[current].grid.bpm;
+            const auto fineStep = bpm > 0 ? 0.25 * 60 / bpm : 0.1;
+            return request(appliedTrack.load(std::memory_order_relaxed),
+                           value * seekScale * fineStep, jogSeek);
+        }
+        setPhase(std::clamp(phaseOffset.load(std::memory_order_relaxed) + value / 128, -0.5, 0.5));
     } else if (action == "reanalyze") {
         setPlaying(false);
         request(appliedTrack.load(std::memory_order_acquire),

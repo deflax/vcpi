@@ -316,9 +316,11 @@ class HeadphoneCueTests(unittest.TestCase):
         self.engine.enqueue_cue.reset_mock()
         k2.close_input()  # Closing the input resets the latched mode.
         k2.on_midi(([0xBE, 20, 1], 0))
+        k2.on_midi(([0xBE, 20, 126], 0))  # Turn two detents in the other direction.
         self.assertEqual(self.host.track_focus.snapshot()[0], 0)
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
-            call(0, "phase_reset", generation=3), call(0, "phase_adjust", 1 / 128, generation=3),
+            call(0, "phase_reset", generation=3), call(0, "jog", (1, 1), generation=3),
+            call(0, "jog", (-2, 1), generation=3),
         ])
         self.engine.enqueue_cue.assert_not_called()
 

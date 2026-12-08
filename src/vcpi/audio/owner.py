@@ -246,14 +246,14 @@ class _OwnerRuntime:
                     self._queue_parameter_log(index, fx_index, name, actual)
         elif operation == "deck_command" and deck is not None:
             action = arguments["action"]
-            if action in ("seek", "cue", "cue_jump"):
+            if action in ("seek", "cue", "cue_jump") or (action == "jog" and result is True):
                 pending_deck_name = "seek"
             elif action == "play_toggle":
                 self._queue_parameter_log(index, None, "play", deck["play"])
             elif action == "loop_toggle":
                 loop = deck["loop_state"] in ("armed", "looping", "resize queued")
                 self._queue_parameter_log(index, None, "loop", loop)
-            elif action in ("phase_reset", "phase_adjust", "phase_cycle"):
+            elif action in ("phase_reset", "phase_cycle") or (action == "jog" and result is None):
                 self._queue_parameter_log(index, None, "phase_offset", deck["phase_offset"])
             elif action == "cue_set":
                 self._queue_parameter_log(index, None, "cue", deck["cue"])

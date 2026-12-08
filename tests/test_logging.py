@@ -203,6 +203,26 @@ class AppliedKnobLoggingTests(unittest.TestCase):
         self.assertEqual([r.getMessage() for r in captured.records],
                          ["track 1 seek -> 2.5"])
 
+    def test_jog_logs_seek_only_after_it_lands_or_phase_when_playing(self):
+        runtime, worker = self.runtime()
+        with self.assertLogs("vcpi.audio.owner", level="INFO") as captured:
+            worker.request.return_value = {"result": True, "deck": {"request_id": 1, "loading": True}}
+            runtime.track_request(0, "deck_command", action="jog", value=(1, 1))
+            runtime._flush_parameter_logs(force=True)
+            self.assertEqual(captured.records, [])
+            status = {"request_id": 1, "loading": False, "error": "", "position": 0.25}
+            runtime._observe_deck_log(0, status)
+            worker.request.return_value = {"result": False, "deck": {**status, "phase_offset": 0}}
+            runtime.track_request(0, "deck_command", action="jog", value=(1, 1))
+            runtime._flush_parameter_logs(force=True)
+            self.assertEqual([r.getMessage() for r in captured.records], ["track 1 seek -> 0.25"])
+
+            worker.request.return_value = {"result": None, "deck": {**status, "phase_offset": 0.5}}
+            runtime.track_request(0, "deck_command", action="jog", value=(1, 1))
+            runtime._flush_parameter_logs(force=True)
+        self.assertEqual([r.getMessage() for r in captured.records],
+                         ["track 1 seek -> 0.25", "track 1 phase_offset -> 0.5"])
+
     def test_deck_index_logs_the_committed_song_title(self):
         runtime, worker = self.runtime()
         loading = {"request_id": 1, "loading": True, "error": "",

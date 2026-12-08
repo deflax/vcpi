@@ -217,6 +217,16 @@ class AudioProcessTests(unittest.TestCase):
             self.assertTrue(short_jump.wait(2), notes)
             self.assertEqual(notes, [31, 30])
 
+    def test_fast_k2_rotary_burst_does_not_accelerate_playing_phase(self):
+        self.load_track(0, "Rotary deck")
+        engine = self.host.engine
+        engine.enqueue_deck_command(0, "play_toggle")
+        for elapsed in (0, 0.020, 0.020):
+            self.host.xonek2.on_midi(([0xBE, 20, 1], elapsed))
+        engine.sync_state()
+        self.assertTrue(engine.tracks[0].deck["play"])
+        self.assertEqual(engine.tracks[0].deck["phase_offset"], 3 / 128)
+
     def test_beatstep_resumes_only_decks_paused_by_stop(self):
         self.load_track(0, "playing")
         self.load_track(1, "paused")

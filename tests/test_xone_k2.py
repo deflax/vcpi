@@ -201,6 +201,25 @@ class XoneK2Tests(unittest.TestCase):
         ])
         self.engine.enqueue_param_change.assert_not_called()
 
+    def test_jog_accelerates_by_detent_rate_and_returns_to_fine_steps(self):
+        for channel, value, elapsed in (
+            (0xBE, 1, 0.0),
+            (0xBD, 1, 0.070),  # Ignored message, but its time still counts.
+            (0xBE, 1, 0.020),
+            (0xBE, 1, 0.060),
+            (0xBE, 1, 0.020),
+            (0xBE, 127, 0.020),  # Reversal starts fine.
+            (0xBE, 125, 0.090),  # Three steps in 90 ms is fast.
+            (0xBE, 127, 0.200),  # After a pause, fine again.
+        ):
+            self.k2.on_midi(([channel, 20, value], elapsed))
+        self.tap(41)
+        self.k2.on_midi(([0xBE, 20, 127], 0.020))  # Don't carry speed to another deck.
+        self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
+            call(0, "jog", (steps, scale), generation=2)
+            for steps, scale in ((1, 1), (1, 1), (1, 4), (1, 10), (-1, 1), (-3, 10), (-1, 1))
+        ] + [call(1, "jog", (-1, 1), generation=3)])
+
     def test_accepted_navigation_flashes_the_matching_pad_once_or_twice(self):
         port = Mock(spec=MidiOutPort)
         port.name = "XONE:K2"

@@ -63,7 +63,7 @@ public:
     DeckStatus status() const;
     double parameter(const std::string& key) const;
     double setParameter(const std::string& key, double value);
-    std::optional<bool> command(const std::string& action, double value = 0);
+    std::optional<bool> command(const std::string& action, double value = 0, double seekScale = 1);
     void setClock(double bpm, double beat, double sampledAtSeconds);
     void updateCatalog(const std::string& catalog, Ownership& ownership);
     void reorder(const std::vector<int>& slots);
@@ -76,8 +76,10 @@ private:
     enum State { free, preparing, ready, held, active, retired, loopReady };
     enum LoopError { noLoopError, loopTooLong, loopReadFailed };
     enum LoopStep { loopUnchanged, loopWaiting, loopWrapped };
-    enum Mode { selection, seek, cueJump, beatJump, restart, recall, restore, reanalysis };
-    static bool liveSeek(Mode mode) noexcept { return mode == seek || mode == cueJump || mode == beatJump; }
+    enum Mode { selection, seek, cueJump, beatJump, jogSeek, restart, recall, restore, reanalysis };
+    static bool liveSeek(Mode mode) noexcept {
+        return mode == seek || mode == cueJump || mode == beatJump || mode == jogSeek;
+    }
     // Atomic scalars keep concurrent status snapshots race-free. Only the
     // render owner writes remembered state, at successful selection commits.
     struct SongMemory {

@@ -255,6 +255,8 @@ class AudioEngine:
             if track.render_owner is not None:
                 return track.render_owner.request(
                     "deck_command", action=action, value=value).get("result")
+            if action == "jog":
+                return track.plugin.native.deck_command(action, *value)
             return track.plugin.native.deck_command(action, value)
         if operation == "deck_clock":
             index, bpm, beat, sampled_at, generation = arguments

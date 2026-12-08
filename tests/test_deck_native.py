@@ -212,6 +212,35 @@ class NativeDeckTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 plugin.set_parameter("seek", invalid)
 
+    def test_jog_seeks_both_ways_on_a_paused_gridless_song(self):
+        plugin, runner, _ = self.deck([self.tone(), self.tone("next")],
+                                      position=0.5, cue=0.25, phase_offset=0.125)
+        before = plugin.deck_status()
+        self.assertEqual(before["bpm"], 0)
+        plugin.deck_command("play_toggle")
+        self.assertIsNone(plugin.deck_command("jog", 16, seek_scale=10))
+        after = plugin.deck_status()
+        self.assertEqual((after["phase_offset"], after["request_id"]), (0.25, before["request_id"]))
+        plugin.deck_command("play_toggle")
+
+        for detent, scale in ((1, 1), (2, 4), (-1, 10)):
+            self.assertIs(plugin.deck_command("jog", detent, seek_scale=scale), True)
+        after = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertAlmostEqual(after["position"], 0.4)
+        self.assertEqual((after["play"], after["cue"], after["phase_offset"]), (False, 0.25, 0.25))
+        np.testing.assert_array_equal(runner.render_once(), 0)
+
+        for detents, target in ((-10, 0), (50, after["duration"]), (-1, after["duration"] - 0.1)):
+            self.assertIs(plugin.deck_command("jog", detents), True)
+            status = self.await_state(plugin, runner, lambda s: not s["loading"])
+            self.assertAlmostEqual(status["position"], target)
+            self.assertFalse(status["play"])
+
+        plugin.set_parameter("index", 2)
+        self.assertIs(plugin.deck_command("jog", 1), False)
+        status = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertEqual((status["index"], status["position"]), (2, 0))
+
     def test_phase_parameter_and_initial_catalog_reject_invalid_offsets(self):
         path = self.tone()
         plugin, runner, _ = self.deck([path])
