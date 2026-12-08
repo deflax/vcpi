@@ -250,7 +250,7 @@ sudo install -m 0755 ~/vcpiadm /usr/local/bin/vcpiadm
 ```bash
 # On the Pi (replace <tag-or-commit> with a tag name or full commit SHA):
 vcpiadm <tag-or-commit>
-# Use a trusted mirror instead of the default git.deflax.net HTTPS remote:
+# To use a different Git remote:
 vcpiadm --repo https://github.com/<owner>/vcpi.git <tag-or-commit>
 # Restore the previous installation and its pre-update automatic session:
 vcpiadm --rollback
