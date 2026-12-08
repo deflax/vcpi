@@ -132,6 +132,23 @@ note 1 78 --velocity 100 --duration-ms 800
 In standalone Pure Data, open `patches/colundi-sine.pd`, enable DSP, and select
 a MIDI input. The `.scl` file is not needed at playback or session restore.
 
+### Colundi bell
+
+`colundi-bell` uses the same absolute pitches to build each strike. The MIDI
+note sets the main pitch; up to four other sine tones snap to nearby Colundi
+frequencies. The bright tones decay first, leaving a lower hum and the
+main pitch. Velocity controls loudness. Notes ring out even after note-off,
+with up to four overlapping strikes.
+
+```text
+track 1 pd colundi-bell
+set 1 .midi_in 1
+audio start
+note 1 78 --velocity 100 --duration-ms 80
+```
+
+The tuning is embedded, so the patch also works on its own in Pure Data.
+
 ### TB-303-style acid bass
 
 ```text
