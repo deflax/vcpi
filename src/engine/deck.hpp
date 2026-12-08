@@ -43,6 +43,7 @@ struct DeckStatus {
     double position = 0, duration = 0, cue = 0, pitch = 0, nudge = 0, phaseOffset = 0;
     bool sync = true, syncActive = false, syncFilter = true;
     double bpm = 0, beatOffset = 0, beatConfidence = 0, playbackSpeed = 1, beatPhaseError = 0;
+    std::optional<std::string> waveform; // Fixed-resolution RMS levels, one byte per time bin.
     std::unordered_map<std::string, DeckSongState> songStates;
     std::unordered_map<std::string, std::optional<double>> songBpms;
     std::string analyzingTrackId;
@@ -101,6 +102,7 @@ private:
         std::optional<double> bpmHint;
         std::optional<BeatAnalysis> grid;
         std::shared_ptr<BeatAnalysisCache> gridSource;
+        std::optional<std::string> waveform;
         std::unique_ptr<SongMemory> memory = std::make_unique<SongMemory>();
         std::unique_ptr<AnalysisMemory> analysis = std::make_unique<AnalysisMemory>();
     };
@@ -138,6 +140,13 @@ private:
         juce::int64 length = 0, nextSource = 0;
         std::atomic<bool> failed{false};
     };
+    struct WaveformScan {
+        int track = 0;
+        std::unique_ptr<juce::AudioFormatReader> reader;
+        juce::int64 offset = 0;
+        double energy = 0;
+        std::string levels;
+    };
     struct LoopTrace {
         std::uint64_t wrap, waitFrames;
         double clockBefore, clockAfter, sourceBefore, sourceAfter;
@@ -167,6 +176,7 @@ private:
     void prepareCatalog(Stream& stream, Request request, std::vector<Track>& entries, bool filter);
     bool fill(Stream& stream);
     bool feedStreams();
+    bool scanWaveform(WaveformScan& scan);
     std::unique_ptr<juce::AudioFormatReader> openReader(const Track& track);
     bool ensureGrid(Track& track, std::uint64_t id, juce::AudioFormatReader* reader = nullptr);
     bool analyze(Track& track, juce::AudioFormatReader& reader, std::uint64_t id, BeatAnalysis& grid);

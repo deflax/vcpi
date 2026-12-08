@@ -117,6 +117,30 @@ class NativeDeckTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "explicit session"):
             plugin.load_state(b"not-a-plugin-state")
 
+    def test_waveform_preserves_song_sections_and_changes_with_the_applied_selection(self):
+        paths = []
+        tone = np.sin(np.arange(8000) * (2 * math.pi * 200 / 8000))
+        for name, levels in (("build", (0, 0.035, 0.75)), ("release", (0.75, 0.035, 0))):
+            path = self.root / f"{name}.wav"
+            samples = np.concatenate([level * tone for level in levels])
+            with wave.open(str(path), "wb") as output:
+                output.setparams((2, 2, 8000, 0, "NONE", "not compressed"))
+                output.writeframes((np.column_stack((samples, -samples)) * 32767).astype("<i2").tobytes())
+            paths.append(path)
+        plugin, runner, _ = self.deck(paths)
+        first = self.await_state(plugin, runner, lambda state: state["waveform"])["waveform"]
+        self.assertEqual(first[0], 0)
+        self.assertLess(first[0], first[len(first) // 2])
+        self.assertLess(first[len(first) // 2], first[-1])
+
+        plugin.set_parameter("index", 2)
+        self.assertEqual(plugin.deck_status()["waveform"], first)  # Pending request doesn't change the overview.
+        second = self.await_state(plugin, runner, lambda state: state["track_id"] == "track-2" and state["waveform"])
+        self.assertEqual(second["waveform"], first[::-1])
+
+        plugin.set_parameter("seek", 2.5)
+        self.assertEqual(self.await_state(plugin, runner, lambda state: not state["loading"])["waveform"], first[::-1])
+
     def test_song_switch_restores_independent_state_and_resumes_playback(self):
         paths = [self.tone("first", seconds=8), self.tone("second", seconds=8)]
         plugin, runner, _ = self.deck(paths, cue=0.25, pitch=4, sync=False, phase_offset=0.2)

@@ -45,7 +45,7 @@ class ScreenSvgTests(unittest.TestCase):
         cases = (
             (overview, {"1/7  OVERVIEW", "127.3", "Studio Audio"}),
             (DecksState(FeaturedDeck(2, "Current Song", True, "ACTIVE", "OFF", 16),
-                        (30, 180), (0.25, 0.1), None, (), 0),
+                        (30, 180), (0.25, 0.1), None, 85, bytes((50, 180, 230, 92))),
              {"2/7  DECKS", "Current Song", "-2:30", "NUDGE +0.10", "LOOP OFF / 16 BARS"}),
             (mixer, {"3/7  MIXER", "MASTER", "OVER"}),
             (PlaylistState(2, 4, (PlaylistRow(4, "Loaded Song", 124, "LOADED"),)),

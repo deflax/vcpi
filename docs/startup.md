@@ -176,7 +176,7 @@ status. The warning line stays blank when healthy. An audio output or owner
 failure takes priority over a failed track, then a recent underrun. An
 underrun warning clears five seconds after the last increase in the counter.
 
-Use `screen decks` for the focused deck and other playing decks, or `screen mixer`
+Use `screen decks` for the focused deck and its track waveform, or `screen mixer`
 for eight track strips and a dedicated master strip. `screen playlist` pins the
 focused deck's playlist, and `screen overview` returns to the first page.
 **Follow** is the startup default: it switches to Overview on clock, transport,
@@ -199,9 +199,10 @@ On Decks, long labels scroll so you can read the full text. For the featured
 deck, it shows the phase offset in beats and on a centered
 meter: left means delayed, right means advanced. It also shows the momentary
 nudge value while a nudge is active.
-The pitch meter compares playback speed with the song’s original speed; the
-BPM readouts compare the detected song tempo, current playback tempo, and
-shared clock side by side. See the [Decks example](dashboard.md#decks--screen-decks).
+The vertical pitch fader shows slower playback above zero and faster playback
+below it. The BPM readouts compare the detected song tempo, current playback
+tempo, and shared clock. The color waveform under the seek bar highlights
+changes in energy. See the [Decks example](dashboard.md#decks--screen-decks).
 
 Playlist shows up to seven songs per page in the controller's tempo order, with
 their original slot numbers, artist and title (falling back to the playlist

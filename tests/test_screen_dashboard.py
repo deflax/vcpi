@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import patch
+from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageChops, ImageColor
 
@@ -235,7 +236,7 @@ class ScreenDashboardTests(unittest.TestCase):
                 self.assertEqual(image.tobytes(), expected.tobytes())
                 before = after
 
-    def test_decks_page_follows_focus_and_lists_other_playing_tracks(self):
+    def test_decks_page_follows_focus_and_falls_back_to_a_playing_track(self):
         def deck(title, playing=True, position=0):
             return SimpleNamespace(name="Deck", source_type="deck", deck={
                 "track_title": title, "play": playing, "position": position, "duration": 120,
@@ -245,8 +246,7 @@ class ScreenDashboardTests(unittest.TestCase):
         pages = ScreenPages()
         pages.select("decks")
         focus = TrackFocus()
-        tracks = [deck("Late Night", position=9.8), None, deck("Sound Check", playing=False),
-                  *(deck(f"Song {i}") for i in range(4, 8))]
+        tracks = [deck("Late Night", position=9.8), None, deck("Sound Check", playing=False)]
         tracks[0].deck.update(phase_offset=0.125, nudge=-1)
         tracks[2].deck.update(phase_offset=-0.25)
         focus.select(2)
@@ -258,9 +258,11 @@ class ScreenDashboardTests(unittest.TestCase):
         self.assertEqual((focused.featured.number, focused.featured.title, focused.featured.playing),
                          (3, "Sound Check", False))
         self.assertEqual(focused.adjustment, (-0.25, 0))
-        self.assertEqual((focused.others, focused.hidden),
-                         (((1, "Late Night"), (4, "Song 4"), (5, "Song 5")), 2))
         focus.select(1)
+        fallback = screen_state(host)
+        assert isinstance(fallback, DecksState) and fallback.featured is not None
+        self.assertEqual((fallback.featured.number, fallback.featured.title), (1, "Late Night"))
+        focus.select(0)
         playing = screen_state(host)
         assert isinstance(playing, DecksState) and playing.featured is not None
         self.assertEqual((playing.featured.number, playing.featured.sync, playing.featured.loop, playing.timing),
@@ -269,7 +271,7 @@ class ScreenDashboardTests(unittest.TestCase):
 
         dashboard = Dashboard((480, 320))
         (_, _, image), = dashboard.updates(playing)
-        meter_region = (176, 142, 304, 162)
+        meter_region = (176, 210, 305, 230)
         advanced_meter = image.crop(meter_region)
         previous = playing
         for field, expected in (("nudge", (0.125, 0)), ("phase_offset", (0, 0))):
@@ -290,6 +292,9 @@ class ScreenDashboardTests(unittest.TestCase):
 
         (_, _, delayed), = dashboard.updates(focused)
         centered_meter = image.crop(meter_region)
+        # Both endpoints of the wider rail are equally far from the screen center.
+        self.assertEqual(centered_meter.getpixel((0, 9)), ImageColor.getrgb("#c2bacb"))
+        self.assertEqual(centered_meter.getpixel((128, 9)), centered_meter.getpixel((0, 9)))
         left = ImageChops.difference(delayed.crop(meter_region), centered_meter).getbbox()
         right = ImageChops.difference(advanced_meter, centered_meter).getbbox()
         assert left is not None and right is not None
@@ -311,10 +316,13 @@ class ScreenDashboardTests(unittest.TestCase):
         deck.update(bpm=120, playback_speed=1.05, pitch=-12, sync=True, sync_active=True)
         previous = screen_state(host)
         (_, _, image), = panel.updates(previous)
+        thumbs = {}
         for i, (bpm, speed, clock_bpm, playback, pitch, delta) in enumerate((
             (120, 1.05, 126, "126.0", "+5.00%", "+0.0"),
             (120, 1.05, 124, "126.0", "+5.00%", "+2.0"),
             (120, 0.95, 124, "114.0", "-5.00%", "-10.0"),
+            (120, 1, 124, "120.0", "+0.00%", "-4.0"),
+            (120, 0.6, 124, "72.0", "-40.00%", "-52.0"),
             (120, 1.4, 124, "168.0", "+40.00%", "+44.0"),
             (0, 1.4, 124, "--", "+40.00%", "--"),
             (0, None, 124, "--", "--", "--"),
@@ -331,9 +339,22 @@ class ScreenDashboardTests(unittest.TestCase):
                 frame = svg.frame(state, now=i)
                 assert frame is not None
                 detected = f"{bpm:.1f}" if bpm else "--"
-                for label in (f"DETECTED {detected}", f"DECK {playback} BPM", f"CLOCK {clock_bpm:.1f}",
-                              f"PITCH {pitch}", f"{delta} BPM vs CLOCK"):
+                for label in ("DETECTED", detected, "DECK BPM", playback, "CLOCK", f"{clock_bpm:.1f}",
+                              "-16%", "+16%", f"{delta} BPM vs CLOCK"):
                     self.assertIn(f">{label}</text>".encode(), frame)
+                root = ET.fromstring(frame)
+                pitch_tile = next(tile for tile in root.findall("./{*}svg")
+                                  if any(node.text == "+16%" for node in tile.findall("./{*}text")))
+                pitch_labels = {node.text: (int(node.attrib["x"]), int(node.attrib["y"]))
+                                for node in pitch_tile.findall("./{*}text")}
+                x, y = pitch_labels[pitch]
+                limit_x, limit_y = pitch_labels["+16%"]
+                self.assertLess(x, limit_x)
+                self.assertAlmostEqual(y, (pitch_labels["-16%"][1] + limit_y) / 2, delta=5)
+                nudge_baseline = next(int(tile.attrib["y"]) + int(node.attrib["y"])
+                                      for tile in root.findall("./{*}svg")
+                                      for node in tile.findall("./{*}text") if node.text == "NUDGE OFF")
+                self.assertEqual(int(pitch_tile.attrib["y"]) + limit_y, nudge_baseline)
                 patches = list(panel.updates(state, previous))
                 if i == 1:  # A clock-only change updates just the tempo tile on the USB display.
                     self.assertEqual(len(patches), 1)
@@ -341,7 +362,61 @@ class ScreenDashboardTests(unittest.TestCase):
                     image.paste(tile, (x, y))
                 (_, _, fresh), = panel.updates(state)
                 self.assertEqual(image.tobytes(), fresh.tobytes())
+                self.assertEqual(image.getpixel((386, 154)), (0, 0, 0))  # No card behind the rail.
+                # Sample the fader handle, away from its white center stripe.
+                accent = ImageColor.getrgb("#b050f1")
+                thumb = [y for y in range(137, 214) if image.getpixel((436, y)) == accent]
+                if speed is None:
+                    self.assertFalse(thumb)
+                else:
+                    self.assertTrue(thumb)
+                    thumbs[speed] = sum(thumb) / len(thumb)
                 previous = state
+        self.assertLess(thumbs[0.6], thumbs[0.95])
+        self.assertLess(thumbs[0.95], thumbs[1])  # Slower belongs above zero.
+        self.assertLess(thumbs[1], thumbs[1.05])
+        self.assertLess(thumbs[1.05], thumbs[1.4])
+
+    def test_waveform_colours_follow_energy_and_playhead_follows_the_seek_bar(self):
+        pages = ScreenPages()
+        pages.select("decks")
+        deck = {"track_title": "Breaks", "duration": 120, "position": 30}
+        track = SimpleNamespace(name="Deck", source_type="deck", deck=deck)
+        host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
+                                               engine=SimpleNamespace(tracks=[track]),
+                                               timeline=SimpleNamespace(cached_snapshot=SimpleNamespace(bpm=120))))
+        panel = Dashboard((480, 320))
+        svg = SvgDashboard()
+        previous = screen_state(host)
+        (_, _, image), = panel.updates(previous)
+        frame = svg.frame(previous, now=0)
+        assert frame is not None
+        self.assertIn(b">WAVEFORM PENDING</text>", frame)
+        deck["waveform"] = bytes((20, 84, 173, 255))
+        for position in (30, 30.5, 95, 4):
+            with self.subTest(position=position):
+                deck["position"] = position
+                state = screen_state(host)
+                for x, y, tile in panel.updates(state, previous):
+                    self.assertEqual((x % 32, tile.width % 32), (0, 0))
+                    image.paste(tile, (x, y))
+                (_, _, fresh), = panel.updates(state)
+                self.assertEqual(image.tobytes(), fresh.tobytes())
+                head = next(x for x in range(32, 448) if image.getpixel((x, 257)) == (255, 255, 255))
+                self.assertAlmostEqual(head, 32 + 415 * position / 120, delta=1)
+                self.assertEqual(image.getpixel((head, 252)), ImageColor.getrgb("#ffe037"))
+                self.assertNotEqual(image.getpixel((head + 1, 252)), image.getpixel((head, 252)))
+                quiet_r, quiet_g, quiet_b = image.getpixel((45, 285))
+                loud_r, loud_g, loud_b = image.getpixel((429, 285))
+                self.assertGreater(min(quiet_r, quiet_b), quiet_g)  # Violet shadows.
+                self.assertGreater(loud_g, max(loud_r, loud_b))  # Green peaks.
+                self.assertEqual(image.getpixel((45, 268)), (0, 0, 0))
+                self.assertNotEqual(image.getpixel((429, 268)), (0, 0, 0))
+                previous = state
+        deck["waveform"] = b""
+        frame = svg.frame(screen_state(host), now=5)
+        assert frame is not None
+        self.assertIn(b">WAVEFORM UNAVAILABLE</text>", frame)
 
     def test_decks_page_repaints_when_only_the_loop_size_changes(self):
         pages = ScreenPages()
@@ -371,7 +446,9 @@ class ScreenDashboardTests(unittest.TestCase):
                 updated = screen_state(host)
                 frame = svg.frame(updated, now=i)
                 assert frame is not None
-                self.assertIn(f">LOOP {label}</text>".encode(), frame)
+                labels = {item.text: int(item.attrib["y"]) for item in ET.fromstring(frame).findall(".//{*}text")}
+                self.assertLess(labels[f"LOOP {label}"], labels["SYNC OFF"])
+                self.assertLess(labels["SYNC OFF"], labels["NUDGE OFF"])
                 (x, y, tile), = dashboard.updates(updated, previous)
                 self.assertIsNotNone(ImageChops.difference(
                     image.crop((x, y, x + tile.width, y + tile.height)), tile,
@@ -431,7 +508,6 @@ class ScreenDashboardTests(unittest.TestCase):
                     state = screen_state(host)
                     assert isinstance(state, DecksState) and state.featured is not None
                     self.assertEqual(state.featured.title, label)
-                    self.assertEqual(state.others, ((2, "The Artist - The Song"),))
                     pages.select("track")
                     frame = track_display.frame(screen_state(host), now=index)
                     assert frame is not None
@@ -611,22 +687,19 @@ class ScreenDashboardTests(unittest.TestCase):
     def test_deck_marquee_moves_only_long_labels_and_resets_after_track_changes(self):
         dashboard = Dashboard((480, 320))
         featured = FeaturedDeck(1, "Artist - A song title that cannot fit on the featured deck", False, "OFF", "OFF", 16)
-        others = ((2, "Second Artist - A long song title in the playing decks list"), (3, "Short - Song"))
-        state = DecksState(featured, (0, 120), (0, 0), None, others, 0)
+        state = DecksState(featured, (0, 120), (0, 0), None, 0, None)
         (_, _, image), = dashboard.updates(state, now=0)
         initial = image.copy()
         self.assertEqual(list(dashboard.updates(state, state, now=0.5)), [])
 
         patches = list(dashboard.updates(state, state, now=1.5))
-        self.assertEqual(len(patches), 2)
-        for x, y, patch in patches:
-            # Half a second of scrolling moves the title eight pixels left.
-            self.assertEqual(patch.crop((0, 0, patch.width - 8, patch.height)).tobytes(),
-                             initial.crop((x + 8, y, x + patch.width, y + patch.height)).tobytes())
-            image.paste(patch, (x, y))
+        (x, y, patch), = patches
+        # Half a second of scrolling moves the title eight pixels left.
+        self.assertEqual(patch.crop((0, 0, patch.width - 8, patch.height)).tobytes(),
+                         initial.crop((x + 8, y, x + patch.width, y + patch.height)).tobytes())
+        image.paste(patch, (x, y))
 
         # The featured title comes back to its beginning without a playback update.
-        x, y, patch = patches[0]
         title_bounds = (x, y, x + patch.width, y + patch.height)
         initial_title = initial.crop(title_bounds).tobytes()
         for tick in range(16, 1000):
@@ -637,7 +710,7 @@ class ScreenDashboardTests(unittest.TestCase):
         else:
             self.fail("the marquee never looped back to the start")
 
-        short = state._replace(featured=featured._replace(title="New Artist - New Song"), others=others[1:])
+        short = state._replace(featured=featured._replace(title="New Artist - New Song"))
         for x, y, patch in dashboard.updates(short, state, now=100):
             image.paste(patch, (x, y))
         (_, _, expected), = Dashboard((480, 320)).updates(short, now=100)
@@ -745,7 +818,7 @@ class ScreenDashboardTests(unittest.TestCase):
     def test_page_switch_replaces_previous_pixels_and_gain_repaints_controls(self):
         dashboard = Dashboard((480, 320))
         overview = DashboardState("120.0", "Internal", "STOPPED", 1, 0, _STOPPED_MASTER, _CLOSED_CUE, 10, 0)
-        decks = DecksState(None, None, None, None, (), 0)
+        decks = DecksState(None, None, None, None, 0, None)
         controls = MixerControls(-6.0, (0, 0, 0), False, False)
         mixer = MixerState(0, MasterStrip(-1.9, None), True, tuple(MixerStrip(i, i == 1, controls) for i in range(1, 9)))
         for state, previous in ((decks, overview), (mixer, decks), (overview, mixer)):

@@ -260,6 +260,7 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
             continue;
         replacementTrack.grid = tracks[i].grid;
         replacementTrack.gridSource = tracks[i].gridSource;
+        replacementTrack.waveform = tracks[i].waveform;
         replacementTrack.analysis->bpm.store(tracks[i].analysis->bpm.load());
     }
     int oldTrack, newTrack, prepared = -1;
@@ -508,6 +509,51 @@ std::unique_ptr<juce::AudioFormatReader> Deck::openReader(const Track& track) {
         throw std::invalid_argument("Invalid deck audio rate or empty audio");
     return reader;
 }
+bool Deck::scanWaveform(WaveformScan& scan) {
+    const int track = appliedTrack.load(std::memory_order_acquire);
+    auto& song = tracks[static_cast<std::size_t>(track - 1)];
+    if (scan.track != track) {
+        scan = {};
+        scan.track = track;
+    }
+    if (song.waveform) return false;
+    try {
+        // A separate sequential reader avoids disturbing playback or doing
+        // costly random seeks in compressed files. Process one chunk at a time.
+        if (!scan.reader) scan.reader = openReader(song);
+        const auto length = scan.reader->lengthInSamples;
+        const auto bins = std::min<juce::int64>(96, length);
+        const auto bin = static_cast<juce::int64>(scan.levels.size());
+        const auto boundary = [length, bins](juce::int64 index) {
+            return (length / bins) * index + (length % bins) * index / bins;
+        };
+        const auto end = boundary(bin + 1);
+        const auto count = static_cast<int>(std::min<juce::int64>(decodeFrames, end - scan.offset));
+        if (!scan.reader->read(&decode, 0, count, scan.offset, true, true))
+            throw std::runtime_error("Failed reading deck waveform");
+        const auto channels = scan.reader->numChannels;
+        for (unsigned channel = 0; channel < channels; ++channel) {
+            const auto* samples = decode.getReadPointer(channel);
+            for (int i = 0; i < count; ++i)
+                scan.energy += static_cast<double>(samples[i]) * samples[i];
+        }
+        scan.offset += count;
+        if (scan.offset != end) return true;
+        const auto mean = scan.energy / ((end - boundary(bin)) * static_cast<double>(channels));
+        const auto level = std::isfinite(mean) && mean > 0
+            ? std::clamp(1.0 + std::log10(mean) / 6, 0.0, 1.0) : 0.0; // -60 to 0 dBFS.
+        scan.levels.push_back(static_cast<char>(std::lround(255 * level)));
+        scan.energy = 0;
+        if (scan.offset != length) return true;
+    } catch (const std::exception&) {
+        scan.levels.clear();  // Optional display data must never fail a playable deck.
+    }
+    scan.reader.reset();
+    std::lock_guard<std::mutex> lock(controlMutex);
+    song.waveform.emplace(std::move(scan.levels));
+    return true;
+}
+
 bool Deck::analyze(Track& track, juce::AudioFormatReader& reader, std::uint64_t id, BeatAnalysis& grid) {
     {
         std::lock_guard<std::mutex> lock(controlMutex);
@@ -540,6 +586,10 @@ bool Deck::ensureGrid(Track& track, std::uint64_t id, juce::AudioFormatReader* r
     if (forced) source->erase();
     if (forced || !track.gridSource || !source->matches(*track.gridSource)) {
         track.grid.reset();
+        if (track.waveform) {
+            std::lock_guard<std::mutex> lock(controlMutex);
+            track.waveform.reset();
+        }
         track.gridSource.reset();
         track.analysis->bpm.store(-1, std::memory_order_release);
     }
@@ -858,6 +908,7 @@ void Deck::mixSlice(double ratio, float& left, float& right) noexcept {
 void Deck::work() noexcept {
     std::uint64_t handled = 0;
     std::size_t background = 0;
+    WaveformScan waveform;
     while (!stopping.load(std::memory_order_acquire)) {
         bool didWork = false;
         for (auto& stream : streams) {
@@ -874,6 +925,7 @@ void Deck::work() noexcept {
         }
         const auto newest = latestRequest.load(std::memory_order_acquire);
         if (newest != handled) {
+            waveform = {};
             background = 0;
             Request wanted;
             { std::lock_guard<std::mutex> lock(controlMutex); wanted = requested; }
@@ -903,6 +955,11 @@ void Deck::work() noexcept {
         didWork = feedStreams() || didWork;
         if (latestRequest.load(std::memory_order_acquire) == handled)
             didWork = prepareSlices() || didWork;
+        // Waveform work is interruptible between chunks and runs only after
+        // read-ahead, slice preparation and any pending selection or seek.
+        if (!didWork && latestRequest.load(std::memory_order_acquire) == handled
+            && finishedRequest.load(std::memory_order_acquire) == handled)
+            didWork = scanWaveform(waveform);
         // First top up playback and prepare the newest selection/seek. A new
         // request cancels background QM at its existing bounded checkpoints.
         if (!didWork && latestRequest.load(std::memory_order_acquire) == handled) {
@@ -1655,6 +1712,7 @@ DeckStatus Deck::status() const {
             result.requestedTrackSelect = requestedTrack.load(std::memory_order_acquire);
             result.requestId = latestRequest.load(std::memory_order_acquire);
             result.loading = result.requestId != finishedRequest.load(std::memory_order_acquire);
+            result.waveform = tracks[static_cast<std::size_t>(result.trackSelect - 1)].waveform;
         }
         for (const auto& track : tracks) result.songStates.at(track.id) = track.memory->load();
         result.songStates.at(tracks[static_cast<std::size_t>(result.trackSelect - 1)].id) = {

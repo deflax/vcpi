@@ -23,11 +23,12 @@ below the timing readouts.
 
 ## Decks — `screen decks`
 
-The featured deck shows playback progress, sync, loop length, and phase offset.
-It also compares the song’s detected BPM, the deck’s playback BPM, and the
-shared clock BPM. The centered pitch meter shows how far playback is from
-original speed, including any sync or nudge adjustment. It spans ±16%;
-the signed percentage still shows the full change outside that range.
+The featured deck puts playback BPM up front, flanked by the song’s detected
+BPM and the shared clock. Loop, Sync, and Nudge stack to the left of the
+centered phase meter. At the far right, the slim vertical pitch fader puts
+−16% at the top and +16% at the bottom, with original speed at its center.
+The actual pitch change is shown beside the center, even when it exceeds
+the fader’s displayed range.
 `BPM vs CLOCK` shows how much faster or slower the deck is than the shared
 clock. If there’s no detected beat grid, playback BPM and the clock difference
 are shown as `--`.
@@ -38,9 +39,12 @@ lower-left encoder to adjust manual pitch. Press the encoder while holding
 If the loop is off or waiting to start, it shows the selected length. A queued
 resize shows both the current and selected lengths
 (`LOOP RESIZE / 32 BARS TO 1/32 BAR`). A queued exit shows the length still in effect.
-Other playing decks are listed below it.
+Below the seek bar, a whole-track waveform uses shorter purple strokes for
+quiet passages and taller green strokes for louder ones. The white playhead
+lines up with the seek bar. The waveform appears once scanned; it does not
+invent peaks while waiting for the audio.
 
-![Decks showing Night Drive on track 2 at 126 BPM, pitched up 5% from the detected 120 BPM and 0.5 BPM faster than the clock](images/dashboard/decks.png)
+![Decks showing Night Drive on track 2, a vertical pitch fader, and a colored track waveform beneath the seek bar](images/dashboard/decks.png)
 
 ## Mixer — `screen mixer`
 

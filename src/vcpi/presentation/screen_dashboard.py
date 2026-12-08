@@ -48,9 +48,12 @@ _CPU_TILE = (160, 12, 64, 26)
 _MEM_TILE = (224, 12, 96, 26)
 _UNDERRUN_NOTICE_SECONDS = 5.0
 _DECK_TITLE_Y = 77
-_OTHER_DECK_TOP = 241
-_OTHER_DECK_FIRST_ROW_Y = 264
-_OTHER_DECK_ROW_HEIGHT = 18
+_DECK_CONTROLS_Y, _DECK_STATUS_Y = 120, 176
+_DECK_NUDGE_BASELINE = 223
+_PITCH_WIDTH, _PITCH_HEIGHT = 96, 110
+_DECK_PROGRESS_STEPS = 512
+_WAVEFORM_Y, _WAVEFORM_HEIGHT = 256, 58
+_WAVEFORM_COLOURS = ((132, 4, 217), (176, 80, 241), (0, 198, 0))
 _PITCH_METER_RANGE = 16  # Percent either side of original speed.
 _MARQUEE_SPEED = 16  # Pixels per second
 _MARQUEE_PAUSE = 1.0
@@ -164,8 +167,8 @@ class DecksState(NamedTuple):
     timing: tuple[int, int] | None
     adjustment: tuple[float, float] | None  # Phase offset in beats, nudge in [-1, 1]
     tempo: _DeckTempo | None
-    others: tuple[tuple[int, str], ...]
-    hidden: int
+    progress: int
+    waveform: bytes | None
 
 
 class MixerControls(NamedTuple):
@@ -303,27 +306,36 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False,
 
 
 def decks_state(host: VcpiCore) -> DecksState:
-    focus = host.track_focus.snapshot()[0] + 1
-    decks = [(number, track.deck, track.name) for number, track in enumerate(host.engine.tracks, 1)
-             if track is not None and track.source_type == "deck"]
-    if not decks:
-        return DecksState(None, None, None, None, (), 0)
-    playing = [deck for deck in decks if deck[1].get("play")]
-    number, deck, name = next((entry for entry in decks if entry[0] == focus),
-                              playing[0] if playing else decks[0])
+    index = host.track_focus.snapshot()[0]
+    tracks = host.engine.tracks
+    track = tracks[index] if index < len(tracks) else None
+    if track is None or track.source_type != "deck":
+        fallback = None
+        for i, candidate in enumerate(tracks):
+            if candidate is not None and candidate.source_type == "deck":
+                if candidate.deck.get("play"):
+                    fallback = i, candidate
+                    break
+                if fallback is None:
+                    fallback = i, candidate
+        if fallback is None:
+            return DecksState(None, None, None, None, 0, None)
+        index, track = fallback
+    deck = track.deck
 
     loop = deck.get("loop_state") or "off"
     featured = FeaturedDeck(
-        number, current_song_label(deck, name), bool(deck.get("play")),
+        index + 1, current_song_label(deck, track.name), bool(deck.get("play")),
         "ACTIVE" if deck.get("sync_active") else "ARMED" if deck.get("sync") else "OFF",
         _DECK_LOOP_LABELS.get(loop) or loop.upper(),
         deck_loop_display_bars(deck),
         deck.get("loop_bars") if loop == "resize queued" else None,
     )
-    duration = max(0, int(deck.get("duration", 0)))
-    elapsed = max(0, int(deck.get("position", 0)))
+    duration = max(0, deck.get("duration", 0))
+    elapsed = max(0, deck.get("position", 0))
     if duration:
         elapsed = min(elapsed, duration)
+    progress = round(elapsed / duration * _DECK_PROGRESS_STEPS) if duration else 0
     adjustment = (round(deck.get("phase_offset", 0.0), 3) or 0.0,
                   round(deck.get("nudge", 0.0), 2) or 0.0)
     detected = deck.get("bpm") or None
@@ -337,10 +349,8 @@ def decks_state(host: VcpiCore) -> DecksState:
         (round((speed - 1) * 100, 2) or 0.0) if speed is not None else None,
         (round(playback - clock, 1) or 0.0) if playback is not None else None,
     )
-    others = [(n, status, fallback) for n, status, fallback in playing if n != number]
-    return DecksState(featured, (elapsed, duration), adjustment, tempo,
-                      tuple((n, current_song_label(status, fallback)) for n, status, fallback in others[:3]),
-                      max(0, len(others) - 3))
+    return DecksState(featured, (int(elapsed), int(duration)), adjustment, tempo,
+                      progress, deck.get("waveform"))
 
 
 def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
@@ -602,6 +612,7 @@ class _Dashboard(Generic[_Tile]):
         self._wordmark, (left, top) = wordmark(self._fonts[26])
         self._wordmark_position = (32 + left, _HEADER_BASELINE + top)
         self._marquees: dict[int, _Marquee[_Tile]] = {}
+        self._waveform: tuple[bytes, _Tile] | None = None
 
     @property
     def animating(self) -> bool:
@@ -981,126 +992,192 @@ class _Dashboard(Generic[_Tile]):
         return marquee.frame(now, width, repaint, self._image)
 
     @staticmethod
-    def _centered_meter(draw: _Draw, center: int, y: int, position: float | None) -> None:
-        half_width = 54
+    def _centered_meter(draw: _Draw, center: int, y: int, position: float) -> None:
+        half_width = 64
         left, right = center - half_width, center + half_width
         draw.line((left, y, right, y), _LINE, width=3)
         for x, half_height in ((left, 3), (center, 7), (right, 3)):
             draw.line((x, y - half_height, x, y + half_height), _MUTED)
-        if position is not None:
-            marker = center + round(max(-1, min(1, position)) * half_width)
-            draw.line((center, y, marker, y), _ACCENT, width=3)
-            draw.ellipse((marker - 4, y - 4, marker + 4, y + 4), fill=_ACCENT)
+        marker = center + round(position * half_width)
+        draw.line((center, y, marker, y), _ACCENT, width=3)
+        draw.ellipse((marker - 4, y - 4, marker + 4, y + 4), fill=_ACCENT)
+
+    def _deck_pitch_tile(self, pitch: float | None) -> _Tile:
+        tile = self._image((_PITCH_WIDTH, _PITCH_HEIGHT), _BACKGROUND)
+        draw = self._draw(tile)
+        x, top, half = _PITCH_WIDTH - 19, 22, 33
+        draw.line((x, top, x, top + 2 * half), _LINE, width=3)
+        for y in (top, top + half, top + 2 * half):
+            draw.line((x - 6, y, x + 6, y), _MUTED)
+        font = self._fonts[13]
+        draw.text((x, 8), f"-{_PITCH_METER_RANGE}%", _MUTED, font=font, anchor="mm")
+        draw.text((x, _DECK_NUDGE_BASELINE - _DECK_CONTROLS_Y), f"+{_PITCH_METER_RANGE}%",
+                  _MUTED, font=font, anchor="ms")
+        draw.text((x - 14, top + half), "--" if pitch is None else f"{pitch:+.2f}%",
+                  _MUTED if pitch is None else _ACCENT, font=font, anchor="rm")
+        if pitch is not None:
+            position = max(-1, min(1, pitch / _PITCH_METER_RANGE))
+            y = top + half + round(position * half)
+            draw.rounded_rectangle((x - 10, y - 4, x + 10, y + 4), radius=3, fill=_ACCENT)
+            draw.line((x - 6, y, x + 6, y), _TEXT)
+        return tile
+
+    def _deck_waveform(self, levels: bytes) -> _Tile:
+        if self._waveform is not None and self._waveform[0] == levels:
+            return self._waveform[1]
+        width = self._content_width
+        tile = self._image((width, _WAVEFORM_HEIGHT), _BACKGROUND)
+        draw = self._draw(tile)
+        center = _WAVEFORM_HEIGHT // 2
+        draw.line((0, center, width - 1, center), _LINE)
+        for i, level in enumerate(levels):
+            if not level:
+                continue
+            left = i * width // len(levels)
+            right = (i + 1) * width // len(levels) - 2
+            fraction = level / 255
+            half = 1 + round(fraction * (center - 3))
+            fade = max(1, half // 4)
+            if fraction < 0.5:
+                start, end = _WAVEFORM_COLOURS[0], _WAVEFORM_COLOURS[1]
+                blend = fraction * 2
+            else:
+                start, end = _WAVEFORM_COLOURS[1], _WAVEFORM_COLOURS[2]
+                blend = min(1.0, (fraction - 0.5) / 0.32)
+            rgb = tuple(round(a + (b - a) * blend) for a, b in zip(start, end))
+            glow = "#%02x%02x%02x" % tuple(c // 3 for c in rgb)
+            ink = "#%02x%02x%02x" % rgb
+            draw.rectangle((left, center - half, right, center + half), fill=glow)
+            draw.rectangle((left, center - half + fade, right, center + half - fade), fill=ink)
+        self._waveform = levels, tile
+        return tile
 
     def _deck_tiles(self, state: DecksState, previous: DecksState | None, now: float, full: bool
                     ) -> Iterator[tuple[int, int, _Tile]]:
         width = self._content_width
+        info_width = width - _PITCH_WIDTH
         deck = state.featured
         old_deck = previous.featured if previous is not None else None
-        repaint = full or previous is None or deck != old_deck
+        reset = full or previous is None
+        header_changed = (reset or (deck is None) != (old_deck is None)
+                          or (deck is not None and old_deck is not None and
+                              (deck.number != old_deck.number or deck.title != old_deck.title
+                               or deck.playing != old_deck.playing)))
         title = None
         if deck is None:
             self._marquees.pop(_DECK_TITLE_Y, None)
         else:
             title = self._scrolling_text(
-                y=_DECK_TITLE_Y, width=width, height=42, size=34, label=(deck.number, deck.title),
+                y=_DECK_TITLE_Y, width=width, height=40, size=34, label=(deck.number, deck.title),
                 old=(old_deck.number, old_deck.title) if old_deck is not None else None,
-                now=now, repaint=repaint,
+                now=now, repaint=header_changed,
             )
-        if repaint:
-            tile = self._image((width, 88), _BACKGROUND)
+        if header_changed:
+            tile = self._image((width, 64), _BACKGROUND)
             draw = self._draw(tile)
             if deck is None:
                 draw.text((0, 42), "No deck loaded", _TEXT, font=self._fonts[34], anchor="lm")
-                draw.text((0, 79), "Load a deck to see playback here", _MUTED, font=self._fonts[17], anchor="lm")
             else:
                 draw.text((0, 10), f"TRACK {deck.number:02d}", _ACCENT, font=self._fonts[17], anchor="lm")
                 draw.text((width - 1, 10), "PLAYING" if deck.playing else "PAUSED",
                           _GREEN if deck.playing else _AMBER, font=self._fonts[17], anchor="rm")
-                draw.text((0, 78), f"SYNC {deck.sync}", _GREEN if deck.sync == "ACTIVE" else _MUTED,
-                          font=self._fonts[15], anchor="lm")
-                bars = deck.loop_bars
-                length = f"{deck_loop_bars_label(bars)} {'BARS' if bars > 1 else 'BAR'}"
-                if (queued := deck.queued_loop_bars) is not None:
-                    length += f" TO {deck_loop_bars_label(queued)} {'BARS' if queued > 1 else 'BAR'}"
-                draw.text((width - 1, 78), f"LOOP {deck.loop} / {length}",
-                          _GREEN if deck.loop != "OFF" else _MUTED,
-                          font=self._fonts[15], anchor="rm")
                 if title is not None:
                     tile.paste(title, (0, _DECK_TITLE_Y - 54))
             yield 32, 54, tile
         elif title is not None:
             yield 32, _DECK_TITLE_Y, title
-        if full or previous is None or state.adjustment != previous.adjustment:
-            tile = self._image((width, 20), _BACKGROUND)
-            if state.adjustment is not None:
-                phase, nudge = state.adjustment
+
+        tempo = state.tempo
+        old_tempo = previous.tempo if previous is not None else None
+        if reset or tempo != old_tempo:
+            tile = self._image((info_width, 56), _BACKGROUND)
+            if tempo is not None:
                 draw = self._draw(tile)
-                draw.text((0, 10), f"PHASE {phase:+.3f} beats", _TEXT, font=self._fonts[15], anchor="lm")
-                self._centered_meter(draw, width // 2, 10, phase * 2)  # ±0.5 beat.
-                nudge_label = f"NUDGE {nudge:+.2f}" if nudge else "NUDGE OFF"
-                draw.text((width - 1, 10), nudge_label, _ACCENT if nudge else _MUTED,
-                          font=self._fonts[15], anchor="rm")
-            yield 32, 142, tile
-        if full or previous is None or state.tempo != previous.tempo:
-            tile = self._image((width, 44), _BACKGROUND)
-            if (tempo := state.tempo) is not None:
-                draw = self._draw(tile)
-                detected = "--" if tempo.detected is None else f"{tempo.detected:.1f}"
-                playback = "--" if tempo.playback is None else f"{tempo.playback:.1f}"
-                pitch = "--" if tempo.pitch_percent is None else f"{tempo.pitch_percent:+.2f}%"
+                center = info_width // 2
+                side = info_width * 3 // 10
+                draw.rounded_rectangle((side, 0, info_width - side - 1, 55), radius=6, fill=_SURFACE)
+                for x, label, value, colour, size in (
+                    (side // 2, "DETECTED", tempo.detected, _MUTED, 26),
+                    (center, "DECK BPM", tempo.playback, _TEXT, 34),
+                    (info_width - side // 2, "CLOCK", tempo.clock, _TIMING, 26),
+                ):
+                    draw.text((x, 7), label, _ACCENT if x == center else _MUTED,
+                              font=self._fonts[13], anchor="mm")
+                    draw.text((x, 39), "--" if value is None else f"{value:.1f}", colour,
+                              font=self._fonts[size], anchor="ms")
                 delta = "--" if tempo.clock_delta is None else f"{tempo.clock_delta:+.1f}"
-                font = self._fonts[15]
-                draw.text((0, 12), f"DETECTED {detected}", _MUTED, font=font, anchor="lm")
-                draw.text((width // 2, 12), f"DECK {playback} BPM", _TEXT, font=font, anchor="mm")
-                draw.text((width - 1, 12), f"CLOCK {tempo.clock:.1f}", _TIMING, font=font, anchor="rm")
-                draw.text((0, 32), f"PITCH {pitch}", _ACCENT, font=font, anchor="lm")
-                position = None if tempo.pitch_percent is None else tempo.pitch_percent / _PITCH_METER_RANGE
-                self._centered_meter(draw, width // 2, 32, position)
-                draw.text((width - 1, 32), f"{delta} BPM vs CLOCK", _MUTED, font=font, anchor="rm")
-            yield 32, 164, tile
-        if full or previous is None or state.timing != previous.timing:
-            tile = self._image((width, 31), _BACKGROUND)
+                draw.text((center, 48), f"{delta} BPM vs CLOCK", _MUTED, font=self._fonts[11], anchor="mm")
+            yield 32, _DECK_CONTROLS_Y, tile
+        pitch = tempo.pitch_percent if tempo is not None else None
+        old_pitch = old_tempo.pitch_percent if old_tempo is not None else None
+        if reset or pitch != old_pitch or (tempo is None) != (old_tempo is None):
+            tile = (self._deck_pitch_tile(pitch) if tempo is not None
+                    else self._image((_PITCH_WIDTH, _PITCH_HEIGHT), _BACKGROUND))
+            yield 32 + info_width, _DECK_CONTROLS_Y, tile
+
+        if full or previous is None or deck != old_deck or state.adjustment != previous.adjustment:
+            tile = self._image((info_width, 54), _BACKGROUND)
             draw = self._draw(tile)
+            if deck is None:
+                draw.text((0, 12), "Load a deck to see playback here", _MUTED, font=self._fonts[17], anchor="lm")
+            else:
+                bars = deck.loop_bars
+                length = f"{deck_loop_bars_label(bars)} {'BARS' if bars > 1 else 'BAR'}"
+                if (queued := deck.queued_loop_bars) is not None:
+                    length += f" TO {deck_loop_bars_label(queued)} {'BARS' if queued > 1 else 'BAR'}"
+                draw.text((0, 8), f"LOOP {deck.loop} / {length}",
+                          _GREEN if deck.loop != "OFF" else _MUTED,
+                          font=self._fonts[15], anchor="lm")
+                draw.text((0, 25), f"SYNC {deck.sync}", _GREEN if deck.sync == "ACTIVE" else _MUTED,
+                          font=self._fonts[15], anchor="lm")
+                if state.adjustment is not None:
+                    phase, nudge = state.adjustment
+                    nudge_label = f"NUDGE {nudge:+.2f}" if nudge else "NUDGE OFF"
+                    draw.text((0, _DECK_NUDGE_BASELINE - _DECK_STATUS_Y), nudge_label,
+                              _ACCENT if nudge else _MUTED, font=self._fonts[15], anchor="ls")
+                    draw.text((width // 2, 25), f"PHASE {phase:+.3f} beats", _TEXT,
+                              font=self._fonts[15], anchor="mm")
+                    self._centered_meter(draw, width // 2, 43, phase * 2)  # ±0.5 beat.
+            yield 32, _DECK_STATUS_Y, tile
+
+        playhead = round(state.progress * (width - 1) / _DECK_PROGRESS_STEPS)
+        old_playhead = round(previous.progress * (width - 1) / _DECK_PROGRESS_STEPS) if previous is not None else 0
+        if full or previous is None or state.timing != previous.timing or playhead != old_playhead:
+            tile = self._image((width, 24), _BACKGROUND)
             if state.timing is not None:
+                draw = self._draw(tile)
                 elapsed, total = state.timing
-                draw.text((0, 11), _time_label(elapsed), _TEXT, font=self._fonts[20], anchor="lm")
+                draw.text((0, 8), _time_label(elapsed), _TEXT, font=self._fonts[17], anchor="lm")
                 remaining = f"-{_time_label(total - elapsed)}" if total else "--:--"
-                draw.text((width - 1, 11), remaining, _MUTED, font=self._fonts[20], anchor="rm")
-                draw.rectangle((0, 24, width - 1, 29), fill=_LINE)
-                filled = round(width * elapsed / total) if total else 0
-                if filled:
-                    draw.rectangle((0, 24, filled - 1, 29), fill=_TIMING)
-            yield 32, 208, tile
-        old_others = previous.others if previous is not None else ()
-        repaint = full or previous is None or (state.others, state.hidden) != (old_others, previous.hidden)
-        tile = None
-        if repaint:
-            tile = self._image((width, 77), _BACKGROUND)
-            draw = self._draw(tile)
-            draw.line((0, 0, width - 1, 0), _LINE)
-            draw.text((0, 11), "OTHER PLAYING DECKS", _MUTED, font=self._fonts[15], anchor="lm")
-            if state.hidden:
-                draw.text((width - 1, 11), f"+{state.hidden} more", _MUTED, font=self._fonts[15], anchor="rm")
-            if not state.others:
-                draw.text((0, 32), "None", _MUTED, font=self._fonts[17], anchor="lm")
-        for row, label in enumerate(state.others):
-            y = _OTHER_DECK_FIRST_ROW_Y + row * _OTHER_DECK_ROW_HEIGHT
-            title = self._scrolling_text(
-                y=y, width=width - 32, height=_OTHER_DECK_ROW_HEIGHT, size=17, label=label,
-                old=old_others[row] if row < len(old_others) else None, now=now, repaint=repaint,
-            )
-            if tile is not None:
-                draw.text((0, y - _OTHER_DECK_TOP + _OTHER_DECK_ROW_HEIGHT // 2), f"{label[0]:02d}", _ACCENT,
-                          font=self._fonts[17], anchor="lm")
-                if title is not None:
-                    tile.paste(title, (32, y - _OTHER_DECK_TOP))
-            elif title is not None:
-                yield 64, y, title
-        for row in range(len(state.others), len(old_others)):
-            self._marquees.pop(_OTHER_DECK_FIRST_ROW_Y + row * _OTHER_DECK_ROW_HEIGHT, None)
-        if tile is not None:
-            yield 32, _OTHER_DECK_TOP, tile
+                draw.text((width - 1, 8), remaining, _MUTED, font=self._fonts[17], anchor="rm")
+                draw.rectangle((0, 18, width - 1, 22), fill=_LINE)
+                if playhead:
+                    draw.rectangle((0, 18, playhead, 22), fill=_TIMING)
+            yield 32, 232, tile
+
+        wave_changed = (full or previous is None or (deck is None) != (old_deck is None)
+                        or state.waveform != previous.waveform)
+        if wave_changed or (state.waveform and playhead != old_playhead):
+            left, right = 0, width
+            if not wave_changed:
+                align = self._layout.alignment
+                left = min(playhead, old_playhead) // align * align
+                right = (max(playhead, old_playhead) // align + 1) * align
+            tile = self._image((right - left, _WAVEFORM_HEIGHT), _BACKGROUND)
+            if state.waveform:
+                tile.paste(self._deck_waveform(state.waveform), (-left, 0))
+                x = playhead - left
+                self._draw(tile).line((x, 0, x, _WAVEFORM_HEIGHT - 1), _TEXT)
+            elif deck is not None:
+                draw = self._draw(tile)
+                draw.line((0, 28, width - 1, 28), _LINE)
+                label = "WAVEFORM PENDING" if state.waveform is None else "WAVEFORM UNAVAILABLE"
+                position = (width // 2, 28)
+                font = self._fonts[13]
+                half = round(font.getlength(label) / 2) + 10
+                draw.rectangle((position[0] - half, 18, position[0] + half, 38), fill=_BACKGROUND)
+                draw.text(position, label, _MUTED, font=font, anchor="mm")
+            yield 32 + left, _WAVEFORM_Y, tile
 
     def _mixer_tiles(self, state: MixerState, previous: MixerState | None
                      ) -> Iterator[tuple[int, int, _Tile]]:
