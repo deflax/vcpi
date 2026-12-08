@@ -115,39 +115,42 @@ In standalone Pure Data, enable DSP and configure a MIDI input; vcpi handles
 audio processing when hosted in plugdata. The patch itself accepts all MIDI
 channels, so use vcpi's routing to select which channel reaches the track.
 
-### Colundi sine
+### Colundi
 
-`colundi-sine` plays up to four notes at once using pure sine waves. It embeds
-the tuning from `patches/Colundi-full-everyOne.scl`: MIDI note 0 is 10.8 Hz
+`colundi` is a four-voice additive instrument with the 128 absolute pitches
+from `Colundi-full-everyOne.scl` embedded in the patch. MIDI note 0 is 10.8 Hz
 and MIDI note 78 is 440 Hz. The steps are uneven and do not repeat by octave.
-Velocity controls loudness, and the lowest notes may be inaudible on your speakers.
+
+| Preset | MIDI CC | Value | Sound |
+|---|---:|---:|---|
+| Sine (default) | 20 | 0–31 | One sine per note, sustained until release |
+| Bell | 20 | 32–63 | Bright partials fade into a lingering low hum |
+| Wood | 20 | 64–95 | A short, dry mallet strike with no long tail |
+| Glass | 20 | 96–127 | A bright clink with a shimmering tail from closely spaced pitches |
+| Pad | 21 | 0–31 | A slow, airy swell with a long release |
+| Organ | 21 | 32–63 | A steady drawbar-like tone with a short release |
+| Skin | 21 | 64–95 | A pitched drum strike with a low body and a short snap |
+| Bass | 21 | 96–127 | A deep, gated bass with octave body and a short pluck |
+
+Select a preset with the radio control in Pure Data or plugdata, or send
+MIDI CC 20 or 21 from a controller on the routed channel when using vcpi.
+A preset change affects only new notes. Bell, Wood, Glass, and Skin ring
+out after note-off. All presets pick their partials from the same absolute
+Colundi pitches.
 
 ```text
-track 1 pd colundi-sine
+track 1 pd colundi
 set 1 .midi_in 1
 audio start
 note 1 78 --velocity 100 --duration-ms 800
 ```
 
-In standalone Pure Data, open `patches/colundi-sine.pd`, enable DSP, and select
-a MIDI input. The `.scl` file is not needed at playback or session restore.
+For Bass, select the preset and try MIDI note 16, which layers a 45 Hz
+fundamental with its 90 Hz octave. For Pad, hold notes for about a second
+to hear the full swell.
 
-### Colundi bell
-
-`colundi-bell` uses the same absolute pitches to build each strike. The MIDI
-note sets the main pitch; up to four other sine tones snap to nearby Colundi
-frequencies. The bright tones decay first, leaving a lower hum and the
-main pitch. Velocity controls loudness. Notes ring out even after note-off,
-with up to four overlapping strikes.
-
-```text
-track 1 pd colundi-bell
-set 1 .midi_in 1
-audio start
-note 1 78 --velocity 100 --duration-ms 80
-```
-
-The tuning is embedded, so the patch also works on its own in Pure Data.
+In standalone Pure Data, open `patches/colundi.pd`, enable DSP, and select a
+MIDI input. The `.scl` file is not needed at playback or session restore.
 
 ### TB-303-style acid bass
 
