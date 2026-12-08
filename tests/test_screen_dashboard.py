@@ -366,7 +366,7 @@ class ScreenDashboardTests(unittest.TestCase):
                 self.assertEqual(image.tobytes(), fresh.tobytes())
                 self.assertEqual(image.getpixel((386, 154)), (0, 0, 0))  # No card behind the rail.
                 # Sample the fader handle, away from its white center stripe.
-                accent = ImageColor.getrgb("#b050f1")
+                accent = ImageColor.getrgb("#8404D9")
                 thumb = [y for y in range(137, 214) if image.getpixel((436, y)) == accent]
                 if speed is None:
                     self.assertFalse(thumb)
@@ -817,6 +817,7 @@ class ScreenDashboardTests(unittest.TestCase):
         left, top, right, bottom = bounds
         self.assertTrue(region[0] <= left < right <= region[2])
         self.assertTrue(region[1] < top < bottom < region[3])
+        self.assertIn(ImageColor.getrgb("#8404D9"), (colour for _, colour in known.crop(bounds).getcolors()))
 
     def test_page_switch_replaces_previous_pixels_and_gain_repaints_controls(self):
         dashboard = Dashboard((480, 320))

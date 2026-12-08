@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 _BACKGROUND = "#000000"
 _TEXT = "#ffffff"
 _MUTED = "#c2bacb"
-_ACCENT = "#b050f1"  # Logo purple, lightened just enough for small LCD labels.
+_ACCENT = "#8404D9"
 _TIMING = "#ffe037"
 _GREEN = "#00c600"
 _AMBER = "#ffc673"
@@ -624,7 +624,7 @@ class _Dashboard(Generic[_Tile]):
         image.paste(self._wordmark, self._wordmark_position)
         if SHORT_REVISION is not None:
             revision_x = self._wordmark_position[0] + self._wordmark.width + 10
-            draw.text((revision_x, _HEADER_BASELINE), SHORT_REVISION, _MUTED, font=self._fonts[13], anchor="ls")
+            draw.text((revision_x, _HEADER_BASELINE), SHORT_REVISION, _ACCENT, font=self._fonts[13], anchor="ls")
         name = "TRACK FOCUS" if page == "track" else "SIGNAL CHECK" if page == "signal" else page.upper()
         label = f"{SCREEN_PAGES.index(page) + 1}/{len(SCREEN_PAGES)}  {name}"
         right = 32 + self._content_width
