@@ -255,6 +255,8 @@ class _OwnerRuntime:
                 self._queue_parameter_log(index, None, "loop", loop)
             elif action in ("phase_reset", "phase_cycle") or (action == "jog" and result is None):
                 self._queue_parameter_log(index, None, "phase_offset", deck["phase_offset"])
+            elif action == "pitch_adjust" and result is not None:
+                self._queue_parameter_log(index, None, "pitch", result)
             elif action == "cue_set":
                 self._queue_parameter_log(index, None, "cue", deck["cue"])
             elif action == "beat_jump" and result is True:

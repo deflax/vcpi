@@ -199,6 +199,9 @@ On Decks, long labels scroll so you can read the full text. For the featured
 deck, it shows the phase offset in beats and on a centered
 meter: left means delayed, right means advanced. It also shows the momentary
 nudge value while a nudge is active.
+The pitch meter compares playback speed with the song’s original speed; the
+BPM readouts compare the detected song tempo, current playback tempo, and
+shared clock side by side. See the [Decks example](dashboard.md#decks--screen-decks).
 
 Playlist shows up to seven songs per page in the controller's tempo order, with
 their original slot numbers, artist and title (falling back to the playlist

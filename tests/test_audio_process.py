@@ -227,6 +227,50 @@ class AudioProcessTests(unittest.TestCase):
         self.assertTrue(engine.tracks[0].deck["play"])
         self.assertEqual(engine.tracks[0].deck["phase_offset"], 3 / 128)
 
+    def test_k2_manual_pitch_follows_the_focused_deck_and_leaves_sync_in_charge(self):
+        self.load_track(1, "Pitch deck")
+        host, engine = self.host, self.host.engine
+        host.track_focus.select(1)
+        host.screen_pages.enable_follow()
+        host.screen_pages.activity("mixer")
+
+        def midi(status, number, value):
+            host.xonek2.on_midi(([status, number, value], 0))
+
+        def assert_pitch(expected, *, sync):
+            engine.sync_state()
+            track = engine.tracks[1]
+            self.assertAlmostEqual(track.deck["pitch"], expected)
+            self.assertAlmostEqual(track.plugin.values["pitch"], expected)
+            self.assertEqual(track.deck["sync"], sync)
+            self.assertEqual(track.deck["phase_offset"], 0)
+
+        engine.set_parameter(1, "pitch", 1.25)
+        engine.set_parameter(1, "sync", True)
+        midi(0x9E, 32, 127)  # Hold E.
+        midi(0xBE, 20, 3)
+        midi(0x9E, 13, 127)  # Reset also leaves a synced deck alone.
+        midi(0x8E, 13, 127)
+        assert_pitch(1.25, sync=True)
+
+        host.screen_pages.activity("mixer")
+        midi(0x9E, 39, 127)  # Disable Sync and turn immediately; no cache refresh between gestures.
+        midi(0x8E, 39, 127)
+        for delta in (3, 5, 127):
+            midi(0xBE, 20, delta)
+        assert_pitch(1.95, sync=False)
+        self.assertEqual(host.screen_pages.snapshot(), ("decks", "follow"))
+
+        for delta, count, expected in ((63, 3, 16), (64, 6, -16), (1, 1, -15.9)):
+            with self.subTest(expected=expected):
+                for _ in range(count):
+                    midi(0xBE, 20, delta)
+                assert_pitch(expected, sync=False)
+        midi(0x9E, 13, 127)
+        midi(0x8E, 13, 127)
+        midi(0x8E, 32, 127)
+        assert_pitch(0, sync=False)
+
     def test_beatstep_resumes_only_decks_paused_by_stop(self):
         self.load_track(0, "playing")
         self.load_track(1, "paused")

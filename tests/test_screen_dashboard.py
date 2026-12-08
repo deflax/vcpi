@@ -251,7 +251,8 @@ class ScreenDashboardTests(unittest.TestCase):
         tracks[2].deck.update(phase_offset=-0.25)
         focus.select(2)
         host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus,
-                                               engine=SimpleNamespace(tracks=tracks)))
+                                               engine=SimpleNamespace(tracks=tracks),
+                                               timeline=SimpleNamespace(cached_snapshot=SimpleNamespace(bpm=120))))
         focused = screen_state(host)
         assert isinstance(focused, DecksState) and focused.featured is not None
         self.assertEqual((focused.featured.number, focused.featured.title, focused.featured.playing),
@@ -268,7 +269,7 @@ class ScreenDashboardTests(unittest.TestCase):
 
         dashboard = Dashboard((480, 320))
         (_, _, image), = dashboard.updates(playing)
-        meter_region = (176, 160, 304, 180)
+        meter_region = (176, 142, 304, 162)
         advanced_meter = image.crop(meter_region)
         previous = playing
         for field, expected in (("nudge", (0.125, 0)), ("phase_offset", (0, 0))):
@@ -296,13 +297,60 @@ class ScreenDashboardTests(unittest.TestCase):
         self.assertGreater((right[0] + right[2]) / 2, centered_meter.width / 2)
         self.assertEqual(pages.page, "decks")
 
+    def test_deck_pitch_compares_applied_speed_with_source_and_live_clock(self):
+        pages = ScreenPages()
+        pages.select("decks")
+        deck = {"track_title": "Breaks", "play": True}
+        track = SimpleNamespace(name="Deck", source_type="deck", deck=deck)
+        clock = SimpleNamespace(bpm=126, running=False)  # The clock still sets deck tempo when transport stops.
+        host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
+                                               engine=SimpleNamespace(tracks=[track]),
+                                               timeline=SimpleNamespace(cached_snapshot=clock)))
+        panel = Dashboard((480, 320))
+        svg = SvgDashboard()
+        deck.update(bpm=120, playback_speed=1.05, pitch=-12, sync=True, sync_active=True)
+        previous = screen_state(host)
+        (_, _, image), = panel.updates(previous)
+        for i, (bpm, speed, clock_bpm, playback, pitch, delta) in enumerate((
+            (120, 1.05, 126, "126.0", "+5.00%", "+0.0"),
+            (120, 1.05, 124, "126.0", "+5.00%", "+2.0"),
+            (120, 0.95, 124, "114.0", "-5.00%", "-10.0"),
+            (120, 1.4, 124, "168.0", "+40.00%", "+44.0"),
+            (0, 1.4, 124, "--", "+40.00%", "--"),
+            (0, None, 124, "--", "--", "--"),
+        )):
+            with self.subTest(bpm=bpm, speed=speed, clock=clock_bpm):
+                deck["bpm"], clock.bpm = bpm, clock_bpm
+                if speed is not None:
+                    deck["playback_speed"] = speed
+                else:
+                    deck.pop("playback_speed")
+                if i == 2:
+                    deck.update(sync=False, sync_active=False, pitch=-5)
+                state = screen_state(host)
+                frame = svg.frame(state, now=i)
+                assert frame is not None
+                detected = f"{bpm:.1f}" if bpm else "--"
+                for label in (f"DETECTED {detected}", f"DECK {playback} BPM", f"CLOCK {clock_bpm:.1f}",
+                              f"PITCH {pitch}", f"{delta} BPM vs CLOCK"):
+                    self.assertIn(f">{label}</text>".encode(), frame)
+                patches = list(panel.updates(state, previous))
+                if i == 1:  # A clock-only change updates just the tempo tile on the USB display.
+                    self.assertEqual(len(patches), 1)
+                for x, y, tile in patches:
+                    image.paste(tile, (x, y))
+                (_, _, fresh), = panel.updates(state)
+                self.assertEqual(image.tobytes(), fresh.tobytes())
+                previous = state
+
     def test_decks_page_repaints_when_only_the_loop_size_changes(self):
         pages = ScreenPages()
         pages.select("decks")
         deck = {"track_title": "Breaks", "play": True}
         track = SimpleNamespace(name="Deck", source_type="deck", deck=deck)
         host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
-                                               engine=SimpleNamespace(tracks=[track])))
+                                               engine=SimpleNamespace(tracks=[track]),
+                                               timeline=SimpleNamespace(cached_snapshot=SimpleNamespace(bpm=120))))
         dashboard = Dashboard((480, 320))
         svg = SvgDashboard()
         previous = screen_state(host)
@@ -371,7 +419,8 @@ class ScreenDashboardTests(unittest.TestCase):
             pages = ScreenPages()
             tracks = [deck("both", 2), deck("both", 1)]
             host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
-                                                   engine=SimpleNamespace(tracks=tracks)))
+                                                   engine=SimpleNamespace(tracks=tracks),
+                                                   timeline=SimpleNamespace(cached_snapshot=SimpleNamespace(bpm=120))))
             host.xonek2 = XoneK2Controller(host.engine, host.track_focus, pages)
             track_display = SvgDashboard()
             for index, (name, label) in enumerate(expected.items(), 1):
@@ -563,14 +612,13 @@ class ScreenDashboardTests(unittest.TestCase):
         dashboard = Dashboard((480, 320))
         featured = FeaturedDeck(1, "Artist - A song title that cannot fit on the featured deck", False, "OFF", "OFF", 16)
         others = ((2, "Second Artist - A long song title in the playing decks list"), (3, "Short - Song"))
-        state = DecksState(featured, (0, 120), (0, 0), others, 0)
+        state = DecksState(featured, (0, 120), (0, 0), None, others, 0)
         (_, _, image), = dashboard.updates(state, now=0)
         initial = image.copy()
         self.assertEqual(list(dashboard.updates(state, state, now=0.5)), [])
 
         patches = list(dashboard.updates(state, state, now=1.5))
-        self.assertEqual([(x, y, patch.size) for x, y, patch in patches],
-                         [(32, 84, (416, 48)), (64, 246, (384, 21))])
+        self.assertEqual(len(patches), 2)
         for x, y, patch in patches:
             # Half a second of scrolling moves the title eight pixels left.
             self.assertEqual(patch.crop((0, 0, patch.width - 8, patch.height)).tobytes(),
@@ -578,7 +626,8 @@ class ScreenDashboardTests(unittest.TestCase):
             image.paste(patch, (x, y))
 
         # The featured title comes back to its beginning without a playback update.
-        title_bounds = (32, 84, 448, 132)
+        x, y, patch = patches[0]
+        title_bounds = (x, y, x + patch.width, y + patch.height)
         initial_title = initial.crop(title_bounds).tobytes()
         for tick in range(16, 1000):
             for x, y, patch in dashboard.updates(state, state, now=tick / 10):
@@ -696,7 +745,7 @@ class ScreenDashboardTests(unittest.TestCase):
     def test_page_switch_replaces_previous_pixels_and_gain_repaints_controls(self):
         dashboard = Dashboard((480, 320))
         overview = DashboardState("120.0", "Internal", "STOPPED", 1, 0, _STOPPED_MASTER, _CLOSED_CUE, 10, 0)
-        decks = DecksState(None, None, None, (), 0)
+        decks = DecksState(None, None, None, None, (), 0)
         controls = MixerControls(-6.0, (0, 0, 0), False, False)
         mixer = MixerState(0, MasterStrip(-1.9, None), True, tuple(MixerStrip(i, i == 1, controls) for i in range(1, 9)))
         for state, previous in ((decks, overview), (mixer, decks), (overview, mixer)):

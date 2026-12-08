@@ -23,13 +23,24 @@ below the timing readouts.
 
 ## Decks — `screen decks`
 
-The featured deck shows playback progress, sync, loop state and length in bars,
-and phase offset. If the loop is off or waiting to start, it shows the selected
-length. A queued resize shows both the current and selected lengths
+The featured deck shows playback progress, sync, loop length, and phase offset.
+It also compares the song’s detected BPM, the deck’s playback BPM, and the
+shared clock BPM. The centered pitch meter shows how far playback is from
+original speed, including any sync or nudge adjustment. It spans ±16%;
+the signed percentage still shows the full change outside that range.
+`BPM vs CLOCK` shows how much faster or slower the deck is than the shared
+clock. If there’s no detected beat grid, playback BPM and the clock difference
+are shown as `--`.
+On the Xone:K2, turn Sync and Phones Shift off, then hold **E** and turn the
+lower-left encoder to adjust manual pitch. Press the encoder while holding
+**E** to reset to original speed.
+
+If the loop is off or waiting to start, it shows the selected length. A queued
+resize shows both the current and selected lengths
 (`LOOP RESIZE / 32 BARS TO 1/32 BAR`). A queued exit shows the length still in effect.
 Other playing decks are listed below it.
 
-![Decks showing Night Drive on track 2 with active sync and looping, plus two other playing decks](images/dashboard/decks.png)
+![Decks showing Night Drive on track 2 at 126 BPM, pitched up 5% from the detected 120 BPM and 0.5 BPM faster than the clock](images/dashboard/decks.png)
 
 ## Mixer — `screen mixer`
 

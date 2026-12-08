@@ -252,7 +252,7 @@ replug the K2 while vcpi is running, reopen the ports manually. Use
 | Three pot rows, top to bottom | High, mid, and low EQ on all four strips. |
 | Top encoders | Turn to step loop length; press to toggle that strip's deck loop. |
 | Four buttons just above the faders | Focus tracks 1–4. A button flashes red when its strip's post-fader peak reaches 0 dBFS, even if another strip is focused or headphone preview is off. Otherwise, only the focused strip lights. |
-| Lower left encoder | While playing, turn to adjust the focused deck's phase by 1/128 beat per step (−0.5 to +0.5 beats). While paused, turn to seek ¼, 1, or 2½ beats per step depending on turn speed. This uses the song's beat grid whether **Sync** is on or off. Without a grid, the steps are 0.1, 0.4, and 1 second. Reversing direction goes back to fine steps. Press to reset phase to zero. With **Phones Shift** on, turning adjusts headphone volume and pressing does nothing. |
+| Lower left encoder | While playing, turn to adjust the focused deck's phase by 1/128 beat per step (−0.5 to +0.5 beats). While paused, turn to seek ¼, 1, or 2½ beats per step depending on turn speed. This uses the song's beat grid whether **Sync** is on or off. Without a grid, the steps are 0.1, 0.4, and 1 second. Reversing direction goes back to fine steps. Press to reset phase to zero. Hold **E** to adjust or reset manual pitch instead. With **Phones Shift** on, turning adjusts headphone volume and pressing does nothing. |
 | Lower right encoder | Turn to browse songs by BPM in the focused deck; press to load. With **Phones Shift** on, turning adjusts the headphone cue/master blend and pressing cannot load a song. |
 | Exit Setup (bottom right) | Flashes red when the master output peaks at 0 dBFS or higher. |
 
@@ -271,9 +271,16 @@ Songs without a detected BPM use 120 BPM for the warning.
 | Grid row, top to bottom | Left | Center-left | Center-right | Right |
 |---|---|---|---|---|
 | 1 | Play/pause | Cue jump | Cue set | Sync |
-| 2 (E–H) | — | — | — | Cancel staged song |
+| 2 (E–H) | Hold for manual pitch | — | — | Cancel staged song |
 | 3 (I–L) | Jump back 4 bars | Jump back 1 bar | Jump forward 1 bar | Jump forward 4 bars |
 | 4 (M–P) | Hold nudge slower | Cycle phase (0, +0.5, −0.5) | Hold nudge faster | Toggle **Phones Shift** (red note 27) |
+
+To adjust pitch on the focused deck, turn **Sync** off with **D** and make
+sure **Phones Shift** is off. Hold **E** and turn the lower-left encoder to
+change pitch by 0.1 percentage points per detent, from −16% to +16%. While
+holding **E**, press the encoder to reset pitch to 0%. Let go of **E** to
+return to phase/seek. This won't turn Sync off for you. In **Follow** mode,
+the adjustment brings up the Decks page.
 
 In **Follow** mode, turning or pressing the lower-right encoder with Phones
 Shift off shows the focused deck's Playlist without moving track focus.

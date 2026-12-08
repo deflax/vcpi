@@ -80,7 +80,7 @@ class XoneK2Tests(unittest.TestCase):
         self.tap(39)
         self.tap(39)
         self.tap(13)
-        for note in (32, 33, 34):  # E, F and G no longer issue deck controls.
+        for note in (32, 33, 34):  # E is a modifier only; F and G are unassigned.
             self.tap(note)
         self.assertEqual(self.engine.enqueue_param_change.call_args_list, [
             call(0, "loop_bars", 8, generation=2), call(0, "loop_bars", 16, generation=2),
@@ -219,6 +219,29 @@ class XoneK2Tests(unittest.TestCase):
             call(0, "jog", (steps, scale), generation=2)
             for steps, scale in ((1, 1), (1, 1), (1, 4), (1, 10), (-1, 1), (-3, 10), (-1, 1))
         ] + [call(1, "jog", (-1, 1), generation=3)])
+
+    def test_pitch_shift_preserves_headphones_and_restores_phase_on_release(self):
+        cue = self.k2._cue = Mock()
+        self.tap(41)
+        self.midi(0x9E, 32, 127)
+        self.cc(20, 127)
+        self.tap(13)
+        self.tap(27)  # Phones Shift still wins with E held.
+        self.cc(20, 2)
+        self.tap(13)
+        self.tap(27)
+        self.focus.select(4)  # No deck: do not fall back to another track.
+        self.cc(20, 1)
+        self.tap(13)
+        self.focus.select(1)
+        self.midi(0x9E, 32, 0)
+        self.cc(20, 1)
+        self.tap(13)
+        self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
+            call(1, "pitch_adjust", -0.1, generation=3), call(1, "pitch_adjust", 0, generation=3),
+            call(1, "jog", (1, 1), generation=3), call(1, "phase_reset", generation=3),
+        ])
+        cue.adjust.assert_called_once_with("level", 0.04)
 
     def test_accepted_navigation_flashes_the_matching_pad_once_or_twice(self):
         port = Mock(spec=MidiOutPort)

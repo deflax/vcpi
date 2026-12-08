@@ -227,24 +227,7 @@ class AudioEngine:
                 plugin = effects[fx_index]
             else:
                 plugin = track.plugin
-            nudge_release = (name == "nudge" and value == 0 and fx_index is None
-                             and track.source_type == "deck" and plugin.nudge != 0)
-            setattr(plugin, name, value)
-            actual = plain_value(getattr(plugin, name))
-            self.parameter_values.setdefault(id(plugin), {})[name] = actual
-            raw = display = None
-            try:
-                descriptor = (plugin.parameter_descriptor(name)
-                              if hasattr(plugin, "parameter_descriptor")
-                              else plugin.parameters[name])
-                raw, display = descriptor.raw_value, descriptor.string_value
-            finally:
-                self._applied_updates.append(
-                    ("parameter", index, fx_index, name, actual, raw, display))
-            if nudge_release:
-                logger.info("track %d phase_offset -> %+.6f beats (after nudge)",
-                            index + 1, plugin.phase_offset)
-            return actual
+            return self._apply_parameter(index, fx_index, plugin, name, value)
         if operation == "deck":
             index, action, value, generation = arguments
             track = self._control_track(index)
@@ -255,6 +238,16 @@ class AudioEngine:
             if track.render_owner is not None:
                 return track.render_owner.request(
                     "deck_command", action=action, value=value).get("result")
+            if action == "pitch_adjust":
+                # Resolve each step on the track owner, not against a possibly stale MIDI cache.
+                plugin = track.plugin
+                if plugin.sync:
+                    return
+                current = plugin.pitch
+                target = max(-16.0, min(16.0, current + value)) if value else 0.0
+                if target != current:
+                    return self._apply_parameter(index, None, plugin, "pitch", target)
+                return
             if action == "jog":
                 return track.plugin.native.deck_command(action, *value)
             return track.plugin.native.deck_command(action, value)
@@ -278,6 +271,24 @@ class AudioEngine:
                 self.runner.barrier()
             return
         raise ValueError(f"unknown audio control: {operation}")
+
+    def _apply_parameter(self, index, fx_index, plugin, name, value):
+        nudge_release = (name == "nudge" and value == 0 and fx_index is None
+                         and self.tracks[index].source_type == "deck" and plugin.nudge != 0)
+        setattr(plugin, name, value)
+        actual = plain_value(getattr(plugin, name))
+        self.parameter_values.setdefault(id(plugin), {})[name] = actual
+        raw = display = None
+        try:
+            descriptor = (plugin.parameter_descriptor(name)
+                          if hasattr(plugin, "parameter_descriptor")
+                          else plugin.parameters[name])
+            raw, display = descriptor.raw_value, descriptor.string_value
+        finally:
+            self._applied_updates.append(("parameter", index, fx_index, name, actual, raw, display))
+        if nudge_release:
+            logger.info("track %d phase_offset -> %+.6f beats (after nudge)", index + 1, plugin.phase_offset)
+        return actual
 
     def _apply_mixer_controls(self, controls):
         """Publish adjacent mixer edits with one callback acknowledgment."""

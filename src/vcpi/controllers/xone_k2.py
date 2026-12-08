@@ -29,6 +29,8 @@ PLAY = 36
 NUDGE_DOWN, PHASE_CYCLE, NUDGE_UP = 24, 25, 26
 PAD_ACTIONS = {PLAY: "play_toggle", 37: "cue_jump", 38: "cue_set", 39: "sync",
                NUDGE_DOWN: "nudge_down", PHASE_CYCLE: "phase_cycle", NUDGE_UP: "nudge_up"}
+PITCH_SHIFT = 32  # Grid E, held while using the lower-left encoder.
+PITCH_STEP = 0.1  # Percentage points per detent.
 SONG_CANCEL = 35
 JUMP_BARS = {28: -4, 29: -1, 30: 1, 31: 4}
 JUMP_NOTES = {bars * 4: note for note, bars in JUMP_BARS.items()}
@@ -37,7 +39,7 @@ JUMP_REPEAT_DELAY = 0.35
 JUMP_REPEAT_INTERVALS = (0.26, 0.20, 0.16)
 PHONES_SHIFT = 27
 HANDLED_NOTES = {*LOOP_NOTES, *FOCUS_NOTES, *PAD_ACTIONS, *JUMP_BARS,
-                 PHASE_RESET, SONG_LOAD, SONG_CANCEL, PHONES_SHIFT}
+                 PHASE_RESET, SONG_LOAD, SONG_CANCEL, PITCH_SHIFT, PHONES_SHIFT}
 FEEDBACK_NOTES = (*LOOP_NOTES, PLAY, 39, PHONES_SHIFT)
 
 
@@ -305,7 +307,10 @@ class XoneK2Controller:
                         self._cue.adjust("mix", delta * 0.05)
                 self._pages.activity("overview")
             elif cc == PHASE_CC:
-                self._jog(delta)
+                if PITCH_SHIFT in self._pressed:
+                    self._pitch(delta)
+                else:
+                    self._jog(delta)
             else:
                 self._song(delta)
             return
@@ -358,6 +363,13 @@ class XoneK2Controller:
         self._jog_target, self._jog_elapsed = target, 0.0
         self._engine.enqueue_deck_command(index, "jog", (delta, scale), generation=track.generation)
 
+    def _pitch(self, delta):
+        index, _ = self._focus.snapshot()
+        track = self._engine.tracks[index]
+        if _deck(track) is not None:
+            self._engine.enqueue_deck_command(index, "pitch_adjust", delta * PITCH_STEP,
+                                              generation=track.generation)
+
     def _param_state(self, index, track, field, default):
         key = (index, track.generation, field)
         observed = track.deck.get(field, default)
@@ -381,10 +393,16 @@ class XoneK2Controller:
             self._jog_target = None
             self.refresh_leds()
             return
+        if note == PITCH_SHIFT:
+            self._jog_target = None
+            return
         if note in FOCUS_NOTES:
             self._focus.select(note - FOCUS_NOTES.start, reselect=True)
             return
         if note in (PHASE_RESET, SONG_LOAD) and self._phones_shift:
+            return
+        if note == PHASE_RESET and PITCH_SHIFT in self._pressed:
+            self._pitch(0)
             return
         if note == SONG_LOAD:
             self._song(0)
@@ -518,6 +536,15 @@ class XoneK2Controller:
              deck.get("phase_offset", 0.0) if deck is not None else "-", index + 1,
              deck_available, "turn: 1/128 beat/step playing; paused: ¼–2½ beats/step "
                              "(0.1–1 s/step without grid); press: reset phase")
+        pitch_available = deck_available
+        if deck is not None:
+            if self._phones_shift:
+                pitch_available = ("unavailable", "turn Phones Shift off")
+            elif deck.get("sync"):
+                pitch_available = ("unavailable", "turn deck Sync off")
+        bind("Left lower encoder + Grid E", f"Note {PITCH_SHIFT} + CC {PHASE_CC} / Note {PHASE_RESET}",
+             f"{label} manual pitch", deck.get("pitch", 0.0) if deck is not None else "-", index + 1,
+             pitch_available, f"hold E; turn: {PITCH_STEP:g}% per step (±16%); press: reset to 0%")
         cue = self._cue.snapshot() if self._cue is not None else None
         cue_open = cue is not None and cue.index is not None
         cue_available = available if cue_open else ("unavailable", "open audio cue first")
