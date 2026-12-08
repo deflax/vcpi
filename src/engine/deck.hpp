@@ -44,7 +44,7 @@ struct DeckStatus {
     double position = 0, duration = 0, cue = 0, pitch = 0, nudge = 0, phaseOffset = 0;
     bool sync = true, syncActive = false, syncFilter = true;
     double bpm = 0, beatOffset = 0, beatConfidence = 0, playbackSpeed = 1, beatPhaseError = 0;
-    std::optional<std::string> waveform; // Fixed-resolution RMS levels, one byte per time bin.
+    std::optional<std::string> waveform; // Three bytes per bin: RMS level, bass share, treble share.
     std::optional<std::pair<std::string, double>> waveformDetail; // Paused window and relative playhead.
     std::unordered_map<std::string, DeckSongState> songStates;
     std::unordered_map<std::string, std::optional<double>> songBpms;
@@ -145,11 +145,16 @@ private:
         juce::int64 length = 0, nextSource = 0;
         std::atomic<bool> failed{false};
     };
+    struct WaveformEnergy {
+        double total = 0, bass = 0, mid = 0, treble = 0;
+    };
     struct WaveformScan {
         int track = 0;
         std::unique_ptr<juce::AudioFormatReader> reader;
         juce::int64 offset = 0, bins = 0, subdivisions = 0;
-        double energy = 0, overviewEnergy = 0;
+        WaveformEnergy energy, overviewEnergy;
+        std::array<double, 2> crossoverGain{};
+        std::array<std::array<double, 2>, 2> crossoverState{};
         Waveform levels;
     };
     struct LoopTrace {

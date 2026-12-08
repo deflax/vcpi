@@ -379,7 +379,7 @@ class ScreenDashboardTests(unittest.TestCase):
         self.assertLess(thumbs[1], thumbs[1.05])
         self.assertLess(thumbs[1.05], thumbs[1.4])
 
-    def test_waveform_colours_follow_energy_and_playhead_follows_the_seek_bar(self):
+    def test_waveform_colors_follow_frequency_and_playhead_follows_the_seek_bar(self):
         pages = ScreenPages()
         pages.select("decks")
         deck = {"track_title": "Breaks", "duration": 120, "position": 30, "play": True}
@@ -394,7 +394,7 @@ class ScreenDashboardTests(unittest.TestCase):
         frame = svg.frame(previous, now=0)
         assert frame is not None
         self.assertIn(b">WAVEFORM PENDING</text>", frame)
-        deck["waveform"] = bytes((20, 84, 173, 255))
+        deck["waveform"] = bytes((20, 255, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0))
         for position in (30, 30.5, 95, 4):
             with self.subTest(position=position):
                 deck["position"] = position
@@ -408,10 +408,10 @@ class ScreenDashboardTests(unittest.TestCase):
                 self.assertAlmostEqual(head, 32 + 415 * position / 120, delta=1)
                 self.assertEqual(image.getpixel((head, 252)), ImageColor.getrgb("#ffe037"))
                 self.assertNotEqual(image.getpixel((head + 1, 252)), image.getpixel((head, 252)))
-                quiet_r, quiet_g, quiet_b = image.getpixel((45, 285))
-                loud_r, loud_g, loud_b = image.getpixel((429, 285))
-                self.assertGreater(min(quiet_r, quiet_b), quiet_g)  # Violet shadows.
-                self.assertGreater(loud_g, max(loud_r, loud_b))  # Green peaks.
+                self.assertEqual(image.getpixel((45, 285)), ImageColor.getrgb("#8404d9"))  # Quiet bass.
+                self.assertEqual(image.getpixel((190, 268)), ImageColor.getrgb("#8404d9"))  # Loud bass.
+                self.assertEqual(image.getpixel((320, 285)), ImageColor.getrgb("#ffe037"))  # Treble.
+                self.assertEqual(image.getpixel((429, 285)), ImageColor.getrgb("#00c600"))  # Mids.
                 self.assertEqual(image.getpixel((45, 268)), (0, 0, 0))
                 self.assertNotEqual(image.getpixel((429, 268)), (0, 0, 0))
                 previous = state
@@ -423,8 +423,9 @@ class ScreenDashboardTests(unittest.TestCase):
     def test_paused_waveform_seeks_locally_without_zooming_the_song_progress_bar(self):
         pages = ScreenPages()
         pages.select("decks")
-        overview = bytes((0, 0, 0, 255))
-        detail = bytes((0, 255, 0, 0))
+        overview = bytes((0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0))
+        detail = bytes((0, 0, 0, 255, 0, 255, 0, 0, 0, 0, 0, 0))
+        later = bytes((0, 0, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0))
         deck = {"track_title": "Cue check", "duration": 120, "position": 30, "play": True,
                 "waveform": overview}
         track = SimpleNamespace(name="Deck", source_type="deck", deck=deck)
@@ -439,9 +440,9 @@ class ScreenDashboardTests(unittest.TestCase):
             (False, 30, (detail, 0.5), 240, 160),
             # A scrub smaller than one overview pixel still updates the waveform.
             (False, 30.1, (detail, 0.52), 248, 160),
-            (False, 31, (detail[::-1], 0.52), 248, 300),
+            (False, 31, (later, 0.52), 248, 300),
             (False, 0, (detail, 0), 32, 160),
-            (False, 120, (detail[::-1], 1), 447, 300),
+            (False, 120, (later, 1), 447, 300),
             (True, 120, None, 447, 400),
         ):
             with self.subTest(playing=playing, seconds=seconds):
@@ -453,7 +454,8 @@ class ScreenDashboardTests(unittest.TestCase):
                 (_, _, fresh), = panel.updates(state)
                 self.assertIsNone(ImageChops.difference(image, fresh).getbbox())
                 self.assertEqual(image.getpixel((head, 257)), (255, 255, 255))
-                self.assertGreater(image.getpixel((peak, 268))[1], 0)
+                expected = "#00c600" if playing else "#ffe037"
+                self.assertEqual(image.getpixel((peak, 268)), ImageColor.getrgb(expected))
                 seek = 32 + round(round(seconds * 512 / 120) * 415 / 512)
                 colour = ImageColor.getrgb("#ffe037")
                 if seconds:

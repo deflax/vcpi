@@ -39,10 +39,11 @@ the lower-left encoder adjusts manual pitch and resets it when pressed
 If the loop is off or waiting to start, it shows the selected length. A queued
 resize shows both the current and selected lengths
 (`LOOP RESIZE / 32 BARS TO 1/32 BAR`). A queued exit shows the length still in effect.
-Below the seek bar, the waveform uses shorter purple strokes for quiet passages
-and taller green strokes for louder ones. During playback it shows the whole
-song, with the white playhead lined up with the seek bar. Pause the deck to
-show **CUE ZOOM**, an eight-second window around the playhead for finding a cue.
+Below the seek bar, taller strokes show louder passages. Purple marks bass,
+green marks mids, and yellow marks treble. The colors blend when bands overlap.
+During playback, the waveform shows the whole song and the white playhead
+lines up with the seek bar. Pause the deck to show **CUE ZOOM**, an eight-second
+window around the playhead for finding a cue.
 The window follows seeks and stays inside the song at either end; the seek bar
 still shows your position in the whole song. The waveform appears once scanned.
 

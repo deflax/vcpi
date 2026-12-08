@@ -132,18 +132,40 @@ class NativeDeckTests(unittest.TestCase):
         first = first_status["waveform"]
         # A song shorter than the cue window stays fully in view, with the head at its start.
         self.assertEqual(first_status["waveform_detail"][1], 0)
-        self.assertEqual(first[0], 0)
-        self.assertLess(first[0], first[len(first) // 2])
-        self.assertLess(first[len(first) // 2], first[-1])
+        rms = first[::3]
+        self.assertEqual(rms[0], 0)
+        self.assertLess(rms[0], rms[len(rms) // 2])
+        self.assertLess(rms[len(rms) // 2], rms[-1])
 
         plugin.set_parameter("index", 2)
         self.assertEqual(plugin.deck_status()["waveform"], first)  # Pending request doesn't change the overview.
         second = self.await_state(plugin, runner, lambda state: state["track_id"] == "track-2" and state["waveform"])
-        self.assertEqual(second["waveform"], first[::-1])
-        self.assertGreater(second["waveform_detail"][0][0], second["waveform_detail"][0][-1])
+        self.assertEqual(second["waveform"][::3], rms[::-1])
+        detail_levels = second["waveform_detail"][0][::3]
+        self.assertGreater(detail_levels[0], detail_levels[-1])
 
         plugin.set_parameter("seek", 2.5)
-        self.assertEqual(self.await_state(plugin, runner, lambda state: not state["loading"])["waveform"], first[::-1])
+        sought = self.await_state(plugin, runner, lambda state: not state["loading"])
+        self.assertEqual(sought["waveform"], second["waveform"])
+
+    def test_waveform_distinguishes_bass_mids_and_treble_at_equal_loudness(self):
+        path = self.root / "frequency-bands.wav"
+        rate = 48000
+        t = np.arange(2 * rate) * (2 * math.pi / rate)
+        signal = np.concatenate([np.sin(t * frequency) for frequency in (60, 1000, 8000)])
+        with wave.open(str(path), "wb") as output:
+            output.setparams((2, 2, rate, 0, "NONE", "not compressed"))
+            output.writeframes((np.column_stack((signal, -signal)) * 8192).astype("<i2").tobytes())
+        plugin, runner, _ = self.deck([path], sync=False)
+        status = self.await_state(plugin, runner, lambda state: state["waveform_detail"])
+        for waveform in (status["waveform"], status["waveform_detail"][0]):
+            bins = len(waveform) // 3
+            levels = []
+            for band, i in enumerate((bins // 6, bins // 2, bins * 5 // 6)):
+                level, bass, treble = waveform[3 * i:3 * i + 3]
+                levels.append(level)
+                self.assertGreater((bass, 255 - bass - treble, treble)[band], 200)
+            self.assertLessEqual(max(levels) - min(levels), 2)
 
     def test_paused_waveform_resolves_a_transient_and_clamps_the_window_at_song_edges(self):
         path = self.root / "transient.wav"
@@ -154,16 +176,17 @@ class NativeDeckTests(unittest.TestCase):
             output.writeframes(samples.tobytes())
         plugin, runner, _ = self.deck([path], sync=False)
         start = self.await_state(plugin, runner, lambda state: state["waveform_detail"])
-        levels, head = start["waveform_detail"]
+        waveform, head = start["waveform_detail"]
         self.assertEqual(head, 0)
-        self.assertFalse(any(levels))
+        self.assertFalse(any(waveform[::3]))
 
         for position, offset in ((12, 0.5), (12.125, 0.5), (23, 0.875)):
             with self.subTest(position=position):
                 plugin.set_parameter("seek", position)
                 state = self.await_state(plugin, runner, lambda status: not status["loading"])
                 self.assertAlmostEqual(state["position"], position, places=3)
-                detail, head = state["waveform_detail"]
+                waveform, head = state["waveform_detail"]
+                detail = waveform[::3]
                 self.assertAlmostEqual(head, offset, delta=0.005)
                 if position == 23:
                     self.assertFalse(any(detail))

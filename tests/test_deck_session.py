@@ -585,10 +585,10 @@ class DeckSessionTests(unittest.TestCase):
         with patch.object(host.engine, "request", side_effect=AssertionError("unexpected RPC")):
             status = self.await_status(host, 0, lambda state: state.get("waveform"))
         self.assertIsInstance(status["waveform"], bytes)
-        self.assertGreater(min(status["waveform"]), 0)
+        self.assertGreater(min(status["waveform"][::3]), 0)
         detail, head = status["waveform_detail"]
         self.assertIsInstance(detail, bytes)
-        self.assertGreater(min(detail), 0)
+        self.assertGreater(min(detail[::3]), 0)
         self.assertEqual(head, 0)
         host.save_session()
         deck = json.loads(self.session.read_text())["tracks"][0]["deck"]

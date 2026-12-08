@@ -18,6 +18,7 @@ namespace {
 constexpr double minimumSyncSpeed = 0.5, maximumSyncSpeed = 2.0;
 constexpr double clockSnapThreshold = 0.08; // Beats; routine clock correction stays continuous.
 constexpr int waveformOverviewBins = 96, waveformDetailBinsPerSecond = 32;
+constexpr int waveformBinBytes = 3;
 constexpr double cueWaveformSeconds = 8;
 bool phaseSnapEnabled() noexcept {
     const auto* setting = std::getenv("VCPI_DECK_PHASE_SNAP");
@@ -531,8 +532,14 @@ bool Deck::scanWaveform(WaveformScan& scan) {
             scan.subdivisions = static_cast<juce::int64>(
                 std::clamp(wanted, 1.0, static_cast<double>(std::min<juce::int64>(128, length / overviewBins))));
             scan.bins = overviewBins * scan.subdivisions;
-            scan.levels.overview.reserve(overviewBins);
-            scan.levels.detail.reserve(scan.bins);
+            scan.levels.overview.reserve(overviewBins * waveformBinBytes);
+            scan.levels.detail.reserve(scan.bins * waveformBinBytes);
+            // First-order crossovers split bass from mids at 250 Hz and mids from treble at 3 kHz.
+            const auto prewarp = [rate = scan.reader->sampleRate](double frequency) {
+                const auto w = std::tan(juce::MathConstants<double>::pi * frequency / rate);
+                return w / (1 + w);
+            };
+            scan.crossoverGain = {prewarp(250), prewarp(3000)};
         }
         const auto length = scan.reader->lengthInSamples;
         const auto boundary = [length, bins = scan.bins](juce::int64 index) {
@@ -542,30 +549,65 @@ bool Deck::scanWaveform(WaveformScan& scan) {
         if (!scan.reader->read(&decode, 0, count, scan.offset, true, true))
             throw std::runtime_error("Failed reading deck waveform");
         const auto channels = scan.reader->numChannels;
-        const auto level = [channels](double energy, juce::int64 frames) {
-            const auto mean = energy / (frames * static_cast<double>(channels));
+        const auto appendBin = [channels](std::string& levels, const WaveformEnergy& energy, juce::int64 frames) {
+            const auto mean = energy.total / (frames * static_cast<double>(channels));
             const auto scaled = std::isfinite(mean) && mean > 0
                 ? std::clamp(1.0 + std::log10(mean) / 6, 0.0, 1.0) : 0.0; // -60 to 0 dBFS.
-            return static_cast<char>(std::lround(255 * scaled));
+            const auto level = std::lround(255 * scaled);
+            if (!level) {
+                levels.append(waveformBinBytes, '\0');
+                return;
+            }
+            const auto bassAndMid = energy.bass + energy.mid;
+            const auto scale = 255 / (bassAndMid + energy.treble);
+            levels.push_back(static_cast<char>(level));
+            levels.push_back(static_cast<char>(std::lround(scale * energy.bass)));
+            levels.push_back(static_cast<char>(255 - std::lround(scale * bassAndMid)));
         };
+        // The complementary high-pass output is the input minus this low-pass output.
+        const auto lowPass = [](double input, double gain, double& state) {
+            const auto step = (input - state) * gain;
+            const auto low = state + step;
+            state = low + step;
+            return low;
+        };
+        const auto cleanState = [](double state) {
+            return std::isfinite(state) && std::abs(state) >= 1e-30 ? state : 0;
+        };
+        const auto [bassGain, midGain] = scan.crossoverGain;
         for (int start = 0; start < count;) {
-            const auto bin = static_cast<juce::int64>(scan.levels.detail.size());
+            const auto bin = static_cast<juce::int64>(scan.levels.detail.size() / waveformBinBytes);
             const auto end = boundary(bin + 1);
             const auto frames = static_cast<int>(std::min<juce::int64>(count - start, end - scan.offset));
             for (unsigned channel = 0; channel < channels; ++channel) {
                 const auto* samples = decode.getReadPointer(channel, start);
-                for (int i = 0; i < frames; ++i)
-                    scan.energy += static_cast<double>(samples[i]) * samples[i];
+                auto [bassState, midState] = scan.crossoverState[channel];
+                for (int i = 0; i < frames; ++i) {
+                    const auto sample = static_cast<double>(samples[i]);
+                    const auto bass = lowPass(sample, bassGain, bassState);
+                    const auto upper = sample - bass;
+                    const auto mid = lowPass(upper, midGain, midState);
+                    const auto treble = upper - mid;
+                    scan.energy.total += sample * sample;
+                    scan.energy.bass += bass * bass;
+                    scan.energy.mid += mid * mid;
+                    scan.energy.treble += treble * treble;
+                }
+                // Keep state across bins and chunks, but drop subnormals and invalid filter state.
+                scan.crossoverState[channel] = {cleanState(bassState), cleanState(midState)};
             }
             start += frames;
             scan.offset += frames;
             if (scan.offset != end) break;
-            scan.levels.detail.push_back(level(scan.energy, end - boundary(bin)));
-            scan.overviewEnergy += scan.energy;
-            scan.energy = 0;
+            appendBin(scan.levels.detail, scan.energy, end - boundary(bin));
+            scan.overviewEnergy.total += scan.energy.total;
+            scan.overviewEnergy.bass += scan.energy.bass;
+            scan.overviewEnergy.mid += scan.energy.mid;
+            scan.overviewEnergy.treble += scan.energy.treble;
+            scan.energy = {};
             if ((bin + 1) % scan.subdivisions == 0) {
-                scan.levels.overview.push_back(level(scan.overviewEnergy, end - boundary(bin + 1 - scan.subdivisions)));
-                scan.overviewEnergy = 0;
+                appendBin(scan.levels.overview, scan.overviewEnergy, end - boundary(bin + 1 - scan.subdivisions));
+                scan.overviewEnergy = {};
             }
         }
         if (scan.offset != length) return true;
@@ -1747,12 +1789,14 @@ DeckStatus Deck::status() const {
                 result.waveform = waveform->overview;
                 if (!result.play && result.duration > 0 && !waveform->detail.empty()) {
                     // Send only the visible slice, not the song's detail bins on every status poll.
-                    const auto bins = static_cast<long>(waveform->detail.size());
+                    const auto bins = static_cast<long>(waveform->detail.size() / waveformBinBytes);
                     const auto count = std::clamp(
                         std::lround(bins * std::min(1.0, cueWaveformSeconds / result.duration)), 1L, bins);
                     const auto head = bins * std::clamp(result.position / result.duration, 0.0, 1.0);
                     const auto first = std::clamp(std::lround(head - count / 2.0), 0L, bins - count);
-                    result.waveformDetail.emplace(waveform->detail.substr(first, count), (head - first) / count);
+                    result.waveformDetail.emplace(waveform->detail.substr(first * waveformBinBytes,
+                                                                         count * waveformBinBytes),
+                                                  (head - first) / count);
                 }
             }
         }

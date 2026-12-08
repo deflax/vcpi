@@ -10,7 +10,7 @@ from time import monotonic
 from typing import TYPE_CHECKING, Generic, NamedTuple, TypeVar
 
 import psutil
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 from vcpi.controllers.akai_midimix import STRIPS_PER_BANK
 from vcpi.deck_bank import current_song_label, deck_loop_bars_label, deck_loop_display_bars, playlist_by_bpm
@@ -53,7 +53,7 @@ _DECK_NUDGE_BASELINE = 223
 _PITCH_WIDTH, _PITCH_HEIGHT = 96, 110
 _DECK_PROGRESS_STEPS = 512
 _WAVEFORM_Y, _WAVEFORM_HEIGHT = 256, 58
-_WAVEFORM_COLOURS = ((132, 4, 217), (176, 80, 241), (0, 198, 0))
+_WAVEFORM_CHANNELS = tuple(zip(ImageColor.getrgb(_ACCENT), ImageColor.getrgb(_GREEN), ImageColor.getrgb(_TIMING)))
 _PITCH_METER_RANGE = 16  # Percent either side of original speed.
 _MARQUEE_SPEED = 16  # Pixels per second
 _MARQUEE_PAUSE = 1.0
@@ -168,7 +168,7 @@ class DecksState(NamedTuple):
     adjustment: tuple[float, float] | None  # Phase offset in beats, nudge in [-1, 1]
     tempo: _DeckTempo | None
     progress: int
-    waveform: bytes | None
+    waveform: bytes | None  # Interleaved RMS level, bass share, and treble share.
     waveform_progress: int | None = None  # Local playhead in cue view; otherwise use song progress.
 
 
@@ -1035,22 +1035,21 @@ class _Dashboard(Generic[_Tile]):
         draw = self._draw(tile)
         center = _WAVEFORM_HEIGHT // 2
         draw.line((0, center, width - 1, center), _LINE)
-        for i, level in enumerate(levels):
+        bin_count = len(levels) // 3
+        for i in range(bin_count):
+            offset = 3 * i
+            level = levels[offset]
             if not level:
                 continue
-            left = i * width // len(levels)
-            end = (i + 1) * width // len(levels)
+            left = i * width // bin_count
+            end = (i + 1) * width // bin_count
             right = end - (2 if end - left >= 3 else 1)
-            fraction = level / 255
-            half = 1 + round(fraction * (center - 3))
+            half = 1 + round(level * (center - 3) / 255)
             fade = max(1, half // 4)
-            if fraction < 0.5:
-                start, end = _WAVEFORM_COLOURS[0], _WAVEFORM_COLOURS[1]
-                blend = fraction * 2
-            else:
-                start, end = _WAVEFORM_COLOURS[1], _WAVEFORM_COLOURS[2]
-                blend = min(1.0, (fraction - 0.5) / 0.32)
-            rgb = tuple(round(a + (b - a) * blend) for a, b in zip(start, end))
+            bass, treble = levels[offset + 1], levels[offset + 2]
+            mid = 255 - bass - treble
+            rgb = tuple((purple * bass + green * mid + yellow * treble + 127) // 255
+                        for purple, green, yellow in _WAVEFORM_CHANNELS)
             glow = "#%02x%02x%02x" % tuple(c // 3 for c in rgb)
             ink = "#%02x%02x%02x" % rgb
             draw.rectangle((left, center - half, right, center + half), fill=glow)
