@@ -114,6 +114,41 @@ class TimelineTests(unittest.TestCase):
         self.clock.now = 4
         self.assertEqual(self.timeline.timeline(), (90, 7, 4))
 
+    def test_relative_tempo_keeps_position_and_clamps_at_positive_bpm(self):
+        self.clock.now = 2
+        _, phase, _ = self.timeline.clock_timeline()
+        self.timeline.adjust_bpm(-0.2)
+        self.assertEqual(self.timeline.clock_timeline(), (119.8, phase, 2))
+        self.timeline.bpm = 0.15
+        self.timeline.adjust_bpm(-6.4)
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 0.1)
+
+    def test_relative_tempo_changes_current_link_bpm_without_changing_authority(self):
+        self.link.enabled = True
+        self.timeline.stop()
+        self.timeline.select_source("link")
+        self.link.bpm = 133.3  # Peer changed since the last cached sample.
+        self.timeline.adjust_bpm(0.2)
+        self.assertEqual(self.link.bpm, 133.5)
+        self.assertEqual(self.timeline.cached_snapshot.active_source, "link")
+        self.assertFalse(self.timeline.cached_snapshot.running)
+
+    def test_relative_tempo_does_not_override_beatstep(self):
+        activity = self.timeline.on_clock_activity = Mock()
+        self.timeline.select_source("beatstep")
+        activity.reset_mock()
+        self.timeline.adjust_bpm(5)
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 120)
+        activity.assert_not_called()
+        self.timeline.select_source("auto")
+        self.pulse(150, bpm=126)
+        before = self.timeline.snapshot()
+        self.assertEqual(before.active_source, "beatstep")
+        activity.reset_mock()
+        self.timeline.adjust_bpm(-5)
+        self.assertAlmostEqual(self.timeline.cached_snapshot.bpm, before.bpm)
+        activity.assert_not_called()
+
     def test_stop_freezes_continue_preserves_start_rewinds(self):
         self.clock.now = 1.25
         self.timeline.stop()

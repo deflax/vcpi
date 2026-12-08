@@ -75,7 +75,7 @@ class FlowTests(unittest.TestCase):
         self.host.screen_pages = ScreenPages()
         self.host.beatstep = BeatStepProController(
             self.engine, self.host.timeline, self.host.track_focus, self.host.screen_pages)
-        self.host.xonek2 = XoneK2Controller(self.engine, self.host.track_focus, self.host.screen_pages)
+        self.host.xonek2 = XoneK2Controller(self.engine, self.host.timeline, self.host.track_focus, self.host.screen_pages)
 
     def section(self, section_id):
         return next(section for section in build_flow_snapshot(self.host)["sections"]
@@ -417,6 +417,9 @@ class FlowTests(unittest.TestCase):
         ])
         self.assertIn(["BeatStep Pro: SEQ2", "ch 2", beatstep_routes[1][-1]], self.rows("track2midi"))
         self.assertIn("disconnected", beatstep_routes[1][-1])
+        xone_tempo = next(row for row in self.rows("midixonek2") if row[2] == "Shared tempo")
+        self.assertEqual(xone_tempo[1], "ch 15 Note 32 + CC 21")
+        self.assertIn("0.1 BPM per step", xone_tempo[3])
 
     def test_show_midi_groups_general_routes_and_controller_details(self):
         self.host.midimix.output_port_name = "Mixer LEDs"

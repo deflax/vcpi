@@ -29,8 +29,9 @@ PLAY = 36
 NUDGE_DOWN, PHASE_CYCLE, NUDGE_UP = 24, 25, 26
 PAD_ACTIONS = {PLAY: "play_toggle", 37: "cue_jump", 38: "cue_set", 39: "sync",
                NUDGE_DOWN: "nudge_down", PHASE_CYCLE: "phase_cycle", NUDGE_UP: "nudge_up"}
-PITCH_SHIFT = 32  # Grid E, held while using the lower-left encoder.
+ENCODER_SHIFT = 32  # Grid E: left encoder for deck pitch, right for shared tempo.
 PITCH_STEP = 0.1  # Percentage points per detent.
+TEMPO_STEP = 0.1  # BPM per detent.
 SONG_CANCEL = 35
 JUMP_BARS = {28: -4, 29: -1, 30: 1, 31: 4}
 JUMP_NOTES = {bars * 4: note for note, bars in JUMP_BARS.items()}
@@ -39,8 +40,8 @@ JUMP_REPEAT_DELAY = 0.35
 JUMP_REPEAT_INTERVALS = (0.26, 0.20, 0.16)
 PHONES_SHIFT = 27
 HANDLED_NOTES = {*LOOP_NOTES, *FOCUS_NOTES, *PAD_ACTIONS, *JUMP_BARS,
-                 PHASE_RESET, SONG_LOAD, SONG_CANCEL, PITCH_SHIFT, PHONES_SHIFT}
-FEEDBACK_NOTES = (*LOOP_NOTES, PLAY, 39, PHONES_SHIFT)
+                 PHASE_RESET, SONG_LOAD, SONG_CANCEL, ENCODER_SHIFT, PHONES_SHIFT}
+FEEDBACK_NOTES = (*LOOP_NOTES, PLAY, 39, PHONES_SHIFT, ENCODER_SHIFT)
 
 
 @dataclass(slots=True)
@@ -70,8 +71,9 @@ def _deck(track):
 
 
 class XoneK2Controller:
-    def __init__(self, engine, track_focus, screen_pages, cue=None):
+    def __init__(self, engine, timeline, track_focus, screen_pages, cue=None):
         self._engine = engine
+        self._timeline = timeline
         self._focus = track_focus
         self._pages = screen_pages
         self._cue = cue
@@ -87,6 +89,7 @@ class XoneK2Controller:
         self._jog_elapsed = 0.0
         self._pressed = set()
         self._phones_shift = False
+        self._encoder_shift = False
         self._holds = {}
         self._faders = {}
         self._pending = {}
@@ -119,8 +122,8 @@ class XoneK2Controller:
             self._faders.clear()
             self._jog_target = None
             self.clear_deck_holds()
-            if self._phones_shift:
-                self._phones_shift = False
+            if self._phones_shift or self._encoder_shift:
+                self._phones_shift = self._encoder_shift = False
                 self.refresh_leds()
 
     def close_output(self):
@@ -268,7 +271,7 @@ class XoneK2Controller:
             states = (*(_deck(tracks[i]) is not None and tracks[i].deck.get("loop_state", "off") != "off"
                         for i in range(STRIPS)),
                       self._play_led(deck, now), bool(deck and deck.get("sync")),
-                      self._phones_shift)
+                      self._phones_shift, self._encoder_shift)
             for note, enabled in zip(FEEDBACK_NOTES, states):
                 self._set_led(note, enabled)
             self._refresh_jump_leds(focused, revision, track, now)
@@ -306,11 +309,13 @@ class XoneK2Controller:
                     else:
                         self._cue.adjust("mix", delta * 0.05)
                 self._pages.activity("overview")
-            elif cc == PHASE_CC:
-                if PITCH_SHIFT in self._pressed:
+            elif self._encoder_shift:
+                if cc == PHASE_CC:
                     self._pitch(delta)
                 else:
-                    self._jog(delta)
+                    self._timeline.adjust_bpm(delta * TEMPO_STEP)
+            elif cc == PHASE_CC:
+                self._jog(delta)
             else:
                 self._song(delta)
             return
@@ -388,24 +393,25 @@ class XoneK2Controller:
         self._pending[key] = (observed, target)
 
     def _press(self, note):
-        if note == PHONES_SHIFT:
-            self._phones_shift = not self._phones_shift
+        if note in (PHONES_SHIFT, ENCODER_SHIFT):
+            if note == PHONES_SHIFT:
+                self._phones_shift = not self._phones_shift
+            else:
+                self._encoder_shift = not self._encoder_shift
             self._jog_target = None
             self.refresh_leds()
-            return
-        if note == PITCH_SHIFT:
-            self._jog_target = None
             return
         if note in FOCUS_NOTES:
             self._focus.select(note - FOCUS_NOTES.start, reselect=True)
             return
         if note in (PHASE_RESET, SONG_LOAD) and self._phones_shift:
             return
-        if note == PHASE_RESET and PITCH_SHIFT in self._pressed:
+        if note == PHASE_RESET and self._encoder_shift:
             self._pitch(0)
             return
         if note == SONG_LOAD:
-            self._song(0)
+            if not self._encoder_shift:
+                self._song(0)
             return
         if note == SONG_CANCEL:
             self._browse = None
@@ -532,6 +538,7 @@ class XoneK2Controller:
         deck = _deck(track)
         deck_available = available if deck is not None else ("unavailable", "focus requires deck")
         label = f"Track {index + 1}"
+        bind("Grid E", f"Note {ENCODER_SHIFT}", "Encoder Shift", self._encoder_shift, None, mode="toggle")
         bind("Left lower encoder", f"CC {PHASE_CC} / Note {PHASE_RESET}", f"{label} phase / seek",
              deck.get("phase_offset", 0.0) if deck is not None else "-", index + 1,
              deck_available, "turn: 1/128 beat/step playing; paused: ¼–2½ beats/step "
@@ -542,9 +549,17 @@ class XoneK2Controller:
                 pitch_available = ("unavailable", "turn Phones Shift off")
             elif deck.get("sync"):
                 pitch_available = ("unavailable", "turn deck Sync off")
-        bind("Left lower encoder + Grid E", f"Note {PITCH_SHIFT} + CC {PHASE_CC} / Note {PHASE_RESET}",
+        bind("Left lower encoder + Grid E", f"Note {ENCODER_SHIFT} + CC {PHASE_CC} / Note {PHASE_RESET}",
              f"{label} manual pitch", deck.get("pitch", 0.0) if deck is not None else "-", index + 1,
-             pitch_available, f"hold E; turn: {PITCH_STEP:g}% per step (±16%); press: reset to 0%")
+             pitch_available, f"Encoder Shift on; turn: {PITCH_STEP:g}% per step (±16%); press: reset to 0%")
+        clock = self._timeline.cached_snapshot
+        tempo_available = available
+        if self._phones_shift:
+            tempo_available = ("unavailable", "turn Phones Shift off")
+        elif "beatstep" in (clock.source, clock.active_source):
+            tempo_available = ("unavailable", "tempo follows BeatStep Pro")
+        bind("Right lower encoder + Grid E", f"Note {ENCODER_SHIFT} + CC {SONG_CC}", "Shared tempo",
+             f"{clock.bpm:.1f} BPM", None, tempo_available, f"Encoder Shift on; turn: {TEMPO_STEP:g} BPM per step")
         cue = self._cue.snapshot() if self._cue is not None else None
         cue_open = cue is not None and cue.index is not None
         cue_available = available if cue_open else ("unavailable", "open audio cue first")

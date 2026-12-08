@@ -316,7 +316,7 @@ def _build_flow_snapshot(host, engine):
             states.append("healthy" if midimix_output else "warning")
         elif key == "xonek2":
             rows.append(["LED output", f"channel {XONE_K2_CHANNEL}", xonek2_output or "disconnected",
-                         "focus / clipping / loop / play / sync / jump / Phones Shift",
+                         "focus / clipping / loop / play / sync / jump / Encoder Shift / Phones Shift",
                          "connected" if xonek2_output else "disconnected"])
             states.append("healthy" if xonek2_output else "warning")
         section = _section(f"midi{key}", name,

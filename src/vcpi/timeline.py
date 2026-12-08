@@ -267,9 +267,24 @@ class MusicalTimeline:
         with self._lock:
             now = self._clock()
             self._advance(now)
-            self._anchor(now, bpm=value)
-            self.link.bpm = value
-            self._cache_snapshot(now, activity=True)
+            self._set_bpm(now, value)
+
+    def adjust_bpm(self, delta: float) -> None:
+        """Adjust the shared tempo without overriding a BeatStep Pro clock."""
+        with self._lock:
+            now = self._clock()
+            transport_changed = self._advance(now)
+            if self._source != "beatstep" and self._active != "beatstep":
+                value = max(0.1, round(self._bpm + delta, 6))
+                if value != self._bpm:
+                    self._set_bpm(now, value)
+                    return
+            self._cache_snapshot(now, activity=transport_changed)
+
+    def _set_bpm(self, now, value):
+        self._anchor(now, bpm=value)
+        self.link.bpm = value
+        self._cache_snapshot(now, activity=True)
 
     @property
     def running(self):

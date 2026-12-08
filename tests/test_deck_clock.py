@@ -60,7 +60,7 @@ class DeckClockTests(unittest.TestCase):
             enqueue_deck_clock=Mock(return_value=True))
         host.track_focus = TrackFocus()
         host.screen_pages = ScreenPages()
-        host.xonek2 = XoneK2Controller(host.engine, host.track_focus, host.screen_pages)
+        host.xonek2 = XoneK2Controller(host.engine, host.timeline, host.track_focus, host.screen_pages)
         return host
 
     def test_tempo_step_is_forwarded_before_the_periodic_refresh(self):

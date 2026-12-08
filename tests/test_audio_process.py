@@ -247,7 +247,8 @@ class AudioProcessTests(unittest.TestCase):
 
         engine.set_parameter(1, "pitch", 1.25)
         engine.set_parameter(1, "sync", True)
-        midi(0x9E, 32, 127)  # Hold E.
+        midi(0x9E, 32, 127)  # Tap E to switch the encoders.
+        midi(0x8E, 32, 127)
         midi(0xBE, 20, 3)
         midi(0x9E, 13, 127)  # Reset also leaves a synced deck alone.
         midi(0x8E, 13, 127)
@@ -268,6 +269,7 @@ class AudioProcessTests(unittest.TestCase):
                 assert_pitch(expected, sync=False)
         midi(0x9E, 13, 127)
         midi(0x8E, 13, 127)
+        midi(0x9E, 32, 127)
         midi(0x8E, 32, 127)
         assert_pitch(0, sync=False)
 

@@ -32,9 +32,9 @@ the fader’s displayed range.
 `BPM vs CLOCK` shows how much faster or slower the deck is than the shared
 clock. If there’s no detected beat grid, playback BPM and the clock difference
 are shown as `--`.
-On the Xone:K2, turn Sync and Phones Shift off, then hold **E** and turn the
-lower-left encoder to adjust manual pitch. Press the encoder while holding
-**E** to reset to original speed.
+On the Xone:K2, tap **E** to toggle **Encoder Shift**. With Phones Shift off,
+the lower-left encoder adjusts manual pitch and resets it when pressed
+(deck Sync must be off). The lower-right encoder adjusts the shared tempo.
 
 If the loop is off or waiting to start, it shows the selected length. A queued
 resize shows both the current and selected lengths

@@ -7,9 +7,11 @@ from unittest.mock import Mock, call, patch
 
 from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.host import VcpiCore
+from vcpi.link import LinkSync
 from vcpi.midi import MidiOutPort
 from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
 from vcpi.presentation.screen_dashboard import Dashboard, PlaylistState, screen_state
+from vcpi.timeline import MusicalTimeline
 
 
 class XoneK2Tests(unittest.TestCase):
@@ -24,7 +26,9 @@ class XoneK2Tests(unittest.TestCase):
             enqueue_deck_command=Mock(), enqueue_deck_selection=Mock(), track_peak=lambda _: 0.0, master_peak=0.0)
         self.focus = TrackFocus()
         self.pages = ScreenPages()
-        self.k2 = XoneK2Controller(self.engine, self.focus, self.pages)
+        self.timeline = MusicalTimeline(LinkSync())
+        self.timeline.on_clock_activity = lambda: self.pages.activity("overview")
+        self.k2 = XoneK2Controller(self.engine, self.timeline, self.focus, self.pages)
         self.engine.tracks[0] = InstrumentTrack("One", "", None, source_type="deck", generation=2,
                                                 gain=0.5, deck={"loop_bars": 4, "loop_state": "off"})
         self.engine.tracks[1] = InstrumentTrack("Two", "", None, source_type="deck", generation=3)
@@ -80,7 +84,7 @@ class XoneK2Tests(unittest.TestCase):
         self.tap(39)
         self.tap(39)
         self.tap(13)
-        for note in (32, 33, 34):  # E is a modifier only; F and G are unassigned.
+        for note in (33, 34):  # F and G are unassigned.
             self.tap(note)
         self.assertEqual(self.engine.enqueue_param_change.call_args_list, [
             call(0, "loop_bars", 8, generation=2), call(0, "loop_bars", 16, generation=2),
@@ -220,13 +224,13 @@ class XoneK2Tests(unittest.TestCase):
             for steps, scale in ((1, 1), (1, 1), (1, 4), (1, 10), (-1, 1), (-3, 10), (-1, 1))
         ] + [call(1, "jog", (-1, 1), generation=3)])
 
-    def test_pitch_shift_preserves_headphones_and_restores_phase_on_release(self):
+    def test_pitch_toggle_preserves_headphones_and_restores_phase_when_turned_off(self):
         cue = self.k2._cue = Mock()
         self.tap(41)
-        self.midi(0x9E, 32, 127)
+        self.tap(32)
         self.cc(20, 127)
         self.tap(13)
-        self.tap(27)  # Phones Shift still wins with E held.
+        self.tap(27)  # Phones Shift still wins with Encoder Shift on.
         self.cc(20, 2)
         self.tap(13)
         self.tap(27)
@@ -234,7 +238,7 @@ class XoneK2Tests(unittest.TestCase):
         self.cc(20, 1)
         self.tap(13)
         self.focus.select(1)
-        self.midi(0x9E, 32, 0)
+        self.tap(32)
         self.cc(20, 1)
         self.tap(13)
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
@@ -393,6 +397,43 @@ class XoneK2Tests(unittest.TestCase):
         self.tap(14)
         self.engine.enqueue_deck_selection.assert_called_once_with(0, 2, "two", generation=track.generation)
 
+    def test_e_and_right_encoder_change_tempo_without_loading_or_browsing(self):
+        track = self.engine.tracks[0]
+        track.deck.update(track_id="one", sync_filter=False, tracks=[
+            {"id": song, "title": song} for song in ("one", "two", "three")
+        ])
+        self.cc(21, 1)  # Stage two.
+        self.pages.enable_follow()
+        self.pages.activity("decks")
+        self.tap(32)
+        self.cc(21, 0)
+        self.assertEqual(self.pages.page, "decks")
+        self.cc(21, 3)
+        self.cc(21, 127)
+        self.tap(14)
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 120.2)
+        self.assertEqual(self.pages.snapshot(), ("overview", "follow"))
+        self.engine.enqueue_deck_selection.assert_not_called()
+        self.engine.enqueue_deck_command.assert_not_called()
+        self.tap(32)
+        self.tap(14)
+        self.engine.enqueue_deck_selection.assert_called_once_with(0, 2, "two", generation=track.generation)
+
+        self.focus.select(4)  # Global tempo still works without a focused deck.
+        self.pages.select("decks")
+        self.tap(32)
+        self.cc(21, 1)
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 120.3)
+        self.assertEqual(self.pages.snapshot(), ("decks", "pinned"))
+        cue = self.k2._cue = Mock()
+        self.tap(27)
+        self.cc(21, 2)
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 120.3)
+        cue.adjust.assert_called_once_with("mix", 0.1)
+        self.tap(27)
+        self.cc(21, 1)
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 120.4)
+
     def test_shifted_headphone_rotaries_follow_overview_without_unpinning(self):
         cue = self.k2._cue = Mock()
         self.tap(27)
@@ -438,9 +479,16 @@ class XoneK2Tests(unittest.TestCase):
         self.assertEqual(messages, [[0x8E, 27, 127]])
         messages.clear()
         self.tap(27)
+        self.midi(0x9E, 32, 127)
+        self.midi(0x9E, 32, 127)  # Duplicate note-on must not toggle E back off.
+        self.midi(0x8E, 32, 127)
+        self.assertEqual(messages, [[0x9E, 27, 127], [0x9E, 32, 127]])
         messages.clear()
-        self.k2.close_input()
-        self.assertEqual(messages, [[0x8E, 27, 127]])
+        with patch.object(self.k2._input, "open_input_port"):
+            self.k2.open_input(0)
+        self.assertEqual(messages, [[0x8E, 27, 127], [0x8E, 32, 127]])
+        self.cc(21, 1)
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 120)
         messages.clear()
         self.k2.close_output()
         self.assertEqual(messages, [[0x8E, 52, 127]])

@@ -66,7 +66,7 @@ class VcpiCore:
                 self.engine, self.timeline, self.track_focus, self.screen_pages)
             self.midimix = MidiMixController(
                 self.engine, self.track_focus, on_bank_change=lambda: pages.activity("mixer"))
-            self.xonek2 = XoneK2Controller(self.engine, self.track_focus, pages, self.cue)
+            self.xonek2 = XoneK2Controller(self.engine, self.timeline, self.track_focus, pages, self.cue)
             self.engine.on_deck_jump = self.xonek2.flash_jump
             self.track_focus.add_listener(self.cue.follow_focus)
             self.track_focus.add_listener(self._follow_track_focus)

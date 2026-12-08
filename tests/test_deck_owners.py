@@ -160,7 +160,7 @@ class DeckOwnerTests(unittest.TestCase):
         host.midimix = MidiMixController(engine, host.track_focus)
         host.timeline = MusicalTimeline(LinkSync())
         host.beatstep = BeatStepProController(engine, host.timeline, host.track_focus, host.screen_pages)
-        host.xonek2 = XoneK2Controller(engine, host.track_focus, host.screen_pages)
+        host.xonek2 = XoneK2Controller(engine, host.timeline, host.track_focus, host.screen_pages)
         self.addCleanup(host.beatstep.close)
         self.addCleanup(host.midimix.close)
         folder = self.root / "playlist"

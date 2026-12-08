@@ -16,6 +16,7 @@ from vcpi.audio.cue import CueStatus
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.deck_bank import read_song_labels
+from vcpi.link import LinkSync
 from vcpi.models import InstrumentTrack, ScreenPages, SourceControl, TrackFocus
 from vcpi.presentation.screen_dashboard import (
     Dashboard, DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip, Notice,
@@ -24,6 +25,7 @@ from vcpi.presentation.screen_dashboard import (
 )
 from vcpi.presentation.screen_session import SessionState
 from vcpi.presentation.screen_signal_check import SignalCheckState
+from vcpi.timeline import MusicalTimeline
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
@@ -497,8 +499,8 @@ class ScreenDashboardTests(unittest.TestCase):
             tracks = [deck("both", 2), deck("both", 1)]
             host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
                                                    engine=SimpleNamespace(tracks=tracks),
-                                                   timeline=SimpleNamespace(cached_snapshot=SimpleNamespace(bpm=120))))
-            host.xonek2 = XoneK2Controller(host.engine, host.track_focus, pages)
+                                                   timeline=MusicalTimeline(LinkSync())))
+            host.xonek2 = XoneK2Controller(host.engine, host.timeline, host.track_focus, pages)
             track_display = SvgDashboard()
             for index, (name, label) in enumerate(expected.items(), 1):
                 with self.subTest(name=name):
@@ -530,8 +532,9 @@ class ScreenDashboardTests(unittest.TestCase):
         pages.activity("playlist", 1)
         focus = TrackFocus()
         host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus,
-                                               engine=SimpleNamespace(tracks=tracks)))
-        host.xonek2 = XoneK2Controller(host.engine, focus, pages)
+                                               engine=SimpleNamespace(tracks=tracks),
+                                               timeline=MusicalTimeline(LinkSync())))
+        host.xonek2 = XoneK2Controller(host.engine, host.timeline, focus, pages)
 
         loaded = screen_state(host)
         assert isinstance(loaded, PlaylistState)
