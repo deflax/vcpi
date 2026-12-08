@@ -39,14 +39,14 @@ def _parse_frame(frame: bytes | None) -> ET.Element:
 class ScreenSvgTests(unittest.TestCase):
     def test_all_live_pages_draw_readouts_as_vector_text(self):
         overview = DashboardState("127.3", "Internal", "RUNNING", 5, 0,
-                                  OutputRow("Studio Audio", "LIVE"), OutputRow("No device open", "CLOSED"),
+                                  OutputRow("Studio Audio", "ON"), OutputRow("Headphones", "ON"),
                                   20, 10)
         controls = MixerControls(-6, (0, 0, 0), False, False)
         mixer = MixerState(0, MasterStrip(0, -6), True,
                            (MixerStrip(1, True, controls, 0),
                             *(MixerStrip(n, False) for n in range(2, 9))))
         cases = (
-            (overview, {"1/7  OVERVIEW", "127.3", "Studio Audio"}),
+            (overview, {"1/7  OVERVIEW", "127.3", "Studio Audio", "Headphones", "ON"}),
             (DecksState(FeaturedDeck(2, "Current Song", True, "ACTIVE", "OFF", 16),
                         (30, 180), (0.25, 0.1), None, 85, bytes((50, 180, 0, 230, 0, 240, 92, 0, 0))),
              {"2/7  DECKS", "Current Song", "-2:30", "NUDGE +0.10", "LOOP OFF / 16 BARS"}),
@@ -110,7 +110,7 @@ class ScreenSvgTests(unittest.TestCase):
 
     def test_wide_overview_groups_transport_apart_from_clock_and_audio(self):
         state = DashboardState("127.3", "Internal", "RUNNING", 5, 0,
-                               OutputRow("Studio Audio", "LIVE"), OutputRow("Headphones", "CLOSED"), 20, 10)
+                               OutputRow("Studio Audio", "ON"), OutputRow("Headphones", "CLOSED"), 20, 10)
         root = _parse_frame(SvgDashboard(wide=True).frame(state, now=0))
         tempo = _text_x(root, "127.3")
         transport = _text_x(root, "RUNNING")

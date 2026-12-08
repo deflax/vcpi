@@ -168,6 +168,7 @@ averaged across all cores. The bar phase lights one marker at a time and
 jumps to the next on each beat. The beat count and marker follow the shared
 transport and freeze when it stops.
 **MASTER OUT** and **CUE OUT** each show the device name and its status.
+**ON** means the output is enabled, not that sound is necessarily playing.
 Below **CUE OUT**, **VOL** and **MIX** show the headphone settings as percentages,
 even when cue is off. A mix of 100% is master-only.
 Each dashboard page shows the daemon's seven-character commit ID beside the vcpi

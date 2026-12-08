@@ -35,7 +35,7 @@ _GREEN = "#00c600"
 _AMBER = "#ffc673"
 _RED = "#ff8b89"
 _STATES = {
-    "RUNNING": _GREEN, "LIVE": _GREEN, "ARMED": _GREEN,
+    "RUNNING": _GREEN, "ON": _GREEN,
     "STOPPED": _AMBER, "WAITING": _AMBER, "FAILED": _RED,
     "OFF": _MUTED, "CLOSED": _MUTED,
 }
@@ -286,9 +286,9 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> Dashboa
     engine = host.engine
     failure = engine.failure
     running = engine.running and not failure
-    master_live = running and host.master_route is not None
-    audio = "FAILED" if failure else "LIVE" if master_live else "STOPPED"
-    output = format_audio_route(host.master_route) if master_live else "No device open"
+    master_on = running and host.master_route is not None
+    master_status = "FAILED" if failure else "ON" if master_on else "STOPPED"
+    output = format_audio_route(host.master_route) if master_on else "No device open"
     warning = None
     if failure:
         warning = Notice(f"Audio: {' '.join(failure.split())}", _RED)
@@ -314,11 +314,11 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> Dashboa
     elif cue.route is None:
         cue_status = "CLOSED"
     else:
-        cue_status = "ARMED" if cue.armed else "OFF"
+        cue_status = "ON" if cue.armed else "OFF"
     cue_device = format_audio_route(cue_route) if cue_route else "No device open"
     return DashboardState(tempo, _CLOCKS[sample.active_source],
                           "RUNNING" if sample.running else "STOPPED", beat, bar_phase,
-                          OutputRow(output, audio), OutputRow(cue_device, cue_status),
+                          OutputRow(output, master_status), OutputRow(cue_device, cue_status),
                           round(cue.level * 100), round(cue.mix * 100),
                           _clock_health(host, sample), warning)
 

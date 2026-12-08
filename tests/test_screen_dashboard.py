@@ -128,7 +128,7 @@ class ScreenDashboardTests(unittest.TestCase):
     def test_clock_health_and_warning_can_be_painted_and_erased_independently(self):
         ui = Dashboard((480, 320))
         healthy = DashboardState("170.0", "Internal", "RUNNING", 5, 0,
-                                 OutputRow("Studio USB", "LIVE"), _CLOSED_CUE, 10, 0)
+                                 OutputRow("Studio USB", "ON"), _CLOSED_CUE, 10, 0)
         alert = healthy._replace(clock_health=Notice("HOLDOVER", "#ffc673"),
                                  warning=Notice("Recent audio underrun", "#ffc673"))
         for before, after in ((healthy, alert), (alert, healthy)):
@@ -164,7 +164,7 @@ class ScreenDashboardTests(unittest.TestCase):
     def test_partial_updates_match_a_fresh_dashboard(self):
         dashboard = Dashboard((480, 320))
         before = DashboardState("120.0", "Internal", "STOPPED", 1, 0, _STOPPED_MASTER, _CLOSED_CUE, 10, 0)
-        after = before._replace(tempo="128.5", master_output=OutputRow("Studio interface " * 20, "LIVE"))
+        after = before._replace(tempo="128.5", master_output=OutputRow("Studio interface " * 20, "ON"))
         prior_usage = ResourceUsage(ResourceReading.from_percent(0), ResourceReading.from_percent(100))
         usage = ResourceUsage(prior_usage.memory, prior_usage.cpu)
         (_, _, image), = dashboard.updates(before, resources=prior_usage)
@@ -192,13 +192,13 @@ class ScreenDashboardTests(unittest.TestCase):
         (_, _, image), = ui.updates(before)
 
         for cue, status in (
-            (CueStatus(route=phones, armed=True), "ARMED"),
+            (CueStatus(route=phones, armed=True), "ON"),
             (CueStatus(route=phones), "OFF"),
             (CueStatus(preferred_route=phones, error="disconnected"), "FAILED"),
         ):
             with self.subTest(status=status):
                 after = dashboard_state(host)
-                self.assertEqual(after.master_output, OutputRow("Master DAC (ALSA) ch 1 2", "LIVE"))
+                self.assertEqual(after.master_output, OutputRow("Master DAC (ALSA) ch 1 2", "ON"))
                 self.assertEqual(after.cue_output, OutputRow("USB Headphones (ALSA) ch 1 2", status))
                 (x, y, tile), = ui.updates(after, before)
                 image.paste(tile, (x, y))
