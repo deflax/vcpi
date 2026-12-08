@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from itertools import islice
+from itertools import chain, islice
 from math import floor, isfinite, log10
 from time import monotonic
 from typing import TYPE_CHECKING, Generic, NamedTuple, TypeVar
@@ -142,8 +142,6 @@ class DashboardState(NamedTuple):
     cue_mix_percent: int
     clock_health: Notice | None = None
     warning: Notice | None = None
-    cpu_percent: int | None = None
-    mem_percent: int | None = None
 
 
 class FeaturedDeck(NamedTuple):
@@ -225,6 +223,25 @@ class TrackState(NamedTuple):
 ScreenState = DashboardState | DecksState | MixerState | PlaylistState | TrackState | SessionState | SignalCheckState
 
 
+class ResourceReading(NamedTuple):
+    percent: int
+    hot: bool
+
+    @classmethod
+    def from_percent(cls, percent: float) -> ResourceReading:
+        return cls(round(percent), percent > 80)
+
+
+class ResourceUsage(NamedTuple):
+    cpu: ResourceReading | None = None
+    memory: ResourceReading | None = None
+
+
+class ScreenSample(NamedTuple):
+    state: ScreenState
+    resources: ResourceUsage
+
+
 class UnderrunMonitor:
     """Track recent increases, not the lifetime count reported by the audio owner."""
 
@@ -260,8 +277,7 @@ def _clock_health(host: VcpiCore, sample: TimelineSnapshot) -> Notice | None:
     return None
 
 
-def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False,
-                    cpu_percent: int | None = None, mem_percent: int | None = None) -> DashboardState:
+def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> DashboardState:
     """Read display values from the control process, without polling audio owners."""
     sample = host.timeline.cached_snapshot
     bpm = sample.bpm
@@ -305,7 +321,7 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False,
                           "RUNNING" if sample.running else "STOPPED", beat, bar_phase,
                           OutputRow(output, audio), OutputRow(cue_device, cue_status),
                           round(cue.level * 100), round(cue.mix * 100),
-                          _clock_health(host, sample), warning, cpu_percent, mem_percent)
+                          _clock_health(host, sample), warning)
 
 
 def decks_state(host: VcpiCore) -> DecksState:
@@ -468,8 +484,7 @@ def mixer_state(host: VcpiCore) -> MixerState:
     return MixerState(offset, master, running, tuple(strips))
 
 
-def screen_state(host: VcpiCore, *, recent_underrun: bool = False,
-                 cpu_percent: int | None = None, mem_percent: int | None = None) -> ScreenState:
+def screen_state(host: VcpiCore, *, recent_underrun: bool = False) -> ScreenState:
     page, target, control = host.screen_pages.display(host.track_focus.snapshot()[0])
     if page == "decks":
         return decks_state(host)
@@ -483,7 +498,7 @@ def screen_state(host: VcpiCore, *, recent_underrun: bool = False,
         return session_state(host, target)
     if page == "signal":
         return signal_check_state(host)
-    return dashboard_state(host, recent_underrun=recent_underrun, cpu_percent=cpu_percent, mem_percent=mem_percent)
+    return dashboard_state(host, recent_underrun=recent_underrun)
 
 
 class ScreenSampler:
@@ -494,29 +509,28 @@ class ScreenSampler:
         self._underruns = UnderrunMonitor()
         self._next_resource_poll: float | None = None
         self._cpu_primed = False
-        self._cpu_percent: int | None = None
-        self._mem_percent: int | None = None
+        self._resources = ResourceUsage()
 
-    def sample(self, now: float) -> ScreenState:
+    def sample(self, now: float) -> ScreenSample:
         if self._next_resource_poll is None or now >= self._next_resource_poll:
             self._next_resource_poll = now + 1
+            cpu = None
             try:
                 usage = psutil.cpu_percent(interval=None)
             except OSError:
-                self._cpu_percent = None
                 self._cpu_primed = False
             else:
                 # The first nonblocking call only establishes a baseline.
-                self._cpu_percent = round(usage) if self._cpu_primed else None
+                if self._cpu_primed:
+                    cpu = ResourceReading.from_percent(usage)
                 self._cpu_primed = True
             try:
-                self._mem_percent = round(psutil.virtual_memory().percent)
+                memory = ResourceReading.from_percent(psutil.virtual_memory().percent)
             except OSError:
-                self._mem_percent = None
-        return screen_state(
-            self._host, recent_underrun=self._underruns.observe(self._host.engine.underruns, now),
-            cpu_percent=self._cpu_percent, mem_percent=self._mem_percent,
-        )
+                memory = None
+            self._resources = ResourceUsage(cpu, memory)
+        recent_underrun = self._underruns.observe(self._host.engine.underruns, now)
+        return ScreenSample(screen_state(self._host, recent_underrun=recent_underrun), self._resources)
 
 
 def _time_label(seconds: int) -> str:
@@ -662,65 +676,67 @@ class _Dashboard(Generic[_Tile]):
 
 
     def updates(self, state: ScreenState, previous: ScreenState | None = None, *, now: float | None = None,
-                full_frame: bool = False) -> Iterator[tuple[int, int, _Tile]]:
+                full_frame: bool = False, resources: ResourceUsage = ResourceUsage(),
+                previous_resources: ResourceUsage | None = None) -> Iterator[tuple[int, int, _Tile]]:
         """Render a full page on selection, or just changed regions for the USB panel."""
+        page_changed = type(state) is not type(previous)
+        full = full_frame or page_changed
+        if page_changed or not isinstance(state, (DecksState, PlaylistState)):
+            self._marquees.clear()
+
         if isinstance(state, DecksState):
+            page = "decks"
             last_decks = previous if isinstance(previous, DecksState) else None
-            if last_decks is None:
-                self._marquees.clear()
-            yield from self._compose(
-                "decks", self._deck_tiles(state, last_decks, monotonic() if now is None else now, full_frame),
-                full_frame or last_decks is None,
-            )
-            return
-        if isinstance(state, PlaylistState):
+            tiles = self._deck_tiles(state, last_decks, monotonic() if now is None else now, full)
+        elif isinstance(state, PlaylistState):
+            page = "playlist"
             last_playlist = previous if isinstance(previous, PlaylistState) else None
-            if last_playlist is None:
-                self._marquees.clear()
-            yield from self._compose(
-                "playlist", self._playlist_tiles(state, last_playlist, monotonic() if now is None else now,
-                                                full_frame),
-                full_frame or last_playlist is None,
-            )
-            return
-        self._marquees.clear()
-        if full_frame:
-            previous = None
-        if isinstance(state, MixerState):
-            last_mixer = previous if isinstance(previous, MixerState) else None
-            yield from self._compose("mixer", self._mixer_tiles(state, last_mixer), last_mixer is None)
-            return
-        if isinstance(state, TrackState):
-            last_track = previous if isinstance(previous, TrackState) else None
-            yield from self._compose("track", self._track_tiles(state, last_track), last_track is None)
-            return
-        if isinstance(state, SessionState):
-            last_session = previous if isinstance(previous, SessionState) else None
-            yield from self._compose("session", self._session_tiles(state, last_session), last_session is None)
-            return
-        if isinstance(state, SignalCheckState):
-            last_signal = previous if isinstance(previous, SignalCheckState) else None
-            yield from self._compose("signal", self._signal_tiles(state, last_signal), last_signal is None)
-            return
-        previous = previous if isinstance(previous, DashboardState) else None
-        full = self._background() if previous is None else None
-        for x, label, value, old in (
-            (_RESOURCE_X[0], "CPU", state.cpu_percent, previous.cpu_percent if previous else None),
-            (_RESOURCE_X[1], "MEM", state.mem_percent, previous.mem_percent if previous else None),
-        ):
-            if previous is not None and value == old:
+            tiles = self._playlist_tiles(state, last_playlist, monotonic() if now is None else now, full)
+        else:
+            if full:
+                previous = None
+            if isinstance(state, MixerState):
+                page = "mixer"
+                tiles = self._mixer_tiles(state, previous if isinstance(previous, MixerState) else None)
+            elif isinstance(state, TrackState):
+                page = "track"
+                tiles = self._track_tiles(state, previous if isinstance(previous, TrackState) else None)
+            elif isinstance(state, SessionState):
+                page = "session"
+                tiles = self._session_tiles(state, previous if isinstance(previous, SessionState) else None)
+            elif isinstance(state, SignalCheckState):
+                page = "signal"
+                tiles = self._signal_tiles(state, previous if isinstance(previous, SignalCheckState) else None)
+            else:
+                page = "overview"
+                tiles = self._overview_tiles(state, previous if isinstance(previous, DashboardState) else None)
+
+        updates = chain(self._resource_tiles(resources, previous_resources, full), tiles)
+        if full:
+            image = self._background() if page == "overview" else self._header(page)
+            for x, y, tile in updates:
+                image.paste(tile, (x, y))
+            yield 0, 0, image
+        else:
+            yield from updates
+
+    def _resource_tiles(self, usage: ResourceUsage, previous: ResourceUsage | None, full: bool
+                        ) -> Iterator[tuple[int, int, _Tile]]:
+        for i, (x, label, reading) in enumerate(zip(_RESOURCE_X, ("CPU", "MEM"), usage)):
+            if not full and reading == (previous[i] if previous is not None else None):
                 continue
             tile = self._image(_RESOURCE_SIZE, _BACKGROUND)
-            text = "--" if value is None else f"{value}%"
+            text = "--" if reading is None else f"{reading.percent}%"
+            hot = reading is not None and reading.hot
             draw = self._draw(tile)
             baseline = _HEADER_BASELINE - _RESOURCE_Y
             font = self._fonts[11]
-            draw.text((3, baseline), label, _MUTED, font=font, anchor="ls")
-            draw.text((61, baseline), text, _TEXT, font=font, anchor="rs")
-            if full is not None:
-                full.paste(tile, (x, _RESOURCE_Y))
-            else:
-                yield x, _RESOURCE_Y, tile
+            draw.text((3, baseline), label, _RED if hot else _MUTED, font=font, anchor="ls")
+            draw.text((61, baseline), text, _RED if hot else _TEXT, font=font, anchor="rs")
+            yield x, _RESOURCE_Y, tile
+
+    def _overview_tiles(self, state: DashboardState, previous: DashboardState | None
+                        ) -> Iterator[tuple[int, int, _Tile]]:
         for index, ((x, y, width, height, size), value) in enumerate(zip(self._layout.timing, state)):
             if previous is not None and value == previous[index]:
                 continue
@@ -734,10 +750,7 @@ class _Dashboard(Generic[_Tile]):
             else:
                 colour = _TIMING if index in (0, 3) and value is not None else _TEXT
             self._draw(tile).text((0, height // 2), _clip(text, width, font), colour, font=font, anchor="lm")
-            if full is not None:
-                full.paste(tile, (x, y))
-            else:
-                yield x, y, tile
+            yield x, y, tile
         for (x, y, width, height), label, row, old in (
             (self._layout.master_output, "MASTER OUT", state.master_output, previous.master_output if previous else None),
             (self._layout.cue_output, "CUE OUT", state.cue_output, previous.cue_output if previous else None),
@@ -752,10 +765,7 @@ class _Dashboard(Generic[_Tile]):
             draw.text((dx, dy), _clip(row.device, available, font), _TEXT, font=font, anchor="lm")
             draw.text((width - 1, 10), row.status, _STATES[row.status],
                       font=self._fonts[15], anchor="rm")
-            if full is not None:
-                full.paste(tile, (x, y))
-            else:
-                yield x, y, tile
+            yield x, y, tile
         if (previous is None or state.cue_volume_percent != previous.cue_volume_percent
                 or state.cue_mix_percent != previous.cue_mix_percent):
             x, y, width, height = self._layout.cue_settings
@@ -767,17 +777,10 @@ class _Dashboard(Generic[_Tile]):
                                               (half, width - 16, "MIX", state.cue_mix_percent)):
                 draw.text((left, height // 2), label, _MUTED, font=font, anchor="lm")
                 draw.text((right, height // 2), f"{value}%", _TEXT, font=font, anchor="rm")
-            if full is not None:
-                full.paste(tile, (x, y))
-            else:
-                yield x, y, tile
+            yield x, y, tile
         if previous is None or state.bar_phase != previous.bar_phase:
             x, y, _, _ = self._layout.phase
-            tile = self._phase_tile(state.bar_phase)
-            if full is not None:
-                full.paste(tile, (x, y))
-            else:
-                yield x, y, tile
+            yield x, y, self._phase_tile(state.bar_phase)
         for (x, y, width, height, size), notice, old in (
             (self._layout.clock_health, state.clock_health, previous.clock_health if previous else None),
             (self._layout.warning, state.warning, previous.warning if previous else None),
@@ -789,22 +792,7 @@ class _Dashboard(Generic[_Tile]):
                 font = self._fonts[size]
                 self._draw(tile).text((0, height // 2), _clip(notice.text, width, font),
                                       notice.colour, font=font, anchor="lm")
-            if full is not None:
-                full.paste(tile, (x, y))
-            else:
-                yield x, y, tile
-        if full is not None:
-            yield 0, 0, full
-
-    def _compose(self, page: str, tiles: Iterator[tuple[int, int, _Tile]], full: bool
-                 ) -> Iterator[tuple[int, int, _Tile]]:
-        if full:
-            image = self._header(page)
-            for x, y, tile in tiles:
-                image.paste(tile, (x, y))
-            yield 0, 0, image
-        else:
-            yield from tiles
+            yield x, y, tile
 
     def _signal_tiles(self, state: SignalCheckState, previous: SignalCheckState | None
                       ) -> Iterator[tuple[int, int, _Tile]]:
@@ -1373,13 +1361,15 @@ class SvgDashboard(_Dashboard[SvgTile]):
     def __init__(self, *, wide: bool = False):
         layout = _WIDE if wide else _COMPACT
         super().__init__(layout.size, SvgTile, lambda tile: tile, svg_wordmark, layout)
-        self._previous: ScreenState | None = None
+        self._previous: ScreenSample | None = None
 
-    def frame(self, state: ScreenState, now: float) -> bytes | None:
-        if state == self._previous and not self.animating:
+    def frame(self, state: ScreenState, now: float, *, resources: ResourceUsage = ResourceUsage()) -> bytes | None:
+        previous = self._previous
+        if previous is not None and state == previous.state and resources == previous.resources and not self.animating:
             return None
-        (_, _, image), = self.updates(state, self._previous, now=now, full_frame=True)
-        self._previous = state
+        (_, _, image), = self.updates(state, previous.state if previous is not None else None, now=now,
+                                     full_frame=True, resources=resources)
+        self._previous = ScreenSample(state, resources)
         return image.to_svg(self._fonts[13])
 
 

@@ -409,8 +409,8 @@ def run_server(host: VcpiCore, sock_path: str | None = None):
     wide = SvgDashboard(wide=True)
 
     def frames(now: float) -> tuple[bytes | None, bytes | None]:
-        state = sampler.sample(now)
-        return compact.frame(state, now), wide.frame(state, now)
+        state, resources = sampler.sample(now)
+        return compact.frame(state, now, resources=resources), wide.frame(state, now, resources=resources)
 
     display = WebDisplay(frames)
     server = VcpiServer(host, path, web_display=display)

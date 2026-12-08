@@ -173,7 +173,7 @@ class StartupScreenTests(unittest.TestCase):
                 with _serial_writer() as screen:
                     _show_dashboard(len, _deck_host(), stopping, screen.check_connected)
 
-    def test_overview_updates_cpu_and_memory_independently_and_recovers_after_read_failures(self):
+    def test_pages_update_cpu_and_memory_independently_and_recover_after_read_failures(self):
         stopping = Event()
         now = 0.0
         transfers = []
@@ -191,6 +191,8 @@ class StartupScreenTests(unittest.TestCase):
         def wait(delay):
             nonlocal now
             now += delay
+            if now == 2.25:
+                host.screen_pages.select("decks")
             if now > 6:
                 stopping.set()
 
@@ -212,7 +214,7 @@ class StartupScreenTests(unittest.TestCase):
         _, (_, cpu), (_, mem), *_ = transfers
         self.assertNotEqual(cpu, mem)
         self.assertEqual(transfers, [
-            (0, full), (1, cpu), (2, mem), (3, cpu), (3, mem), (4, cpu), (4, mem), (6, cpu), (6, mem),
+            (0, full), (1, cpu), (2, mem), (2.25, full), (3, cpu), (3, mem), (4, cpu), (4, mem), (6, cpu), (6, mem),
         ])
 
     def test_stationary_deck_sends_marquee_bitmaps_at_panel_poll_rate(self):

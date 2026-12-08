@@ -156,13 +156,16 @@ def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event,
         if check_connected is not None:
             check_connected()
         now = time.monotonic()
-        state = sampler.sample(now)
-        if state != previous or dashboard.animating:
-            for x, y, image in dashboard.updates(state, previous, now=now):
+        sample = sampler.sample(now)
+        if sample != previous or dashboard.animating:
+            for x, y, image in dashboard.updates(
+                sample.state, previous.state if previous is not None else None, now=now,
+                resources=sample.resources, previous_resources=previous.resources if previous is not None else None,
+            ):
                 if stopping.is_set():
                     return
                 _send_bitmap(write, x, y, image.width, image.height, rgb565(image))
-            previous = state
+            previous = sample
         next_poll = now + 0.25
         stopping.wait(max(0.0, next_poll - time.monotonic()))
 

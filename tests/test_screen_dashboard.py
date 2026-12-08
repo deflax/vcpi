@@ -20,8 +20,8 @@ from vcpi.link import LinkSync
 from vcpi.models import InstrumentTrack, ScreenPages, SourceControl, TrackFocus
 from vcpi.presentation.screen_dashboard import (
     Dashboard, DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip, Notice,
-    OutputRow, PlaylistState, SvgDashboard, TrackState, UnderrunMonitor, dashboard_state, mixer_state, rgb565,
-    screen_state,
+    OutputRow, PlaylistState, ResourceReading, ResourceUsage, SvgDashboard, TrackState, UnderrunMonitor, dashboard_state,
+    mixer_state, rgb565, screen_state,
 )
 from vcpi.presentation.screen_session import SessionState
 from vcpi.presentation.screen_signal_check import SignalCheckState
@@ -161,20 +161,19 @@ class ScreenDashboardTests(unittest.TestCase):
 
     def test_partial_updates_match_a_fresh_dashboard(self):
         dashboard = Dashboard((480, 320))
-        before = DashboardState("120.0", "Internal", "STOPPED", 1, 0, _STOPPED_MASTER, _CLOSED_CUE, 10, 0,
-                                cpu_percent=0, mem_percent=100)
-        after = DashboardState("128.5", "Internal", "STOPPED", 1, 0,
-                               OutputRow("Studio interface " * 20, "LIVE"), _CLOSED_CUE, 10, 0,
-                               cpu_percent=100, mem_percent=0)
-        (_, _, image), = dashboard.updates(before)
-        patches = list(dashboard.updates(after, before))
+        before = DashboardState("120.0", "Internal", "STOPPED", 1, 0, _STOPPED_MASTER, _CLOSED_CUE, 10, 0)
+        after = before._replace(tempo="128.5", master_output=OutputRow("Studio interface " * 20, "LIVE"))
+        prior_usage = ResourceUsage(ResourceReading.from_percent(0), ResourceReading.from_percent(100))
+        usage = ResourceUsage(prior_usage.memory, prior_usage.cpu)
+        (_, _, image), = dashboard.updates(before, resources=prior_usage)
+        patches = list(dashboard.updates(after, before, resources=usage, previous_resources=prior_usage))
         for x, y, tile in patches:
             self.assertEqual((x % 32, tile.width % 32), (0, 0))
             image.paste(tile, (x, y))
-        (_, _, expected), = dashboard.updates(after)
+        (_, _, expected), = dashboard.updates(after, resources=usage)
         self.assertEqual(image.tobytes(), expected.tobytes())
         self.assertLess(sum(tile.width * tile.height for _, _, tile in patches), 480 * 320)
-        self.assertEqual(list(dashboard.updates(after, after)), [])
+        self.assertEqual(list(dashboard.updates(after, after, resources=usage, previous_resources=usage)), [])
 
     def test_overview_repaints_cue_status_separately_from_master_output(self):
         sample = SimpleNamespace(bpm=120.0, active_source="internal", source="internal",

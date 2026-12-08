@@ -1,11 +1,14 @@
 """Exercise the dashboard as standalone vector frames without a USB panel."""
 
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
+from vcpi.models import ScreenPages, TrackFocus
 from vcpi.presentation.screen_dashboard import (
     DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip,
-    OutputRow, PlaylistRow, PlaylistState, SvgDashboard, TrackState,
+    OutputRow, PlaylistRow, PlaylistState, ResourceReading, ResourceUsage, ScreenSampler, SvgDashboard, TrackState,
 )
 from vcpi.presentation.screen_session import SessionColumn, SessionState
 from vcpi.presentation.screen_signal_check import SignalCheckState
@@ -58,20 +61,52 @@ class ScreenSvgTests(unittest.TestCase):
             (SignalCheckState(1, "Bass", "No MIDI route", "warning", (("MIDI", "No generic route"),)),
              {"7/7  SIGNAL CHECK", "No MIDI route", "No generic route"}),
         )
+        usage = ResourceUsage(ResourceReading.from_percent(73), ResourceReading.from_percent(92))
         for wide, size in ((False, "0 0 480 320"), (True, "0 0 576 324")):
             dashboard = SvgDashboard(wide=wide)
             previous_heading = None
             for i, (state, expected_text) in enumerate(cases):
                 with self.subTest(wide=wide, page=type(state).__name__):
-                    root = _parse_frame(dashboard.frame(state, now=i))
+                    root = _parse_frame(dashboard.frame(state, now=i, resources=usage))
                     self.assertEqual(root.get("viewBox"), size)
                     self.assertEqual(root.findall(".//s:image", _NS), [])
                     self.assertEqual(root.findall(".//s:script", _NS), [])
                     labels = _svg_text(root)
                     self.assertTrue(expected_text <= labels, expected_text - labels)
+                    readouts = {element.text: element.get("fill") for element in root.findall(".//s:text", _NS)
+                                if element.text in {"CPU", "73%", "MEM", "92%"}}
+                    self.assertEqual(readouts, {"CPU": "#c2bacb", "73%": "#ffffff", "MEM": "#ff8b89", "92%": "#ff8b89"})
                     self.assertNotIn(previous_heading, labels)
                     previous_heading = next(label for label in expected_text if label.startswith(f"{i + 1}/7"))
-                    self.assertIsNone(dashboard.frame(state, now=i + 0.25))
+                    self.assertIsNone(dashboard.frame(state, now=i + 0.25, resources=usage))
+
+    def test_resource_only_changes_refresh_a_stationary_page_at_the_threshold(self):
+        pages = ScreenPages()
+        pages.select("track")
+        host = SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
+                               engine=SimpleNamespace(tracks=(None,), underruns=0))
+        sampler = ScreenSampler(host)
+        dashboard = SvgDashboard()
+        module = "vcpi.presentation.screen_dashboard.psutil"
+        with patch(f"{module}.cpu_percent", side_effect=[0, 80, 80.1, 79.9]), \
+                patch(f"{module}.virtual_memory", side_effect=[
+                    SimpleNamespace(percent=value) for value in (80, 81, 80, 80)
+                ]):
+            for now, expected in enumerate((
+                ("#c2bacb", "--", "#c2bacb", "80%"),
+                ("#c2bacb", "80%", "#ff8b89", "81%"),
+                ("#ff8b89", "80%", "#c2bacb", "80%"),
+                ("#c2bacb", "80%", "#c2bacb", "80%"),
+            )):
+                with self.subTest(now=now):
+                    state, usage = sampler.sample(now)
+                    root = _parse_frame(dashboard.frame(state, now=now, resources=usage))
+                    readouts = []
+                    for tile in root.findall("s:svg", _NS):
+                        texts = tile.findall("s:text", _NS)
+                        if texts and texts[0].text in ("CPU", "MEM"):
+                            readouts.extend((texts[0].get("fill"), texts[1].text))
+                    self.assertEqual(tuple(readouts), expected)
 
     def test_wide_overview_groups_transport_apart_from_clock_and_audio(self):
         state = DashboardState("127.3", "Internal", "RUNNING", 5, 0,
