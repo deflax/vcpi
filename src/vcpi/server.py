@@ -76,10 +76,11 @@ class VcpiServer:
     """Headless VcpiCore daemon with a Unix socket control interface."""
 
     def __init__(self, host: VcpiCore, sock_path: Path = DEFAULT_SOCK_PATH, *,
-                 web_display: WebDisplay | None = None):
+                 web_display: WebDisplay | None = None, autosave_interval: int = 0):
         self.host = host
         self.sock_path = sock_path
         self._web_display = web_display
+        self._autosave_interval = autosave_interval
         self._shutdown_lock = threading.Lock()
         self._shutdown_done = False
         self._server_sock: socket.socket | None = None
@@ -126,6 +127,8 @@ class VcpiServer:
         try:
             if self._web_display is not None:
                 self._web_display.start()
+            interval = self._autosave_interval
+            next_save = time.monotonic() + interval if interval else None
             while self._running:
                 # 1. Accept new connections (non-blocking, short timeout)
                 try:
@@ -140,6 +143,14 @@ class VcpiServer:
 
                 # 2. Drain command queue — execute on main thread
                 self._drain_commands()
+
+                # Use the same main thread as explicit saves and plugin commands.
+                if self._running and next_save is not None and time.monotonic() >= next_save:
+                    try:
+                        self.host.save_session()
+                    except Exception:
+                        logger.exception("automatic session save failed")
+                    next_save = time.monotonic() + interval
         finally:
             self._close_listener()
 
@@ -398,7 +409,7 @@ class VcpiServer:
         return output, False
 
 
-def run_server(host: VcpiCore, sock_path: str | None = None):
+def run_server(host: VcpiCore, sock_path: str | None = None, *, autosave_interval: int):
     """Convenience entry point used by ``main.py``."""
     from vcpi.presentation.screen_dashboard import ScreenSampler, SvgDashboard
     from vcpi.presentation.screen_web import WebDisplay
@@ -413,7 +424,7 @@ def run_server(host: VcpiCore, sock_path: str | None = None):
         return compact.frame(state, now, resources=resources), wide.frame(state, now, resources=resources)
 
     display = WebDisplay(frames)
-    server = VcpiServer(host, path, web_display=display)
+    server = VcpiServer(host, path, web_display=display, autosave_interval=autosave_interval)
 
     def _shutdown(signum, frame):
         del signum, frame

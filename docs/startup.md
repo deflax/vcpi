@@ -122,6 +122,7 @@ These flags apply when starting the host server (`python -m vcpi serve`).
 | `--beatstep-input <port>` | restored, otherwise discovered | Named BeatStep Pro input |
 | `--output <endpoint>` | restored, otherwise unopened | Start master on channels 1 and 2 of this named endpoint, overriding the saved master route |
 | `--session <path>` | `~/.config/vcpi/session.json` | Automatic session file path |
+| `--autosave-interval <seconds>` | `60` | Periodic session save interval; `0` disables periodic saves |
 | `--no-restore` | off | Skip restoring the automatic session at startup |
 
 When running `serve`, vcpi reopens saved master and cue routes by endpoint and
@@ -272,7 +273,7 @@ For a custom socket, pass the same path to both launchers:
 
 | Settings | Lifetime and source |
 |---|---|
-| Sample rate, buffer size, socket, automatic session path | Startup options; restart the daemon to change |
+| Sample rate, buffer size, socket, automatic session path, autosave interval | Startup options; restart the daemon to change |
 | Instruments/effects, mixer, routing, tempo, Link, sequences, device targets | Session state; explicit startup options override matching restored settings |
 | `debug on` / `debug off` | Current daemon and workers only; not saved in sessions |
 | `LOG_LEVEL`, `VST3_PATH`, `VST_PATH`, `VCPI_PATCHES_DIR`, `CARDINAL_VST3_PATH`, `PLUGDATA_VST3_PATH` | Environment inherited at startup; runtime commands do not edit shell/service configuration |

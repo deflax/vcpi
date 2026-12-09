@@ -38,6 +38,13 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _nonnegative_int(value: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError("must be a nonnegative integer")
+    return number
+
+
 def _device_selector(value: str) -> str:
     if not value.strip():
         raise argparse.ArgumentTypeError("endpoint name must not be empty")
@@ -84,6 +91,8 @@ def _add_host_args(parser: argparse.ArgumentParser):
     session = parser.add_argument_group("Session restoration")
     session.add_argument("--session", metavar="PATH",
                          help="Session file (default: ~/.config/vcpi/session.json)")
+    session.add_argument("--autosave-interval", type=_nonnegative_int, default=60, metavar="SECONDS",
+                         help="Time between automatic session saves (default: %(default)s; 0 disables periodic saves)")
     session.add_argument("--no-restore", action="store_true",
                          help="Skip saved setup; use defaults and explicit options")
 
@@ -202,7 +211,7 @@ def _cmd_serve(args):
                 try:
                     host = _boot_host(args)
                     show_dashboard(host)
-                    run_server(host, args.socket)
+                    run_server(host, args.socket, autosave_interval=args.autosave_interval)
                 finally:
                     if host is not None:
                         host.shutdown()

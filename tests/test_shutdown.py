@@ -175,6 +175,73 @@ class HostShutdownTests(unittest.TestCase):
             host.shutdown()
             self.assertEqual(path.read_bytes(), original)
 
+    def _run_session_ticks(self, host, ticks, interval):
+        server = VcpiServer(host, host.session_path.with_suffix(".sock"), autosave_interval=interval)
+        now = 0
+
+        def accept(_listener):
+            nonlocal now
+            try:
+                now = next(ticks)
+            except StopIteration:
+                raise OSError("end of test connections") from None
+            raise socket.timeout
+
+        with patch("vcpi.server.time", SimpleNamespace(monotonic=lambda: now)), \
+                patch.object(socket.socket, "accept", accept):
+            server.start()
+        return server
+
+    def test_running_daemon_checkpoints_and_recovers_after_a_failed_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session.json"
+            host = self._host(path)
+
+            def ticks():
+                host.engine.set_master_gain(0.25)
+                yield 59
+                self.assertFalse(path.exists())
+                yield 60
+                self.assertEqual(json.loads(path.read_text())["master_gain"], 0.25)
+                host.engine.set_master_gain(0.5)
+                host.engine.snapshot_error = RuntimeError("native snapshot failed")
+                yield 120
+                host.engine.snapshot_error = None
+                yield 179
+                self.assertEqual(json.loads(path.read_text())["master_gain"], 0.25)
+                yield 180
+                self.assertEqual(json.loads(path.read_text())["master_gain"], 0.5)
+
+            with self.assertLogs("vcpi.server", level="ERROR") as logged:
+                self._run_session_ticks(host, ticks(), interval=60)
+            self.assertIn("automatic session save failed", logged.output[0])
+
+    def test_disabling_autosave_keeps_the_final_shutdown_save(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session.json"
+            host = self._host(path)
+            host.engine.set_master_gain(0.25)
+            server = self._run_session_ticks(host, iter((60, 120)), interval=0)
+            self.assertFalse(path.exists())
+            server.shutdown()
+            self.assertEqual(json.loads(path.read_text())["master_gain"], 0.25)
+
+    def test_failed_file_sync_preserves_last_good_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config" / "vcpi" / "session.json"
+            host = self._host(path)
+            host.engine.set_master_gain(0.25)
+            host.save_session()
+            original = path.read_bytes()
+            host.engine.set_master_gain(0.5)
+            with patch("vcpi.sessions.persistence.os.fsync", side_effect=OSError("disk sync failed")):
+                with self.assertRaisesRegex(OSError, "disk sync failed"):
+                    host.save_session()
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+            host.save_session()
+            self.assertEqual(json.loads(path.read_text())["master_gain"], 0.5)
+
     def test_save_failure_still_closes_resources_and_preserves_error(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "session.json"

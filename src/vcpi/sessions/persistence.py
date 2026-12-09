@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import tempfile
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING
 
@@ -42,13 +44,45 @@ DEFAULT_SESSION_PATH = config_dir() / "session.json"
 logger = logging.getLogger(__name__)
 
 
+def _sync_directory(path: Path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _make_directory(path: Path):
+    if not path.is_dir():
+        _make_directory(path.parent)
+        path.mkdir(exist_ok=True)
+        _sync_directory(path.parent)
+
+
 def save(host: VcpiCore, path: Optional[Path] = None):
-    """Save the current session to a JSON file."""
+    """Capture the current session and durably replace its JSON file."""
     path = Path(path) if path else DEFAULT_SESSION_PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
     host.engine.sync_state()
     data = _snapshot(host)
-    path.write_text(json.dumps(data, indent=2) + "\n")
+    destination = path.resolve()
+    _make_directory(destination.parent)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=destination.parent,
+            prefix=".vcpi-session-", delete=False,
+        ) as output:
+            temporary = Path(output.name)
+            json.dump(data, output, indent=2)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        temporary.replace(destination)
+        temporary = None
+        _sync_directory(destination.parent)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     logger.info("[Session] Saved to %s", path)
 
 

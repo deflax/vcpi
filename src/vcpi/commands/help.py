@@ -220,7 +220,7 @@ HELP_TOPICS = {
                     "Disconnects Link; local tempo remains available. Related: clock."),
     "save": ("Save a named session", "save [name]",
              "name: session name/path, optionally ending in .json; quote spaces.\nDefault: previously loaded named session.",
-             "Relative names resolve under ~/.config/vcpi/sessions/. The automatic session is written on shutdown. Example: save \"Live Set\". Related: load."),
+             "Relative names resolve under ~/.config/vcpi/sessions/. This is separate from the automatic session. Example: save \"Live Set\". Related: load."),
     "load": ("Restore a named session", "load <name>",
              "name: session name/path, optionally ending in .json; quote spaces.",
              "Relative names resolve under ~/.config/vcpi/sessions/. Restores saved audio state and updates the automatic session; named files change only on save. Related: save."),

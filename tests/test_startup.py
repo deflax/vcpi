@@ -506,9 +506,17 @@ class StartupTests(unittest.TestCase):
         cli = self.parser.parse_args(["cli", "--socket", "/tmp/live socket"])
         self.assertEqual(cli.socket, args.socket)
 
+    def test_parser_accepts_default_custom_and_disabled_autosave_intervals(self):
+        for options, interval in (([], 60), (["--autosave-interval", "15"], 15),
+                                  (["--autosave-interval", "0"], 0)):
+            with self.subTest(interval=interval):
+                args = self.parser.parse_args(["serve", *options])
+                self.assertEqual(args.autosave_interval, interval)
+
     def test_parser_rejects_invalid_values_old_spellings_and_abbreviations(self):
         invalid = [
             ["--sample-rate", "0"], ["--sample-rate", "1.5"], ["--buffer-size", "-1"],
+            ["--autosave-interval", "-1"], ["--autosave-interval", "1.5"],
             ["--midi-input"], ["--midi-input", ""], ["--midimix-input", " "],
             ["--midimix-output", ""], ["--output", ""], ["--link", "--no-link"],
             ["--sr", "44100"], ["--buf", "512"], ["--sock", "/tmp/sock"],

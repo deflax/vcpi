@@ -8,8 +8,7 @@ def save(ctx, arg):
 
     Saves the current session to ~/.config/vcpi/sessions/<name>.json.
     If no name is given, saves to the previously loaded session.
-    The automatic session at ~/.config/vcpi/session.json is only
-    written on shutdown.
+    This is separate from the automatic session at ~/.config/vcpi/session.json.
     """
     parts = ctx.tokens(arg, "save [name]")
     if parts is None:
@@ -56,7 +55,7 @@ def load(ctx, arg):
         # Track the loaded session for save-without-args and status.
         ctx.host.loaded_session_name = name
         ctx.host.loaded_session_path = path
-        # Update the auto-save session so shutdown preserves this state.
+        # Checkpoint the loaded state immediately.
         ctx.host.save_session()
         ctx.emit(f"  Loaded from {path}")
     except Exception as e:

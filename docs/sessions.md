@@ -20,9 +20,15 @@ appending another copy of the saved effects.
 
 Bare `save` requires a previously loaded named session; otherwise supply a name.
 The automatic session defaults to `~/.config/vcpi/session.json` (overridden by
-`--session`). Shutdown writes the automatic session. `load` also updates it so
-that shutdown preserves the loaded state; named session files are written only
-by explicit `save`.
+`--session`). The daemon checkpoints it every 60 seconds by default, on
+`load`, and on graceful shutdown. Set `--autosave-interval <seconds>` to
+change the interval, or `--autosave-interval 0` to disable periodic saves
+without disabling saves on load or shutdown. Named sessions are written by
+explicit `save`; periodic checkpoints do not update them.
+
+After an unexpected power loss, startup restores the last completed
+checkpoint, not any changes made since then. If a scheduled capture fails,
+the daemon logs the failure and tries again at the next interval.
 
 Saved/restored session state includes:
 
@@ -77,7 +83,9 @@ Pending VST3 parameter edits require one MIDI-free processing block before
 serialization; ordinary captures without pending edits do not advance DSP.
 Capture can delay the inspected track.
 Without master effects, saving leaves the output stream running. With master
-effects, it also pauses the output stream for native master-state capture.
+effects, saves (including periodic checkpoints) pause the output stream for
+native master-state capture. For live sets where an interruption is
+unacceptable, start with `--autosave-interval 0`.
 Read-only diagnostics never capture chunks; ordinary updates do not carry them.
 
 Restoration stays paused until plugin/control changes are complete. Native state
@@ -88,8 +96,9 @@ chunks are reported, not silently replaced by parameter replay. State transfers 
 metadata limits and allow at most 128 MiB per chunk and 512 MiB per transfer,
 with finite control-operation deadlines.
 
-JSON is written in the control process. A failed native owner or state capture
-makes saving fail rather than overwrite the last good session.
+The control process flushes the new JSON before atomically replacing the old
+session file. A failed native owner or state capture leaves the last good
+session in place.
 
 Startup restores saved MIDI connections and reopens the saved audio output.
 Explicit startup device flags override saved connections; `--no-restore` skips
