@@ -1,4 +1,4 @@
-"""Format-3 deck identity, paused restore, routed input and daemon commands."""
+"""Deck identity, session restore, routed input and daemon commands."""
 
 import io
 import json
@@ -211,6 +211,7 @@ class DeckSessionTests(unittest.TestCase):
         host.restore_deck(0, {
             **host.engine.tracks[0].deck, "track_id": selected,
             "song_states": {}, "cue": 0.25, "position": 0.75, "pitch": -1.25,
+            "pitch_base": 1.75, "grid_octave": -1,
         }, "A")
         cli = HostCLI(host, stdout=io.StringIO(), owns_host=False)
         cli.onecmd("set 1 .midi_in 4")
@@ -237,6 +238,8 @@ class DeckSessionTests(unittest.TestCase):
         self.assertTrue(entry["deck"]["play"])
         self.assertAlmostEqual(entry["deck"]["position"], 0.75)
         self.assertEqual(entry["deck"]["song_states"][selected]["position"], 0.75)
+        for state in (entry["deck"], entry["deck"]["song_states"][selected]):
+            self.assertEqual((state["grid_octave"], state["pitch_base"]), (-1, 1.75))
         self.assertNotIn("nudge", entry["deck"]["song_states"][selected])
         restored = self.host()
         restored.restore_session()
@@ -254,6 +257,7 @@ class DeckSessionTests(unittest.TestCase):
         self.assertFalse(track.plugin.values["sync"])
         self.assertEqual(status["nudge"], 0)
         self.assertAlmostEqual(status["pitch"], -1.25)
+        self.assertEqual((status["grid_octave"], status["pitch_base"]), (-1, 1.75))
         self.assertEqual(status["phase_offset"], -0.375)
         self.assertEqual(track.plugin.values["phase_offset"], -0.375)
         self.assertAlmostEqual(status["cue"], 0.25)
@@ -295,7 +299,7 @@ class DeckSessionTests(unittest.TestCase):
         first = deck["tracks"][0]["id"]
         second = {**deck["tracks"][0], "id": "other-song"}
         inactive = {"position": 11, "cue": 0, "pitch": 0, "phase_offset": 0,
-                    "sync": True, "play": False,
+                    "sync": True, "play": False, "grid_octave": 1, "pitch_base": 0.85,
                     "loop": {"loop_state": "looping", "loop_bars": 2,
                              "active_loop_bars": 2, "loop_start": 10}}
         host.restore_deck(0, {**deck, "tracks": [*deck["tracks"], second], "position": 32,
@@ -398,12 +402,14 @@ class DeckSessionTests(unittest.TestCase):
 
     def test_k2_phase_detents_accumulate_clamp_and_leave_focus_alone(self):
         host = self.host()
-        for index, entry in enumerate(self.entries):
-            host.load_deck(index, entry["path"], sync_filter=False)
+        host.load_deck(0, self.entries[0]["path"], sync_filter=False)
+        host.load_deck(1, str(self.pulse_song()), bpm_hint=120)
         controller = host.xonek2
         controller.on_midi(([0x9E, 41, 127], 0))  # Focus the second deck.
         focus = host.track_focus.snapshot()
         self.assertEqual(focus[0], 1)
+        host.engine.set_parameter(1, "sync", True)
+        host.engine.set_parameter(1, "play", True)
         host.engine.set_parameter(1, "phase_offset", 0.125)
 
         for values, expected in (((1, 1, 127), 0.125 + 1 / 128),
@@ -412,7 +418,7 @@ class DeckSessionTests(unittest.TestCase):
                 controller.on_midi(([0xBE, 20, value], 0))
             self.await_status(host, 1, lambda s: s["phase_offset"] == expected)
 
-        controller.on_midi(([0x9E, 26, 127], 0))  # O resets before the next detent.
+        controller.on_midi(([0x9E, 13, 127], 0))  # Plain left press resets before the next detent.
         controller.on_midi(([0xBE, 20, 127], 0))
         self.await_status(host, 1, lambda s: s["phase_offset"] == -1 / 128)
         self.assertEqual(host.track_focus.snapshot(), focus)
@@ -551,9 +557,9 @@ class DeckSessionTests(unittest.TestCase):
         first, second = (entry["id"] for entry in deck["tracks"])
         states = {
             first: {"position": 0.4, "cue": 0.1, "pitch": -3,
-                    "sync": False, "phase_offset": -0.2, "play": True},
+                    "sync": False, "phase_offset": -0.2, "play": True, "grid_octave": -1, "pitch_base": 1.8},
             second: {"position": 1.2, "cue": 0.6, "pitch": 4,
-                     "sync": True, "phase_offset": 0.3, "play": False},
+                     "sync": True, "phase_offset": 0.3, "play": False, "grid_octave": 1, "pitch_base": 0.7},
         }
         host.restore_deck(0, {**deck, "track_id": second, "song_states": states,
                               "position": 0, "cue": 0, "pitch": 0, "play": True})
@@ -565,7 +571,7 @@ class DeckSessionTests(unittest.TestCase):
         host.engine.set_parameter(0, "nudge", -1)
         host.save_session()
         expected = {first: states[first], second: {**states[second], "pitch": 5,
-                                                   "phase_offset": 0.4}}
+                                                   "pitch_base": 1, "phase_offset": 0.4}}
         saved = json.loads(self.session.read_text())["tracks"][0]["deck"]
         self.assertEqual(saved["song_states"], expected)
         restored = self.host()

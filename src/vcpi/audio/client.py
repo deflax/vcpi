@@ -404,7 +404,8 @@ class RemoteAudioEngine:
         self._enqueue("parameter", track_index, (name, value, fx_index, fx_token), generation, activity=activity)
 
     def enqueue_deck_command(self, track_index, action, value=0, generation=None):
-        activity = "session" if action == "loop_toggle" else "decks"
+        activity = ("session" if action == "loop_toggle" else
+                    None if action in ("k2_nudge", "k2_nudge_end") else "decks")
         return self._enqueue("deck", track_index, (action, value), generation, activity=activity)
 
     def enqueue_deck_selection(self, track_index, slot, song_id, *, generation):

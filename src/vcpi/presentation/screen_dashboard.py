@@ -13,7 +13,9 @@ import psutil
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 from vcpi.controllers.akai_midimix import STRIPS_PER_BANK
-from vcpi.deck_bank import current_song_label, deck_loop_bars_label, deck_loop_display_bars, playlist_by_bpm
+from vcpi.deck_bank import (
+    DECK_GRID_LABELS, current_song_label, deck_loop_bars_label, deck_loop_display_bars, playlist_by_bpm,
+)
 from vcpi.models import SCREEN_PAGES, SourceControl
 from vcpi.presentation.banner import SHORT_REVISION
 from vcpi.presentation.logo import logo_colour
@@ -156,7 +158,8 @@ class FeaturedDeck(NamedTuple):
 
 
 class _DeckTempo(NamedTuple):
-    detected: float | None
+    grid_bpm: float | None
+    grid_label: str
     playback: float | None
     clock: float
     pitch_percent: float | None
@@ -356,12 +359,13 @@ def decks_state(host: VcpiCore) -> DecksState:
     progress = round(elapsed / duration * _DECK_PROGRESS_STEPS) if duration else 0
     adjustment = (round(deck.get("phase_offset", 0.0), 3) or 0.0,
                   round(deck.get("nudge", 0.0), 2) or 0.0)
-    detected = deck.get("bpm") or None
+    grid_bpm = deck.get("bpm") or None
     speed = deck.get("playback_speed")
     clock = host.timeline.cached_snapshot.bpm
-    playback = detected * speed if detected is not None and speed is not None else None
+    playback = grid_bpm * speed if grid_bpm is not None and speed is not None else None
     tempo = _DeckTempo(
-        round(detected, 1) if detected is not None else None,
+        round(grid_bpm, 1) if grid_bpm is not None else None,
+        DECK_GRID_LABELS[deck.get("grid_octave", 0)],
         round(playback, 1) if playback is not None else None,
         round(clock, 1),
         (round((speed - 1) * 100, 2) or 0.0) if speed is not None else None,
@@ -1091,7 +1095,7 @@ class _Dashboard(Generic[_Tile]):
                 side = info_width * 3 // 10
                 draw.rounded_rectangle((side, 0, info_width - side - 1, 55), radius=6, fill=_SURFACE)
                 for x, label, value, colour, size in (
-                    (side // 2, "DETECTED", tempo.detected, _MUTED, 26),
+                    (side // 2, f"GRID {tempo.grid_label}", tempo.grid_bpm, _MUTED, 26),
                     (center, "DECK BPM", tempo.playback, _TEXT, 34),
                     (info_width - side // 2, "CLOCK", tempo.clock, _TIMING, 26),
                 ):

@@ -208,34 +208,40 @@ class AudioProcessTests(unittest.TestCase):
         ], sync=False)
         self.host.engine.request("load_deck", track_index=0, catalog=catalog, name="Jump Deck")
         notes = []
-        short_jump = threading.Event()
+        backward_jump = threading.Event()
 
         def send(message):
             status, note, _ = message
-            if status == 0x9E and 28 <= note <= 31 and note not in notes:
+            if status == 0x9E and note in (29, 30) and note not in notes:
                 notes.append(note)
-                if note == 30:
-                    short_jump.set()
+                if note == 29:
+                    backward_jump.set()
 
         k2 = self.host.xonek2
         with patch.object(k2, "_output", SimpleNamespace(name="K2", send=send)):
-            for note in (28, 31, 30):  # Past the start (rejected), +4 bars, then +1 bar.
-                k2.on_midi(([0x9E, note, 127], 0))
-                k2.on_midi(([0x8E, note, 127], 0))
-            self.assertTrue(short_jump.wait(2), notes)
-            self.assertEqual(notes, [31, 30])
+            for status, note in ((0x9E, 29), (0x8E, 29),  # At the start: rejected.
+                                 (0x9E, 31), (0x9E, 30), (0x8E, 30), (0x8E, 31),
+                                 (0x9E, 29), (0x8E, 29)):
+                k2.on_midi(([status, note, 127], 0))
+            self.assertTrue(backward_jump.wait(2), notes)
+            self.assertEqual(notes, [30, 29])
 
     def test_fast_k2_rotary_burst_does_not_accelerate_playing_phase(self):
         self.load_track(0, "Rotary deck")
         engine = self.host.engine
+        engine.set_parameter(0, "sync", True)
         engine.enqueue_deck_command(0, "play_toggle")
         for elapsed in (0, 0.020, 0.020):
             self.host.xonek2.on_midi(([0xBE, 20, 1], elapsed))
         engine.sync_state()
         self.assertTrue(engine.tracks[0].deck["play"])
         self.assertEqual(engine.tracks[0].deck["phase_offset"], 3 / 128)
+        engine.set_parameter(0, "sync", False)
+        self.host.xonek2.on_midi(([0xBE, 20, 5], 0))
+        engine.sync_state()
+        self.assertEqual(engine.tracks[0].deck["phase_offset"], 3 / 128)
 
-    def test_k2_manual_pitch_follows_the_focused_deck_and_leaves_sync_in_charge(self):
+    def test_k2_manual_pitch_takes_over_and_sync_can_immediately_relock(self):
         self.load_track(1, "Pitch deck")
         host, engine = self.host, self.host.engine
         host.track_focus.select(1)
@@ -255,17 +261,18 @@ class AudioProcessTests(unittest.TestCase):
 
         engine.set_parameter(1, "pitch", 1.25)
         engine.set_parameter(1, "sync", True)
-        midi(0x9E, 32, 127)  # Tap E to switch the encoders.
-        midi(0x8E, 32, 127)
-        midi(0xBE, 20, 3)
-        midi(0x9E, 13, 127)  # Reset also leaves a synced deck alone.
+        midi(0x9E, 31, 127)
+        midi(0x8E, 31, 127)
+        midi(0x9E, 13, 127)  # Reset leaves a synced deck alone.
         midi(0x8E, 13, 127)
         assert_pitch(1.25, sync=True)
 
         host.screen_pages.activity("mixer")
-        midi(0x9E, 39, 127)  # Disable Sync and turn immediately; no cache refresh between gestures.
+        midi(0xBE, 20, 3)  # Take over without a separate Sync press.
+        midi(0x9E, 39, 127)  # Relock immediately, with no snapshot between these controls.
         midi(0x8E, 39, 127)
-        for delta in (3, 5, 127):
+        assert_pitch(1.55, sync=True)
+        for delta in (5, 127):
             midi(0xBE, 20, delta)
         assert_pitch(1.95, sync=False)
         self.assertEqual(host.screen_pages.snapshot(), ("decks", "follow"))
@@ -277,9 +284,28 @@ class AudioProcessTests(unittest.TestCase):
                 assert_pitch(expected, sync=False)
         midi(0x9E, 13, 127)
         midi(0x8E, 13, 127)
-        midi(0x9E, 32, 127)
-        midi(0x8E, 32, 127)
+        midi(0x9E, 31, 127)
+        midi(0x8E, 31, 127)
         assert_pitch(0, sync=False)
+
+    def test_held_k2_nudge_does_not_resume_through_a_quick_pause(self):
+        self.load_track(0, "Nudge deck")
+        engine, k2 = self.host.engine, self.host.xonek2
+        engine.set_parameter(0, "play", True)
+        k2.on_midi(([0x9E, 24, 127], 0))
+        engine.sync_state()
+        self.assertEqual(engine.tracks[0].deck["nudge"], -1)
+        k2.on_midi(([0x9E, 26, 127], 0))
+        engine.enqueue_deck_command(0, "play_toggle")
+        engine.enqueue_deck_command(0, "play_toggle")
+        k2.on_midi(([0x8E, 26, 127], 0))  # The slower pad is still held.
+        engine.sync_state()
+        self.assertTrue(engine.tracks[0].deck["play"])
+        self.assertEqual(engine.tracks[0].deck["nudge"], 0)
+        k2.on_midi(([0x8E, 24, 127], 0))
+        k2.on_midi(([0x9E, 26, 127], 0))
+        engine.sync_state()
+        self.assertEqual(engine.tracks[0].deck["nudge"], 1)
 
     def test_beatstep_resumes_only_decks_paused_by_stop(self):
         self.load_track(0, "playing")

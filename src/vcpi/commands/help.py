@@ -17,15 +17,15 @@ HELP_TOPICS = {
     "track deck": ("Edit or control a deck playlist",
                    "track <1-16> deck <audio-file|directory> [--bpm-hint <bpm>] [--no-sync-filter] [--name <label>]\ntrack <1-16> deck reanalyze\ntrack <1-16> deck sort bpm\ntrack <1-16> deck seek <seconds>\ntrack <1-16> deck cue [set]\ntrack <1-16> deck phase reset\ntrack <1-16> deck loop",
                    "audio-file|directory: WAV, AIFF, MP3 or FLAC file, or directory. Paths can contain spaces; use straight quotes to preserve repeated spaces or shell characters. Replaces the whole playlist and resets song memory; directories use filename order without scanning subdirectories. Sync-ready filtering is on by default: initial load skips entries without reliable beat grids, and controls skip pending/unavailable entries without renumbering. --no-sync-filter: allow manual/unreliable audio; saved with the deck. --bpm-hint: expected median tempo, finite 60–200 BPM, applied to every loaded song; guides analysis without forcing an exact BPM. --name: optional display label. Options may appear in any order. seconds: absolute source time.",
-                   "Replacement retains the mixer, routing and inserts. Use track <1-16> clear to remove the whole deck. Each song remembers position, play/pause, cue, pitch, sync and phase_offset across selection and session restore. Unvisited songs start paused at zero. Detected beats follow global tempo and phase by default; momentary nudge is not saved."),
+                   "Replacement retains the mixer, routing and inserts. Use track <1-16> clear to remove the whole deck. Each song remembers position, play/pause, cue, manual speed, sync, phase_offset and grid choice across selection and session restore. Unvisited songs start paused at zero. Decks follow global tempo and phase by default; momentary nudge is not saved."),
     "track deck reanalyze": ("Discard cached beats and analyze the current song again",
                             "track <1-16> deck reanalyze",
                             "track: 1-based loaded deck track. No additional arguments.",
-                            "Pauses at the current position, removes this song's disk cache and bypasses its in-memory result. Analysis runs asynchronously; inspect show <track> until ready. Remains paused and retains cue, pitch, nudge, sync, phase_offset, playlist and effects. A fresh analysis can still reject the song."),
+                            "Pauses at the current position, removes this song's disk cache and bypasses its in-memory result. Analysis runs asynchronously; inspect show <track> until ready. Remains paused and retains cue, manual speed, sync, phase_offset, grid choice, playlist and effects. A fresh analysis can still reject the song."),
     "track deck sort": ("Renumber playlist slots", "track <1-16> deck sort bpm",
-                        "bpm: sort from slowest to fastest detected source tempo.",
+                        "bpm: sort from slowest to fastest source grid tempo, including per-song corrections.",
                         "Wait for playlist analysis and any selection or seek to finish first."),
-    "track deck sort bpm": ("Renumber playlist slots by detected BPM", "track <1-16> deck sort bpm",
+    "track deck sort bpm": ("Renumber playlist slots by grid BPM", "track <1-16> deck sort bpm",
                             "Wait for playlist analysis and any selection or seek to finish. Entries with equal BPM keep their order; unavailable entries stay in order at the end.",
                             "The current song, transport and song memory are unchanged. Save the session to keep the new order. Later analysis never renumbers slots automatically."),
     "track deck seek": ("Seek a deck", "track <1-16> deck seek <seconds>",
@@ -110,7 +110,7 @@ HELP_TOPICS = {
              "Bare show prints the system overview. Targeted views include cached metadata, diagnostics and inactive mappings where applicable.\n"
              "show midi groups general routing and timing, MIDI Mix, BeatStep Pro, and Xone:K2. Add a controller name to see just its group. "
              "The MIDI group in show <track> lists only routes and controls for that track.\n"
-             "show <track> includes deck transport, detected BPM, requested/active sync, errors, grid confidence and offsets, and the playlist sorted by BPM with source folders and playlist slot numbers. "
+             "show <track> includes deck transport, source grid BPM, requested/active sync, errors, grid confidence and offsets, and the playlist sorted by BPM with source folders and playlist slot numbers. "
              "Use show <track> playlist for full song titles, IDs and paths. "
              "The applied entry is marked current; a different requested entry is marked separately. "
              "Playlist analysis displays pending analysis, analyzing or unavailable until a reliable BPM is known. "

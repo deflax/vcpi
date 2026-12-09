@@ -245,12 +245,17 @@ class _OwnerRuntime:
                 self._queue_parameter_log(index, None, "loop", loop)
             elif action in ("phase_reset", "phase_cycle") or (action == "jog" and result is None):
                 self._queue_parameter_log(index, None, "phase_offset", deck["phase_offset"])
-            elif action == "pitch_adjust" and result is not None:
-                self._queue_parameter_log(index, None, "pitch", result)
+            elif action == "grid_cycle" and result is True:
+                pending_deck_name = "grid_octave"
             elif action in ("cue_set", "cue_clear"):
                 self._queue_parameter_log(index, None, "cue", deck["cue"] if action == "cue_set" else "cleared")
             elif action == "beat_jump" and result is True:
                 self.engine._applied_updates.append(("deck_jump", index, self.generations[index], arguments["value"]))
+            # Native compound controls publish their changed parameters (e.g.
+            # both Sync and pitch on takeover); log exactly those applied values.
+            for update in reply.get("updates", ()):
+                if update[0] == "parameter":
+                    self._queue_parameter_log(*update[1:5])
         self.engine._applied_updates.extend(reply.get("updates", ()))
         if deck is not None:
             if pending_deck_name is not None:
@@ -327,6 +332,8 @@ class _OwnerRuntime:
         if current_id == request_id and not status["error"]:
             if name == "index":
                 actual = f"{status['index']} ({status['track_title']})"
+            elif name == "grid_octave":
+                actual = {0: "Auto", 1: "x2", -1: "x1/2"}[status[name]]
             else:
                 actual = status["position"]
             self._queue_parameter_log(index, None, name, actual)

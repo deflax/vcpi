@@ -90,6 +90,13 @@ class AudioControlActivityTests(unittest.TestCase):
             "decks", ("playlist", 0), "decks", ("session", 0), ("session", 0), "mixer", "mixer",
         ])
 
+    def test_nudge_release_and_cleanup_do_not_steal_screen_focus(self):
+        self.engine.enqueue_deck_command(0, "k2_nudge_start", -1, generation=2)
+        self.pages.append("track")  # The user selected another track while holding the pad.
+        self.engine.enqueue_deck_command(0, "k2_nudge", 1, generation=2)
+        self.engine.enqueue_deck_command(0, "k2_nudge_end", generation=2)
+        self.assertEqual(self.pages, ["decks", "track"])
+
     def test_instrument_knob_and_cli_parameter_follow_but_inserts_and_stale_knobs_do_not(self):
         engine = self.engine
         engine.tracks[1].plugin = PluginSnapshot(8, parameters={"cutoff": ParameterSnapshot()})

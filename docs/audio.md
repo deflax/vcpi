@@ -72,13 +72,13 @@ master side hears the finished master output, including master FX and gain.
 Mixing the two in headphones never changes the house mix. An empty focused
 track contributes silence.
 
-On the K2 red layer, tap **P** (the bottom-right pad) to toggle **Phones Shift**.
-P lights red in this mode if MIDI output is open. Turn the **lower-left
-encoder** for headphone volume and the **lower-right encoder** for cue/master
-blend. Tap P again to return to the previous encoder mode. Neither tap switches
-preview on or off. A strip button above the fader blinks on clipping even
-when the strip isn't selected. With both Phones Shift and Encoder Shift off,
-pressing the lower-left encoder resets deck phase without changing preview.
+On the K2 red layer, tap **P** (the bottom-right pad) to latch **Phones Shift**
+or hold P temporarily. Its red LED lights while active if MIDI output is open.
+Turn the **lower-left encoder** for volume and the **lower-right encoder** for
+cue/master blend. Neither encoder press does anything. P takes priority over
+Encoder Shift (**L**); unlatching or releasing P returns to the previous mode.
+It doesn't turn preview on or off. Strip focus LEDs flash individually for
+strip clipping; if the master clips, all four flash together instead.
 
 `audio cue off` silences headphones without closing the device; `audio cue on`
 resumes preview. `audio cue stop` releases and forgets the device but keeps

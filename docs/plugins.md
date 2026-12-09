@@ -237,7 +237,7 @@ updating its file; previously saved sessions retain their embedded old version.
 | `set <track> <name> <value>` | Set a source parameter or a built-in mixer parameter |
 | `set <track> fx <fx_index> <name> <value>` | Set track-effect parameter |
 | `set master <fx_index> <name> <value>` | Set master-effect parameter; explicit index required |
-| `show <track>` | Show chain, routing, mixer, mapped controls, source metadata, diagnostics and the deck playlist with source folders and detected BPMs |
+| `show <track>` | Show chain, routing, mixer, mapped controls, source metadata, diagnostics and the deck playlist with source folders and grid BPMs |
 | `show <track> playlist` | Inspect full deck song titles, IDs and source paths |
 | `show <track> fx <fx_index>` | Inspect a track effect's metadata; explicit 1-based index required |
 | `show master fx <fx_index>` | Inspect a master effect's metadata; explicit 1-based index required |

@@ -163,8 +163,8 @@ class StartupTests(unittest.TestCase):
             self.assertIsInstance(screen_state(host), DecksState)
             self.assertEqual(host.track_focus.snapshot()[0], 1)
             bpm = host.timeline.cached_snapshot.bpm
-            host.xonek2.on_midi(([0x9E, 32, 127], 0))  # Tap E, then turn the lower-right encoder.
-            host.xonek2.on_midi(([0x8E, 32, 127], 0))
+            host.xonek2.on_midi(([0x9E, 31, 127], 0))  # Tap L, then turn the lower-right encoder.
+            host.xonek2.on_midi(([0x8E, 31, 127], 0))
             host.xonek2.on_midi(([0xBE, 21, 3], 0))
             self.assertAlmostEqual(host.timeline.cached_snapshot.bpm, bpm + 0.3)
             self.assertEqual(host.screen_pages.page, "overview")

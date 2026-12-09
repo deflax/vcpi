@@ -15,6 +15,7 @@ from vcpi.state_transport import receive_frame, send_frame
 CATALOG_LIMIT = 512 * 1024
 TEXT_LIMIT = 1024
 AUDIO_SUFFIXES = frozenset({".wav", ".wave", ".aif", ".aiff", ".aifc", ".mp3", ".flac"})
+DECK_GRID_LABELS = {0: "AUTO", 1: "x2", -1: "x1/2"}
 DECK_LOOP_BARS_BY_LABEL = {"1/32": 1 / 32, "1/16": 1 / 16,
                           "1/8": 0.125, "1/4": 0.25, "1/2": 0.5,
                           "1": 1, "2": 2, "4": 4, "8": 8, "16": 16, "32": 32}
@@ -77,12 +78,17 @@ def current_song_label(deck: dict, fallback: str = "") -> str:
             or " ".join((deck.get("track_title") or song_id or fallback).split()))
 
 
-def _song_state(*, cue, pitch, sync, phase_offset, position=None, play=False, cue_set=False):
+def _song_state(*, cue, pitch, sync, phase_offset, position=None, play=False, cue_set=False,
+                grid_octave=0, pitch_base=1):
     cue, pitch = float(cue), float(pitch)
     if not math.isfinite(cue) or cue < 0:
         raise ValueError("deck cue must be finite and nonnegative")
     if not math.isfinite(pitch) or not -16 <= pitch <= 16:
         raise ValueError("deck pitch must be between -16 and 16")
+    if type(grid_octave) is not int or grid_octave not in DECK_GRID_LABELS:
+        raise ValueError("deck grid_octave must be the integer -1, 0 or 1")
+    if type(pitch_base) not in (int, float) or not 0.5 <= pitch_base <= 2:
+        raise ValueError("deck pitch_base must be a finite number between 0.5 and 2")
     phase_offset = float(phase_offset)
     if not math.isfinite(phase_offset) or not -0.5 <= phase_offset <= 0.5:
         raise ValueError("deck phase offset must be finite and between -0.5 and 0.5")
@@ -94,7 +100,8 @@ def _song_state(*, cue, pitch, sync, phase_offset, position=None, play=False, cu
     if type(cue_set) is not bool:
         raise ValueError("deck cue_set must be a boolean")
     state = {"position": position, "cue": cue, "pitch": pitch, "sync": sync,
-             "phase_offset": phase_offset, "play": play}
+             "phase_offset": phase_offset, "play": play, "grid_octave": grid_octave,
+             "pitch_base": pitch_base}
     if cue_set and cue == 0:
         state["cue_set"] = True
     return state
@@ -103,6 +110,7 @@ def _song_state(*, cue, pitch, sync, phase_offset, position=None, play=False, cu
 def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
                  cue=0, cue_set=False, pitch=0, sync=True, phase_offset=0,
                  position=None, play=False, song_states=None, sync_filter=True,
+                 grid_octave=0, pitch_base=1,
                  loop_bars=16, loop_state="off", active_loop_bars=0, loop_start=None):
     """Encode a bounded playlist and durable song state."""
     if type(sync_filter) is not bool:
@@ -134,16 +142,18 @@ def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
             raise ValueError(f"deck track ID not found: {track_id}")
         initial = next(i for i, entry in enumerate(entries, 1) if entry["id"] == track_id)
     initial_state = _song_state(cue=cue, cue_set=cue_set, pitch=pitch, sync=sync,
-                                phase_offset=phase_offset, position=position, play=play)
+                                phase_offset=phase_offset, position=position, play=play,
+                                grid_octave=grid_octave, pitch_base=pitch_base)
     states = {}
     if song_states is not None:
         if not isinstance(song_states, dict):
             raise ValueError("deck song_states must be an object")
-        required_fields = initial_state.keys() - {"cue_set"}
+        optional_fields = {"loop", "cue_set", "grid_octave", "pitch_base"}
+        required_fields = initial_state.keys() - optional_fields
         for song_id, state in song_states.items():
             if song_id not in seen:
                 raise ValueError(f"deck song state track ID not found: {song_id}")
-            if not isinstance(state, dict) or state.keys() - {"loop", "cue_set"} != required_fields:
+            if not isinstance(state, dict) or state.keys() - optional_fields != required_fields:
                 raise ValueError("deck song state must contain position, cue, pitch, sync, phase_offset and play")
             if state["position"] is None:
                 raise ValueError("deck position must be finite and nonnegative")

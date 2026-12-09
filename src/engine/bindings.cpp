@@ -72,6 +72,8 @@ py::dict deckDict(const DeckStatus& info) {
     result["cue"] = std::max(0.0, info.cue);
     result["cue_set"] = info.cue != unsetCue;
     result["pitch"] = info.pitch;
+    result["pitch_base"] = info.pitchBase;
+    result["grid_octave"] = info.gridOctave;
     result["nudge"] = info.nudge;
     result["phase_offset"] = info.phaseOffset;
     result["loop_bars"] = info.loopBars;
@@ -106,6 +108,8 @@ py::dict deckDict(const DeckStatus& info) {
         song["cue"] = std::max(0.0, state.cue);
         if (state.cue == 0) song["cue_set"] = true;
         song["pitch"] = state.pitch;
+        song["pitch_base"] = state.pitchBase;
+        song["grid_octave"] = state.gridOctave;
         song["sync"] = state.sync;
         song["phase_offset"] = state.phaseOffset;
         song["play"] = state.play;

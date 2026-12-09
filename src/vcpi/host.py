@@ -246,6 +246,7 @@ class VcpiCore:
         settings = dict(track_id=deck["track_id"], cue=deck["cue"],
                         cue_set=deck.get("cue_set", False),
                         pitch=deck["pitch"], sync=deck["sync"],
+                        grid_octave=deck.get("grid_octave", 0), pitch_base=deck.get("pitch_base", 1),
                         phase_offset=deck["phase_offset"], position=deck["position"],
                         play=deck["play"], song_states=deck["song_states"])
         catalog = make_catalog(deck["bank_id"], deck["tracks"],

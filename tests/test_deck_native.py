@@ -16,6 +16,9 @@ from vcpi.audio_deps import require_native
 
 
 class NativeDeckTests(unittest.TestCase):
+    default_song = dict(position=0, cue=0, pitch=0, pitch_base=1, sync=True,
+                        phase_offset=0, grid_octave=0, play=False)
+
     def setUp(self):
         self.backend = require_native()
         self.directory = tempfile.TemporaryDirectory(prefix="vcpi-deck-native-")
@@ -30,10 +33,13 @@ class NativeDeckTests(unittest.TestCase):
             runner.shutdown()
         self.runners.clear()
 
-    def tone(self, name="tone", rate=48000, seconds=4, frequency=1000, stereo=False):
+    def tone(self, name="tone", rate=48000, seconds=4, frequency=1000, stereo=False, bpm=None):
         path = self.root / (name + ".wav")
         phases = np.arange(int(rate * seconds), dtype=np.float64) * (2 * math.pi * frequency / rate)
         left = np.sin(phases) * 0.25
+        if bpm is not None:
+            t = np.arange(len(left)) / rate
+            left *= np.exp(-180 * ((t - 0.125) % (60 / bpm)))
         audio = np.column_stack((left, left * -0.5)) if stereo else left
         with wave.open(str(path), "wb") as output:
             output.setnchannels(2 if stereo else 1)
@@ -212,8 +218,7 @@ class NativeDeckTests(unittest.TestCase):
         self.assertEqual(pending["song_states"]["track-1"]["position"], pending["position"])
         self.assertTrue(pending["song_states"]["track-1"]["play"])
         second = self.await_state(plugin, runner, lambda s: not s["loading"])
-        defaults = dict(position=0, cue=0, pitch=0, sync=True, phase_offset=0, play=False)
-        self.assertEqual(second["song_states"]["track-2"], defaults)
+        self.assertEqual(second["song_states"]["track-2"], self.default_song)
         first_memory = second["song_states"]["track-1"]
         self.assertGreater(first_memory["position"], 0.75)
         self.assertEqual(first_memory["cue"], 0.25)
@@ -270,8 +275,9 @@ class NativeDeckTests(unittest.TestCase):
     def test_catalog_song_states_override_legacy_fields_and_round_trip(self):
         paths = [self.tone("first", seconds=8), self.tone("second", seconds=8)]
         songs = {
-            "track-1": dict(position=1.5, cue=0.25, pitch=-4, sync=False, phase_offset=0.3, play=True),
-            "track-2": dict(position=2.5, cue=0.5, pitch=7, sync=True, phase_offset=-0.2, play=False),
+            "track-1": self.default_song | dict(position=1.5, cue=0.25, pitch=-4, sync=False,
+                                                 phase_offset=0.3, play=True, pitch_base=0.75),
+            "track-2": self.default_song | dict(position=2.5, cue=0.5, pitch=7, phase_offset=-0.2),
         }
         plugin, runner, _ = self.deck(paths, song_states=songs, position=0.1, cue=0.1,
                                       pitch=12, sync=True, phase_offset=0, play=False)
@@ -350,6 +356,141 @@ class NativeDeckTests(unittest.TestCase):
         self.assertIs(plugin.deck_command("jog", 1), False)
         status = self.await_state(plugin, runner, lambda s: not s["loading"])
         self.assertEqual((status["index"], status["position"]), (2, 0))
+
+    def test_grid_octaves_drive_jumps_jog_and_sync_without_changing_the_analysis(self):
+        song = self.tone("rhythm", rate=16000, seconds=20, bpm=120)
+        # Two entries for the same source must still remember independent corrections.
+        plugin, runner, _ = self.deck([song, song], position=4)
+        initial = plugin.deck_status()
+        bpm = initial["bpm"]
+        self.assertGreater(bpm, 0)
+        plugin.set_deck_clock(1.5 * bpm, 0, time.monotonic())
+        self.assertIs(plugin.deck_command("grid_cycle"), True)
+        double = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertEqual((double["grid_octave"], double["bpm"], double["beat_offset"]),
+                         (1, 2 * bpm, initial["beat_offset"]))
+        self.assertEqual(double["position"], 4)
+        self.assertAlmostEqual(double["playback_speed"], 0.75)
+        self.assertTrue(double["sync_active"])
+        self.assertIs(plugin.deck_command("beat_jump", 4), True)
+        jumped = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertAlmostEqual(jumped["position"], 4 + 120 / bpm)
+        self.assertIs(plugin.deck_command("jog", -1, seek_scale=4), True)
+        sought = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertAlmostEqual(sought["position"], 4 + 90 / bpm)
+
+        plugin.set_parameter("index", 2)
+        self.assertIs(plugin.deck_command("grid_cycle"), False)
+        second = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertEqual(second["song_bpms"], {"track-1": 2 * bpm, "track-2": bpm})
+        self.assertEqual(second["grid_octave"], 0)
+        plugin.set_parameter("index", 1)
+        first = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertEqual(first["grid_octave"], 1)
+        self.assertAlmostEqual(first["position"], sought["position"])
+        # A Play received before worker commit supersedes the paused correction.
+        self.assertIs(plugin.deck_command("grid_cycle"), True)
+        plugin.set_parameter("play", True)
+        self.assertFalse(plugin.deck_status()["loading"])
+        self.assertEqual(plugin.deck_status()["grid_octave"], 1)
+        self.assertIs(plugin.deck_command("grid_cycle"), False)
+        plugin.set_parameter("play", False)
+        for octave, effective in ((-1, bpm / 2), (0, bpm)):
+            self.assertIs(plugin.deck_command("grid_cycle"), True)
+            status = self.await_state(plugin, runner, lambda s: not s["loading"])
+            self.assertEqual((status["grid_octave"], status["bpm"]), (octave, effective))
+            self.assertEqual(status["beat_offset"], initial["beat_offset"])
+            self.assertEqual(status["song_states"]["track-1"]["grid_octave"], octave)
+
+    def test_changed_grid_restores_loop_bounds_and_never_extends_past_eof(self):
+        song = self.tone("loop-grid", rate=16000, seconds=20, bpm=120)
+        source, _, _ = self.deck([song])
+        initial = source.deck_status()
+        self.assertGreater(initial["bpm"], 0)
+        bar = 240 / initial["bpm"]
+        anchor = initial["duration"] - 1.5 * bar
+        plugin, runner, _ = self.deck([song], song_states={"track-1": dict(
+            position=anchor + 0.75 * bar,
+            loop=dict(loop_state="looping", loop_start=anchor, loop_bars=1, active_loop_bars=1))})
+        status = plugin.deck_status()
+        self.assertEqual(status["loop_state"], "looping")
+        self.assertIs(plugin.deck_command("grid_cycle"), True)
+        shorter = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertEqual(shorter["loop_state"], "looping")
+        self.assertAlmostEqual(shorter["position"], anchor)
+        restored, _, _ = self.deck([song], song_states=shorter["song_states"])
+        self.assertEqual(restored.deck_status()["bpm"], shorter["bpm"])
+        self.assertAlmostEqual(restored.deck_status()["loop_start"], anchor)
+        self.assertIs(plugin.deck_command("grid_cycle"), True)
+        longer = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertEqual(longer["grid_octave"], -1)
+        self.assertEqual(longer["loop_state"], "armed")
+        self.assertIsNone(longer["loop_start"])
+        self.assertIn("end", longer["loop_error"])
+
+    def test_pitch_takes_over_at_the_audible_matched_speed_and_restores_per_song(self):
+        song = self.tone("pitch-grid", rate=16000, seconds=20, bpm=120)
+        plugin, runner, _ = self.deck([song, song])
+        initial = plugin.deck_status()
+        self.assertGreater(initial["bpm"], 0)
+        plugin.set_deck_clock(1.6 * initial["bpm"], 0, time.monotonic())
+        plugin.set_parameter("play", True)
+        before = self.await_state(plugin, runner, lambda s: s["position"] > 0.2)
+        self.assertTrue(before["sync_active"])
+        speed = before["playback_speed"]
+        self.assertGreater(speed, 1.16)
+        plugin.deck_command("pitch_adjust", 0)
+        self.assertTrue(plugin.deck_status()["sync"])
+        plugin.deck_command("pitch_adjust", 0.1)
+        runner.render_once()
+        after = plugin.deck_status()
+        self.assertFalse(after["sync"])
+        self.assertEqual(after["pitch"], 0.1)
+        self.assertAlmostEqual(after["pitch_base"], speed)
+        self.assertAlmostEqual(after["position"] - before["position"], speed * 512 / 48000, delta=0.00002)
+        plugin.set_parameter("play", False)
+        plugin.set_parameter("index", 2)
+        second = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertEqual(second["pitch_base"], 1)
+        plugin.set_parameter("index", 1)
+        first = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertAlmostEqual(first["playback_speed"], speed * 1.001)
+        plugin.deck_command("sync_toggle")
+        plugin.deck_command("pitch_adjust", 0)
+        self.assertTrue(plugin.deck_status()["sync"])
+        self.assertAlmostEqual(plugin.deck_status()["pitch_base"], speed)
+        plugin.deck_command("sync_toggle")
+        plugin.deck_command("pitch_adjust", 0)
+        self.render(runner, 30)
+        reset = plugin.deck_status()
+        self.assertEqual((reset["pitch"], reset["pitch_base"]), (0, 1))
+        self.assertAlmostEqual(reset["playback_speed"], 1, places=6)
+        plugin.deck_command("sync_toggle")
+        plugin.deck_command("pitch_adjust", -0.1)
+        plugin.set_parameter("pitch", 5)
+        self.render(runner, 30)
+        self.assertAlmostEqual(plugin.deck_status()["playback_speed"], 1.05, places=6)
+
+    def test_k2_nudge_ownership_does_not_follow_pause_or_clear_an_explicit_nudge(self):
+        plugin, _, _ = self.deck([self.tone()], sync=False)
+        command = plugin.deck_command
+        self.assertIs(command("k2_nudge_start", -1), False)
+        self.assertIs(command("grid_cycle"), False)
+        plugin.set_parameter("play", True)
+        self.assertIs(command("jog", 8), False)
+        self.assertEqual(plugin.deck_status()["phase_offset"], 0)
+        command("k2_nudge_start", 0)
+        command("k2_nudge", 1)
+        self.assertEqual(plugin.get_parameter("nudge"), 1)
+        plugin.set_parameter("play", False)
+        plugin.set_parameter("play", True)
+        command("k2_nudge", -1)
+        self.assertEqual(plugin.get_parameter("nudge"), 0)
+        command("k2_nudge_start", -1)
+        plugin.set_parameter("nudge", 0.5)
+        command("k2_nudge_end", 0)
+        plugin.set_parameter("play", False)
+        self.assertEqual(plugin.get_parameter("nudge"), 0.5)
 
     def test_phase_parameter_and_initial_catalog_reject_invalid_offsets(self):
         path = self.tone()
@@ -457,8 +598,9 @@ class NativeDeckTests(unittest.TestCase):
     def test_removal_restores_remembered_successor_and_new_bank_resets_memory(self):
         paths = [self.tone("first"), self.tone("middle"), self.tone("last")]
         songs = {
-            "track-1": dict(position=0.8, cue=0.2, pitch=2, sync=False, phase_offset=0.1, play=False),
-            "track-3": dict(position=1.2, cue=0.4, pitch=-3, sync=False, phase_offset=-0.2, play=True),
+            "track-1": self.default_song | dict(position=0.8, cue=0.2, pitch=2, sync=False, phase_offset=0.1),
+            "track-3": self.default_song | dict(position=1.2, cue=0.4, pitch=-3, sync=False,
+                                                 phase_offset=-0.2, play=True),
         }
         plugin, runner, _ = self.deck(paths, initial_track=2, song_states=songs)
         # Removing ordinal two keeps ordinal one and restores old ordinal three,
@@ -474,8 +616,7 @@ class NativeDeckTests(unittest.TestCase):
         replacement = json.loads(self.catalog(paths[:1]))
         replacement["id"] = "replacement-bank"
         plugin.update_deck_catalog(json.dumps(replacement))
-        self.assertEqual(plugin.deck_status()["song_states"], {
-            "track-1": dict(position=0, cue=0, pitch=0, sync=True, phase_offset=0, play=False)})
+        self.assertEqual(plugin.deck_status()["song_states"], {"track-1": self.default_song})
 
     def test_new_bank_selects_initial_track_and_failed_replacement_keeps_old_memory(self):
         paths = [self.tone("bank-first"), self.tone("bank-second")]
@@ -495,15 +636,15 @@ class NativeDeckTests(unittest.TestCase):
         plugin.update_deck_catalog(json.dumps(replacement))
         fresh = plugin.deck_status()
         self.assertEqual((fresh["index"], fresh["position"], fresh["play"]), (1, 0, False))
-        default = dict(position=0, cue=0, pitch=0, sync=True, phase_offset=0, play=False)
-        self.assertEqual(fresh["song_states"], {"track-1": default, "track-2": default})
+        self.assertEqual(fresh["song_states"], {"track-1": self.default_song, "track-2": self.default_song})
         replacement.update(id="restored-bank", initial_track=2, position=1.1, cue=0.4,
                            pitch=6, sync=False, phase_offset=-0.1, play=True)
         plugin.update_deck_catalog(json.dumps(replacement))
         restored = plugin.deck_status()
         self.assertEqual(restored["index"], 2)
         self.assertEqual(restored["song_states"]["track-2"],
-                         dict(position=1.1, cue=0.4, pitch=6, sync=False, phase_offset=-0.1, play=True))
+                         self.default_song | dict(position=1.1, cue=0.4, pitch=6, sync=False,
+                                                  phase_offset=-0.1, play=True))
 
     def test_playlist_edit_cancels_pending_selection_and_seek(self):
         paths = [self.tone("active"), self.tone("pending", rate=96000)]
@@ -844,8 +985,7 @@ class NativeDeckTests(unittest.TestCase):
         self.assertEqual((status["play"], status["position"], status["cue"], status["pitch"], status["nudge"]),
                          (False, 0, 0, 0, 0))
         self.assertEqual(status["phase_offset"], 0)
-        self.assertEqual(status["song_states"]["track-2"],
-                         dict(position=0, cue=0, pitch=0, sync=True, phase_offset=0, play=False))
+        self.assertEqual(status["song_states"]["track-2"], self.default_song)
         plugin.set_parameter("phase_offset", 0.3)
         plugin.set_parameter("play", True)
         self.render(runner, 2)

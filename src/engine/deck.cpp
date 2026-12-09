@@ -70,6 +70,19 @@ DeckSongState songState(const juce::var& object) {
     state.cue = number(object, "cue", 0);
     state.position = number(object, "position", state.cue);
     state.pitch = number(object, "pitch", 0);
+    if (object.hasProperty("pitch_base")) {
+        const auto base = object["pitch_base"];
+        if (!(base.isDouble() || base.isInt() || base.isInt64()) || !validSyncSpeed(static_cast<double>(base)))
+            throw std::invalid_argument("Deck pitch_base must be a number in [0.5, 2]");
+        state.pitchBase = static_cast<double>(base);
+    }
+    if (object.hasProperty("grid_octave")) {
+        const auto octave = object["grid_octave"];
+        if (!(octave.isInt() || octave.isInt64()) || static_cast<double>(octave) < -1 ||
+            static_cast<double>(octave) > 1)
+            throw std::invalid_argument("Deck grid_octave must be -1, 0, or 1");
+        state.gridOctave = static_cast<int>(octave);
+    }
     state.phaseOffset = number(object, "phase_offset", 0);
     state.sync = number(object, "sync", 1) != 0;
     state.play = number(object, "play", 0) != 0;
@@ -94,12 +107,15 @@ DeckSongState Deck::SongMemory::load() const noexcept {
             pitch.load(std::memory_order_acquire), phaseOffset.load(std::memory_order_acquire),
             sync.load(std::memory_order_acquire), play.load(std::memory_order_acquire),
             {loop.load(std::memory_order_acquire), loopBars.load(std::memory_order_acquire),
-             activeLoopBars.load(std::memory_order_acquire), loopStart.load(std::memory_order_acquire)}};
+             activeLoopBars.load(std::memory_order_acquire), loopStart.load(std::memory_order_acquire)},
+            pitchBase.load(std::memory_order_acquire), gridOctave.load(std::memory_order_acquire)};
 }
 void Deck::SongMemory::store(const DeckSongState& state) noexcept {
     position.store(state.position, std::memory_order_release);
     cue.store(state.cue, std::memory_order_release);
     pitch.store(state.pitch, std::memory_order_release);
+    pitchBase.store(state.pitchBase, std::memory_order_release);
+    gridOctave.store(state.gridOctave, std::memory_order_release);
     phaseOffset.store(state.phaseOffset, std::memory_order_release);
     sync.store(state.sync, std::memory_order_release);
     play.store(state.play, std::memory_order_release);
@@ -192,9 +208,10 @@ Deck::Deck(const std::string& catalog, double rate)
     initialState = requested.song;
     requestedTrack.store(requested.track);
     appliedTrack.store(requested.track);
-    pitchTarget.store(initialState.pitch);
+    setManualPitch(initialState.pitchBase, initialState.pitch);
+    syncSpeed = manualSpeed = manualTarget;
+    playbackSpeed.store(manualSpeed);
     phaseOffset.store(initialState.phaseOffset);
-    pitch = initialState.pitch;
     syncEnabled.store(initialState.sync);
     playing.store(initialState.play);
     streams[0].state.store(active);
@@ -290,7 +307,8 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
             activeSong = {cursor / streams[current].rate, cueSeconds.load(std::memory_order_relaxed),
                           pitchTarget.load(std::memory_order_relaxed), phaseOffset.load(std::memory_order_relaxed),
                           syncEnabled.load(std::memory_order_relaxed), playing.load(std::memory_order_relaxed),
-                          savedLoop()};
+                          savedLoop(), pitchBase.load(std::memory_order_relaxed),
+                          gridOctave.load(std::memory_order_relaxed)};
         id = latestRequest.load(std::memory_order_relaxed) + 1;
         requested = {id, oldTrack, 0, selection};
         requestedTrack.store(oldTrack, std::memory_order_relaxed);
@@ -361,8 +379,11 @@ bool Deck::cancelled(std::uint64_t id) const noexcept {
 bool Deck::request(int track, double seconds, Mode mode) {
     std::lock_guard<std::mutex> lock(controlMutex);
     const auto previous = latestRequest.load(std::memory_order_relaxed);
+    const bool settled = previous == finishedRequest.load(std::memory_order_acquire);
     if (mode == selection && track == appliedTrack.load(std::memory_order_acquire) &&
-        previous == finishedRequest.load(std::memory_order_acquire)) return false;
+        settled && requestedTrack.load(std::memory_order_relaxed) == track) return false;
+    if (mode == gridChange && (!settled || requestedTrack.load(std::memory_order_relaxed) != track ||
+        playing.load(std::memory_order_relaxed) || streams[current].grid.bpm <= 0)) return false;
     double origin = 0;
     if (mode == beatJump || mode == jogSeek) {
         const bool waiting = previous != finishedRequest.load(std::memory_order_acquire);
@@ -387,7 +408,12 @@ bool Deck::request(int track, double seconds, Mode mode) {
     if (mode == jogSeek && seconds == origin) return false;
     DeckSongState song;
     if (mode == selection) song = tracks[static_cast<std::size_t>(track - 1)].memory->load();
-    else if (mode == reanalysis) song.loop = savedLoop();
+    else {
+        song.gridOctave = gridOctave.load(std::memory_order_relaxed);
+        if (mode == reanalysis || mode == gridChange) song.loop = savedLoop();
+        if (mode == gridChange)
+            song.gridOctave = song.gridOctave == 0 ? 1 : song.gridOctave == 1 ? -1 : 0;
+    }
     if (mode == reanalysis) {
         auto& analysis = *tracks[static_cast<std::size_t>(track - 1)].analysis;
         analysis.force.store(true, std::memory_order_release);
@@ -693,6 +719,7 @@ void Deck::unavailable(Track& track, std::uint64_t id) {
 }
 void Deck::publishGrid(const Stream& stream) noexcept {
     sourceRate.store(stream.rate, std::memory_order_relaxed);
+    gridOctave.store(stream.request.song.gridOctave, std::memory_order_relaxed);
     detectedBpm.store(stream.grid.bpm, std::memory_order_relaxed);
     detectedOffset.store(stream.grid.offset, std::memory_order_relaxed);
     detectedConfidence.store(stream.grid.confidence, std::memory_order_relaxed);
@@ -728,6 +755,7 @@ bool Deck::prepare(Stream& stream, const Request& wanted, Track& track, bool req
     stream.length = stream.reader->lengthInSamples;
     if (!ensureGrid(track, wanted.id, stream.reader.get())) return false;
     stream.grid = *track.grid;
+    stream.grid.bpm = std::ldexp(stream.grid.bpm, wanted.song.gridOctave);
     if (requireGrid && stream.grid.bpm <= 0)
         throw std::runtime_error("Deck playlist entry is not sync-ready: no reliable beat grid");
     const auto length = static_cast<double>(stream.length);
@@ -785,9 +813,9 @@ bool Deck::prepareAudio(Stream& stream, double target, bool loopReturn) {
     return true;
 }
 bool Deck::prepareLoop() {
+    const auto id = finishedRequest.load(std::memory_order_acquire);
     const auto start = loopStart.load(std::memory_order_acquire);
     const auto track = appliedTrack.load(std::memory_order_acquire);
-    const auto id = finishedRequest.load(std::memory_order_acquire);
     Stream* slot = nullptr;
     for (auto& stream : streams) {
         const auto state = stream.state.load(std::memory_order_acquire);
@@ -809,6 +837,7 @@ bool Deck::prepareLoop() {
         if (!entry.grid || start >= slot->length)
             throw std::runtime_error("Deck loop source changed");
         slot->grid = *entry.grid;
+        slot->grid.bpm = detectedBpm.load(std::memory_order_acquire);
         if (!prepareAudio(*slot, start, true)) {
             slot->state.store(retired, std::memory_order_release);
             return true;
@@ -1004,7 +1033,7 @@ void Deck::work() noexcept {
                 stream.state.store(preparing, std::memory_order_release);
                 try {
                     if (prepare(stream, wanted, tracks[static_cast<std::size_t>(wanted.track - 1)],
-                                syncFilter && wanted.mode == selection))
+                                (syncFilter && wanted.mode == selection) || wanted.mode == gridChange))
                         stream.state.store(ready, std::memory_order_release);
                     else stream.state.store(retired, std::memory_order_release);
                 } catch (const std::exception& error) {
@@ -1063,14 +1092,15 @@ void Deck::rememberSong(double phase) noexcept {
     tracks[static_cast<std::size_t>(appliedTrack.load(std::memory_order_relaxed) - 1)].memory->store({
         cursor / streams[current].rate, cueSeconds.load(std::memory_order_relaxed),
         pitchTarget.load(std::memory_order_relaxed), phase,
-        syncEnabled.load(std::memory_order_relaxed), playing.load(std::memory_order_relaxed), savedLoop()});
+        syncEnabled.load(std::memory_order_relaxed), playing.load(std::memory_order_relaxed), savedLoop(),
+        pitchBase.load(std::memory_order_relaxed), gridOctave.load(std::memory_order_relaxed)});
 }
 void Deck::commit(int index, double& phase, bool live) noexcept {
     commitSequence.fetch_add(1, std::memory_order_acq_rel);
     auto& stream = streams[index];
     if (live && stream.request.mode == selection) rememberSong(phase);
-    DeckLoopState reanalyzedLoop;
-    if (stream.request.mode == reanalysis) reanalyzedLoop = savedLoop();
+    const bool gridChanged = stream.request.mode == reanalysis || stream.request.mode == gridChange;
+    const auto previousLoop = gridChanged ? savedLoop() : DeckLoopState{};
     retireSeekTail();
     fadeRemaining = 0;
     auto& outgoing = streams[current];
@@ -1099,20 +1129,21 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
         playing.store(song.play, std::memory_order_release);
         cueSeconds.store(std::min(song.cue, static_cast<double>(stream.length) / stream.rate),
                          std::memory_order_release);
-        pitchTarget.store(song.pitch, std::memory_order_release);
-        pitch = song.pitch;
+        setManualPitch(song.pitchBase, song.pitch);
+        syncSpeed = manualSpeed = manualTarget;
         syncEnabled.store(song.sync, std::memory_order_release);
-        syncSpeed = 1 + pitch / 100;
         nudgeTarget.store(0, std::memory_order_release);
         nudge = 0;
+        k2NudgeOwned = false;
         restoreLoop(song.loop);
     } else if (stream.request.mode == recall || stream.request.mode == restore) {
         // The command already paused playback. Preserve Play sent during read-ahead.
         if (stream.request.mode == restore) cueSeconds.store(cursor / stream.rate, std::memory_order_release);
         nudgeTarget.store(0, std::memory_order_release);
         nudge = 0;
+        k2NudgeOwned = false;
     }
-    if (stream.request.mode == reanalysis) restoreLoop(reanalyzedLoop);
+    if (gridChanged) restoreLoop(previousLoop);
     if (!live && stream.request.mode == seek) restoreLoop(stream.request.song.loop);
     // Read-ahead for an end seek already continues with the start of the file.
     if (liveSeek(mode) && cursor >= stream.length &&
@@ -1122,7 +1153,7 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
     }
     ended.store(cursor >= stream.length, std::memory_order_release);
     if (cursor >= stream.length) {
-        playing.store(false, std::memory_order_release);
+        setPlaying(false);
         launchPending = false;
     }
     buffering.store(false, std::memory_order_release);
@@ -1136,9 +1167,22 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
     lastLeft = lastRight = 0;
     commitSequence.fetch_add(1, std::memory_order_release);
 }
+void Deck::setManualPitch(double base, double trim) noexcept {
+    pitchBase.store(base, std::memory_order_relaxed);
+    pitchTarget.store(trim, std::memory_order_release);
+    manualTarget = base * (1 + trim / 100);
+}
 void Deck::setPlaying(bool value) {
     if (value == playing.load(std::memory_order_relaxed)) return;
     if (!value) { slicePad = -1; sliceHeld = false; sliceMix = 0; }
+    if (!value && k2NudgeOwned) {
+        k2NudgeOwned = false;
+        nudgeTarget.store(0, std::memory_order_release);
+        nudge = 0;
+    }
+    // Play supersedes a correction still being prepared for the paused playhead.
+    if (value && requested.mode == gridChange && cancelled(finishedRequest.load(std::memory_order_acquire)))
+        request(appliedTrack.load(std::memory_order_relaxed), 0, selection);
     if (!value) loopDownbeat = std::numeric_limits<double>::quiet_NaN();
     if (value && ended.load(std::memory_order_relaxed))
         request(appliedTrack.load(std::memory_order_relaxed),
@@ -1451,10 +1495,10 @@ void Deck::render(float* left, float* right, int frames) noexcept {
             stream.sourceZero += rewind;
             wraps += loops;
         }
-        pitch += (pitchTarget.load(std::memory_order_relaxed) - pitch) * pitchStep;
+        manualSpeed += (manualTarget - manualSpeed) * pitchStep;
         const auto targetNudge = nudgeTarget.load(std::memory_order_relaxed);
         nudge += (targetNudge - nudge) * nudgeStep;
-        speed = (1.0 + pitch / 100.0) * (1.0 + 0.02 * nudge);
+        speed = manualSpeed * (1.0 + 0.02 * nudge);
         const auto baseSpeed = stream.grid.bpm > 0 ? tempo / stream.grid.bpm : 0;
         activeSync = requestedSync && clockValid && stream.grid.bpm > 0 &&
                      validSyncSpeed(baseSpeed);
@@ -1627,9 +1671,10 @@ double Deck::setParameter(const std::string& key, double value) {
         setPlaying(value != 0);
     } else if (key == "pitch") {
         if (value < -16 || value > 16) throw std::invalid_argument("Deck pitch must be in [-16, 16]");
-        pitchTarget.store(value, std::memory_order_release);
+        setManualPitch(1, value);
     } else if (key == "nudge") {
         if (value < -1 || value > 1) throw std::invalid_argument("Deck nudge must be in [-1, 1]");
+        k2NudgeOwned = false;
         nudgeTarget.store(value, std::memory_order_release);
     } else if (key == "phase_offset") {
         if (value < -0.5 || value > 0.5)
@@ -1690,6 +1735,46 @@ std::optional<bool> Deck::command(const std::string& action, double value, doubl
     } else if (action == "phase_cycle") {
         const auto phase = phaseOffset.load(std::memory_order_relaxed);
         setPhase(phase == 0 ? 0.5 : phase == 0.5 ? -0.5 : 0.0);
+    } else if (action == "sync_toggle") {
+        setParameter("sync", !syncEnabled.load(std::memory_order_relaxed));
+    } else if (action == "pitch_adjust") {
+        const bool synced = syncEnabled.load(std::memory_order_relaxed);
+        auto base = pitchBase.load(std::memory_order_relaxed);
+        auto trim = pitchTarget.load(std::memory_order_relaxed);
+        if (value == 0) {
+            if (synced || (base == 1 && trim == 0)) return std::nullopt;
+            setManualPitch(1, 0);
+        } else {
+            if (synced) {
+                const double bpm = streams[current].grid.bpm;
+                const double ratio = bpm > 0 ? targetTempo.load(std::memory_order_relaxed) / bpm : 0;
+                const bool pausedMatch = !playing.load(std::memory_order_relaxed) && validSyncSpeed(ratio);
+                if (pausedMatch || syncActive.load(std::memory_order_relaxed)) {
+                    // Capture the audible PLL rate, including any transient phase correction.
+                    // Keep even excursions outside the nominal sync range continuous.
+                    manualSpeed = pausedMatch ? ratio : syncSpeed;
+                    base = std::clamp(manualSpeed, minimumSyncSpeed, maximumSyncSpeed);
+                    trim = 100 * (manualSpeed / base - 1);
+                    nudge = 0; // Sync incorporated nudge as phase, not a second speed multiplier.
+                }
+                setParameter("sync", 0);
+            }
+            const auto next = std::clamp(trim + value, -16.0, 16.0);
+            if (!synced && next == trim) return std::nullopt;
+            setManualPitch(base, next);
+        }
+        return synced; // Changed pitch; also publish Sync if this detent took it over.
+    } else if (action == "k2_nudge_start" || action == "k2_nudge" || action == "k2_nudge_end") {
+        if ((value != 0 && value != -1 && value != 1) || (action == "k2_nudge_end" && value != 0))
+            throw std::invalid_argument("Invalid K2 nudge value");
+        if (action == "k2_nudge_start") {
+            if (!playing.load(std::memory_order_relaxed)) return false;
+            k2NudgeOwned = true;
+        } else if (!k2NudgeOwned) return false;
+        if (action == "k2_nudge_end") k2NudgeOwned = false;
+        return nudgeTarget.exchange(value, std::memory_order_acq_rel) != value;
+    } else if (action == "grid_cycle") {
+        return request(appliedTrack.load(std::memory_order_relaxed), cursor / streams[current].rate, gridChange);
     } else if (action == "jog") {
         if (!std::isfinite(seekScale) || seekScale <= 0)
             throw std::invalid_argument("Deck jog seek scale must be positive and finite");
@@ -1700,6 +1785,7 @@ std::optional<bool> Deck::command(const std::string& action, double value, doubl
             return request(appliedTrack.load(std::memory_order_relaxed),
                            value * seekScale * fineStep, jogSeek);
         }
+        if (!syncEnabled.load(std::memory_order_relaxed)) return false;
         setPhase(std::clamp(phaseOffset.load(std::memory_order_relaxed) + value / 128, -0.5, 0.5));
     } else if (action == "reanalyze") {
         setPlaying(false);
@@ -1722,7 +1808,7 @@ std::optional<bool> Deck::command(const std::string& action, double value, doubl
             ? cueSeconds.load(std::memory_order_acquire) : value;
         const auto bounded = std::clamp(seconds, 0.0, durationSeconds.load(std::memory_order_acquire));
         if (!liveSeek(mode)) setPlaying(false);
-        if (mode == restore) { cueSeconds.store(bounded); nudgeTarget.store(0); }
+        if (mode == restore) { cueSeconds.store(bounded); nudgeTarget.store(0); k2NudgeOwned = false; }
         request(appliedTrack.load(std::memory_order_acquire), bounded, mode);
     } else throw std::invalid_argument("Unknown deck command: " + action);
     return std::nullopt;
@@ -1738,10 +1824,6 @@ DeckStatus Deck::status() const {
     {
         std::lock_guard<std::mutex> lock(controlMutex);
         result.analyzingTrackId = analyzingTrackId;
-        for (const auto& track : tracks) {
-            const auto bpm = track.analysis->bpm.load(std::memory_order_acquire);
-            result.songBpms.emplace(track.id, bpm < 0 ? std::nullopt : std::optional<double>{bpm});
-        }
     }
     // With catalog edits serialized by the control owner, only a render commit
     // can change this identity/duration tuple. The render thread never waits
@@ -1756,6 +1838,8 @@ DeckStatus Deck::status() const {
         result.duration = durationSeconds.load(std::memory_order_acquire);
         result.cue = cueSeconds.load(std::memory_order_acquire);
         result.pitch = pitchTarget.load(std::memory_order_acquire);
+        result.pitchBase = pitchBase.load(std::memory_order_acquire);
+        result.gridOctave = gridOctave.load(std::memory_order_acquire);
         result.nudge = nudgeTarget.load(std::memory_order_acquire);
         result.phaseOffset = phaseOffset.load(std::memory_order_acquire);
         static constexpr const char* loopErrors[] = {"", "Loop would extend past the end of the song",
@@ -1809,9 +1893,15 @@ DeckStatus Deck::status() const {
         for (const auto& track : tracks) result.songStates.at(track.id) = track.memory->load();
         result.songStates.at(tracks[static_cast<std::size_t>(result.trackSelect - 1)].id) = {
             result.position, result.cue, result.pitch, result.phaseOffset, result.sync, result.play,
-            {state, result.loopBars, result.activeLoopBars, result.loopStartSeconds.value_or(0)}};
+            {state, result.loopBars, result.activeLoopBars, result.loopStartSeconds.value_or(0)},
+            result.pitchBase, result.gridOctave};
         std::atomic_thread_fence(std::memory_order_acquire);
         if (sequence == commitSequence.load(std::memory_order_acquire)) break;
+    }
+    for (const auto& track : tracks) {
+        const auto bpm = track.analysis->bpm.load(std::memory_order_acquire);
+        result.songBpms.emplace(track.id, bpm < 0 ? std::nullopt :
+            std::optional<double>{std::ldexp(bpm, result.songStates.at(track.id).gridOctave)});
     }
     const auto& selected = tracks[static_cast<std::size_t>(result.trackSelect - 1)];
     result.trackId = selected.id;

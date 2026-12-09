@@ -244,15 +244,18 @@ replug the K2 while vcpi is running, reopen the ports manually. Use
 | Faders, left to right | Gain for tracks 1–4. Move through the current gain to pick up a fader when connecting or after replacing a source. |
 | Three pot rows, top to bottom | High, mid, and low EQ on all four strips. |
 | Top encoders | Turn to step loop length; press to toggle that strip's deck loop. |
-| Four buttons just above the faders | Focus tracks 1–4. A button flashes red when its strip's post-fader peak reaches 0 dBFS, even if another strip is focused or headphone preview is off. Otherwise, only the focused strip lights. |
-| Lower left encoder | While playing, turn to adjust the focused deck's phase by 1/128 beat per step (−0.5 to +0.5 beats). While paused, turn to seek ¼, 1, or 2½ beats per step depending on turn speed. This uses the song's beat grid whether **Sync** is on or off. Without a grid, the steps are 0.1, 0.4, and 1 second. Reversing direction goes back to fine steps. Press to reset phase to zero. With **Encoder Shift** on, adjust or reset manual pitch instead. With **Phones Shift** on, turning adjusts headphone volume and pressing does nothing. |
-| Lower right encoder | Turn to browse songs by BPM in the focused deck; press to load. With **Encoder Shift** on, turn to adjust the shared tempo instead. With **Phones Shift** on, turning adjusts the headphone cue/master blend and pressing cannot load a song. |
+| Four buttons just above the faders | Focus tracks 1–4. Normally the focused strip lights and a clipping strip flashes. If the master clips, all four flash together instead. |
+| Lower left encoder | While playing with sync active, turn to trim phase by 1/128 beat per step. While playing unsynced, turning does nothing. While paused, turn to seek ¼, 1, or 2½ grid beats per step depending on turn speed (0.1, 0.4, or 1 second without a grid). Reversing direction returns to fine steps. Press to reset phase to zero. |
+| Lower right encoder | Turn to browse songs by grid BPM in the focused deck; press to load the staged song. |
 | Exit Setup (bottom right, below the grid) | Flashes red on each shared clock beat. Tap to set the internal tempo. |
 
-Phase changes don't move focus or change tempo. They affect beat alignment
-when deck sync is active. **N** cycles phase from 0 to +0.5 to −0.5 beats and
-back to 0; a phase in between returns to 0 on the first press. Use the strip
-buttons to focus tracks 1–4, or `focus <track>` for any track.
+Phase changes adjust beat alignment (−0.5 to +0.5 beats); they don't move
+track focus or change tempo. Tap **N** to cycle phase from 0 to +0.5 to −0.5
+beats and back to 0; a phase in between returns to 0 on the first tap.
+To correct a half- or double-time detection, **pause**, then **hold N**:
+each hold advances **Auto → ×2 → ×½ → Auto** for the focused song. It needs
+a usable grid and no pending load. Holding N doesn't also cycle phase.
+The [Decks page](dashboard.md#decks--screen-decks) shows the choice and resulting BPM.
 
 Deck controls on the lower grid follow shared focus and do nothing on a
 non-deck track. Headphone preview works for any source. Focus, play, sync,
@@ -260,7 +263,7 @@ both shift pads, and each strip's loop send red LED feedback when the MIDI
 output is open.
 While the focused deck is playing, its Play LED flashes at the playback BPM
 for the last 20% of the seekbar and at twice that rate for the last 10%.
-Songs without a detected BPM use 120 BPM for the warning.
+Songs without a usable grid use 120 BPM for the warning.
 **B** (Cue Jump) lights red when the focused song has a cue point, including
 one set right at the start. Tap **C** to set the cue on release, or hold it
 for about 0.6 seconds to clear the cue and turn **B** off without seeking
@@ -268,25 +271,28 @@ or changing play/pause.
 
 | Grid row, top to bottom | Left | Center-left | Center-right | Right |
 |---|---|---|---|---|
-| 1 | Play/pause | Cue jump | Tap to set cue; hold to clear | Sync |
-| 2 (E–H) | Toggle **Encoder Shift** | Master clip warning (LED only) | — | Cancel staged song |
-| 3 (I–L) | Jump back 4 bars | Jump back 1 bar | Jump forward 1 bar | Jump forward 4 bars |
-| 4 (M–P) | Hold nudge slower | Cycle phase (0, +0.5, −0.5) | Hold nudge faster | Toggle **Phones Shift** (red note 27) |
+| 1 (A–D) | Play/pause | Cue jump | Tap to set cue; hold to clear | Sync |
+| 2 (E–H) | — | — | — | — |
+| 3 (I–L) | — | Jump back 1 bar (L: 4) | Jump forward 1 bar (L: 4) | Encoder Shift |
+| 4 (M–P) | Hold nudge slower | Tap: cycle phase; hold paused: cycle grid | Hold nudge faster | Phones Shift |
 
-Tap **E** to toggle **Encoder Shift**; it lights red when on. Tap it again to
-return the lower encoders to phase/seek and song browsing.
+Tap **L** or **P** to latch its shift; tap it again to unlatch. Hold it
+instead for a temporary shift, then release to return to the previous mode.
+Using a shifted control while holding the pad doesn't latch it. **P takes
+priority:** while Phones Shift is active, L can't change the encoder mode.
+An already latched L resumes when P is off. Only the effective shift lights;
+changing shifts alone doesn't switch screen pages.
 
-With **Encoder Shift** on and **Phones Shift** off, turn the lower-left encoder
-to adjust the focused deck's manual pitch by 0.1 percentage points per detent,
-from −16% to +16%. Press the encoder to reset pitch to 0%. Turn **Sync** off
-with **D** first. In **Follow** mode, pitch adjustments show the Decks page.
+| Shift | Lower left: turn / press | Lower right: turn / press |
+|---|---|---|
+| **L** Encoder | Take over manual pitch from the current playback speed and trim by 0.1 percentage points per detent / reset to original speed **only if Sync is off** | Adjust shared tempo by 0.1 BPM per detent / cancel the staged song |
+| **P** Phones | Adjust headphone volume by 2 percentage points per detent / no action | Adjust headphone cue/master blend by 5 percentage points per detent / no action |
 
-Turn the lower-right encoder in this mode to adjust the **shared tempo** by
-**0.1 BPM** per detent.
-It works without a focused deck and does not change clock authority. With
-Ableton Link active it changes the session tempo. When BeatStep Pro is selected
-or supplying the clock, set the tempo on the BeatStep instead. Pressing the
-encoder with **Encoder Shift** on leaves any staged song untouched.
+With **L**, the first left detent turns Sync off without jumping back to an
+old manual pitch; pressing without turning never drops Sync. The right encoder
+can change the shared tempo without a focused deck. It doesn't change clock
+authority: with Link active it changes the session tempo; when BeatStep Pro is
+selected or supplying the clock, set tempo on the BeatStep instead.
 
 The **Exit Setup** LED follows the shared clock even with sequence transport
 stopped. Tap it on successive beats to set BPM when `clock source internal`
@@ -295,8 +301,10 @@ further taps smooth it over the last four intervals. After a pause of more
 than two seconds, start tapping again. With Link or BeatStep Pro timing,
 the button still flashes, but pressing it does not change tempo.
 
-With MIDI LED output open, **F** flashes red when the master output peaks
-at 0 dBFS or higher, independently of the clock.
+With MIDI LED output open, a strip flashes at a post-fader peak of 0 dBFS
+or higher, regardless of headphone preview. Master clipping at the same
+threshold temporarily overrides all four focus/cue LEDs with a single
+synchronized flash pattern, then individual focus and clip indications resume.
 
 In **Follow** mode, shared tempo adjustments show Overview. With both shifts
 off, turning or pressing the lower-right encoder shows
@@ -307,7 +315,7 @@ Turning a lower encoder with Phones Shift on shows Overview. Turning or
 pressing a deck's top encoder shows its loop in Session without changing
 track focus. Pinned pages and the slideshow stay in their selected mode.
 
-Cancel clears only the highlighted song. It doesn't stop playback or cancel a
+**L + right press** clears only the highlighted song. It doesn't stop playback or cancel a
 load you've already confirmed. To cancel a pending switch, browse back to the
 still-loaded song and press the encoder.
 
@@ -317,24 +325,26 @@ with sync off, and wait for matching beat phase during synced playback. A jump
 does nothing without a usable grid, while a loop is armed or active, while
 another deck move is loading, or if it would land outside the song. Quick
 presses before a jump lands add together.
-Tap **I–L** for one jump, or hold to repeat. Repeats start after about a third
+Tap **J/K** for one jump, or hold to repeat. Use **L + J/K** for four bars.
+Repeats start after about a third
 of a second and speed up to roughly six jumps per second when the deck is
 ready. A repeat waits for any pending seek to land. Let go to stop; if you
 press another jump button while holding one, the newer button takes over.
 With MIDI output open, the button you pressed flashes once for an accepted
 one-bar jump or twice for an accepted four-bar jump. Rejected jumps stay dark.
 
-Nudge releases go to the deck that was focused when the key was pressed, even
-if focus has since moved. `audio cue <endpoint> <left> <right>` routes preview of
-the focused track. Phase and nudge controls don't change preview. Use local
+Hold **M/O** while playing to nudge slower/faster. With sync active this
+moves the phase target; unsynced, it holds a temporary ±2% speed bend.
+The plain jog never bends unsynced playback. Releasing the button, pausing,
+changing focus, or leaving the song clears the nudge on the original deck.
+
+`audio cue <endpoint> <left> <right>` routes preview of the focused track.
+Phase and nudge controls don't change preview. Use local
 USB playback channels 1–2 on the K2 for its headphone jack.
 See [headphone setup](audio.md#headphone-preview-on-the-xonek2).
-Tap **P** to switch the lower encoders to headphone controls without
-changing focus or the staged song. The left encoder adjusts volume by 2 percentage
-points per step; the right adjusts blend by 5 points per step, from focused cue only
-through 50/50 to master only. Phones Shift takes priority over Encoder Shift
-without turning it off. Closing or reopening MIDI input resets both shifts.
-Preview off silences both headphone sources.
+**P** changes neither focus nor the staged song. Its blend runs from focused
+cue only, through 50/50, to master only. Closing or reopening the MIDI input
+resets both shifts. Preview off silences both headphone sources.
 
 
 ## Sequencer Commands

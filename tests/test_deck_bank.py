@@ -31,6 +31,7 @@ class DeckBankTests(unittest.TestCase):
         self.assertIs(catalog["sync_filter"], True)
         self.assertTrue(catalog["sync"])
         self.assertEqual(catalog["phase_offset"], 0)
+        self.assertEqual((catalog["grid_octave"], catalog["pitch_base"]), (0, 1))
         self.assertFalse(Path(catalog["tracks"][0]["path"]).exists())
 
     def test_stable_identity_survives_reordering_without_fallback(self):
@@ -201,11 +202,14 @@ class DeckBankTests(unittest.TestCase):
         self.assertEqual(default["position"], 0.25)
         self.assertFalse(default["play"])
         state = {"position": 1.25, "cue": 0.5, "pitch": -2, "sync": False,
-                 "phase_offset": -0.25, "play": True}
+                 "phase_offset": -0.25, "play": True, "grid_octave": 1, "pitch_base": 0.5}
         catalog = json.loads(make_catalog("set", self.tracks, cue=0.75, position=0.8,
-                                         song_states={"first": state}))
+                                         grid_octave=-1, pitch_base=2, song_states={"first": state}))
         self.assertEqual(catalog["song_states"], {"first": state})
         self.assertEqual({key: catalog[key] for key in state}, state)
+        legacy = {key: value for key, value in state.items() if key not in {"grid_octave", "pitch_base"}}
+        restored = json.loads(make_catalog("set", self.tracks, song_states={"first": legacy}))
+        self.assertEqual(restored["song_states"]["first"], {**legacy, "grid_octave": 0, "pitch_base": 1})
         explicit = json.loads(make_catalog("set", self.tracks, cue=0.25, position=1, play=True))
         self.assertEqual(explicit["position"], 1)
         self.assertTrue(explicit["play"])
@@ -223,6 +227,12 @@ class DeckBankTests(unittest.TestCase):
                              ("phase_offset", 0.51), ("sync", 1), ("play", "false")):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 make_catalog("set", self.tracks, song_states={"first": {**state, field: value}})
+        for field, invalid in (("grid_octave", (-2, 2, True, 1.0, "1", None)),
+                               ("pitch_base", (0.49, 2.01, float("inf"), float("nan"), True, "1", None))):
+            for value in invalid:
+                for fields in ({field: value}, {"song_states": {"first": {**state, field: value}}}):
+                    with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, field):
+                        make_catalog("set", self.tracks, **fields)
 
     def test_full_status_maps_use_bounded_multipart_without_enlarging_metadata(self):
         state = {"position": 1.25, "cue": 0.5, "pitch": -2.0, "sync": False,

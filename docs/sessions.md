@@ -50,8 +50,12 @@ sample files must remain installed separately.
 Decks instead store an explicit `deck` payload containing the full ordered
 `tracks` list (stable ID, absolute audio path and title), playlist identity,
 committed stable `track_id`, and `song_states` keyed by song ID. Every song's
-state contains position and cue in source seconds, play/pause, pitch, sync and
-phase correction in beats. Active-song fields are also recorded at the top level.
+state contains position and cue in source seconds, play/pause, manual speed,
+sync, phase correction in beats, and the song's grid choice. Format 4 sessions
+without `grid_octave` use Auto (0); 1 selects ×2 and −1 selects ×½. Without
+`pitch_base`, manual pitch is relative to original speed (1). After a pitch
+takeover the saved base preserves the matched speed, even outside the pitch
+fader's range. Active-song fields are also recorded at the top level.
 A cue explicitly set at the start of a song is saved as a set cue.
 They do not store a VST3 chunk for the source; insert chunks are preserved normally.
 Restore prepares the selected song at its saved position and restores its play

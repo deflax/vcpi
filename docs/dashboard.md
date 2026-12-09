@@ -23,8 +23,9 @@ below the timing readouts.
 
 ## Decks — `screen decks`
 
-The featured deck puts playback BPM up front, flanked by the song’s detected
-BPM and the shared clock. Loop, Sync, and Nudge stack to the left of the
+The featured deck puts playback BPM up front. On the left, **GRID AUTO**,
+**GRID x2**, or **GRID x1/2** shows the song’s grid choice above its resulting
+BPM. On the right is the shared clock. Loop, Sync, and Nudge stack to the left of the
 centered phase meter. At the far right, the slim vertical pitch fader puts
 −16% at the top and +16% at the bottom, with original speed at its center.
 The actual pitch change is shown beside the center, even when it exceeds
@@ -32,9 +33,12 @@ the fader’s displayed range.
 `BPM vs CLOCK` shows how much faster or slower the deck is than the shared
 clock. If there’s no detected beat grid, playback BPM and the clock difference
 are shown as `--`.
-On the Xone:K2, tap **E** to toggle **Encoder Shift**. With Phones Shift off,
-the lower-left encoder adjusts manual pitch and resets it when pressed
-(deck Sync must be off). The lower-right encoder adjusts the shared tempo.
+For example, if an 83 BPM detection should be 166, pause the focused deck
+and hold **N** on the Xone:K2 until **GRID x2** appears. This changes the
+song's grid, not the shared clock. **L** is Encoder Shift (tap to latch or
+hold temporarily): turn the lower-left encoder to take over pitch at the
+current speed, or press it to restore original speed when Sync is off.
+The lower-right encoder adjusts the shared tempo. Phones Shift (**P**) takes priority.
 
 If the loop is off or waiting to start, it shows the selected length. A queued
 resize shows both the current and selected lengths
@@ -47,7 +51,7 @@ window around the playhead for finding a cue.
 The window follows seeks and stays inside the song at either end; the seek bar
 still shows your position in the whole song. The waveform appears once scanned.
 
-![Decks showing Night Drive on track 2, a vertical pitch fader, and a colored track waveform beneath the seek bar](images/dashboard/decks.png)
+![Decks showing Night Drive on track 2, its corrected ×2 grid at 166 BPM, a vertical pitch fader, and the track waveform](images/dashboard/decks.png)
 
 ## Mixer — `screen mixer`
 

@@ -12,7 +12,9 @@ from vcpi.controllers.midi_input import (
     DECK_LOOP_BARS_CC, DECK_NOTE_BINDINGS, DECK_PITCH_CC, DECK_SELECT_CC,
 )
 from vcpi.controllers.xone_k2 import CHANNEL as XONE_K2_CHANNEL
-from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, current_song_label, deck_loop_bars_label, playlist_by_bpm
+from vcpi.deck_bank import (
+    DECK_GRID_LABELS, DECK_LOOP_BARS_BY_LABEL, current_song_label, deck_loop_bars_label, playlist_by_bpm,
+)
 from vcpi.models import NUM_TRACKS
 from vcpi.presentation.plugin_info import plugin_metadata_rows
 from vcpi.presentation.show_request import select_flow_sections
@@ -417,9 +419,9 @@ def _build_flow_snapshot(host, engine):
                               if active and active != bars else f"{selected} bars")
                     track_row("Deck loop", deck["loop_state"], length)
                 bpm = deck.get("bpm")
-                detected = (f"{_value(bpm)} BPM" if bpm is not None and bpm > 0 else
+                grid_bpm = (f"{_value(bpm)} BPM" if bpm is not None and bpm > 0 else
                             "analyzing" if deck.get("state") in {"loading", "analyzing"} else "unavailable")
-                track_row("Detected BPM", detected, "source grid, not global tempo")
+                track_row("Grid BPM", grid_bpm, f"source grid: {DECK_GRID_LABELS[deck.get('grid_octave', 0)]}")
                 sync_filter = deck.get("sync_filter", True)
                 track_row("Deck selection filter", "sync-ready only" if sync_filter else "off",
                           "pending/unavailable entries skipped" if sync_filter else "manual selections allowed")

@@ -55,19 +55,22 @@ def _snapshot_cached(host: VcpiCore) -> dict:
         }
         if track.source_type == "deck":
             status = track.deck
+            song_states = {identity: dict(state)
+                           for identity, state in status.get("song_states", {}).items()}
+            current = song_states.setdefault(status["track_id"], {})
             active_state = {
                 "position": status.get("position", status["cue"]),
                 "cue": status["cue"],
                 "pitch": status["pitch"],
+                "pitch_base": status.get("pitch_base", current.get("pitch_base", 1)),
+                "grid_octave": status.get("grid_octave", current.get("grid_octave", 0)),
                 "sync": status.get("sync", True),
                 "phase_offset": status.get("phase_offset", 0),
                 "play": status.get("play", False),
             }
             if status["cue"] == 0 and status.get("cue_set"):
                 active_state["cue_set"] = True
-            song_states = {identity: dict(state)
-                           for identity, state in status.get("song_states", {}).items()}
-            song_states.setdefault(status["track_id"], {}).update(active_state)
+            current.update(active_state)
             track_entry["deck"] = {
                 "bank_path": status["bank_path"],
                 "bank_id": status["bank_id"],

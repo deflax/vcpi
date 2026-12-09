@@ -322,17 +322,18 @@ class ScreenDashboardTests(unittest.TestCase):
         previous = screen_state(host)
         (_, _, image), = panel.updates(previous)
         thumbs = {}
-        for i, (bpm, speed, clock_bpm, playback, pitch, delta) in enumerate((
-            (120, 1.05, 126, "126.0", "+5.00%", "+0.0"),
-            (120, 1.05, 124, "126.0", "+5.00%", "+2.0"),
-            (120, 0.95, 124, "114.0", "-5.00%", "-10.0"),
-            (120, 1, 124, "120.0", "+0.00%", "-4.0"),
-            (120, 0.6, 124, "72.0", "-40.00%", "-52.0"),
-            (120, 1.4, 124, "168.0", "+40.00%", "+44.0"),
-            (0, 1.4, 124, "--", "+40.00%", "--"),
-            (0, None, 124, "--", "--", "--"),
+        for i, (octave, bpm, speed, clock_bpm, playback, pitch, delta) in enumerate((
+            (0, 120, 1.05, 126, "126.0", "+5.00%", "+0.0"),
+            (0, 120, 1.05, 124, "126.0", "+5.00%", "+2.0"),
+            (1, 240, 0.95, 124, "228.0", "-5.00%", "+104.0"),
+            (-1, 60, 1, 124, "60.0", "+0.00%", "-64.0"),
+            (0, 120, 0.6, 124, "72.0", "-40.00%", "-52.0"),
+            (0, 120, 1.4, 124, "168.0", "+40.00%", "+44.0"),
+            (0, 0, 1.4, 124, "--", "+40.00%", "--"),
+            (0, 0, None, 124, "--", "--", "--"),
         )):
-            with self.subTest(bpm=bpm, speed=speed, clock=clock_bpm):
+            with self.subTest(octave=octave, bpm=bpm, speed=speed, clock=clock_bpm):
+                deck["grid_octave"] = octave
                 deck["bpm"], clock.bpm = bpm, clock_bpm
                 if speed is not None:
                     deck["playback_speed"] = speed
@@ -343,8 +344,9 @@ class ScreenDashboardTests(unittest.TestCase):
                 state = screen_state(host)
                 frame = svg.frame(state, now=i)
                 assert frame is not None
-                detected = f"{bpm:.1f}" if bpm else "--"
-                for label in ("DETECTED", detected, "DECK BPM", playback, "CLOCK", f"{clock_bpm:.1f}",
+                grid_bpm = f"{bpm:.1f}" if bpm else "--"
+                grid_label = {0: "GRID AUTO", 1: "GRID x2", -1: "GRID x1/2"}[octave]
+                for label in (grid_label, grid_bpm, "DECK BPM", playback, "CLOCK", f"{clock_bpm:.1f}",
                               "-16%", "+16%", f"{delta} BPM vs CLOCK"):
                     self.assertIn(f">{label}</text>".encode(), frame)
                 root = ET.fromstring(frame)

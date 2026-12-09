@@ -176,7 +176,7 @@ class FlowTests(unittest.TestCase):
             "track_id": "opening", "track_title": "Opening title",
             "requested_track_id": "next", "state": "loading", "play": False,
             "position": 12, "duration": 90, "cue": 4, "pitch": -1.25,
-            "nudge": 0, "bpm": 123.5, "sync": True, "sync_active": False,
+            "nudge": 0, "bpm": 123.5, "grid_octave": -1, "sync": True, "sync_active": False,
             "sync_error": "Waiting for global clock", "error": "Could not load next song",
             "beat_offset": 0.125, "beat_confidence": 0.9,
             "playback_speed": 1.02, "beat_phase_error": -0.01,
@@ -185,7 +185,7 @@ class FlowTests(unittest.TestCase):
         }
         by_label = {row[0]: row for row in self.rows("track1")}
         self.assertIn("deck paused", self.track_state())
-        self.assertEqual(by_label["Detected BPM"][1], "123.5 BPM")
+        self.assertEqual(by_label["Grid BPM"][1:], ["123.5 BPM", "source grid: x1/2"])
         self.assertIn("loading", by_label["Deck transport"][2])
         self.assertEqual(by_label["Deck loop"][1:], ["resize queued", "1/2 bars active; 1/8 selected"])
         self.assertEqual(by_label["Deck sync"][1], "requested true; active false")
@@ -222,7 +222,7 @@ class FlowTests(unittest.TestCase):
             with self.subTest(state=state, bpm=bpm):
                 self.track.deck = {"state": state, "bpm": bpm}
                 rows = {row[0]: row[1] for row in self.rows("track1")}
-                self.assertEqual(rows["Detected BPM"], expected)
+                self.assertEqual(rows["Grid BPM"], expected)
 
     def test_show_deck_reads_cached_state_and_full_paths_are_opt_in(self):
         self.track.source_type = "deck"
@@ -422,7 +422,7 @@ class FlowTests(unittest.TestCase):
         self.assertIn(["BeatStep Pro: SEQ2", "ch 2", beatstep_routes[1][-1]], self.rows("track6midi"))
         self.assertIn("disconnected", beatstep_routes[1][-1])
         xone_tempo = next(row for row in self.rows("midixonek2") if row[2] == "Shared tempo")
-        self.assertEqual(xone_tempo[1], "ch 15 Note 32 + CC 21")
+        self.assertEqual(xone_tempo[1], "ch 15 Note 31 + CC 21")
         self.assertIn("0.1 BPM per step", xone_tempo[3])
         tap_tempo = next(row for row in self.rows("midixonek2") if row[2] == "Tap tempo")
         self.assertEqual(tap_tempo[:3], ["Exit Setup", "ch 15 Note 15", "Tap tempo"])

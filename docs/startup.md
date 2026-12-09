@@ -202,13 +202,13 @@ deck, it shows the phase offset in beats and on a centered
 meter: left means delayed, right means advanced. It also shows the momentary
 nudge value while a nudge is active.
 The vertical pitch fader shows slower playback above zero and faster playback
-below it. The BPM readouts compare the detected song tempo, current playback
-tempo, and shared clock. The color waveform under the seek bar highlights
+below it. The BPM readouts compare the song's grid tempo (Auto, ×2 or ×½),
+current playback tempo, and shared clock. The color waveform under the seek bar highlights
 changes in energy. See the [Decks example](dashboard.md#decks--screen-decks).
 
 Playlist shows up to seven songs per page in the controller's tempo order, with
 their original slot numbers, artist and title (falling back to the playlist
-title), and detected BPM. The visible songs stay in place until you move past
+title), and grid BPM. The visible songs stay in place until you move past
 the first or last song on the page. A requested song is marked as loading
 until the deck confirms it. Turning the index control
 still requests a load immediately; displaying the playlist does not change

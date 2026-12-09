@@ -87,12 +87,19 @@ a different hint does not reuse another interpretation. Loading the path again
 without the option removes the hint from the replacement playlist and resets
 song memory as usual; it does not erase other cached interpretations.
 
-Each song independently remembers position, play/pause, cue, pitch, sync and
-phase correction. Switching away captures its state; switching back resumes
-that remembered state. Unvisited songs start paused at zero with default
-settings. Beat detection uses the source-validated analysis cache, so returning
-to a song retains its detected BPM/grid without sharing another song's phase
-correction. Momentary nudge is reset, not remembered.
+If detection counts half as many beats as you hear, pause the focused deck
+and hold **N** on the [Xone:K2](midi-and-timing.md#allen--heath-xonek2) to
+choose **×2**. For a double-time detection, choose **×½**. Each hold cycles
+**Auto → ×2 → ×½ → Auto**; it requires a usable grid and no pending load.
+For example, ×2 turns an 83 BPM source grid into 166 BPM. Sync, beat jumps,
+paused beat seeks, loops and playlist tempo order all use the corrected grid.
+This doesn't reanalyze the audio, change the shared clock or alter the cached
+detection. A short tap of **N** changes phase instead.
+
+Each song independently remembers position, play/pause, cue, manual speed,
+sync, phase correction and grid choice. Switching back or restoring a session
+recalls those settings. Unvisited songs start paused at zero with Auto grid
+and original manual speed. Momentary nudge is reset, not remembered.
 
 ```text
 show 1
@@ -100,18 +107,18 @@ set 1 index 2
 save live-set
 ```
 
-`show 1` lists playlist titles, paths, 1-based indexes and detected BPMs,
+`show 1` lists playlist titles, paths, 1-based indexes and source grid BPMs,
 marking the current entry and any different requested selection.
 To change the songs, replace the whole playlist with `track 1 deck <path>`.
 Use `track 1 clear` to remove the whole deck.
 
 To renumber the slots themselves, wait for playlist analysis and any selection
 or seek to finish, then run `track 1 deck sort bpm`. Slot 1 becomes the slowest
-entry with a detected BPM. Equal BPMs keep their existing order; entries with
+entry with a usable grid BPM. Equal BPMs keep their existing order; entries with
 unavailable BPMs go last, also in their existing order. The command reports
 the current song's new slot. It does not switch songs, interrupt playback or
 change the playhead, cue or other remembered song settings. Save the session
-as usual to keep the new order. Later reanalysis can change the BPM ranking in
+as usual to keep the new order. Reanalysis or changing a song's grid choice can change the BPM ranking in
 `show` and controller browsing, but slots do not change unless you sort again
 or replace the playlist.
 
@@ -146,9 +153,9 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | Command | Behaviour |
 |---|---|
 | `get 1` | Deck controls (including seek position), followed by mixer controls including `.focus` |
-| `show 1` | Cached deck transport and grid diagnostics, requested versus applied selection, and ordered playlist with paths and detected BPMs |
+| `show 1` | Cached deck transport and grid diagnostics, requested versus applied selection, and ordered playlist with paths and source grid BPMs |
 | `track 1 deck reanalyze` | Pause at the current position, discard this song's cached grid and run detection again |
-| `track 1 deck sort bpm` | Renumber playlist slots by detected source BPM, slowest first, without changing the current song |
+| `track 1 deck sort bpm` | Renumber playlist slots by source grid BPM, slowest first, without changing the current song |
 | `set 1 index 2` | Request playlist entry 2 on mixer track 1; acknowledgement means accepted, not loaded |
 | `track 1 deck <audio-file|directory> [--bpm-hint <bpm>] [--no-sync-filter] [--name <label>]` | Replace the playlist; default sync-ready selection, optional manual-audio opt-out and expected median tempo; retain mixer, routing and inserts |
 | `track 1 clear` | Remove the whole deck |
@@ -276,13 +283,13 @@ speed, including sync and nudge; the listed range applies to the manual control.
 While playing, a seek keeps the old position audible until the newest target
 is ready, then blends into it over 5 ms without waiting for a beat. Seeking
 while paused stays silent.
-Use `show <track>` for operational info: title, transport, detected BPM, manual
+Use `show <track>` for operational info: title, transport, grid choice and BPM, manual
 and effective pitch, requested versus active sync, grid confidence and offsets,
 and any load, analysis or sync errors. `status` and both `show` views use
 embedded artist and title tags when available, falling back to the playlist
 title (normally the filename).
 
-Both playlist views sort by detected BPM,
+Both playlist views sort by source grid BPM,
 slowest first. Songs with the same BPM keep their playlist order, and songs
 without a usable BPM appear last. Each row shows its playlist slot for
 `set <track> index <n>`; displaying the list does not renumber it.
@@ -292,7 +299,7 @@ The compact view shows the last directory in each source path once per consecuti
 `(current)` marks the applied entry, even while another entry is `(requested)`.
 Playlist entries show `pending analysis`, `analyzing` or `unavailable` until a
 reliable BPM is known; unreadable or beatless entries never display 0 BPM.
-Detected BPM is the source tempo, distinct from shared/global playback tempo.
+Grid BPM is the source tempo, including any ×2 or ×½ correction. It's distinct from playback and shared clock BPM.
 Use `show <track> playlist` for full titles, song IDs and paths. Both views
 read cached state without waiting for analysis or reading files. Empty `error`
 or `sync_error` fields are normal when no error is present.
@@ -341,7 +348,8 @@ this does not guarantee that it represents the kick. Use `phase_offset` or
 synced nudge to correct musical phase if needed. The analyzer version change
 invalidates older cached results automatically.
 
-Status reports `bpm`, `beat_offset` (source seconds modulo a beat),
+Status reports `bpm` (source grid BPM after correction), `grid_octave` (0 Auto,
+1 ×2, −1 ×½), `beat_offset` (source seconds modulo a beat),
 `phase_offset` (per-song correction in beats), `beat_confidence` (0–1), `sync`,
 `sync_active`, `sync_error`, `playback_speed` and `beat_phase_error` (signed beats,
 wrapped to ±0.5, measured against the corrected phase target).
@@ -378,11 +386,12 @@ and RMS residual use each region's selected interpretation. Half-beat matches
 support the shared tempo/subdivision without claiming direct output-phase
 alignment.
 `two_step_double_time=true` identifies the two-step octave preference; in that
-case `selected_bpm` is the full-time tempo shown by deck status. `candidate_bpm`,
+case `selected_bpm` is the full-time tempo used for Auto. `candidate_bpm`,
 region comparisons, beat counts and confidence continue to describe the fitted
 base pulse before that preference.
 Explicit BPM hints also select an octave after the base fit, without changing
-those base-fit metrics; deck status shows the selected tempo. If a hinted
+those base-fit metrics; the selected tempo is the starting point for the song's
+grid choice. If a hinted
 tracker pass cannot produce a reliable grid, analysis makes one ordinary-prior
 pass over the same decoded onset data, then applies the same hint preference.
 That recovery emits a second summary, not a second audio decode. A hint cannot
@@ -462,8 +471,9 @@ show 1
 
 `reanalyze` pauses the selected deck, removes that song's persisted cache entry,
 invalidates this deck's in-memory grid, and runs analysis asynchronously off the
-render thread. It retains position, cue, pitch, nudge, sync, `phase_offset`,
-playlist and effects; it does not resume playback automatically. Once status is `ready`, use
+render thread. It retains position, cue, manual speed, sync, `phase_offset`,
+grid choice, playlist and effects; a held K2 nudge ends on pause.
+It does not resume playback automatically. Once status is `ready`, use
 `set 1 play true` to resume. Like a seek or selection, activating the prepared
 result requires an audio render block; if audio output is stopped, start it to
 complete activation. Cache-removal or analysis errors appear in `show 1`
@@ -486,7 +496,12 @@ This aligns beats, not automatically detected bar/downbeat or musical phrases.
 
 Sync uses vinyl-style speed/pitch changes, **not key lock or time stretching**.
 While sync is active it owns playback speed and ignores stored manual pitch.
-Nudge instead moves that deck's phase target: positive advances it, negative
+Turning the Xone:K2's lower-left encoder with **L** active takes over from the
+current speed and disables sync in one gesture. Further turns trim that speed;
+**L + left press** restores original speed when unsynced and does nothing
+while sync is on. An absolute `set <track> pitch` is relative to original
+speed, not to the takeover speed.
+While synced, nudge instead moves that deck's phase target: positive advances it, negative
 delays it. At full nudge the target moves by 0.02 beats per shared beat (about
 20 ms per second at any steady tempo). Release to zero to retain the correction;
 the smooth speed correction settles back to the locked target tempo. Shared
@@ -525,7 +540,7 @@ set 1 nudge 0
 Manual pitch and nudge are smoothed; pitch changes pitch as well as speed.
 Selections/seek prepare outside rendering; the old track remains usable until an
 audio-side commit. Successful selection fades out and restores the selected
-song's remembered position, play state, cue, pitch, sync and phase correction;
+song's remembered position, play state, cue, manual speed, sync, grid and phase correction;
 momentary nudge is cleared. Mixer, routing and inserts are retained. Newest
 selection wins; selecting the active entry cancels a pending
 selection. A failed load keeps current playback and reports the requested identity and error.

@@ -31,6 +31,8 @@ struct DeckSongState {
     double position = 0, cue = unsetCue, pitch = 0, phaseOffset = 0;
     bool sync = true, play = false;
     DeckLoopState loop;
+    double pitchBase = 1;
+    int gridOctave = 0;
 };
 struct DeckStatus {
     std::string bankId, trackId, trackTitle, requestedTrackId, state, error, syncError;
@@ -43,6 +45,8 @@ struct DeckStatus {
     std::uint64_t songWraps = 0, armedLoopWraps = 0;
     bool loading = false, ready = true, buffering = false, ended = false, play = false;
     double position = 0, duration = 0, cue = unsetCue, pitch = 0, nudge = 0, phaseOffset = 0;
+    double pitchBase = 1;
+    int gridOctave = 0;
     bool sync = true, syncActive = false, syncFilter = true;
     double bpm = 0, beatOffset = 0, beatConfidence = 0, playbackSpeed = 1, beatPhaseError = 0;
     std::optional<std::string> waveform; // Three bytes per bin: RMS level, bass share, treble share.
@@ -80,7 +84,7 @@ private:
     enum State { free, preparing, ready, held, active, retired, loopReady };
     enum LoopError { noLoopError, loopTooLong, loopReadFailed };
     enum LoopStep { loopUnchanged, loopWaiting, loopWrapped };
-    enum Mode { selection, seek, cueJump, beatJump, jogSeek, restart, recall, restore, reanalysis };
+    enum Mode { selection, seek, cueJump, beatJump, jogSeek, restart, recall, restore, reanalysis, gridChange };
     static bool liveSeek(Mode mode) noexcept {
         return mode == seek || mode == cueJump || mode == beatJump || mode == jogSeek;
     }
@@ -88,6 +92,8 @@ private:
     // render owner writes remembered state, at successful selection commits.
     struct SongMemory {
         std::atomic<double> position{0}, cue{unsetCue}, pitch{0}, phaseOffset{0};
+        std::atomic<double> pitchBase{1};
+        std::atomic<int> gridOctave{0};
         std::atomic<bool> sync{true}, play{false};
         std::atomic<LoopState> loop{loopOff};
         std::atomic<double> loopBars{16}, activeLoopBars{0};
@@ -194,6 +200,7 @@ private:
     void unavailable(Track& track, std::uint64_t id);
     void publishGrid(const Stream& stream) noexcept;
     void setPlaying(bool value);
+    void setManualPitch(double base, double trim) noexcept;
     void setPhase(double value) noexcept;
     void queueSnap(double phaseChange) noexcept;
     bool snap(Stream& stream, double error) noexcept;
@@ -240,6 +247,8 @@ private:
     std::atomic<bool> stopping{false}, playing{false}, buffering{false}, ended{false};
     std::atomic<double> positionSeconds{0}, durationSeconds{0}, cueSeconds{unsetCue}, pitchTarget{0}, nudgeTarget{0};
     std::atomic<double> phaseOffset{0};
+    std::atomic<double> pitchBase{1};
+    std::atomic<int> gridOctave{0};
     std::atomic<bool> syncEnabled{true}, syncActive{false};
     std::atomic<double> detectedBpm{0}, detectedOffset{0}, detectedConfidence{0};
     std::atomic<double> sourceRate{0};
@@ -264,7 +273,8 @@ private:
     std::thread worker;
     // Render-thread-only state, initialized before the worker is started.
     int current = 0, pending = -1, seekTail = -1;
-    double cursor = 0, pitch = 0, nudge = 0, gain = 0;
+    double cursor = 0, manualSpeed = 1, manualTarget = 1, nudge = 0, gain = 0;
+    bool k2NudgeOwned = false;
     // Commands share Plugin's render ownership, never the reader-worker mutex.
     double clockAnchorBeat = 0, clockAnchorTime = 0, nextClockTime = 0, syncSpeed = 1;
     bool clockUpdated = false;

@@ -237,19 +237,19 @@ class AudioEngine:
             if track.render_owner is not None:
                 return track.render_owner.request(
                     "deck_command", action=action, value=value).get("result")
-            if action == "pitch_adjust":
-                # Resolve each step on the track owner, not against a possibly stale MIDI cache.
-                plugin = track.plugin
-                if plugin.sync:
-                    return
-                current = plugin.pitch
-                target = max(-16.0, min(16.0, current + value)) if value else 0.0
-                if target != current:
-                    return self._apply_parameter(index, None, plugin, "pitch", target)
-                return
+            plugin = track.plugin
             if action == "jog":
-                return track.plugin.native.deck_command(action, *value)
-            return track.plugin.native.deck_command(action, value)
+                return plugin.native.deck_command(action, *value)
+            result = plugin.native.deck_command(action, value)
+            if action == "pitch_adjust" and result is not None:
+                if result:  # The same native operation disabled Sync.
+                    self._publish_parameter(index, None, plugin, "sync")
+                return self._publish_parameter(index, None, plugin, "pitch")
+            if action == "sync_toggle":
+                return self._publish_parameter(index, None, plugin, "sync")
+            if action in ("k2_nudge_start", "k2_nudge", "k2_nudge_end"):
+                return self._publish_parameter(index, None, plugin, "nudge", value == 0) if result else None
+            return result
         if operation == "deck_clock":
             index, bpm, beat, sampled_at, generation = arguments
             track = self._control_track(index)
@@ -275,6 +275,9 @@ class AudioEngine:
         nudge_release = (name == "nudge" and value == 0 and fx_index is None
                          and self.tracks[index].source_type == "deck" and plugin.nudge != 0)
         setattr(plugin, name, value)
+        return self._publish_parameter(index, fx_index, plugin, name, nudge_release)
+
+    def _publish_parameter(self, index, fx_index, plugin, name, nudge_release=False):
         actual = plain_value(getattr(plugin, name))
         self.parameter_values.setdefault(id(plugin), {})[name] = actual
         raw = display = None
