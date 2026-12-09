@@ -83,7 +83,7 @@ def save(host: VcpiCore, path: Optional[Path] = None):
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-    logger.info("[Session] Saved to %s", path)
+    logger.debug("[Session] Saved to %s", path)
 
 
 def _saved_route(value, field):
