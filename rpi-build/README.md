@@ -306,7 +306,9 @@ need changes to those parts of the deployment.
 ## Debugging
 
 ```bash
-journalctl -u payload
+# Inspect service status and logs for the current boot, even if the screen is blank.
+systemctl status payload.service --no-pager
+sudo journalctl -b -u payload.service --no-pager
 
 # follow vcpi service logs live
 journalctl -u payload -f

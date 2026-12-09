@@ -9,6 +9,7 @@ cli     Connect to a running server and open an interactive session.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import logging
 import signal
 import sys
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from vcpi.logging_setup import configure_logging
 from vcpi.link import validate_bpm
-from vcpi.paths import DEFAULT_SOCK_PATH, check_pidfile, write_pidfile, remove_pidfile
+from vcpi.paths import DEFAULT_SOCK_PATH, config_dir
 from vcpi.native_output import native_output
 
 if TYPE_CHECKING:
@@ -174,38 +175,35 @@ def _boot_host(args) -> "VcpiCore":
 
 def _cmd_serve(args):
     """Run the host as a headless server."""
-    from vcpi.presentation.banner import STARTUP_BANNER
-    from vcpi.presentation.turing_smart_screen import startup_screen
-    from vcpi.server import run_server
-
-    # Prevent accidental duplicate instances.
-    existing_pid = check_pidfile()
-    if existing_pid is not None:
-        print(
-            f"Error: vcpi server is already running (PID {existing_pid}).\n"
-            "Connect with:  ./vcpi\n"
-            "Then stop it interactively with:  shutdown",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-
-    print(f"\n{STARTUP_BANNER}\n", flush=True)
-
-    with native_output("daemon"):
-        level = configure_logging()
-        logger.info("vcpi server starting (log level: %s)", logging.getLevelName(level))
-
-        # Install before booting: unwind active RPCs instead of re-entering their
-        # locks from a signal handler. Resource cleanup happens in finally blocks.
-        def interrupt(signum, frame):
-            del signum, frame
-            raise SystemExit(0)
-
-        signal.signal(signal.SIGINT, interrupt)
-        signal.signal(signal.SIGTERM, interrupt)
-
-        write_pidfile()
+    directory = config_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    # Keep the file in place: all launches must lock the same inode.
+    with (directory / "server.lock").open("a") as lock:
         try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("Error: vcpi server is already running for this user. "
+                     "Connect with vcpi (use --socket if needed).")
+
+        from vcpi.presentation.banner import STARTUP_BANNER
+        from vcpi.presentation.turing_smart_screen import startup_screen
+        from vcpi.server import run_server
+
+        print(f"\n{STARTUP_BANNER}\n", flush=True)
+
+        with native_output("daemon"):
+            level = configure_logging()
+            logger.info("vcpi server starting (log level: %s)", logging.getLevelName(level))
+
+            # Install before booting: unwind active RPCs instead of re-entering their
+            # locks from a signal handler. Resource cleanup happens in finally blocks.
+            def interrupt(signum, frame):
+                del signum, frame
+                raise SystemExit(0)
+
+            signal.signal(signal.SIGINT, interrupt)
+            signal.signal(signal.SIGTERM, interrupt)
+
             with startup_screen() as show_dashboard:
                 host = None
                 try:
@@ -215,8 +213,6 @@ def _cmd_serve(args):
                 finally:
                     if host is not None:
                         host.shutdown()
-        finally:
-            remove_pidfile()
 
 
 def _cmd_cli(args):

@@ -145,10 +145,10 @@ buffer size come from startup options/defaults, not the session.
 ./vcpid --midi-input "Pad Controller" --midi-input "Keyboard MIDI" --output "USB Audio"
 ```
 
-Only one server instance per user is allowed. If a server is already running
-(e.g. via systemd `payload.service`), `./vcpid` will refuse to start and
-print the existing PID. Connect to the running instance with `./vcpi` instead.
-The PID file is stored at `~/.config/vcpi/vcpi.pid`.
+Only one server instance per user is allowed, even if you pass a different
+socket path. If a server is already running (e.g. via systemd `payload.service`),
+`./vcpid` will refuse to start. Connect to the running instance with `./vcpi`
+instead. The server lock is released when the process exits, even after a crash.
 
 ## USB startup screen
 
