@@ -80,6 +80,7 @@ class MasterOwner:
         self.audio_output_index = None
         self.audio_output_name = None
         self.running = False
+        self.failure = None
         self.output_channels = 0
         self.pairs = None, None
         self.sample_rate = 44100
@@ -293,11 +294,35 @@ class HeadphoneCueTests(unittest.TestCase):
             restored.save_session()
             self.assertEqual(json.loads(path.read_text())['headphone_cue']['device'], saved_route('Xone K2'))
 
-            returned = MasterOwner()
-            returned.audio_devices[:] = [*engine.audio_devices, device]
-            retried = self.boot(path, returned)
-            self.assertEqual(retried.cue.snapshot().route, AudioRoute('Xone K2', 'ALSA'))
-            returned.enqueue_cue.assert_called_once_with(0, 0.1, 0)
+            engine.requests.clear()
+            with patch.object(cue, '_probe_devices', return_value=[*engine.audio_devices, device]):
+                restored._retry_audio_outputs()
+            self.assertEqual(restored.cue.snapshot().route, AudioRoute('Xone K2', 'ALSA'))
+            engine.enqueue_cue.assert_called_once_with(0, 0.1, 0)
+            self.assertEqual(engine.requests, [])  # The independent cue didn't restart master.
+
+    def test_late_shared_device_opens_both_saved_pairs_once_and_keeps_cue_off(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            path.write_text(json.dumps({
+                'version': 4,
+                'connections': {'audio_output': saved_route('Pi DAC', (2, 1))},
+                'headphone_cue': {'device': saved_route('Pi DAC', (4, 3)), 'armed': False,
+                                  'level': 0.35, 'mix': 0.75},
+            }))
+            engine = MasterOwner()
+            device = engine.audio_devices.pop(0)
+            with self.assertLogs('vcpi.sessions.persistence', level='WARNING'):
+                restored = self.boot(path, engine)
+            self.assertFalse(engine.running)
+            # The native open can now see the device as well as the separate probe.
+            engine.audio_devices.append(device)
+            with patch.object(cue, '_probe_devices', return_value=engine.audio_devices):
+                restored._retry_audio_outputs()
+            self.assertEqual(engine.requests, ['start_audio'])
+            self.assertEqual(engine.pairs, ((2, 1), (4, 3)))
+            self.assertTrue(engine.running)
+            engine.enqueue_cue.assert_called_once_with(-1, 0.35, 0.75)
 
     def test_k2_phones_shift_adjusts_headphones_and_keeps_all_strip_eq(self):
         self.engine.enqueue_track_change = Mock()

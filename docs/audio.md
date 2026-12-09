@@ -86,9 +86,11 @@ the cue level and mix.
 
 Sessions save the cue endpoint and its channel pair, whether preview was armed,
 the level, and the mix. A saved cue can reopen without a master route and stays
-silent if it was saved with `audio cue off`. On an unavailable or conflicting
-route, `audio cue`, `status`, and `show audio` report the problem. Run
-`audio output` and select the intended endpoint and channels to reconnect.
+silent if it was saved with `audio cue off`. The daemon scans about every two
+seconds while a configured output is missing and retries that exact endpoint
+and channel pair. `audio master stop` and `audio cue stop` cancel retries for
+that route. If the endpoint name changed or the channels conflict, run
+`audio output` and select the intended endpoint and channels.
 
 ### Diagnosing a running but silent engine
 

@@ -209,6 +209,7 @@ def _cmd_serve(args):
                 try:
                     host = _boot_host(args)
                     show_dashboard(host)
+                    host.start_audio_recovery()
                     run_server(host, args.socket, autosave_interval=args.autosave_interval)
                 finally:
                     if host is not None:

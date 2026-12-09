@@ -129,6 +129,9 @@ When running `serve`, vcpi reopens saved master and cue routes by endpoint and
 channel pair. An explicit `--output` overrides only the master, without opening
 the saved master first. Without a saved or explicit route, audio stays stopped;
 use `audio output` and `audio master <endpoint> <left> <right>`.
+If an output isn't ready at startup, the daemon checks again about every two
+seconds and opens the requested route when it becomes available. It doesn't
+substitute another device.
 
 A saved headphone route can reopen on its own and keeps its saved on/off state.
 If the headphone endpoint is missing or its channels overlap the master on the

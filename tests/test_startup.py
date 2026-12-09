@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -213,6 +214,84 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(host.engine.opened_outputs, ["Studio Output"])
         self.assertEqual(host.engine.opened_pairs, [(4, 3)])
         self.assertEqual(host.audio_output_name, "Studio Output")
+
+    def test_periodic_scan_recovers_late_master_by_name_and_backend(self):
+        self.session(connections={"audio_output": route_data("Studio Output", (4, 3))})
+        with patch.object(DeviceEngine, "outputs", ("Built-in",)), \
+                self.assertLogs("vcpi.sessions.persistence", "WARNING"):
+            host = self.boot()
+        self.assertIsNone(host.audio_output_name)
+        studio = dict(host.engine.audio_devices[0], name="Studio Output", index=9)
+        wrong_backend = dict(studio, hostapi_name="Other")
+        opened = threading.Event()
+        request = host.engine.request
+        attempts = 0
+
+        def signal_open(operation, **arguments):
+            nonlocal attempts
+            if operation == "start_audio":
+                attempts += 1
+                if attempts == 1:
+                    raise RuntimeError("interface is present but busy")
+            request(operation, **arguments)
+            if operation == "start_audio":
+                opened.set()
+
+        with patch.object(host.engine, "request", side_effect=signal_open), \
+                patch("vcpi.host._AUDIO_RETRY_INTERVAL", 0.01), \
+                patch("vcpi.host.cue_audio._probe_devices", side_effect=[
+                    [wrong_backend], RuntimeError("probe busy"), [studio], [studio],
+                ]) as probe:
+            try:
+                host.start_audio_recovery()
+                self.assertTrue(opened.wait(2), "late master was not opened")
+            finally:
+                host._stop_audio_recovery()
+            host._retry_audio_outputs()
+        self.assertEqual(probe.call_count, 4)
+        self.assertEqual(attempts, 2)
+        self.assertEqual(host.audio_output_name, "Studio Output")
+        self.assertEqual(host.engine.opened_outputs, ["Studio Output"])
+        self.assertEqual(host.engine.opened_pairs, [(4, 3)])
+
+    def test_late_explicit_master_never_opens_saved_route(self):
+        self.session(connections={"audio_output": route_data("Built-in")})
+        with patch.object(DeviceEngine, "outputs", ("Built-in",)), \
+                self.assertLogs("vcpi.main", "WARNING"):
+            host = self.boot("--output", "Studio Output")
+        self.assertIsNone(host.audio_output_name)
+        studio = dict(host.engine.audio_devices[0], name="Studio Output", index=9)
+        with patch("vcpi.host.cue_audio._probe_devices", return_value=[studio]):
+            host._retry_audio_outputs()
+        self.assertEqual(host.engine.opened_outputs, ["Studio Output"])
+        self.assertEqual(host.engine.opened_pairs, [(1, 2)])
+
+    def test_stopping_master_during_scan_cancels_pending_open(self):
+        self.session(connections={"audio_output": route_data("Studio Output")})
+        with patch.object(DeviceEngine, "outputs", ("Built-in",)), \
+                self.assertLogs("vcpi.sessions.persistence", "WARNING"):
+            host = self.boot()
+        studio = dict(host.engine.audio_devices[0], name="Studio Output", index=9)
+
+        def stop_during_scan():
+            host.stop_audio()
+            return [studio]
+
+        with patch("vcpi.host.cue_audio._probe_devices", side_effect=stop_during_scan) as probe:
+            host._retry_audio_outputs()
+            host._retry_audio_outputs()
+        self.assertEqual(probe.call_count, 1)
+        self.assertEqual(host.engine.opened_outputs, [])
+        self.assertIsNone(host.preferred_master_route)
+
+    def test_periodic_scan_respects_a_session_loaded_without_audio(self):
+        self.session(connections={"audio_output": route_data("Studio Output")})
+        host = self.boot("--no-restore")
+        host.restore_session(start_audio=False)
+        with patch("vcpi.host.cue_audio._probe_devices", return_value=host.engine.audio_devices) as probe:
+            host._retry_audio_outputs()
+        probe.assert_not_called()
+        self.assertEqual(host.engine.opened_outputs, [])
 
     def test_explicit_settings_override_without_opening_saved_devices(self):
         self.session(bpm=93, link_enabled=True, connections={
