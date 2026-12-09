@@ -1,7 +1,17 @@
 """PortAudio endpoint identities and ordered, device-local output pairs."""
 
+import re
 from collections import Counter
 from dataclasses import dataclass
+
+
+_ALSA_HW_NAME = re.compile(r'(.+) \(hw:[0-9]+,([0-9]+)\)')
+
+
+def _alsa_hardware_identity(name):
+    """PortAudio's ALSA hardware label and PCM device number, without the card index."""
+    match = _ALSA_HW_NAME.fullmatch(name)
+    return match.groups() if match else None
 
 
 def channel_pair(values):
@@ -57,8 +67,12 @@ def directional_catalog(devices, direction):
 
 def resolve_endpoint(devices, endpoint):
     if isinstance(endpoint, AudioRoute):
-        matches = [d for d in devices if d['name'] == endpoint.name
-                   and d['hostapi_name'] == endpoint.hostapi_name]
+        identity = _alsa_hardware_identity(endpoint.name) if endpoint.hostapi_name == 'ALSA' else None
+        # Even an exact hw:N,M match is ambiguous if another card has the
+        # same label and PCM number: the cards could have swapped indexes.
+        matches = [d for d in devices if d['hostapi_name'] == endpoint.hostapi_name
+                   and (d['name'] == endpoint.name if identity is None
+                        else _alsa_hardware_identity(d['name']) == identity)]
     elif isinstance(endpoint, str):
         matches = [d for d in devices if d['name'] == endpoint]
         if not matches:

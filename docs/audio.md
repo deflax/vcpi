@@ -87,10 +87,13 @@ the cue level and mix.
 Sessions save the cue endpoint and its channel pair, whether preview was armed,
 the level, and the mix. A saved cue can reopen without a master route and stays
 silent if it was saved with `audio cue off`. The daemon scans about every two
-seconds while a configured output is missing and retries that exact endpoint
-and channel pair. `audio master stop` and `audio cue stop` cancel retries for
-that route. If the endpoint name changed or the channels conflict, run
-`audio output` and select the intended endpoint and channels.
+seconds while a configured output is missing and retries its saved channel
+pair. For ALSA hardware names such as `USB Audio (hw:2,0)`, the card number
+can change across boots. A saved route matches by the label and PCM device
+number (the second number) only if the match is unique. `audio master stop`
+and `audio cue stop` cancel retries for that route. If the label changed, the
+match is ambiguous, or the channels conflict, run `audio output` and select
+the intended endpoint and channels.
 
 ### Diagnosing a running but silent engine
 

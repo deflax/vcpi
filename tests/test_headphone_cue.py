@@ -324,6 +324,37 @@ class HeadphoneCueTests(unittest.TestCase):
             self.assertTrue(engine.running)
             engine.enqueue_cue.assert_called_once_with(-1, 0.35, 0.75)
 
+    def test_renumbered_alsa_master_restores_and_late_cue_recovers_without_restarting_it(self):
+        dac = 'RPi DAC Pro: Raspberry Pi DAC Pro HiFi pcm512x-hifi-0 (hw:0,0)'
+        phones = 'XONE:K2: USB Audio (hw:2,0)'
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            path.write_text(json.dumps({
+                'version': 4,
+                'connections': {'audio_output': saved_route(dac.replace('hw:0,0', 'hw:2,0'))},
+                'headphone_cue': {'device': saved_route(phones.replace('hw:2,0', 'hw:1,0'), (4, 3)),
+                                  'armed': True},
+            }))
+            engine = MasterOwner()
+            engine.audio_devices[:] = [endpoint(0, dac, outputs=2), endpoint(1, 'default')]
+            with self.assertLogs('vcpi.sessions.persistence', level='WARNING') as logs:
+                restored = self.boot(path, engine)
+            self.assertNotIn('audio master:', '\n'.join(logs.output))
+            self.assertEqual(restored.audio_output_name, dac)
+            self.assertIsNone(restored.cue.snapshot().route)
+
+            engine.audio_devices.append(endpoint(2, phones))
+            with patch.object(cue, '_probe_devices', return_value=engine.audio_devices) as probe:
+                restored._retry_audio_outputs()
+                restored._retry_audio_outputs()
+            probe.assert_called_once()
+            self.assertEqual(restored.cue.snapshot().route, AudioRoute(phones, 'ALSA', (4, 3)))
+            self.assertEqual(engine.requests, ['start_audio'])
+            restored.save_session()
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved['connections']['audio_output'], saved_route(dac))
+            self.assertEqual(saved['headphone_cue']['device'], saved_route(phones, (4, 3)))
+
     def test_k2_phones_shift_adjusts_headphones_and_keeps_all_strip_eq(self):
         self.engine.enqueue_track_change = Mock()
         self.engine.tracks[3] = InstrumentTrack("Synth", "", None, source_type="pd", generation=4)

@@ -713,9 +713,9 @@ class VcpiCore:
                 if self._master_override is not None:
                     master = resolve_output(catalog, self._master_override, (1, 2))
                     self._master_override = None
-                    self.preferred_master_route = master
                 elif desired_master is not None:
                     master = resolve_output(catalog, desired_master, desired_master.channels)
+                self.preferred_master_route = master
             except ValueError as exc:
                 errors.append(f"audio master: {exc}")
         if cue is None and (saved := cue_state.preferred_route) is not None:

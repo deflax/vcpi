@@ -32,6 +32,29 @@ class AudioIdentityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'ambiguous'):
             resolve_output(devices, AudioRoute.from_saved(route.saved()), route.channels)
 
+    def test_saved_route_does_not_match_another_device_or_backend_at_the_old_card_number(self):
+        route = AudioRoute('USB Audio (hw:1,0)', 'ALSA')
+        for name, backend in (('Different DAC (hw:1,0)', 'ALSA'),
+                              ('USB Audio (hw:1,1)', 'ALSA'),
+                              ('USB Audio (hw:1,0)', 'JACK')):
+            with self.subTest(name=name, backend=backend), self.assertRaisesRegex(ValueError, 'missing'):
+                resolve_output([endpoint(name, backend, 1)], route, route.channels)
+
+    def test_non_alsa_routes_keep_exact_names_even_if_they_look_like_alsa_hardware(self):
+        route = AudioRoute('USB Audio (hw:1,0)', 'JACK')
+        with self.assertRaisesRegex(ValueError, 'missing'):
+            resolve_output([endpoint('USB Audio (hw:2,0)', 'JACK', 1)], route, route.channels)
+
+    def test_saved_route_rejects_lookalike_alsa_cards_even_at_the_old_address(self):
+        old = 'USB Audio (hw:1,0)'
+        current = 'USB Audio (hw:2,0)'
+        devices = [endpoint(old, 'ALSA', 5), endpoint(current, 'ALSA', 6)]
+        route = AudioRoute(old, 'ALSA')
+        with self.assertRaisesRegex(ValueError, 'ambiguous'):
+            resolve_output(devices, route, route.channels)
+        # An explicit selection in the current catalog still knows which to open.
+        self.assertEqual(resolve_output(devices, current, route.channels), AudioRoute(current, 'ALSA'))
+
     def test_real_name_wins_over_a_colliding_qualified_selector(self):
         devices = directional_catalog([endpoint('USB', 'ALSA', 1), endpoint('USB', 'JACK', 2),
                                        endpoint('ALSA::USB', 'Test', 3)], 'output')
