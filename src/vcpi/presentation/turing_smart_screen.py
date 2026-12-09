@@ -87,7 +87,7 @@ def _send_logo(write: _Write) -> None:
     commands = (
         b"\x00\x00\x00\x00\x00\x6d",  # Screen on.
         (178 << 30).to_bytes(5, "big") + b"\x6e",  # Backlight at 30%, inverted scale.
-        struct.pack(">5xBBHH", 121, 102, _WIDTH, _HEIGHT),  # Landscape orientation.
+        struct.pack(">5xBBHH", 121, 103, _WIDTH, _HEIGHT),  # Reverse landscape (180°).
     )
 
     for command in commands:

@@ -30,7 +30,7 @@ def _deck_host(*tracks):
 
 
 class StartupScreenTests(unittest.TestCase):
-    def test_sends_centered_logo_as_a_complete_landscape_frame(self):
+    def test_sends_centered_logo_as_a_complete_reverse_landscape_frame(self):
         transfers = []
 
         def write(data):
@@ -40,7 +40,7 @@ class StartupScreenTests(unittest.TestCase):
         _send_logo(write)
 
         orientation, width, height = struct.unpack(">6xBHH", transfers[2])
-        self.assertEqual((orientation, width, height), (102, 480, 320))
+        self.assertEqual((orientation, width, height), (103, 480, 320))
         header, *chunks = transfers[3:]
         self.assertEqual(header[-1], 197)
         coordinates = int.from_bytes(header[:-1], "big")
