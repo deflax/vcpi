@@ -15,7 +15,7 @@ class SignalCheckTests(unittest.TestCase):
         self.track = InstrumentTrack("Bass", "", PluginSnapshot(1, name="Cardinal"),
                                      source_type="vcv", vcv_patch_path="/patches/Pulse.vcv")
         tracks = [None] * NUM_TRACKS
-        tracks[1] = self.track
+        tracks[5] = self.track
         # No running/failure getters, RPCs, or serialization methods on this cache.
         self.engine = SimpleNamespace(tracks=tracks, state_lock=RLock(), master_effects=[],
                                       master_gain=1.0, _closed=False, _failure=None, _health=[1],
@@ -23,7 +23,7 @@ class SignalCheckTests(unittest.TestCase):
         self.host = SimpleNamespace(engine=self.engine, track_focus=TrackFocus(),
                                     channel_map={}, midi_inputs=[], sequencer=SimpleNamespace(banks=[]),
                                     beatstep=SimpleNamespace(input_port_name=None))
-        self.host.track_focus.select(1)
+        self.host.track_focus.select(5)
 
     def assert_notice(self, text, severity):
         state = signal_check_state(self.host)
@@ -32,16 +32,16 @@ class SignalCheckTests(unittest.TestCase):
 
     def test_missing_generic_midi_route_or_input_is_not_proof_of_silence(self):
         clean = self.assert_notice("No known blocker", "neutral")
-        self.assertEqual((clean.number, clean.name), (2, "Bass"))
+        self.assertEqual((clean.number, clean.name), (6, "Bass"))
         self.assertIn("No generic route", dict(clean.stages)["MIDI input"])
-        self.host.channel_map.update({0: 0, 3: 1, 15: 1})
+        self.host.channel_map.update({0: 0, 3: 5, 15: 5})
         self.host.midi_inputs = [SimpleNamespace(port_name=None)]
         disconnected = self.assert_notice("No known blocker", "neutral")
         midi = dict(disconnected.stages)["MIDI input"]
         self.assertIn("Ch 4,16", midi)
         self.assertIn("no generic input open", midi)
         self.host.midi_inputs[0].port_name = "Keys"
-        self.host.sequencer.banks = [None, SequenceBank(linked_track=1)]
+        self.host.sequencer.banks = [None, SequenceBank(linked_track=5)]
         self.host.beatstep = SimpleNamespace(input_port_name="BeatStep Pro",
                                              profile=SimpleNamespace(sequence_channels=(4, 5, 6)))
         connected = self.assert_notice("No known blocker", "neutral")

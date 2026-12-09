@@ -27,7 +27,7 @@ from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, DECK_LOOP_SIZES, deck_loop_b
 
 logger = logging.getLogger(__name__)
 PROFILE_NOTE = "Expected vcpi profile; device template not verified."
-SEQUENCE_TRACKS = (0, 1, 2)
+SEQUENCE_TRACKS = (4, 5, 6)  # Zero-based indexes for SEQ1, SEQ2, and DRUM.
 FIRST_SLICE_PAD = 8
 PAD_ACTIONS = (
     "play_toggle", "cue_jump", "cue_set", "sync", "nudge_down", "nudge_up",

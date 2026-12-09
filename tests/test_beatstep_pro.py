@@ -27,7 +27,7 @@ class RecordingEngine:
         synth = InstrumentTrack("Synth", "", PluginSnapshot(9), source_type="vcv", generation=9)
         self.tracks = [deck(), deck(8), synth, deck(), deck(8)] + [None] * 11
         # Deliberately misleading generic map: BeatStep must never consult it.
-        self.channel_map = {0: 5, 1: 7, 9: 1, 15: 4}
+        self.channel_map = {0: 2, 1: 7, 9: 1, 15: 4}
         self.commands = []
         self.midi = []
 
@@ -131,7 +131,7 @@ class BeatStepProTests(unittest.TestCase):
             source_type="vcv", generation=generation)
 
     def load_sequence_sources(self):
-        for index, generation in enumerate((9, 10, 11)):
+        for index, generation in enumerate((9, 10, 11), start=4):
             self.engine.tracks[index] = self.synth(1, generation=generation)
 
     def test_mmc_stop_and_resume_preserve_unknown_external_position(self):
@@ -185,12 +185,12 @@ class BeatStepProTests(unittest.TestCase):
             "MIDI transport raw=[250]",
         ])
 
-    def test_sequences_route_to_tracks_one_two_three_independently(self):
+    def test_sequences_route_to_tracks_five_six_seven_independently(self):
         self.load_sequence_sources()
         for channel in (0, 1, 9):
             self.send(0x90 | channel, 60, 100)
             self.send(0x90 | channel, 60, 0)
-        self.assertEqual([index for index, _, _ in self.engine.midi], [0, 0, 1, 1, 2, 2])
+        self.assertEqual([index for index, _, _ in self.engine.midi], [4, 4, 5, 5, 6, 6])
         self.assertEqual([message.type for _, message, _ in self.engine.midi],
                          ["note_on", "note_off"] * 3)
         self.assertEqual(self.engine.commands, [])
@@ -212,7 +212,7 @@ class BeatStepProTests(unittest.TestCase):
             (3, "cue_jump", 0, None, 7)])
         self.assertEqual([(index, message.type, message.note)
                           for index, message, _ in self.engine.midi],
-                         [(0, "note_on", 44), (0, "note_off", 44)])
+                         [(4, "note_on", 44), (4, "note_off", 44)])
 
     def test_page_pads_wrap_once_per_press_without_changing_the_focused_track(self):
         for index, note, expected in ((15, 48, "signal"), (2, 49, "overview"),
@@ -240,7 +240,7 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(self.screen_pages.page, "overview")
         self.assertEqual([(index, message.type, message.note)
                           for index, message, _ in self.engine.midi],
-                         [(0, "note_on", 48), (0, "note_off", 48)])
+                         [(4, "note_on", 48), (4, "note_off", 48)])
         self.send(0x9E, 49, 100)
         self.assertEqual(self.screen_pages.page, "decks")
         rows = {b.message: (b.target, b.value, b.track) for b in self.controller.control_bindings()}
@@ -278,7 +278,7 @@ class BeatStepProTests(unittest.TestCase):
         self.load_sequence_sources()
         self.send(0x90, 60, 100)
         self.send(0xB0, 64, 127)
-        self.engine.tracks[0] = replace(self.engine.tracks[0], generation=99)
+        self.engine.tracks[4] = replace(self.engine.tracks[4], generation=99)
         self.send(0x80, 60, 0)
         self.assertEqual(self.engine.midi[-1][2], 9)
         self.controller.close()
@@ -290,11 +290,11 @@ class BeatStepProTests(unittest.TestCase):
         self.load_sequence_sources()
         self.send(0x90, 60, 100)
         self.send(0x91, 61, 100)
-        self.controller.clear_deck_holds(track_index=0)
-        self.assertEqual(self.engine.midi[-1][0], 0)
+        self.controller.clear_deck_holds(track_index=4)
+        self.assertEqual(self.engine.midi[-1][0], 4)
         self.assertEqual(self.engine.midi[-1][1].type, "note_off")
         self.send(0x81, 61, 0)
-        self.assertEqual(self.engine.midi[-1][0], 1)
+        self.assertEqual(self.engine.midi[-1][0], 5)
 
     def test_focus_starts_on_track_one_and_all_sixteen_steps_only_select(self):
         self.assertEqual(self.track_focus.snapshot(), (0, 0))
@@ -377,7 +377,7 @@ class BeatStepProTests(unittest.TestCase):
             self.send(0x90 | channel, 60, 100)
             self.send(0x80 | channel, 60, 0)
         self.assertEqual([index for index, _, _ in self.engine.midi],
-                         [0, 0, 1, 1, 2, 2])
+                         [4, 4, 5, 5, 6, 6])
 
     def test_invalid_cli_focus_preserves_shared_state_and_control_destinations(self):
         self.execute("focus 5")
@@ -427,7 +427,7 @@ class BeatStepProTests(unittest.TestCase):
         self.press(3)
         self.send(0x9F, 51, 127)  # Oct+/User: nudge down
         self.send(0x9F, 43, 127)  # C/1/32: nudge up
-        self.press(2)  # Releases must still reach the deck while a sequencer track is focused.
+        self.press(5)  # Releases must still reach the deck while a sequencer track is focused.
         self.send(0x9F, 51, 0)
         self.send(0x8F, 43, 0)
         self.assertEqual(self.engine.commands, [
@@ -717,7 +717,7 @@ class BeatStepProTests(unittest.TestCase):
 
     def test_sequence_tracks_with_synths_accept_parameters_but_not_performance_pads(self):
         self.load_sequence_sources()
-        for index, generation in enumerate((9, 10, 11)):
+        for index, generation in enumerate((9, 10, 11), start=4):
             self.press(index)
             self.rotary(0, 127)
             self.rotary(2, 127)
@@ -732,29 +732,29 @@ class BeatStepProTests(unittest.TestCase):
         self.press(3)
         for ordinal in range(8):
             self.tap_pad(ordinal)
-        for index, channel in enumerate((0, 1, 9)):
+        for index, channel in enumerate((0, 1, 9), start=4):
             self.engine.tracks[index] = deck(90 + index)
             self.press(index)
             self.tap_pad(0)
             self.send(0x90 | channel, 60, 100)
         self.assertEqual(self.engine.commands, [
-            (index, "play_toggle", 0, None, 90 + index) for index in range(3)])
+            (index, "play_toggle", 0, None, 90 + index) for index in range(4, 7)])
         self.assertEqual(self.engine.midi, [])
 
     def test_configurable_note_steps_cc_pads_and_channel_separation(self):
         self.load_sequence_sources()
         self.configure(button_type="note", button_numbers=tuple(range(80, 96)),
                        pad_type="cc", pad_numbers=tuple(range(60, 68)))
-        self.send(0x9F, 84, 127)
-        self.send(0x9F, 84, 0)
-        self.assertEqual(self.track_focus.snapshot()[0], 4)
+        self.send(0x9F, 83, 127)
+        self.send(0x9F, 83, 0)
+        self.assertEqual(self.track_focus.snapshot()[0], 3)
         self.pad(0)
         self.pad(0)
         self.pad(0, 0)
         self.tap_pad(0)
-        self.assertEqual(self.engine.commands, [(4, "play_toggle", 0, None, 8)] * 2)
+        self.assertEqual(self.engine.commands, [(3, "play_toggle", 0, None, 7)] * 2)
         self.send(0x90, 60, 127)
-        self.assertEqual(self.engine.midi[-1][0], 0)
+        self.assertEqual(self.engine.midi[-1][0], 4)
         with self.assertRaisesRegex(ValueError, "distinct MIDI channels"):
             BeatStepProProfile(control_channel=0)
 

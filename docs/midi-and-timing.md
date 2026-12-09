@@ -100,9 +100,9 @@ rewriting occurs. Other hardware templates may send different messages.
 
 | Section | Expected MIDI channel / messages | Destination |
 |---|---|---|
-| SEQUENCER 1 | Channel 1 | Track 1 |
-| SEQUENCER 2 | Channel 2 | Track 2 |
-| DRUM | Channel 10 | Track 3 |
+| SEQUENCER 1 | Channel 1 | Track 5 |
+| SEQUENCER 2 | Channel 2 | Track 6 |
+| DRUM | Channel 10 | Track 7 |
 | CONTROL step buttons 1–16 | USER (channel 16), Gate CCs 20–31 then 52–55, in button order | Select focused track 1–16 only |
 | CONTROL rotaries 1–16 | USER (channel 16), CCs `10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72` in rotary order | Focused track; all absolute 0–127 |
 | CONTROL performance pads | USER (channel 16), Gate notes 36, 43–45, 47–48 and 50–51 (see pad labels below) | Focused deck on any track |
@@ -127,7 +127,7 @@ profile. Clock ticks are omitted. Compare the messages with the table above
 or `show midi beatstep`, then run `debug off`.
 
 All rotaries follow the application's shared focused track, initially track 1.
-Tracks 1–3 can still be focused to adjust gain and exposed source parameters
+Tracks 5–7 can still be focused to adjust gain and exposed source parameters
 without changing the BeatStep sequencer routing.
 Read the selection with `focus` or check a specific track with
 `get <track> .focus`. Both `focus <track>` and `set <track> .focus on` select
@@ -203,7 +203,7 @@ In **Follow** mode, either control opens the deck's loop view (Session),
 even when the loop is off or the rotary is already at its limit.
 With an active loop, `show midi beatstep` also shows which slice pads are ready.
 
-Deck performance pads do nothing on non-decks. A deck on tracks 1–3 responds to
+Deck performance pads do nothing on non-decks. A deck on tracks 5–7 responds to
 CONTROL pads but still ignores sequencer notes. A held nudge belongs to the
 original track generation: changing focus does not redirect its release to
 another deck or a replacement source. Disconnect, close and lifecycle clearing

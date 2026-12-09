@@ -371,6 +371,8 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(knob[-1], "disconnected: controller input disconnected")
 
     def test_track_contains_relevant_bindings_from_both_controllers(self):
+        self.engine.tracks[0], self.engine.tracks[4] = None, self.track
+        self.host.track_focus.select(4)
         self.track.source_type = "deck"
         self.track.plugin = PluginSnapshot(1, name="Deck", parameters={
             "index": ParameterSnapshot(kind="int", range=(1, 1)),
@@ -381,9 +383,9 @@ class FlowTests(unittest.TestCase):
                            "tracks": [{"id": "opening", "title": "Opening"}]}
         with patch.object(BeatStepProController, "input_port_name",
                           new_callable=PropertyMock, return_value="BeatStep"):
-            rows = self.rows("track1")
+            rows = self.rows("track5")
             global_pad = next(row for row in self.rows("midibeatstep") if row[0] == "Pad 1")
-        self.assertEqual(global_pad[2], "Track 1: play_toggle")
+        self.assertEqual(global_pad[2], "Track 5: play_toggle")
         self.assertIn(f"{global_pad[1]}; {global_pad[-1]}",
                       next(row[2] for row in rows if row[0] == "BeatStep Pro: Pad 1"))
         route = next(row for row in rows if row[0] == "BeatStep Pro: SEQ1")
@@ -413,11 +415,11 @@ class FlowTests(unittest.TestCase):
         self.assertIn(["Bank 1", "C4 (60)", "velocity 100"], self.rows("track16midi"))
         beatstep_routes = [row for row in self.rows("midibeatstep") if row[0] in {"SEQ1", "SEQ2", "DRUM"}]
         self.assertEqual([row[:3] for row in beatstep_routes], [
-            ["SEQ1", "ch 1", "Track 1: Lead"],
-            ["SEQ2", "ch 2", "Track 2: empty"],
-            ["DRUM", "ch 10", "Track 3: empty"],
+            ["SEQ1", "ch 1", "Track 5: empty"],
+            ["SEQ2", "ch 2", "Track 6: empty"],
+            ["DRUM", "ch 10", "Track 7: empty"],
         ])
-        self.assertIn(["BeatStep Pro: SEQ2", "ch 2", beatstep_routes[1][-1]], self.rows("track2midi"))
+        self.assertIn(["BeatStep Pro: SEQ2", "ch 2", beatstep_routes[1][-1]], self.rows("track6midi"))
         self.assertIn("disconnected", beatstep_routes[1][-1])
         xone_tempo = next(row for row in self.rows("midixonek2") if row[2] == "Shared tempo")
         self.assertEqual(xone_tempo[1], "ch 15 Note 32 + CC 21")
