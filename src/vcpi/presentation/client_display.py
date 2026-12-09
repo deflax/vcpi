@@ -10,7 +10,7 @@ from rich.table import Table
 from rich.text import Text
 
 from vcpi.presentation.logo import logo_colour
-from vcpi.presentation.terminal_text import is_binary_values, switch_text
+from vcpi.presentation.terminal_text import is_binary_values, range_bar, switch_text
 
 
 def _table(title: str, *columns: str) -> Table:
@@ -78,9 +78,10 @@ def _status_table(lines: list[str], title: str) -> Table | None:
     return table
 
 
-def _get_table(lines: list[str]) -> Table | None:
+def _get_table(lines: list[str], width: int) -> Table | None:
     if not lines:
         return None
+    bar_width = min(20, max(1, width // 4))
     table = _table("Parameters", "Parameter", "Value", "Range / choices")
     for line in lines:
         if line in ("Source controls:", "Controls:", "Plugin settings:", "MIDI parameters:",
@@ -102,7 +103,10 @@ def _get_table(lines: list[str]) -> Table | None:
             range_text = match[2]
             value = value[:match.start()]
         binary_choices = choices and is_binary_values(range_text)
-        table.add_row(Text(name), switch_text(value, binary=match is None or binary_choices),
+        value_text = switch_text(value, binary=match is None or binary_choices)
+        if match and not choices and (bar := range_bar(value, range_text, bar_width)):
+            value_text = Text(bar + " ").append_text(value_text)
+        table.add_row(Text(name), value_text,
                       switch_text(range_text, binary=binary_choices) if choices else Text(range_text))
     return table
 
@@ -118,7 +122,7 @@ def display_response(console: Console, command: str, lines: list[str]) -> None:
     if name == "status":
         table = _status_table(lines, "Status")
     elif name == "get":
-        table = _get_table(lines)
+        table = _get_table(lines, console.width)
     if table is not None:
         console.print(table)
         return

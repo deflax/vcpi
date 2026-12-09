@@ -227,6 +227,10 @@ def _fetch_flow_snapshot(rfile, wfile) -> dict:
                        or any(state not in (None, "healthy", "warning", "error", "neutral")
                               for state in row) for row in states)):
             raise ValueError("invalid flow cell states")
+        gains = section.get("gain_values")
+        if gains is not None and (not isinstance(gains, dict)
+                                  or any(not isinstance(value, str) for value in gains.values())):
+            raise ValueError("invalid overview gain values")
     return snapshot
 
 

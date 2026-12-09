@@ -94,6 +94,7 @@ class FlowTests(unittest.TestCase):
     def test_overview_keeps_all_sixteen_tracks(self):
         snapshot = build_flow_snapshot(self.host)
         overview = next(section for section in snapshot["sections"] if section["id"] == "overview")
+        self.assertEqual(overview["columns"], ["Stage", "Source / path", "Routes / value", "State"])
         labels = [row[0] for row in overview["rows"]]
         self.assertEqual([label for label in labels if label.startswith("Track ")],
                          [f"Track {index}" for index in range(1, 17)])
@@ -102,6 +103,42 @@ class FlowTests(unittest.TestCase):
         self.assertNotIn("/plugins/", rendered)
         self.assertNotIn("worker", rendered.lower())
         self.assertNotIn(self.track.plugin.identifier, rendered)
+
+    def test_overview_displays_cached_gain_for_loaded_tracks_and_master(self):
+        self.track.gain = 0.75
+        self.track.muted = True
+        self.engine.tracks[2] = copy.deepcopy(self.track)
+        self.engine.tracks[2].gain = 0.0
+        self.engine.master_gain = 0.85
+        snapshot = build_flow_snapshot(self.host)
+        for width, track_bar, zero_bar, master_bar in (
+                (80, "[########--]", "[----------]", "[########--]"),
+                (55, "[####-]", "[-----]", "[####-]")):
+            with self.subTest(width=width):
+                rendered = io.StringIO()
+                flow_display.display_flow(Console(file=rendered, width=width), snapshot)
+                rows = rendered.getvalue().splitlines()
+                first_index = next(i for i, row in enumerate(rows) if row.lstrip().startswith("Track 1 "))
+                first, gauge = rows[first_index:first_index + 2]
+                empty, third = (next(row for row in rows if row.lstrip().startswith(f"Track {n} "))
+                                for n in (2, 3))
+                self.assertIn(f"gain {track_bar} 0.75", gauge)
+                self.assertIn("muted", first)
+                self.assertIn("ch 1", first)
+                self.assertIn("empty", empty)
+                self.assertNotIn("[", empty)
+                self.assertIn(f"gain {zero_bar} 0", third)
+                master = next(row for row in rows if "Limiter" in row)
+                self.assertIn(f"gain {master_bar} 0.85", master)
+        rendered = io.StringIO()
+        flow_display.display_flow(Console(file=rendered, width=39), snapshot)
+        text = rendered.getvalue()
+        self.assertIn("gain [####-] 0.75", text)
+        self.assertIn("Routes / value: gain [####-] 0.85", text)
+        plain = render_flow_snapshot(snapshot, "overview")
+        self.assertRegex(plain, r"(?m)^\s*Track 1\s*\|[^|]*\|\s*ch 1\s*\|\s*muted")
+        self.assertRegex(plain, r"(?m)^\s*Master\s*\|[^|]*\|\s*gain 0\.85\s*\|")
+        self.assertNotIn("[########--]", plain)
 
     def test_numeric_display_targets_include_every_track(self):
         snapshot = build_flow_snapshot(self.host)

@@ -201,6 +201,7 @@ def _build_flow_snapshot(host, engine):
                     for index in range(NUM_TRACKS)]
 
     overview, overview_states = [], []
+    gain_values = {"Master": _value(master_gain)}
     for index, track in enumerate(tracks):
         source = _source(track)
         if track is not None and track.effects:
@@ -210,7 +211,10 @@ def _build_flow_snapshot(host, engine):
             route.append("ch " + ",".join(map(str, routes[index])))
         if linked_banks[index]:
             route.append("bank " + ",".join(map(str, linked_banks[index])))
-        overview.append([f"Track {index + 1}", source, "; ".join(route) or "-", statuses[index][0]])
+        stage = f"Track {index + 1}"
+        if track is not None:
+            gain_values[stage] = _value(track.gain)
+        overview.append([stage, source, "; ".join(route) or "-", statuses[index][0]])
         overview_states.append(statuses[index][1])
     connected = [_CONTROLLER_NAMES[key] for key, port in ports.items() if port]
     problems = sum(state in {"warning", "error"} for _, state in statuses)
@@ -224,7 +228,7 @@ def _build_flow_snapshot(host, engine):
     if problems:
         problem_parts.append(f"{problems} blocked track{'s' if problems != 1 else ''}")
     overview.extend([
-        ["Master", master_chain, f"gain {_value(master_gain)}", "gain zero" if master_gain == 0 else audio_state],
+        ["Master", master_chain, f"gain {gain_values['Master']}", "gain zero" if master_gain == 0 else audio_state],
         ["Master output", output, f"{engine.sample_rate} Hz", master_state],
         ["Controls", ", ".join(connected) or "none connected", f"{len(open_names)} MIDI inputs", "connected" if connected else "-"],
         ["Problems", "; ".join(problem_parts) or "none cached", "", "see track/audio" if problem_parts else "-"],
@@ -235,8 +239,10 @@ def _build_flow_snapshot(host, engine):
     overview.extend([["Clock", clock, "sequencer", "running" if sequencer_running else "stopped"],
                      ["Scope", "cached eligibility only", "not live meters", "hardware not verified"]])
     overview_states.extend([None, None])
-    sections = [_section("overview", "Overview", ["Stage", "Source / path", "Routes / value", "State"],
-                         overview, states=overview_states)]
+    overview_section = _section("overview", "Overview", ["Stage", "Source / path", "Routes / value", "State"],
+                                overview, states=overview_states)
+    overview_section["gain_values"] = gain_values
+    sections = [overview_section]
 
     midi_rows, midi_states = [], []
     def midi_row(source, target, state, token=None):

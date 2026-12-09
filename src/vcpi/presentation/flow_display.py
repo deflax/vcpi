@@ -9,7 +9,7 @@ from rich.text import Text
 
 from vcpi.models import NUM_TRACKS
 from vcpi.presentation.show_request import select_flow_sections
-from vcpi.presentation.terminal_text import switch_text
+from vcpi.presentation.terminal_text import range_bar, switch_text
 
 
 def _section_id(view: str) -> str:
@@ -24,16 +24,18 @@ _STATE_COLOURS = {
 }
 
 
-def _cell_text(cell: str, state: str | None, *, label: bool) -> Text:
-    style = _STATE_COLOURS.get(state, "")
-    return Text(cell, style=style) if label else switch_text(cell, style=style)
-
-
 def _section_table(section: dict, width: int) -> Table:
     columns = section["columns"]
     # Stack genuinely narrow tables instead of squeezing every column to letters.
     stacked = width < len(columns) * 10
-    compact = section["id"] == "overview" and not stacked
+    overview = section["id"] == "overview"
+    compact = overview and not stacked
+    gains = section.get("gain_values") if overview else None
+    gain_column = columns.index("Routes / value") if gains and "Routes / value" in columns else -1
+    bar_width = 10 if width >= 80 else 5
+    rows = section["rows"]
+    gain_width = (bar_width + len("gain [] ") + max(map(len, gains.values()))
+                  if compact and gain_column != -1 else 1)
     table = Table(
         title=Text(section["title"]),
         box=None if compact else box.SIMPLE, border_style="cyan",
@@ -46,27 +48,45 @@ def _section_table(section: dict, width: int) -> Table:
             return states[row][column]
         return None
 
+    def cell_text(row: int, column: int, cell: str) -> Text:
+        style = _STATE_COLOURS.get(cell_state(row, column), "")
+        if column == 0:
+            text = Text(cell, style=style)
+        elif (column == gain_column and (gain := gains.get(rows[row][0]))
+              and (bar := range_bar(gain, "0 .. 1", bar_width))):
+            text = Text(style=style)
+            if rows[row][0] != "Master" and cell != "-":
+                text.append_text(switch_text(cell, style=style))
+                text.append("\n")
+            text.append(f"gain {bar} {gain}")
+        else:
+            text = switch_text(cell, style=style)
+        if compact:
+            text.no_wrap = True
+        return text
+
     if stacked:
         table.add_column(Text("Details"), overflow="fold", min_width=1)
-        for row_index, row in enumerate(section["rows"]):
+        for row_index, row in enumerate(rows):
             text = Text()
             for index, (column, cell) in enumerate(zip(columns, row)):
                 if index:
                     text.append("\n")
                 text.append(column, style="bold cyan")
                 text.append(": ")
-                text.append_text(_cell_text(cell, cell_state(row_index, index), label=index == 0))
+                text.append_text(cell_text(row_index, index, cell))
             table.add_row(text)
     else:
         for index, column in enumerate(columns):
             table.add_column(
-                Text(column), style="cyan" if index == 0 else None,
-                overflow="ellipsis" if compact else "fold", no_wrap=compact,
-                min_width=1, max_width=max(10, width // 4) if index == 0 else None,
+                Text(column, no_wrap=compact), style="cyan" if index == 0 else None,
+                overflow="ellipsis" if compact else "fold",
+                min_width=gain_width if index == gain_column else 1,
+                max_width=max(10, width // 4) if index == 0 else None,
             )
-        for row_index, row in enumerate(section["rows"]):
+        for row_index, row in enumerate(rows):
             table.add_row(*(
-                _cell_text(cell, cell_state(row_index, index), label=index == 0)
+                cell_text(row_index, index, cell)
                 for index, cell in enumerate(row)
             ))
     return table

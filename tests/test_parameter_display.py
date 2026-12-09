@@ -261,7 +261,7 @@ class ParameterDisplayTests(unittest.TestCase):
     def test_grouped_response_remains_a_rich_table_including_empty_groups(self):
         self.group_instrument()
         lines = self.execute("get 1 --all").splitlines()
-        table = _get_table(lines)
+        table = _get_table(lines, 140)
         self.assertIsNotNone(table)
         rendered = io.StringIO()
         display_response(Console(file=rendered, width=140, color_system=None),
@@ -272,10 +272,43 @@ class ParameterDisplayTests(unittest.TestCase):
         self.assertRegex(rendered.getvalue(), r"\.midi_in\s+10\b")
         self.assertIn("Range / choices", rendered.getvalue())
         lines = self.execute("get master --all").splitlines()
-        table = _get_table(lines)
+        table = _get_table(lines, 140)
         self.assertIsNotNone(table)
         self.assertEqual(table.row_count, 8)
-        self.assertIsNone(_get_table(["Controls:", "Error: failed"]))
+        self.assertIsNone(_get_table(["Controls:", "Error: failed"], 140))
+
+    def test_numeric_bars_use_the_displayed_range_and_leave_choices_alone(self):
+        cases = (
+            ("cutoff", "880.0 Hz", "20 .. 2e+04", "#" + "-" * 19),
+            ("resonance", "0.3", "0 .. 1", "#" * 6 + "-" * 14),
+            ("attack", "50.0 ms", "0 .. 5000", "-" * 20),
+            ("cut", "-9 dB", "-24 .. 6", "#" * 10 + "-" * 10),
+            ("min", "-24 dB", "-24 .. 6", "-" * 20),
+            ("max", "6 dB", "-24 .. 6", "#" * 20),
+            ("below", "-1", "0 .. 1", "-" * 20),
+            ("above", "2", "0 .. 1", "#" * 20),
+            ("fixed", "1", "1 .. 1", None),
+            ("reversed", "1", "2 .. 0", None),
+            ("unknown", "???", "0 .. 1", None),
+            ("invalid", "nan", "0 .. 1", None),
+            ("unbounded", "0", "0 .. inf", None),
+        )
+        lines = [f"  {name} = {value}  (range {bounds})" for name, value, bounds, _ in cases]
+        lines += ["  choice = 1  (choices 0, 1)", "  manual = 0.5"]
+        rendered = io.StringIO()
+        display_response(Console(file=rendered, width=80, color_system=None), "get 1", lines)
+        rows = {line.split()[0]: line for line in rendered.getvalue().splitlines() if line.strip()}
+        for name, value, bounds, bar in cases:
+            with self.subTest(parameter=name):
+                row = rows[name]
+                self.assertIn(value, row)
+                self.assertIn(bounds, row)
+                if bar is None:
+                    self.assertNotIn("[", row)
+                else:
+                    self.assertIn(f"[{bar}] {value}", row)
+        self.assertNotIn("[", rows["choice"])
+        self.assertNotIn("[", rows["manual"])
 
     def test_empty_parameter_value_preserves_following_parameters(self):
         self.instrument.values["mode"] = ""

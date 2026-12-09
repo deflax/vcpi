@@ -43,6 +43,8 @@ and `show audio` use the daemon's text.
 Switch values use green for `true`/`on` and red for `false`/`off`.
 Bare `1` and `0` in parameter values or binary choices follow the same colours;
 track numbers, ranges and other measurements aren't switches.
+Numeric `get` values with a usable range have ASCII bars; choices and switches
+keep their existing display.
 
 - Up/Down recall commands from the current client session.
 - `Ctrl-C` cancels the current input without disconnecting.
@@ -130,6 +132,9 @@ omits VST3 step counts. `raw_value` remains normalized.
 clients. The overview includes all sixteen tracks, routes, source/FX summaries,
 master/output, connected controllers, problems and clock. It does not enter a
 full-screen interface.
+In the interactive view, ASCII gain gauges appear in the existing route/value
+column. They show cached gain settings for loaded tracks and the master bus,
+not live audio levels.
 Inspection is read-only; parameters belong to `get`, not another parameter dump.
 
 | Command | View |
@@ -234,7 +239,7 @@ get 1 fx 2        # track 1, second effect
 get master        # master mixer gain and first effect controls, if loaded
 ```
 
-For example, numeric parameters with range metadata print as:
+For example, the plain-text output for numeric parameters with range metadata is:
 
 ```text
   cutoff_hz = 880.0 Hz  (range 20 .. 2e+04)
