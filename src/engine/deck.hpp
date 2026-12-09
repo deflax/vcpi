@@ -21,13 +21,14 @@ static_assert(std::atomic<double>::is_always_lock_free && std::atomic<std::uint6
               "Deck rendering requires lock-free scalar snapshots");
 enum LoopState { loopOff, loopArmed, looping, loopResizing, loopExiting };
 inline constexpr const char* loopStates[] = {"off", "armed", "looping", "resize queued", "exit queued"};
+inline constexpr double unsetCue = -1; // Zero is a valid, explicitly set cue.
 struct DeckLoopState {
     LoopState state = loopOff;
     double bars = 16, activeBars = 0;
     double start = 0; // Source seconds.
 };
 struct DeckSongState {
-    double position = 0, cue = 0, pitch = 0, phaseOffset = 0;
+    double position = 0, cue = unsetCue, pitch = 0, phaseOffset = 0;
     bool sync = true, play = false;
     DeckLoopState loop;
 };
@@ -41,7 +42,7 @@ struct DeckStatus {
     std::uint64_t requestId = 0;
     std::uint64_t songWraps = 0, armedLoopWraps = 0;
     bool loading = false, ready = true, buffering = false, ended = false, play = false;
-    double position = 0, duration = 0, cue = 0, pitch = 0, nudge = 0, phaseOffset = 0;
+    double position = 0, duration = 0, cue = unsetCue, pitch = 0, nudge = 0, phaseOffset = 0;
     bool sync = true, syncActive = false, syncFilter = true;
     double bpm = 0, beatOffset = 0, beatConfidence = 0, playbackSpeed = 1, beatPhaseError = 0;
     std::optional<std::string> waveform; // Three bytes per bin: RMS level, bass share, treble share.
@@ -86,7 +87,7 @@ private:
     // Atomic scalars keep concurrent status snapshots race-free. Only the
     // render owner writes remembered state, at successful selection commits.
     struct SongMemory {
-        std::atomic<double> position{0}, cue{0}, pitch{0}, phaseOffset{0};
+        std::atomic<double> position{0}, cue{unsetCue}, pitch{0}, phaseOffset{0};
         std::atomic<bool> sync{true}, play{false};
         std::atomic<LoopState> loop{loopOff};
         std::atomic<double> loopBars{16}, activeLoopBars{0};
@@ -237,7 +238,7 @@ private:
     std::atomic<std::uint64_t> latestRequest{0}, finishedRequest{0}, commitSequence{0};
     std::atomic<int> requestedTrack{1}, appliedTrack{1};
     std::atomic<bool> stopping{false}, playing{false}, buffering{false}, ended{false};
-    std::atomic<double> positionSeconds{0}, durationSeconds{0}, cueSeconds{0}, pitchTarget{0}, nudgeTarget{0};
+    std::atomic<double> positionSeconds{0}, durationSeconds{0}, cueSeconds{unsetCue}, pitchTarget{0}, nudgeTarget{0};
     std::atomic<double> phaseOffset{0};
     std::atomic<bool> syncEnabled{true}, syncActive{false};
     std::atomic<double> detectedBpm{0}, detectedOffset{0}, detectedConfidence{0};

@@ -57,7 +57,7 @@ class DeckClockTests(unittest.TestCase):
             tracks=[SimpleNamespace(source_type="deck", generation=7), None,
                     SimpleNamespace(source_type="vcv", generation=8),
                     SimpleNamespace(source_type="deck", generation=9)],
-            enqueue_deck_clock=Mock(return_value=True))
+            enqueue_deck_clock=Mock(return_value=True), track_peak=lambda _: 0.0, master_peak=0.0)
         host.track_focus = TrackFocus()
         host.screen_pages = ScreenPages()
         host.xonek2 = XoneK2Controller(host.engine, host.timeline, host.track_focus, host.screen_pages)
@@ -134,6 +134,47 @@ class DeckClockTests(unittest.TestCase):
             (10.4375, 42, 0x8E), (10.5625, 42, 0x9E),
             (10.6875, 40, 0x9E), (10.6875, 42, 0x8E),
             (10.75, 40, 0x8E), (10.875, 42, 0x9E),
+        ])
+
+    def test_tempo_pad_follows_clock_phase_even_when_transport_stops(self):
+        port = Mock(spec=MidiOutPort)
+        port.name = "XONE:K2"
+        messages = []
+        with (patch("vcpi.host.time.monotonic", return_value=10.0) as clock,
+              patch("vcpi.host.list_midi_output_ports", return_value=[port.name])):
+            host = self.host()
+            host.xonek2._output = port
+            host.track_focus.select(1)  # No deck is needed for clock feedback.
+
+            def send(message):
+                if message[1] == 15:
+                    messages.append((clock.return_value, message[0]))
+
+            def enable_link():
+                host.link._link = SimpleNamespace(tempo=60, beat=4.75, num_peers=1, playing=False)
+                host.link._enabled = True
+
+            port.send.side_effect = send
+            ticks = iter([(10.1, None), (10.3, None), (10.5, host.timeline.stop),
+                          (10.8, None), (11.0, None), (11.2, enable_link),
+                          (11.5, None), (11.8, None), (12.0, None), (12.5, None)])
+
+            def next_tick(_):
+                tick = next(ticks, None)
+                if tick is None:
+                    host._deck_clock_stop.set()
+                else:
+                    clock.return_value, action = tick
+                    if action is not None:
+                        action()
+
+            host._deck_clock_stop.wait = next_tick
+            host._run_deck_clock()
+            host.xonek2.close_output()
+
+        self.assertEqual(messages, [
+            (10.0, 0x9E), (10.3, 0x8E), (10.5, 0x9E), (10.8, 0x8E), (11.0, 0x9E),
+            (11.2, 0x8E), (11.5, 0x9E), (12.0, 0x8E), (12.5, 0x9E), (12.5, 0x8E),
         ])
 
     def test_failed_feeder_is_stoppable_and_logs_once_per_failure_run(self):

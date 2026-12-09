@@ -424,6 +424,12 @@ class FlowTests(unittest.TestCase):
         xone_tempo = next(row for row in self.rows("midixonek2") if row[2] == "Shared tempo")
         self.assertEqual(xone_tempo[1], "ch 15 Note 32 + CC 21")
         self.assertIn("0.1 BPM per step", xone_tempo[3])
+        tap_tempo = next(row for row in self.rows("midixonek2") if row[2] == "Tap tempo")
+        self.assertEqual(tap_tempo[:3], ["Exit Setup", "ch 15 Note 15", "Tap tempo"])
+        self.assertIn("LED follows shared clock", tap_tempo[3])
+        self.host.timeline.select_source("beatstep")
+        tap_tempo = next(row for row in self.rows("midixonek2") if row[2] == "Tap tempo")
+        self.assertIn("requires internal clock", tap_tempo[-1])
 
     def test_show_midi_groups_general_routes_and_controller_details(self):
         self.host.midimix.output_port_name = "Mixer LEDs"
@@ -431,13 +437,14 @@ class FlowTests(unittest.TestCase):
         cli = HostCLI(self.host, stdout=output, owns_host=False)
         snapshot = build_flow_snapshot(self.host)
         console = Console(width=130)
-        heading = r"^[ \t]*(?:== )?(MIDI routing & sequencer|MIDI Mix|BeatStep Pro)(?: ==)?[ \t]*$"
+        heading = r"^[ \t]*(?:== )?(MIDI routing & sequencer|MIDI Mix|BeatStep Pro|Xone:K2)(?: ==)?[ \t]*$"
         general = ("MIDI routing & sequencer", "MIDI channel 1")
         midimix = ("MIDI Mix", "Mixer LEDs")
         beatstep = ("BeatStep Pro", "SEQ1")
-        for args, groups in (("midi", (general, midimix, beatstep)),
+        xonek2 = ("Xone:K2", "Tap tempo")
+        for args, groups in (("midi", (general, midimix, beatstep, xonek2)),
                              ("midi midimix", (midimix,)), ("midi beatstep", (beatstep,)),
-                             ("all", (general, midimix, beatstep))):
+                             ("midi xonek2", (xonek2,)), ("all", (general, midimix, beatstep, xonek2))):
             with self.subTest(args=args):
                 output.seek(0)
                 output.truncate()
@@ -449,7 +456,7 @@ class FlowTests(unittest.TestCase):
                     self.assertEqual(parts[1::2], [title for title, _ in groups])
                     for body, (_, marker) in zip(parts[2::2], groups):
                         self.assertIn(marker, body)
-                    for _, marker in (group for group in (general, midimix, beatstep) if group not in groups):
+                    for _, marker in (group for group in (general, midimix, beatstep, xonek2) if group not in groups):
                         self.assertNotIn(marker, text)
 
     def test_show_colors_switch_values_but_not_track_numbers_or_midi_velocities(self):

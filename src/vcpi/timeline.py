@@ -60,6 +60,7 @@ class MusicalTimeline:
         self._source = "auto"
         self._active = "internal"
         self._pending = None
+        self._tempo_taps = deque(maxlen=5)  # Four most recent tap intervals.
         self._intervals = deque(maxlen=self.CLOCK_WINDOW)
         self._last_pulse = None
         self._midi_bpm = self._bpm
@@ -124,6 +125,7 @@ class MusicalTimeline:
             self._first_pulse = True
         self._anchor(now)
         self._active = source
+        self._tempo_taps.clear()
         self._pending = None
         if source == "beatstep":
             beat = self._midi_position(now)
@@ -281,6 +283,30 @@ class MusicalTimeline:
                     return
             self._cache_snapshot(now, activity=transport_changed)
 
+    def tap_tempo(self) -> None:
+        """Set the local tempo from repeated taps without moving the beat grid."""
+        with self._lock:
+            now = self._clock()
+            transport_changed = self._advance(now)
+            if self._source in ("auto", "internal") and self._active == "internal":
+                taps = self._tempo_taps
+                if taps and now - taps[-1] > 2.0:
+                    taps.clear()
+                if not taps or now - taps[-1] >= 0.2:
+                    taps.append(now)
+                    if len(taps) > 1:
+                        bpm = round(60 * (len(taps) - 1) / (now - taps[0]), 1)
+                        if bpm != self._bpm:
+                            # A local tap does not publish tempo to Link.
+                            self._anchor(now, bpm=bpm)
+                            self._cache_snapshot(now, activity=True)
+                            return
+            self._cache_snapshot(now, activity=transport_changed)
+
+    def reset_tap_tempo(self) -> None:
+        with self._lock:
+            self._tempo_taps.clear()
+
     def _set_bpm(self, now, value):
         self._anchor(now, bpm=value)
         self.link.bpm = value
@@ -314,6 +340,8 @@ class MusicalTimeline:
         if name not in self.SOURCES:
             raise ValueError(f"clock source must be one of {', '.join(self.SOURCES)}")
         with self._lock:
+            if name != self._source:
+                self._tempo_taps.clear()
             self._source = name
             self._pending = None
             now = self._clock()

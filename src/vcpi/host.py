@@ -112,10 +112,10 @@ class VcpiCore:
         while not self._deck_clock_stop.is_set():
             try:
                 now = time.monotonic()
-                if now >= next_controller_poll:
-                    self.xonek2.poll()
-                    next_controller_poll = now + 0.02
                 bpm, beat, sampled_at = self.timeline.clock_timeline()
+                if now >= next_controller_poll:
+                    self.xonek2.poll(beat)
+                    next_controller_poll = now + 0.02
                 # Push tempo steps promptly without streaming small MIDI clock
                 # fluctuations on every tick. The periodic feed still carries phase.
                 if now >= next_feed or last_bpm is None or abs(bpm - last_bpm) >= 0.25:
@@ -244,6 +244,7 @@ class VcpiCore:
         if "tracks" not in deck:
             raise ValueError("deck tracks are required")
         settings = dict(track_id=deck["track_id"], cue=deck["cue"],
+                        cue_set=deck.get("cue_set", False),
                         pitch=deck["pitch"], sync=deck["sync"],
                         phase_offset=deck["phase_offset"], position=deck["position"],
                         play=deck["play"], song_states=deck["song_states"])

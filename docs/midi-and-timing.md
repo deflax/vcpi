@@ -247,24 +247,29 @@ replug the K2 while vcpi is running, reopen the ports manually. Use
 | Four buttons just above the faders | Focus tracks 1–4. A button flashes red when its strip's post-fader peak reaches 0 dBFS, even if another strip is focused or headphone preview is off. Otherwise, only the focused strip lights. |
 | Lower left encoder | While playing, turn to adjust the focused deck's phase by 1/128 beat per step (−0.5 to +0.5 beats). While paused, turn to seek ¼, 1, or 2½ beats per step depending on turn speed. This uses the song's beat grid whether **Sync** is on or off. Without a grid, the steps are 0.1, 0.4, and 1 second. Reversing direction goes back to fine steps. Press to reset phase to zero. With **Encoder Shift** on, adjust or reset manual pitch instead. With **Phones Shift** on, turning adjusts headphone volume and pressing does nothing. |
 | Lower right encoder | Turn to browse songs by BPM in the focused deck; press to load. With **Encoder Shift** on, turn to adjust the shared tempo instead. With **Phones Shift** on, turning adjusts the headphone cue/master blend and pressing cannot load a song. |
-| Exit Setup (bottom right) | Flashes red when the master output peaks at 0 dBFS or higher. |
+| Exit Setup (bottom right, below the grid) | Flashes red on each shared clock beat. Tap to set the internal tempo. |
 
 Phase changes don't move focus or change tempo. They affect beat alignment
 when deck sync is active. **N** cycles phase from 0 to +0.5 to −0.5 beats and
 back to 0; a phase in between returns to 0 on the first press. Use the strip
 buttons to focus tracks 1–4, or `focus <track>` for any track.
 
-The lower grid follows shared focus. Deck actions do nothing on a non-deck
-track; headphone preview works for any source. Focus, play, sync, both shift
-pads, and each strip's loop send red LED feedback when the MIDI output is open.
+Deck controls on the lower grid follow shared focus and do nothing on a
+non-deck track. Headphone preview works for any source. Focus, play, sync,
+both shift pads, and each strip's loop send red LED feedback when the MIDI
+output is open.
 While the focused deck is playing, its Play LED flashes at the playback BPM
 for the last 20% of the seekbar and at twice that rate for the last 10%.
 Songs without a detected BPM use 120 BPM for the warning.
+**B** (Cue Jump) lights red when the focused song has a cue point, including
+one set right at the start. Tap **C** to set the cue on release, or hold it
+for about 0.6 seconds to clear the cue and turn **B** off without seeking
+or changing play/pause.
 
 | Grid row, top to bottom | Left | Center-left | Center-right | Right |
 |---|---|---|---|---|
-| 1 | Play/pause | Cue jump | Cue set | Sync |
-| 2 (E–H) | Toggle **Encoder Shift** | — | — | Cancel staged song |
+| 1 | Play/pause | Cue jump | Tap to set cue; hold to clear | Sync |
+| 2 (E–H) | Toggle **Encoder Shift** | Master clip warning (LED only) | — | Cancel staged song |
 | 3 (I–L) | Jump back 4 bars | Jump back 1 bar | Jump forward 1 bar | Jump forward 4 bars |
 | 4 (M–P) | Hold nudge slower | Cycle phase (0, +0.5, −0.5) | Hold nudge faster | Toggle **Phones Shift** (red note 27) |
 
@@ -282,6 +287,16 @@ It works without a focused deck and does not change clock authority. With
 Ableton Link active it changes the session tempo. When BeatStep Pro is selected
 or supplying the clock, set the tempo on the BeatStep instead. Pressing the
 encoder with **Encoder Shift** on leaves any staged song untouched.
+
+The **Exit Setup** LED follows the shared clock even with sequence transport
+stopped. Tap it on successive beats to set BPM when `clock source internal`
+is selected or `auto` is running internally. The second tap sets the tempo;
+further taps smooth it over the last four intervals. After a pause of more
+than two seconds, start tapping again. With Link or BeatStep Pro timing,
+the button still flashes, but pressing it does not change tempo.
+
+With MIDI LED output open, **F** flashes red when the master output peaks
+at 0 dBFS or higher, independently of the clock.
 
 In **Follow** mode, shared tempo adjustments show Overview. With both shifts
 off, turning or pressing the lower-right encoder shows

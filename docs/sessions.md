@@ -52,6 +52,7 @@ Decks instead store an explicit `deck` payload containing the full ordered
 committed stable `track_id`, and `song_states` keyed by song ID. Every song's
 state contains position and cue in source seconds, play/pause, pitch, sync and
 phase correction in beats. Active-song fields are also recorded at the top level.
+A cue explicitly set at the start of a song is saved as a set cue.
 They do not store a VST3 chunk for the source; insert chunks are preserved normally.
 Restore prepares the selected song at its saved position and restores its play
 flag: saved playing decks become audible when audio output starts. Nudge resets

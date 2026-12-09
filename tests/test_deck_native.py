@@ -238,6 +238,35 @@ class NativeDeckTests(unittest.TestCase):
         self.assertFalse(second["play"])
         np.testing.assert_array_equal(runner.render_once(), 0)
 
+    def test_cue_set_at_start_belongs_to_the_song(self):
+        plugin, runner, _ = self.deck([self.tone("first"), self.tone("second")])
+        self.assertFalse(plugin.deck_status()["cue_set"])
+        plugin.deck_command("cue_jump")
+        self.assertFalse(self.await_state(plugin, runner, lambda state: not state["loading"])["cue_set"])
+        plugin.deck_command("cue_set")
+        self.assertTrue(plugin.deck_status()["cue_set"])
+        plugin.set_parameter("index", 2)
+        second = self.await_state(plugin, runner, lambda state: not state["loading"])
+        self.assertFalse(second["cue_set"])
+        plugin.set_parameter("index", 1)
+        first = self.await_state(plugin, runner, lambda state: not state["loading"])
+        self.assertTrue(first["cue_set"])
+        self.assertEqual(first["cue"], 0)
+
+        plugin.set_parameter("seek", 0.5)
+        self.await_state(plugin, runner, lambda state: not state["loading"])
+        plugin.deck_command("cue_set")
+        plugin.set_parameter("play", True)
+        plugin.deck_command("cue_clear")
+        cleared = plugin.deck_status()
+        self.assertFalse(cleared["cue_set"])
+        self.assertTrue(cleared["play"])
+        self.assertEqual(cleared["position"], 0.5)
+        plugin.set_parameter("play", False)
+        plugin.deck_command("cue_jump")
+        recalled = self.await_state(plugin, runner, lambda state: not state["loading"])
+        self.assertEqual(recalled["position"], 0)
+
     def test_catalog_song_states_override_legacy_fields_and_round_trip(self):
         paths = [self.tone("first", seconds=8), self.tone("second", seconds=8)]
         songs = {

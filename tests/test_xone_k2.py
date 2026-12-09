@@ -26,7 +26,8 @@ class XoneK2Tests(unittest.TestCase):
             enqueue_deck_command=Mock(), enqueue_deck_selection=Mock(), track_peak=lambda _: 0.0, master_peak=0.0)
         self.focus = TrackFocus()
         self.pages = ScreenPages()
-        self.timeline = MusicalTimeline(LinkSync())
+        self.clock = Mock(return_value=0.0)
+        self.timeline = MusicalTimeline(LinkSync(), clock=self.clock)
         self.timeline.on_clock_activity = lambda: self.pages.activity("overview")
         self.k2 = XoneK2Controller(self.engine, self.timeline, self.focus, self.pages)
         self.engine.tracks[0] = InstrumentTrack("One", "", None, source_type="deck", generation=2,
@@ -84,8 +85,7 @@ class XoneK2Tests(unittest.TestCase):
         self.tap(39)
         self.tap(39)
         self.tap(13)
-        for note in (33, 34):  # F and G are unassigned.
-            self.tap(note)
+        self.tap(34)  # G is unassigned.
         self.assertEqual(self.engine.enqueue_param_change.call_args_list, [
             call(0, "loop_bars", 8, generation=2), call(0, "loop_bars", 16, generation=2),
             call(0, "loop_bars", 8, generation=2), call(1, "sync", True, generation=3),
@@ -119,7 +119,7 @@ class XoneK2Tests(unittest.TestCase):
             for note in (28, 29, 30, 31):
                 self.tap(note)
             clock.return_value = 1
-            self.k2.poll()  # Tapping all four pads does not leave a repeat armed.
+            self.k2.poll(0.0)  # Tapping all four pads does not leave a repeat armed.
         self.focus.select(4)
         self.tap(28)
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
@@ -138,11 +138,11 @@ class XoneK2Tests(unittest.TestCase):
                                       (0.81, 3), (0.83, 4), (0.98, 4), (1.00, 5),
                                       (1.15, 5), (1.17, 6), (4.00, 7), (4.01, 7)):
                     clock.return_value = now
-                    self.k2.poll()
+                    self.k2.poll(0.0)
                     self.assertEqual(commands.call_count, expected, now)
                 self.midi(0x9E, note, 0)
                 clock.return_value = 5
-                self.k2.poll()
+                self.k2.poll(0.0)
                 self.assertEqual(commands.call_args_list, [call(0, "beat_jump", beats, generation=2)] * 7)
 
     def test_held_jump_waits_for_pending_seek_and_latest_pad_wins(self):
@@ -151,16 +151,16 @@ class XoneK2Tests(unittest.TestCase):
             self.midi(0x9E, 28, 127)
             deck["loading"] = True
             clock.return_value = 1
-            self.k2.poll()
+            self.k2.poll(0.0)
             self.engine.enqueue_deck_command.assert_called_once_with(0, "beat_jump", -16, generation=2)
             deck["loading"] = False
-            self.k2.poll()
+            self.k2.poll(0.0)
             self.midi(0x9E, 31, 127)
             clock.return_value = 1.4
-            self.k2.poll()
+            self.k2.poll(0.0)
             self.midi(0x8E, 31, 127)
             clock.return_value = 2
-            self.k2.poll()  # The earlier pad is still held but doesn't resume.
+            self.k2.poll(0.0)  # The earlier pad is still held but doesn't resume.
             self.midi(0x8E, 28, 127)
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
             call(0, "beat_jump", beats, generation=2) for beats in (-16, -16, 16, 16)
@@ -183,9 +183,60 @@ class XoneK2Tests(unittest.TestCase):
                 self.midi(0x9E, 30, 127)
                 change()
                 clock.return_value = 1
-                self.k2.poll()
+                self.k2.poll(0.0)
                 self.midi(0x8E, 30, 127)
                 commands.assert_called_once_with(0, "beat_jump", 4, generation=2)
+
+    def test_cue_tap_sets_on_release_and_hold_clears_once_without_led_output(self):
+        commands = self.engine.enqueue_deck_command
+        with patch("vcpi.controllers.xone_k2.monotonic", return_value=0.0) as clock:
+            self.midi(0x9E, 38, 127)
+            clock.return_value = 0.25
+            self.k2.poll(0.0)
+            commands.assert_not_called()
+            self.midi(0x9E, 38, 0)
+            commands.assert_called_once_with(0, "cue_set", generation=2)
+            commands.reset_mock()
+
+            clock.return_value = 2.0
+            self.midi(0x9E, 38, 127)
+            clock.return_value = 2.59
+            self.midi(0x9E, 38, 127)  # Duplicate note-on does not restart the hold.
+            self.k2.poll(0.0)
+            commands.assert_not_called()
+            clock.return_value = 2.6
+            self.k2.poll(0.0)
+            commands.assert_called_once_with(0, "cue_clear", generation=2)
+            clock.return_value = 3.0
+            self.k2.poll(0.0)
+            self.midi(0x8E, 38, 127)
+            commands.assert_called_once_with(0, "cue_clear", generation=2)
+
+            commands.reset_mock()
+            self.midi(0x9E, 38, 127)
+            clock.return_value = 3.7
+            self.midi(0x8E, 38, 127)  # A release before the next poll still clears.
+            commands.assert_called_once_with(0, "cue_clear", generation=2)
+
+    def test_cue_hold_never_applies_to_a_new_focus_song_or_track(self):
+        track = self.engine.tracks[0]
+        for change in (
+            lambda: (self.focus.select(1), self.focus.select(0)),
+            lambda: setattr(track, "generation", 9),
+            lambda: track.deck.update(track_id="next"),
+            lambda: track.deck.update(loading=True, requested_track_id="next"),
+            lambda: self.k2.clear_deck_holds(track_index=0),
+            self.k2.close_input,
+        ):
+            with self.subTest(change=change), patch("vcpi.controllers.xone_k2.monotonic", return_value=0.0) as clock:
+                track.generation = 2
+                track.deck.update(track_id="original", loading=False, requested_track_id="original")
+                self.midi(0x9E, 38, 127)
+                change()
+                clock.return_value = 1.0
+                self.k2.poll(0.0)
+                self.midi(0x8E, 38, 127)
+                self.engine.enqueue_deck_command.assert_not_called()
 
     def test_n_cycles_phase_and_left_encoder_press_resets_only_when_unshifted(self):
         self.tap(41)
@@ -253,6 +304,7 @@ class XoneK2Tests(unittest.TestCase):
         self.k2._output = port
         self.focus.add_listener(self.k2.refresh_leds)
         self.k2.refresh_leds()
+        self.k2.poll(0.5)
 
         with patch("vcpi.controllers.xone_k2.monotonic") as clock:
             for direction, (short, long) in ((-1, (29, 28)), (1, (30, 31))):
@@ -263,7 +315,7 @@ class XoneK2Tests(unittest.TestCase):
                     self.k2.flash_jump(0, 2, direction * 16)
                     for now in (10.125, 10.25, 10.375, 10.5):
                         clock.return_value = now
-                        self.k2.poll()
+                        self.k2.poll(0.5)
                     self.assertEqual(port.send.call_args_list, [
                         call([0x9E, short, 127]), call([0x9E, long, 127]),
                         *(call([0x8E, note, 127]) for note in sorted((short, long))),
@@ -277,7 +329,7 @@ class XoneK2Tests(unittest.TestCase):
             port.send.reset_mock()
             self.k2.flash_jump(0, 2, 16)  # Reply for the old focus.
             self.k2.flash_jump(1, 2, 16)  # Reply for a replaced generation.
-            self.k2.poll()
+            self.k2.poll(0.5)
             port.send.assert_not_called()
 
     def test_follow_playlist_and_cancel_staged_song_do_not_change_playback(self):
@@ -434,6 +486,38 @@ class XoneK2Tests(unittest.TestCase):
         self.cc(21, 1)
         self.assertEqual(self.timeline.cached_snapshot.bpm, 120.4)
 
+    def test_exit_setup_taps_shared_tempo_without_a_deck_or_led_output(self):
+        self.focus.select(4)
+        self.tap(32)
+        self.tap(27)  # Neither shift changes the tempo pad.
+        self.pages.enable_follow()
+        self.pages.activity("mixer")
+
+        self.midi(0x9E, 15, 127)
+        self.clock.return_value = 0.25
+        self.midi(0x9E, 15, 127)  # Held buttons do not register another tap.
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 120)
+        self.assertEqual(self.pages.page, "mixer")
+        self.midi(0x9E, 15, 0)
+        self.clock.return_value = 0.6
+        self.tap(15)
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 100)
+        self.assertAlmostEqual(self.timeline.cached_snapshot.beat, 1.2)
+        self.assertEqual(self.pages.page, "overview")
+        self.clock.return_value = 0.925
+        self.tap(33)  # The master clip pad's LED has no input action.
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 100)
+
+        with patch.object(self.k2._input, "open_input_port"):
+            self.k2.open_input(0)
+        self.clock.return_value = 1.2
+        self.tap(15)  # Reopened controls start a new tap sequence.
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 100)
+        self.clock.return_value = 1.95
+        self.tap(15)
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 80)
+        self.engine.enqueue_deck_command.assert_not_called()
+
     def test_shifted_headphone_rotaries_follow_overview_without_unpinning(self):
         cue = self.k2._cue = Mock()
         self.tap(27)
@@ -529,7 +613,7 @@ class XoneK2Tests(unittest.TestCase):
                     messages.clear()
                     clock.return_value = now
                     deck.update(changes)
-                    self.k2.poll()
+                    self.k2.poll(0.5)
                     self.assertEqual(messages, expected)
 
     def test_clip_warnings_flash_for_unselected_strip_and_master_without_cue(self):
@@ -539,19 +623,20 @@ class XoneK2Tests(unittest.TestCase):
         peaks = [0.0, 0.0]
         self.engine.track_peak = peaks.__getitem__
         self.k2.refresh_leds()
+        self.k2.poll(0.5)
 
         with patch("vcpi.controllers.xone_k2.monotonic") as clock:
-            for now, levels, master, expected in (
-                (1, (0.99, 0.99), 0.99, []),
-                (2, (1.0, 1.1), 1.0, [[0x8E, 40, 127], [0x9E, 41, 127], [0x9E, 15, 127]]),
-                (2.125, (1.0, 1.1), 1.0, [[0x9E, 40, 127], [0x8E, 41, 127], [0x8E, 15, 127]]),
-                (2.25, (1.0, 1.1), 1.0, [[0x8E, 40, 127], [0x9E, 41, 127], [0x9E, 15, 127]]),
-                (2.30, (0.3, 0.3), 0.3, [[0x9E, 40, 127], [0x8E, 41, 127], [0x8E, 15, 127]]),
+            for now, clock_beat, levels, master, expected in (
+                (1, 0.5, (0.99, 0.99), 0.99, []),
+                (2, 0.0, (1.0, 1.1), 1.0, [[0x9E, 15, 127], [0x8E, 40, 127], [0x9E, 41, 127], [0x9E, 33, 127]]),
+                (2.125, 0.25, (1.0, 1.1), 1.0, [[0x9E, 40, 127], [0x8E, 41, 127], [0x8E, 33, 127]]),
+                (2.25, 0.5, (1.0, 1.1), 1.0, [[0x8E, 15, 127], [0x8E, 40, 127], [0x9E, 41, 127], [0x9E, 33, 127]]),
+                (2.30, 0.6, (0.3, 0.3), 0.3, [[0x9E, 40, 127], [0x8E, 41, 127], [0x8E, 33, 127]]),
             ):
                 with self.subTest(now=now):
                     port.send.reset_mock()
                     clock.return_value = now
                     peaks[:] = levels
                     self.engine.master_peak = master
-                    self.k2.poll()
+                    self.k2.poll(clock_beat)
                     self.assertEqual(port.send.call_args_list, [call(message) for message in expected])

@@ -63,6 +63,8 @@ def _snapshot_cached(host: VcpiCore) -> dict:
                 "phase_offset": status.get("phase_offset", 0),
                 "play": status.get("play", False),
             }
+            if status["cue"] == 0 and status.get("cue_set"):
+                active_state["cue_set"] = True
             song_states = {identity: dict(state)
                            for identity, state in status.get("song_states", {}).items()}
             song_states.setdefault(status["track_id"], {}).update(active_state)

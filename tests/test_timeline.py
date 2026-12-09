@@ -149,6 +149,58 @@ class TimelineTests(unittest.TestCase):
         self.assertAlmostEqual(self.timeline.cached_snapshot.bpm, before.bpm)
         activity.assert_not_called()
 
+    def test_tap_tempo_averages_recent_beats_and_resets_after_a_pause(self):
+        self.timeline.select_source("internal")
+        self.timeline.stop()
+        self.link.enabled = True
+        self.link.num_peers = 1
+        self.link.bpm = 135
+        for now, expected in ((0, 120), (0.6, 100), (0.65, 100), (1.1, 109.1),
+                              (1.6, 112.5), (2.1, 114.3), (2.6, 120), (5, 120), (5.75, 80)):
+            with self.subTest(now=now):
+                self.clock.now = now
+                _, phase, _ = self.timeline.clock_timeline()
+                self.timeline.tap_tempo()
+                self.assertEqual(self.timeline.clock_timeline(), (expected, phase, now))
+                self.assertFalse(self.timeline.cached_snapshot.running)
+                self.assertEqual(self.timeline.cached_snapshot.beat, 0)
+                self.assertEqual(self.link.bpm, 135)
+
+    def test_tap_tempo_ignores_external_sources_and_forgets_taps_on_handover(self):
+        self.timeline.stop()
+        self.timeline.tap_tempo()
+        self.link.enabled = True
+        self.link.num_peers = 1
+        for now in (0.25, 0.85):
+            self.clock.now = now
+            self.timeline.tap_tempo()
+            self.assertEqual(self.timeline.cached_snapshot.active_source, "link")
+            self.assertEqual(self.link.bpm, 120)
+
+        self.link.enabled = False
+        self.clock.now = 1.1
+        self.timeline.tap_tempo()
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 120)
+        self.clock.now = 1.7
+        self.timeline.tap_tempo()
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 100)
+
+        for source in ("link", "beatstep"):
+            self.timeline.select_source(source)
+            for _ in range(2):
+                self.clock.now += 0.6
+                self.timeline.tap_tempo()
+            self.assertEqual(self.timeline.cached_snapshot.active_source, "internal")
+            self.assertEqual(self.timeline.cached_snapshot.bpm, 100)
+
+        self.timeline.select_source("auto")
+        self.pulse(25)
+        self.assertEqual(self.timeline.cached_snapshot.active_source, "beatstep")
+        self.timeline.tap_tempo()
+        self.pulse(36)
+        self.timeline.tap_tempo()
+        self.assertAlmostEqual(self.timeline.cached_snapshot.bpm, 120)
+
     def test_stop_freezes_continue_preserves_start_rewinds(self):
         self.clock.now = 1.25
         self.timeline.stop()

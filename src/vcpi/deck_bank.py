@@ -77,7 +77,7 @@ def current_song_label(deck: dict, fallback: str = "") -> str:
             or " ".join((deck.get("track_title") or song_id or fallback).split()))
 
 
-def _song_state(*, cue, pitch, sync, phase_offset, position=None, play=False):
+def _song_state(*, cue, pitch, sync, phase_offset, position=None, play=False, cue_set=False):
     cue, pitch = float(cue), float(pitch)
     if not math.isfinite(cue) or cue < 0:
         raise ValueError("deck cue must be finite and nonnegative")
@@ -91,12 +91,17 @@ def _song_state(*, cue, pitch, sync, phase_offset, position=None, play=False):
         raise ValueError("deck position must be finite and nonnegative")
     if type(sync) is not bool or type(play) is not bool:
         raise ValueError("deck sync and play must be booleans")
-    return {"position": position, "cue": cue, "pitch": pitch, "sync": sync,
-            "phase_offset": phase_offset, "play": play}
+    if type(cue_set) is not bool:
+        raise ValueError("deck cue_set must be a boolean")
+    state = {"position": position, "cue": cue, "pitch": pitch, "sync": sync,
+             "phase_offset": phase_offset, "play": play}
+    if cue_set and cue == 0:
+        state["cue_set"] = True
+    return state
 
 
 def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
-                 cue=0, pitch=0, sync=True, phase_offset=0,
+                 cue=0, cue_set=False, pitch=0, sync=True, phase_offset=0,
                  position=None, play=False, song_states=None, sync_filter=True,
                  loop_bars=16, loop_state="off", active_loop_bars=0, loop_start=None):
     """Encode a bounded playlist and durable song state."""
@@ -128,20 +133,21 @@ def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
         if track_id not in seen:
             raise ValueError(f"deck track ID not found: {track_id}")
         initial = next(i for i, entry in enumerate(entries, 1) if entry["id"] == track_id)
-    initial_state = _song_state(cue=cue, pitch=pitch, sync=sync,
+    initial_state = _song_state(cue=cue, cue_set=cue_set, pitch=pitch, sync=sync,
                                 phase_offset=phase_offset, position=position, play=play)
     states = {}
     if song_states is not None:
         if not isinstance(song_states, dict):
             raise ValueError("deck song_states must be an object")
+        required_fields = initial_state.keys() - {"cue_set"}
         for song_id, state in song_states.items():
             if song_id not in seen:
                 raise ValueError(f"deck song state track ID not found: {song_id}")
-            if not isinstance(state, dict) or state.keys() - {"loop"} != initial_state.keys():
+            if not isinstance(state, dict) or state.keys() - {"loop", "cue_set"} != required_fields:
                 raise ValueError("deck song state must contain position, cue, pitch, sync, phase_offset and play")
             if state["position"] is None:
                 raise ValueError("deck position must be finite and nonnegative")
-            states[song_id] = _song_state(**{key: state[key] for key in initial_state})
+            states[song_id] = _song_state(**{key: value for key, value in state.items() if key != "loop"})
             if "loop" in state:
                 states[song_id]["loop"] = state["loop"]
     selected_id = entries[initial - 1]["id"]

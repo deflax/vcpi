@@ -83,6 +83,9 @@ DeckSongState songState(const juce::var& object) {
         !std::isfinite(state.cue) || state.cue < 0 ||
         !std::isfinite(state.pitch) || state.pitch < -16 || state.pitch > 16)
         throw std::invalid_argument("Invalid deck song position, cue or pitch");
+    if (object.hasProperty("cue_set") && !object["cue_set"].isBool())
+        throw std::invalid_argument("Deck cue_set must be a boolean");
+    if (state.cue == 0 && !static_cast<bool>(object["cue_set"])) state.cue = unsetCue;
     return state;
 }
 }
@@ -1138,7 +1141,8 @@ void Deck::setPlaying(bool value) {
     if (!value) { slicePad = -1; sliceHeld = false; sliceMix = 0; }
     if (!value) loopDownbeat = std::numeric_limits<double>::quiet_NaN();
     if (value && ended.load(std::memory_order_relaxed))
-        request(appliedTrack.load(std::memory_order_relaxed), cueSeconds.load(std::memory_order_relaxed), restart);
+        request(appliedTrack.load(std::memory_order_relaxed),
+                std::max(0.0, cueSeconds.load(std::memory_order_relaxed)), restart);
     launchPending = value;
     playing.store(value, std::memory_order_release);
 }
@@ -1704,8 +1708,10 @@ std::optional<bool> Deck::command(const std::string& action, double value, doubl
     } else if (action == "loop_toggle") {
         const auto state = loopState.load(std::memory_order_relaxed);
         setLoop(state, !loopRequested(state));
-    } else if (action == "cue_set") cueSeconds.store(positionSeconds.load(std::memory_order_acquire), std::memory_order_release);
-    else if (action == "play_toggle") {
+    } else if (action == "cue_set" || action == "cue_clear") {
+        const auto cue = action == "cue_set" ? positionSeconds.load(std::memory_order_acquire) : unsetCue;
+        cueSeconds.store(cue, std::memory_order_release);
+    } else if (action == "play_toggle") {
         setPlaying(!playing.load(std::memory_order_relaxed));
     } else if (action == "beat_jump") {
         return value != 0 && request(appliedTrack.load(std::memory_order_relaxed), value, beatJump);

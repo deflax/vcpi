@@ -247,8 +247,8 @@ class _OwnerRuntime:
                 self._queue_parameter_log(index, None, "phase_offset", deck["phase_offset"])
             elif action == "pitch_adjust" and result is not None:
                 self._queue_parameter_log(index, None, "pitch", result)
-            elif action == "cue_set":
-                self._queue_parameter_log(index, None, "cue", deck["cue"])
+            elif action in ("cue_set", "cue_clear"):
+                self._queue_parameter_log(index, None, "cue", deck["cue"] if action == "cue_set" else "cleared")
             elif action == "beat_jump" and result is True:
                 self.engine._applied_updates.append(("deck_jump", index, self.generations[index], arguments["value"]))
         self.engine._applied_updates.extend(reply.get("updates", ()))

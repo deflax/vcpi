@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 import wave
 
 import numpy as np
@@ -578,6 +579,52 @@ class DeckSessionTests(unittest.TestCase):
         current = restored.engine.tracks[0].deck
         self.assertEqual({key: current[key] for key in states[first]}, states[first])
         self.assertEqual(current["song_states"], expected)
+
+    def test_k2_cue_light_tracks_focused_song_and_survives_saving_cue_at_start(self):
+        host = self.host()
+        host.load_deck(0, str(self.root / "first.wav"), sync_filter=False)
+        host._stop_deck_clock()
+        cue_led = []
+
+        def send(message):
+            if message[1] == 37:
+                cue_led.append(message[0])
+
+        port = SimpleNamespace(name="K2", send=send)
+        with patch.object(host.xonek2, "_output", port):
+            host.xonek2.refresh_leds()
+            self.assertEqual(cue_led, [0x8E])
+            host.xonek2.on_midi(([0x9E, 38, 127], 0))  # Press C at position zero.
+            host.xonek2.on_midi(([0x8E, 38, 127], 0))
+            host.engine.sync_state()
+            self.assertEqual(cue_led, [0x8E, 0x9E])
+            host.track_focus.select(1)
+            host.track_focus.select(0)
+            self.assertEqual(cue_led, [0x8E, 0x9E, 0x8E, 0x9E])
+        host.save_session()
+
+        restored = self.host()
+        restored.restore_session(start_audio=False)
+        restored._stop_deck_clock()
+        cue_led.clear()
+        with patch.object(restored.xonek2, "_output", port):
+            restored.xonek2.refresh_leds()
+            self.assertEqual(cue_led, [0x9E])
+            restored.load_deck(0, str(self.root / "second.wav"), sync_filter=False)
+            self.assertEqual(cue_led, [0x9E, 0x8E])
+            with patch("vcpi.controllers.xone_k2.monotonic", return_value=10) as clock:
+                restored.xonek2.on_midi(([0x9E, 38, 127], 0))
+                restored.xonek2.on_midi(([0x8E, 38, 127], 0))
+                restored.engine.sync_state()
+                self.assertEqual(cue_led, [0x9E, 0x8E, 0x9E])
+                restored.xonek2.on_midi(([0x9E, 38, 127], 0))
+                clock.return_value = 10.6
+                restored.xonek2.poll(0.5)
+                restored.engine.sync_state()
+                self.assertEqual(cue_led, [0x9E, 0x8E, 0x9E, 0x8E])
+                restored.xonek2.on_midi(([0x8E, 38, 127], 0))
+                restored.engine.sync_state()
+                self.assertEqual(cue_led, [0x9E, 0x8E, 0x9E, 0x8E])
 
     def test_waveform_reaches_the_host_cache_without_becoming_session_data(self):
         host = self.host()
