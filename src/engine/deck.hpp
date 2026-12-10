@@ -81,6 +81,7 @@ public:
 private:
     static constexpr std::size_t capacity = 262144, mirror = 512;
     static constexpr int decodeFrames = 4096, history = StereoSinc::history;
+    static constexpr int waveformBinBytes = 3;
     enum State { free, preparing, ready, held, active, retired, loopReady };
     enum LoopError { noLoopError, loopTooLong, loopReadFailed };
     enum LoopStep { loopUnchanged, loopWaiting, loopWrapped };
@@ -153,18 +154,7 @@ private:
         juce::int64 length = 0, nextSource = 0;
         std::atomic<bool> failed{false};
     };
-    struct WaveformEnergy {
-        double total = 0, bass = 0, mid = 0, treble = 0;
-    };
-    struct WaveformScan {
-        int track = 0;
-        std::unique_ptr<juce::AudioFormatReader> reader;
-        juce::int64 offset = 0, bins = 0, subdivisions = 0;
-        WaveformEnergy energy, overviewEnergy;
-        std::array<double, 2> crossoverGain{};
-        std::array<std::array<double, 2>, 2> crossoverState{};
-        Waveform levels;
-    };
+    struct WaveformScan;
     struct LoopTrace {
         std::uint64_t wrap, waitFrames;
         double clockBefore, clockAfter, sourceBefore, sourceAfter;
@@ -220,7 +210,9 @@ private:
     void retirePending() noexcept;
     void retireSeekTail() noexcept;
     void setError(std::uint64_t id, const std::string& error);
-    bool cancelled(std::uint64_t id) const noexcept;
+    bool cancelled(std::uint64_t id) const noexcept {
+        return stopping.load(std::memory_order_acquire) || latestRequest.load(std::memory_order_acquire) != id;
+    }
     const double outputRate, rampStep, pitchStep, nudgeStep;
     const int fadeFrames;
     const float fadeStep;
