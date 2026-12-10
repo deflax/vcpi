@@ -361,6 +361,25 @@ print(json.dumps(plugin.deck_status()))
         self.assertEqual(after["error"], "")
         self.assertEqual(json.loads(entry.read_text())["bpm"], 0)
 
+    def test_seek_superseding_reanalysis_cannot_resurrect_erased_grid(self):
+        with wave.open(str(self.song), "wb") as silence:
+            silence.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            silence.writeframes(bytes(30 * 16000 * 2))
+        self.load()
+        entry, data = self.entry()
+        seeded = self.seed_valid_grid(entry, data)
+        plugin, runner, transport = self.live_deck()
+        self.assert_grid(plugin.deck_status(), seeded)
+        plugin.deck_command("reanalyze")
+        self.await_status(plugin, runner, lambda state: state["analyzing_track_id"] == "song"
+                          or not state["loading"])
+        plugin.deck_command("seek", 0.25)
+        after = self.await_status(plugin, runner, lambda state: not state["loading"])
+        self.assertEqual(after["error"], "")
+        self.assertAlmostEqual(after["position"], 0.25)
+        self.assertEqual(after["song_bpms"], {"song": 0})
+        self.assertEqual((after["bpm"], after["beat_offset"], after["beat_confidence"]), (0, 0, 0))
+
     def test_reanalyze_reports_cache_removal_failure_without_losing_selected_song(self):
         self.load()
         entry, data = self.entry()

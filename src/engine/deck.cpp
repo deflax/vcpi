@@ -683,8 +683,14 @@ bool Deck::ensureGrid(Track& track, std::uint64_t id, GridLoad load, juce::Audio
     BeatAnalysisCache source(track.path, track.bpmHint);
     const bool sameSource = track.gridSource && source.matches(*track.gridSource);
     std::optional<BeatAnalysis> grid;
-    if (load == GridLoad::refresh) source.erase();
-    else grid = sameSource && track.grid ? track.grid : source.load();
+    if (load == GridLoad::refresh) {
+        source.erase();
+        // A superseding seek may use only cached analysis. Once erasure
+        // succeeds, it must not resurrect the worker's copy either. The
+        // active stream keeps its own applied grid until a render commit.
+        track.grid.reset();
+        track.analysis->bpm.store(0, std::memory_order_release);
+    } else grid = sameSource && track.grid ? track.grid : source.load();
     if (!grid && load != GridLoad::cached) {
         // Cache hits never open or decode a separate analysis reader.
         auto ownedReader = reader ? nullptr : openReader(track);
