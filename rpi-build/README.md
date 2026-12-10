@@ -275,7 +275,10 @@ A saved native binary is restored without a CMake build; Python dependency
 changes may still need package access. `--rollback` is a shortcut for the
 revision that was running before the last successful switch.
 
-The updater waits for a `status` response after restarting the service.
+The updater waits up to 15 minutes after each restart for a `status` response,
+so restoring tracks and loading plugins need not finish within one socket
+probe. Override the deadline for both deployment and recovery with, for example,
+`vcpiadm --startup-timeout 1800 <tag-or-commit>` (1–3600 seconds).
 A failed build or restart attempts to restore the previous revision and its
 files automatically. After a power loss, rerun the same update: `vcpiadm`
 first restores the last running installation before trying the target again.

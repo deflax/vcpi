@@ -40,7 +40,7 @@ def command(*args, cwd=None):
         binary.write_text((cwd / "src/vcpi/version").read_text())
     else:
         run(*args, cwd=cwd)
-ns.update(run=command, service=lambda action: None, wait_for_status=lambda: None)
+ns.update(run=command, service=lambda action: None, wait_for_status=lambda timeout: None)
 deployment.update((Path(home) / "remote").as_uri(), target)
 """
 
@@ -78,7 +78,7 @@ class PiUpdaterTests(unittest.TestCase):
         self.fail_build = None
         self.real_build = False
         services = patch.dict(self.script, run=self.run_command, service=self.service,
-                              wait_for_status=lambda: None)
+                              wait_for_status=lambda timeout: None)
         services.start()
         self.addCleanup(services.stop)
 
@@ -244,7 +244,7 @@ class PiUpdaterTests(unittest.TestCase):
         working = self.commit("working")
         broken = self.commit("broken")
 
-        def status():
+        def status(timeout):
             if self.version() == "broken":
                 self.session.write_text("broken session")
                 raise RuntimeError("no status response")
@@ -388,6 +388,37 @@ class ReadinessTests(unittest.TestCase):
             with patch.dict(self.script, SOCKET=path):
                 self.script["wait_for_status"](timeout=2)
             task.result(timeout=2)
+
+    def test_slow_session_gets_multiple_short_probes_until_startup_deadline(self):
+        class Clock:
+            now = 0.0
+
+            def monotonic(self):
+                return self.now
+
+            def sleep(self, seconds):
+                self.now += seconds
+
+        clock = Clock()
+
+        def delayed_status(probe_deadline):
+            self.assertLessEqual(probe_deadline - clock.now, self.script["PROBE_TIMEOUT"])
+            clock.now = probe_deadline
+            return clock.now >= 120  # Slow but healthy plugin/session restore.
+
+        with patch.dict(self.script, time=clock, probe_status=delayed_status):
+            with self.assertRaisesRegex(RuntimeError, "within 45s"):
+                self.script["wait_for_status"](45)
+            self.assertEqual(clock.now, 45)
+            clock.now = 0
+            self.script["wait_for_status"](self.script["Deployment"](self.home).startup_timeout)
+
+    def test_startup_timeout_rejects_out_of_range_values(self):
+        for value in ("0", "3601"):
+            result = subprocess.run((sys.executable, SCRIPT, "--startup-timeout", value, "release"),
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("--startup-timeout must be between", result.stderr)
 
 
 if __name__ == "__main__":

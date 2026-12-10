@@ -27,6 +27,8 @@ SNAPSHOT_SOURCE = (
     "vcpi", "vcpid", "vcpiadm", "README.md", "LICENSE",
 )
 SOCKET = "/run/vcpi/vcpi.sock"
+STARTUP_TIMEOUT = 900
+PROBE_TIMEOUT = 2
 
 
 def run(*args, cwd=None):
@@ -188,36 +190,50 @@ def sync_native(root, backup):
         shutil.copy2(binary, package / binary.name)
 
 
-def wait_for_status(timeout=30):
+def probe_status(deadline):
+    with socket.socket(socket.AF_UNIX) as conn:
+        def set_timeout():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            conn.settimeout(remaining)
+
+        def frame():
+            data = bytearray()
+            while not data.endswith(b"\0\n"):
+                set_timeout()
+                chunk = conn.recv(8192)
+                if not chunk:
+                    raise OSError("vcpi closed before finishing a response")
+                data.extend(chunk)
+            return data
+
+        set_timeout()
+        conn.connect(SOCKET)
+        frame()  # Welcome banner; only a subsequent status reply proves readiness.
+        set_timeout()
+        conn.sendall(b"status\n")
+        status = frame()
+        del status[-2:]
+        status = status.lstrip()
+        return bool(status) and not status.startswith(b"Error:")
+
+
+def wait_for_status(timeout):
     deadline = time.monotonic() + timeout
-    while (remaining := deadline - time.monotonic()) > 0:
+    while (now := time.monotonic()) < deadline:
         try:
-            with socket.socket(socket.AF_UNIX) as conn:
-                conn.settimeout(min(remaining, 1))
-                conn.connect(SOCKET)
-                with conn.makefile("rb") as stream:
-                    for line in stream:  # Initial banner, then the status response.
-                        if line == b"\x00\n":
-                            break
-                    else:
-                        raise OSError("vcpi closed before sending its banner")
-                    conn.sendall(b"status\n")
-                    lines = []
-                    for line in stream:
-                        if line == b"\x00\n":
-                            if lines and not lines[0].lstrip().startswith(b"Error:"):
-                                return
-                            break
-                        if line.strip():
-                            lines.append(line)
+            if probe_status(min(deadline, now + PROBE_TIMEOUT)):
+                return
         except OSError:
             pass
         time.sleep(min(0.25, max(0, deadline - time.monotonic())))
-    raise RuntimeError(f"vcpi did not answer 'status' on {SOCKET}; see journalctl -u payload")
+    raise RuntimeError(f"vcpi did not answer 'status' on {SOCKET} within {timeout}s; see journalctl -u payload")
 
 
 class Deployment:
-    def __init__(self, home):
+    def __init__(self, home, startup_timeout=STARTUP_TIMEOUT):
+        self.startup_timeout = startup_timeout
         self.live = home / "vcpi"
         self.store = home / ".vcpi-updates"
         self.backups = self.store / "backups"
@@ -288,7 +304,7 @@ class Deployment:
             sync_native(root, backup)
             self.restore_session(backup)
         service("start")
-        wait_for_status()
+        wait_for_status(self.startup_timeout)
         os.sync()
         self.pending.unlink()
         sync_directory(self.store)
@@ -333,7 +349,7 @@ class Deployment:
                 self.restore_session(restore)
             starting = True
             service("start")
-            wait_for_status()
+            wait_for_status(self.startup_timeout)
             os.sync()
         except BaseException as exc:
             print("Update failed; restarting the previous installation.", file=sys.stderr)
@@ -371,7 +387,11 @@ def main():
     parser.add_argument("revision", nargs="?", help="Git tag or commit to deploy")
     parser.add_argument("--repo", default=DEFAULT_REPO, help="Git remote (default: %(default)s)")
     parser.add_argument("--rollback", action="store_true", help="restore the previously running revision")
+    parser.add_argument("--startup-timeout", type=int, default=STARTUP_TIMEOUT, metavar="SECONDS",
+                        help="readiness deadline after each restart (1–3600 seconds; default: %(default)s)")
     args = parser.parse_args()
+    if not 1 <= args.startup_timeout <= 3600:
+        parser.error("--startup-timeout must be between 1 and 3600 seconds")
     if args.rollback == bool(args.revision):
         parser.error("specify either a tag or commit, or --rollback")
     if pwd.getpwuid(os.geteuid()).pw_name != "pi":
@@ -381,7 +401,7 @@ def main():
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, interrupt)
-    deployment = Deployment(Path("/home/pi"))
+    deployment = Deployment(Path("/home/pi"), args.startup_timeout)
     try:
         deployment.store.mkdir(mode=0o700, exist_ok=True)
         with (deployment.store / "lock").open("a") as lock:
