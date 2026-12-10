@@ -222,6 +222,19 @@ class NativeTransportTests(unittest.TestCase):
         runner.shutdown()
         self.assertEqual(transport.stats()["renderer_pid"], 0)
 
+    def test_retired_runner_cannot_release_successor(self):
+        backend = require_native()
+        plugin = self.playing_tone(backend)
+        retired = backend.TrackRunner(self.peer, plugin, 44100, 64)
+        retired.shutdown()
+        successor = backend.TrackRunner(self.peer, plugin, 44100, 64)
+        self.addCleanup(successor.shutdown)
+        retired.shutdown()
+        del retired
+        self.assertEqual(self.transport.stats()["renderer_pid"], os.getpid())
+        with self.assertRaisesRegex(ValueError, "already has a native renderer"):
+            backend.TrackRunner(self.peer, plugin, 44100, 64)
+
 
 
 class SpawnedTrackTests(unittest.TestCase):

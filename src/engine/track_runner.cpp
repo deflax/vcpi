@@ -212,9 +212,10 @@ std::vector<float> TrackRunner::renderOnce() {
 }
 void TrackRunner::shutdown() {
     std::lock_guard<std::mutex> control(controls);
+    if (!thread.joinable()) return; // A successor may already own the shared renderer claim.
     stopping.store(true, std::memory_order_release);
     transport->notify();
-    if (thread.joinable()) thread.join();
+    thread.join();
     transport->shared().rendererPid.store(0, std::memory_order_release);
 }
 } // namespace vcpi
