@@ -162,7 +162,7 @@ class DeckSessionTests(unittest.TestCase):
         for invalid in (None, 0, 1, "true", "false", [], {}):
             with self.subTest(sync_filter=invalid):
                 with patch.object(host.engine, "request") as request, \
-                        patch.object(host, "_clear_deck_holds") as clear_holds:
+                        patch.object(host.midi, "clear_track_holds") as clear_holds:
                     with self.assertRaisesRegex(ValueError, "sync_filter"):
                         host.load_deck(0, str(song), "Replacement", sync_filter=invalid)
                     with self.assertRaisesRegex(ValueError, "sync_filter"):
@@ -173,10 +173,10 @@ class DeckSessionTests(unittest.TestCase):
                              "tracks": [{**before["tracks"][0],
                                          "deck": {**deck, "sync_filter": invalid}}]}
                 self.session.write_text(json.dumps(malformed))
-                with patch.object(host, "stop_audio") as stop:
+                with patch.object(host.outputs, "pause") as pause:
                     with self.assertRaisesRegex(ValueError, "sync_filter"):
                         host.restore_session(start_audio=False)
-                    stop.assert_not_called()
+                    pause.assert_not_called()
                 self.assertEqual(snapshot(host), before)
                 current = host.engine.tracks[0]
                 self.assertEqual((current.worker_pid, current.generation),
