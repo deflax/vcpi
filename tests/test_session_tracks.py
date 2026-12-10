@@ -61,6 +61,39 @@ class TrackSessionTests(unittest.TestCase):
             finally:
                 restored.shutdown(save=False)
 
+    def test_loading_a_smaller_session_clears_old_sources_routes_and_sequences(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sample = root / "deck.wav"
+            with wave.open(str(sample), "wb") as audio:
+                audio.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+                audio.writeframes(struct.pack("<h", 4096) * 4096)
+            path = root / "session.json"
+            host = VcpiCore(session_path=str(path))
+            self.addCleanup(host.shutdown, save=False)
+            host.load_deck(0, str(sample), sync_filter=False)
+            host.route(0, 0)
+            host.sequencer.set_bank(0, ["C4"])
+            path.write_text(json.dumps({"version": 4, "tracks": [None], "routing": {"2": 1}}))
+
+            result = host.restore_session(start_audio=False)
+            self.assertEqual(result.errors, ())
+            self.assertIsNone(host.engine.tracks[0])
+            self.assertEqual(host.channel_map, {1: 0})
+            self.assertIsNone(host.sequencer.banks[0])
+
+    def test_malformed_structure_fails_before_pausing_live_outputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session.json"
+            for fields in ({"routing": []}, {"routing": {"17": 1}}, {"routing": {"1": True}},
+                           {"master_gain": "bad"}, {"tracks": ["bad"]}, {"sequences": {}}):
+                with self.subTest(fields=fields):
+                    path.write_text(json.dumps({"version": 4, **fields}))
+                    host = Mock()
+                    with self.assertRaises(ValueError):
+                        restore(host, path)
+                    self.assertEqual(host.mock_calls, [])
+
     def test_patch_eq_survives_session_snapshot_and_restore(self):
         host = Mock()
         host.channel_map = {}
@@ -81,7 +114,7 @@ class TrackSessionTests(unittest.TestCase):
                 restored = Mock()
                 restored.engine.set_track_state.return_value = track
                 errors = []
-                _restore_tracks(restored, data, errors)
+                _restore_tracks(restored, data["tracks"], errors)
                 self.assertEqual(errors, [])
                 fields = restored.engine.set_track_state.call_args.kwargs
                 self.assertEqual((fields["eq_low"], fields["eq_mid"], fields["eq_high"]),
@@ -109,10 +142,11 @@ class TrackSessionTests(unittest.TestCase):
                 with self.subTest(kind=kind, path=path):
                     host = Mock()
                     errors = []
+                    host.engine.tracks = [None]
                     entry = {"path": path, "name": "Old source"}
                     if kind is not None:
                         entry["kind"] = kind
-                    _restore_tracks(host, {"tracks": [entry]}, errors)
+                    _restore_tracks(host, [entry], errors)
                     self.assertEqual(len(errors), 1)
                     self.assertIn("unsupported track source kind", errors[0])
                     host.restore_patch.assert_not_called()
@@ -133,7 +167,7 @@ class TrackSessionTests(unittest.TestCase):
                 errors = []
                 with patch("vcpi.sessions.restore._restore_plugin_state") as restore_state:
                     host.attach_mock(restore_state, "restore_state")
-                    _restore_tracks(host, {"tracks": [entry]}, errors)
+                    _restore_tracks(host, [entry], errors)
                 self.assertEqual(errors, [])
                 host.restore_patch.assert_called_once_with(
                     0, entry["path"], kind, entry["name"])

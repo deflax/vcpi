@@ -50,8 +50,19 @@ def load(ctx, arg):
         ctx.emit(f"Error: session not found: {path}")
         return
     try:
-        ctx.host.restore_session(str(path))
+        result = ctx.host.restore_session(str(path))
+        if result is None:
+            ctx.emit(f"Error: session not found: {path}")
+            return
         ctx.host.refresh_mixer_leds()
+        for warning in result.warnings:
+            ctx.emit(f"  Warning: {warning}")
+        if result.errors:
+            ctx.host.loaded_session_name = ctx.host.loaded_session_path = None
+            ctx.emit(f"  Loaded from {path} with errors; automatic session was not updated")
+            for error in result.errors:
+                ctx.emit(f"  Error: {error}")
+            return
         # Track the loaded session for save-without-args and status.
         ctx.host.loaded_session_name = name
         ctx.host.loaded_session_path = path

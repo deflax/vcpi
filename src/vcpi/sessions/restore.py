@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
 
 from vcpi.models import NUM_TRACKS
 
 from .plugin_state import _restore_plugin_state
+from .plan import RestorePlan
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
@@ -17,10 +19,72 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _restore_tracks(host: VcpiCore, data: dict, errors: list[str]):
-    for idx, track_data in enumerate(data.get("tracks", [])):
-        if idx >= NUM_TRACKS:
-            break
+@dataclass(frozen=True)
+class RestoreResult:
+    errors: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
+class RestoreApplyError(RuntimeError):
+    """Restore failed after touching the live set."""
+
+
+def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> RestoreResult:
+    """Replace the live set; track/device failures remain visible to the caller."""
+    master = host.master_route if plan.keep_master else plan.master
+    if master and plan.cue and master.conflicts(plan.cue):
+        raise ValueError("headphone_cue.device channels overlap connections.audio_output")
+
+    was_running = host.engine.running
+    previous_master = host.preferred_master_route
+    previous_cue = host.cue.snapshot()
+    errors, warnings = [], []
+    host.pause_outputs()
+    try:
+        if plan.bpm is not None:
+            host.timeline.bpm = plan.bpm
+        if "link" not in plan.skip_settings:
+            try:
+                (host.start_link if plan.link_enabled else host.stop_link)()
+            except Exception as exc:
+                warnings.append(f"link state: {exc}")
+        if "clock_source" not in plan.skip_settings:
+            host.timeline.select_source(plan.clock_source)
+        if plan.master_gain is not None:
+            host.engine.set_master_gain(plan.master_gain)
+        host.preferred_master_route = master
+        host.cue.restore_settings(level=plan.cue_level, mix=plan.cue_mix,
+                                  route=plan.cue, armed=plan.cue_armed)
+
+        for index, track in enumerate(host.engine.tracks):
+            if track is not None and (index >= len(plan.tracks) or plan.tracks[index] is None):
+                host.remove_instrument(index)
+        _restore_tracks(host, plan.tracks, errors)
+        _restore_master_effects(host, plan.master_effects, errors)
+        _restore_routing(host, plan.routing)
+        host.sequencer.restore(plan.sequences)
+        host.track_focus.select(plan.focus)
+        _restore_connections(host, plan.connections, warnings,
+                             start_audio=start_audio and "output" not in plan.skip_settings,
+                             skip_settings=plan.skip_settings)
+    except Exception as exc:
+        # A late application failure must not strand a previously active output.
+        host.preferred_master_route = previous_master
+        host.cue.restore_settings(level=previous_cue.level, mix=previous_cue.mix,
+                                  route=previous_cue.preferred_route,
+                                  armed=previous_cue.preferred_armed, error=previous_cue.error)
+        if was_running:
+            try:
+                for issue in host.resume_outputs():
+                    logger.warning("[Session] Could not restore previous output: %s", issue)
+            except Exception:
+                logger.exception("[Session] Could not restore previous outputs")
+        raise RestoreApplyError(str(exc)) from exc
+    return RestoreResult(tuple(errors), tuple(warnings))
+
+
+def _restore_tracks(host: VcpiCore, tracks, errors: list[str]):
+    for idx, track_data in enumerate(tracks):
         if track_data is None:
             continue
         track_kind = track_data.get("kind")
@@ -61,7 +125,7 @@ def _restore_tracks(host: VcpiCore, data: dict, errors: list[str]):
             )
             if track_kind != "deck":
                 _restore_plugin_state(host, idx, track_data)
-            title = track.deck.get("track_title") or track.name
+            title = (track.deck.get("track_title") or track.name) if track_kind == "deck" else track.name
             logger.info("[session] track %d: %s", idx + 1, title)
 
             for fx_data in track_data.get("effects", []):
@@ -75,13 +139,16 @@ def _restore_tracks(host: VcpiCore, data: dict, errors: list[str]):
 
         except Exception as e:
             errors.append(f"track {idx + 1} ({track_kind}) '{plugin_path}': {e}")
+            # A failed replacement must not leave the old session's source live.
+            if host.engine.tracks[idx] is not None:
+                host.remove_instrument(idx)
 
 
-def _restore_master_effects(host: VcpiCore, data: dict, errors: list[str]):
+def _restore_master_effects(host: VcpiCore, effects, errors: list[str]):
     # A loaded session replaces the bus; retaining it doubles effects on reload.
     for effect_index in reversed(range(len(host.engine.master_effects))):
         host.remove_effect(None, effect_index)
-    for fx_data in data.get("master_effects", []):
+    for fx_data in effects:
         try:
             host.load_effect(fx_data["path"], None, fx_data.get("name"))
             _restore_plugin_state(
@@ -90,33 +157,23 @@ def _restore_master_effects(host: VcpiCore, data: dict, errors: list[str]):
             errors.append(f"master fx '{fx_data.get('path')}': {e}")
 
 
-def _restore_routing(host: VcpiCore, data: dict, errors: list[str]):
-    """Restore routing stored as one-based channel and track numbers."""
-    for ch_str, track_num in data.get("routing", {}).items():
-        try:
-            ch_internal = int(ch_str) - 1
-            track_internal = int(track_num) - 1
-            host.route(ch_internal, track_internal)
-        except Exception as e:
-            errors.append(f"route ch {ch_str} -> track {track_num}: {e}")
-
-
-def _restore_sequences(host: VcpiCore, data: dict):
-    seq_data = data.get("sequences")
-    if isinstance(seq_data, list):
-        host.sequencer.restore(seq_data)
+def _restore_routing(host: VcpiCore, routing: dict[int, int]):
+    before = host.channel_map
+    for channel in before.keys() - routing.keys():
+        host.unroute(channel)
+    for channel, track in routing.items():
+        if before.get(channel) != track:
+            host.route(channel, track)
 
 
 def _restore_connections(
     host: VcpiCore,
-    data: dict,
+    connections: dict,
     errors: list[str],
     *,
     start_audio: bool,
     skip_settings,
 ):
-    connections = data.get("connections", {})
-
     # Maximum retries and delay for USB devices that may not be ready at boot.
     max_retries = 3
     retry_delay = 2.0  # seconds
@@ -145,17 +202,26 @@ def _restore_connections(
 
     midi_inputs = connections.get("midi_inputs") if "midi_input" not in skip_settings else None
     if isinstance(midi_inputs, list):
+        for port_name in host.midi_input_names:
+            if port_name not in midi_inputs:
+                host.close_midi_input(port_name)
         already_open = set(host.midi_input_names)
-        for port_name in midi_inputs:
-            if port_name in already_open:
-                logger.debug("[Session] MIDI in '%s' already open, skipping", port_name)
-                continue
-            _restore_port(f"MIDI in '{port_name}'", port_name, host.open_midi_input)
+        for port_name in dict.fromkeys(midi_inputs):
+            if port_name not in already_open:
+                _restore_port(f"MIDI in '{port_name}'", port_name, host.open_midi_input)
 
-    if "midimix_input" not in skip_settings:
-        _restore_port("MIDI mix in", connections.get("midi_mix_in"), host.open_mixer_midi)
-    if "midimix_output" not in skip_settings:
-        _restore_port("MIDI mix out", connections.get("midi_mix_out"), host.open_mixer_midi_out)
+    for option, field, label, active, close, opener in (
+        ("midimix_input", "midi_mix_in", "MIDI mix in", host.mixer_midi_name,
+         host.midimix.close_input, host.open_mixer_midi),
+        ("midimix_output", "midi_mix_out", "MIDI mix out", host.mixer_midi_out_name,
+         host.midimix.close_output, host.open_mixer_midi_out),
+    ):
+        if option not in skip_settings and field in connections and connections[field] != active:
+            value = connections[field]
+            if value is None:
+                close()
+            else:
+                _restore_port(label, value, opener)
     if "beatstep_input" not in skip_settings:
         target = connections.get("beatstep_in")
         host.preferred_beatstep_input = target

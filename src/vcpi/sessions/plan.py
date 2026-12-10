@@ -1,0 +1,126 @@
+"""Validate the on-disk session before touching the live set."""
+
+from dataclasses import dataclass
+from typing import Any
+
+from vcpi.audio.cue import DEFAULT_CUE_STATUS
+from vcpi.audio.routes import AudioRoute
+from vcpi.link import validate_bpm
+from vcpi.models import NUM_TRACKS
+
+from .snapshot import SESSION_VERSION
+
+
+@dataclass(frozen=True)
+class RestorePlan:
+    focus: int
+    bpm: float | None
+    clock_source: str
+    link_enabled: bool
+    master_gain: float | None
+    master: AudioRoute | None
+    keep_master: bool
+    cue: AudioRoute | None
+    cue_armed: bool
+    cue_level: float
+    cue_mix: float
+    tracks: list[dict[str, Any] | None]
+    master_effects: list[dict[str, Any]]
+    routing: dict[int, int]
+    sequences: list[Any]
+    connections: dict[str, Any]
+    skip_settings: frozenset[str]
+
+
+def _object(value, field):
+    if not isinstance(value, dict):
+        raise ValueError(f"{field} must be an object")
+    return value
+
+
+def _array(value, field, *, entries=None):
+    if not isinstance(value, list):
+        raise ValueError(f"{field} must be an array")
+    if entries is not None and not all(isinstance(item, entries) for item in value):
+        raise ValueError(f"{field} contains an invalid entry")
+    return value
+
+
+def _number(value, field, maximum):
+    if type(value) not in (int, float) or not 0 <= value <= maximum:
+        raise ValueError(f"{field} must be a number between 0 and {maximum:g}")
+    return value
+
+
+def _route(value, field):
+    try:
+        return AudioRoute.from_saved(value)
+    except ValueError as exc:
+        raise ValueError(f"{field}: {exc}") from exc
+
+
+def parse_session(data, skip_settings=()) -> RestorePlan:
+    data = _object(data, "session")
+    version = data.get("version")
+    if type(version) is not int or version != SESSION_VERSION:
+        raise ValueError(f"Unsupported session version {version!r}; only format {SESSION_VERSION} is supported")
+
+    skip_settings = frozenset(skip_settings)
+    focus = data.get("focus", 1)
+    if type(focus) is not int or not 1 <= focus <= NUM_TRACKS:
+        raise ValueError(f"focus must be an integer between 1 and {NUM_TRACKS}")
+    bpm = validate_bpm(data["bpm"]) if "bpm" in data and "bpm" not in skip_settings else None
+    clock_source = data.get("clock_source", "auto")
+    if "clock_source" not in skip_settings and clock_source not in ("auto", "internal", "link", "beatstep"):
+        raise ValueError("clock_source must be auto, internal, link, or beatstep")
+    link_enabled = data.get("link_enabled", False)
+    if "link" not in skip_settings and type(link_enabled) is not bool:
+        raise ValueError("link_enabled must be a boolean")
+    master_gain = (_number(data["master_gain"], "master_gain", 3.4028234663852886e38)
+                   if "master_gain" in data else None)
+
+    tracks = _array(data.get("tracks", []), "tracks", entries=(dict, type(None)))
+    if len(tracks) > NUM_TRACKS:
+        raise ValueError(f"tracks must contain at most {NUM_TRACKS} entries")
+    for i, track in enumerate(tracks, 1):
+        if track is None:
+            continue
+        _array(track.get("effects", []), f"track {i} effects", entries=dict)
+        if track.get("kind") == "deck":
+            deck = track.get("deck")
+            if isinstance(deck, dict) and type(deck.get("sync_filter", True)) is not bool:
+                raise ValueError("deck sync_filter must be a boolean")
+    master_effects = _array(data.get("master_effects", []), "master_effects", entries=dict)
+    sequences = _array(data.get("sequences", []), "sequences")
+
+    channels = {str(n) for n in range(1, 17)}
+    routing = {}
+    for channel, track in _object(data.get("routing", {}), "routing").items():
+        if channel not in channels or type(track) is not int or not 1 <= track <= NUM_TRACKS:
+            raise ValueError(f"invalid MIDI routing: channel {channel!r} to track {track!r}")
+        routing[int(channel) - 1] = track - 1
+
+    connections = _object(data.get("connections", {}), "connections")
+    if "midi_inputs" in connections and "midi_input" not in skip_settings:
+        ports = _array(connections["midi_inputs"], "connections.midi_inputs", entries=str)
+        if not all(port.strip() for port in ports):
+            raise ValueError("connections.midi_inputs must contain nonempty port names")
+    for field, option in (("midi_mix_in", "midimix_input"), ("midi_mix_out", "midimix_output"),
+                          ("beatstep_in", "beatstep_input"), ("xonek2_in", None), ("xonek2_out", None)):
+        port = connections.get(field)
+        if option not in skip_settings and port is not None and not isinstance(port, str):
+            raise ValueError(f"connections.{field} must be a port name or null")
+
+    cue = _object(data.get("headphone_cue", {}), "headphone_cue")
+    cue_level = _number(cue.get("level", DEFAULT_CUE_STATUS.level), "headphone_cue.level", 1)
+    cue_mix = _number(cue.get("mix", DEFAULT_CUE_STATUS.mix), "headphone_cue.mix", 1)
+    cue_device = _route(cue.get("device"), "headphone_cue.device")
+    cue_armed = cue.get("armed", False)
+    if type(cue_armed) is not bool or (cue_armed and cue_device is None):
+        raise ValueError("headphone_cue.armed must be a boolean and needs a device when true")
+    master = None if "output" in skip_settings else _route(connections.get("audio_output"), "connections.audio_output")
+    keep_master = "output" not in skip_settings and "audio_output" not in connections
+
+    return RestorePlan(focus - 1, bpm, clock_source, link_enabled, master_gain,
+                       master, keep_master, cue_device, cue_armed, cue_level, cue_mix,
+                       tracks, master_effects, routing, sequences, connections, skip_settings)

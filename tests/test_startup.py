@@ -324,6 +324,20 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(host.mixer_midi_out_name, "MIDI Mix")
         self.assertEqual(LinkHardware.created_tempos, [151])
 
+    def test_application_failure_reopens_live_output_and_preserves_checkpoint(self):
+        self.session(master_gain=0.6)
+        original = self.path.read_text()
+        host = self.boot()
+        host.start_audio("Built-in")
+        named = self.path.with_name("named.json")
+        named.write_text(json.dumps({"version": 4, "routing": {"1": 1}}))
+        with patch.object(host, "route", side_effect=RuntimeError("MIDI routing unavailable")):
+            with self.assertRaisesRegex(RuntimeError, "MIDI routing unavailable"):
+                host.restore_session(str(named))
+        self.assertEqual(host.audio_output_name, "Built-in")
+        host.shutdown()
+        self.assertEqual(self.path.read_text(), original)
+
     def test_rejected_startup_checkpoint_survives_autosave_and_shutdown(self):
         for original in ('{"version": 999, "master_gain": 0.6}\n', '{"version":'):
             with self.subTest(original=original):

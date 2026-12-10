@@ -24,6 +24,7 @@ from vcpi.timeline import MusicalTimeline
 from vcpi.midi import list_midi_input_ports, list_midi_output_ports, resolve_midi_index
 from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
 from vcpi.resources import configured_patches_root
+from vcpi.sessions.restore import RestoreApplyError
 
 
 logger = logging.getLogger(__name__)
@@ -791,14 +792,22 @@ class VcpiCore:
         p = Path(path) if path else self.session_path
         with self._audio_device_lock:
             try:
-                session_module.restore(self, p, start_audio=start_audio, skip_settings=skip_settings)
-            except Exception:
-                if path is None and not self._checkpoint_blocked:
-                    self._checkpoint_blocked = True
-                    logger.warning("[Session] Automatic saves disabled to preserve %s", p)
+                result = session_module.restore(self, p, start_audio=start_audio, skip_settings=skip_settings)
+            except BaseException as exc:
+                if path is None or isinstance(exc, RestoreApplyError) or not isinstance(exc, Exception):
+                    self._block_checkpoint()
                 raise
-            if path is None:
-                self._checkpoint_blocked = False
+            if result is not None:
+                if result.errors:
+                    self._block_checkpoint()
+                else:
+                    self._checkpoint_blocked = False
+            return result
+
+    def _block_checkpoint(self):
+        if not self._checkpoint_blocked:
+            self._checkpoint_blocked = True
+            logger.warning("[Session] Automatic saves disabled to preserve %s", self.session_path)
 
     # -- shutdown ------------------------------------------------------------
 

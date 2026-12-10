@@ -16,6 +16,7 @@ from vcpi.link import LinkSync
 from vcpi.models import NUM_TRACKS, InstrumentTrack, ScreenPages
 from vcpi.presentation.banner import _build_startup_info
 from vcpi.sessions import persistence
+from vcpi.sessions.restore import RestoreResult
 from vcpi.timeline import MusicalTimeline
 
 
@@ -379,7 +380,7 @@ class CLICommandTests(unittest.TestCase):
             automatic = home / "custom-autosave.json"
             self.host.loaded_session_path = None
             self.host.save_session = lambda path=automatic: persistence.save(self.host, path)
-            self.host.restore_session = Mock()
+            self.host.restore_session = Mock(return_value=RestoreResult())
             self.engine.sync_state = Mock()
             with patch.dict("os.environ", HOME=directory), \
                     patch("vcpi.commands.assets.Path.cwd", return_value=work), \
