@@ -203,7 +203,7 @@ class StartupScreenTests(unittest.TestCase):
             return len(data)
 
         clock = SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None)
-        sampler = "vcpi.presentation.screen_dashboard"
+        sampler = "vcpi.presentation.screen_state"
         with patch.object(stopping, "wait", wait), patch("vcpi.presentation.turing_smart_screen.time", clock), \
                 patch(f"{sampler}.psutil.cpu_percent", side_effect=cpu_samples), \
                 patch(f"{sampler}.psutil.virtual_memory", side_effect=[
@@ -240,8 +240,8 @@ class StartupScreenTests(unittest.TestCase):
 
         clock = SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None)
         with (patch.object(stopping, "wait", wait), patch("vcpi.presentation.turing_smart_screen.time", clock),
-              patch("vcpi.presentation.screen_dashboard.psutil.cpu_percent", side_effect=OSError),
-              patch("vcpi.presentation.screen_dashboard.psutil.virtual_memory", side_effect=OSError)):
+              patch("vcpi.presentation.screen_state.psutil.cpu_percent", side_effect=OSError),
+              patch("vcpi.presentation.screen_state.psutil.virtual_memory", side_effect=OSError)):
             _show_dashboard(write, host, stopping)
 
         # After the initial pause, send only the title region at 4 Hz.

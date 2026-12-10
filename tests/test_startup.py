@@ -18,7 +18,7 @@ from vcpi.host import VcpiCore
 from vcpi.link import LinkSync, validate_bpm
 from vcpi.main import _boot_host, _build_parser
 from vcpi.models import InstrumentTrack
-from vcpi.presentation.screen_dashboard import DecksState, TrackState, screen_state
+from vcpi.presentation.screen_state import DecksState, TrackState, screen_state
 
 
 def route_data(name, channels=(1, 2)):

@@ -10,7 +10,8 @@ from vcpi.host import VcpiCore
 from vcpi.link import LinkSync
 from vcpi.midi import MidiOutPort
 from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
-from vcpi.presentation.screen_dashboard import Dashboard, PlaylistState, screen_state
+from vcpi.presentation.screen_dashboard import Dashboard
+from vcpi.presentation.screen_state import PlaylistState, screen_state
 from vcpi.timeline import MusicalTimeline
 
 

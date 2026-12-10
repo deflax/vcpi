@@ -6,12 +6,13 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from vcpi.models import ScreenPages, TrackFocus
-from vcpi.presentation.screen_dashboard import (
-    DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip,
-    OutputRow, PlaylistRow, PlaylistState, ResourceReading, ResourceUsage, ScreenSampler, SvgDashboard, TrackState,
-)
+from vcpi.presentation.screen_dashboard import SvgDashboard
 from vcpi.presentation.screen_session import SessionColumn, SessionState
 from vcpi.presentation.screen_signal_check import SignalCheckState
+from vcpi.presentation.screen_state import (
+    DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip,
+    OutputRow, PlaylistRow, PlaylistState, ResourceReading, ResourceUsage, ScreenSampler, TrackState,
+)
 
 _NS = {"s": "http://www.w3.org/2000/svg"}
 
@@ -87,7 +88,7 @@ class ScreenSvgTests(unittest.TestCase):
                                engine=SimpleNamespace(tracks=(None,), underruns=0))
         sampler = ScreenSampler(host)
         dashboard = SvgDashboard()
-        module = "vcpi.presentation.screen_dashboard.psutil"
+        module = "vcpi.presentation.screen_state.psutil"
         with patch(f"{module}.cpu_percent", side_effect=[0, 80, 80.1, 79.9]), \
                 patch(f"{module}.virtual_memory", side_effect=[
                     SimpleNamespace(percent=value) for value in (80, 81, 80, 80)

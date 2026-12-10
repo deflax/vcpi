@@ -147,7 +147,8 @@ def _usb_writer() -> Iterator[_ScreenConnection | None]:
 
 def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event,
                     check_connected: Callable[[], None] | None = None) -> None:
-    from vcpi.presentation.screen_dashboard import Dashboard, ScreenSampler, rgb565
+    from vcpi.presentation.screen_dashboard import Dashboard, rgb565
+    from vcpi.presentation.screen_state import ScreenSampler
 
     dashboard = Dashboard((_WIDTH, _HEIGHT))
     sampler = ScreenSampler(host)

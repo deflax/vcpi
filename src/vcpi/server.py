@@ -437,7 +437,8 @@ class VcpiServer:
 
 def run_server(host: VcpiCore, sock_path: str | None = None, *, autosave_interval: int):
     """Convenience entry point used by ``main.py``."""
-    from vcpi.presentation.screen_dashboard import ScreenSampler, SvgDashboard
+    from vcpi.presentation.screen_dashboard import SvgDashboard
+    from vcpi.presentation.screen_state import ScreenSampler
     from vcpi.presentation.screen_web import WebDisplay
 
     path = Path(sock_path) if sock_path else DEFAULT_SOCK_PATH

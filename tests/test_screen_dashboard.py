@@ -20,13 +20,14 @@ from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.deck_bank import read_song_labels
 from vcpi.link import LinkSync
 from vcpi.models import InstrumentTrack, ScreenPages, SourceControl, TrackFocus
-from vcpi.presentation.screen_dashboard import (
-    Dashboard, DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip, Notice,
-    OutputRow, PlaylistState, ResourceReading, ResourceUsage, SvgDashboard, TrackState, UnderrunMonitor, dashboard_state,
-    mixer_state, rgb565, screen_state,
-)
+from vcpi.presentation.screen_dashboard import Dashboard, SvgDashboard, rgb565
 from vcpi.presentation.screen_session import SessionState
 from vcpi.presentation.screen_signal_check import SignalCheckState
+from vcpi.presentation.screen_state import (
+    DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip, Notice,
+    OutputRow, PlaylistState, ResourceReading, ResourceUsage, TrackState, UnderrunMonitor, dashboard_state,
+    mixer_state, screen_state,
+)
 from vcpi.timeline import MusicalTimeline
 
 if TYPE_CHECKING:
@@ -128,8 +129,8 @@ class ScreenDashboardTests(unittest.TestCase):
         ui = Dashboard((480, 320))
         healthy = DashboardState("170.0", "Internal", "RUNNING", 5, 0,
                                  OutputRow("Studio USB", "ON"), _CLOSED_CUE, 10, 0)
-        alert = healthy._replace(clock_health=Notice("HOLDOVER", "#ffc673"),
-                                 warning=Notice("Recent audio underrun", "#ffc673"))
+        alert = healthy._replace(clock_health=Notice("HOLDOVER", "warning"),
+                                 warning=Notice("Recent audio underrun", "warning"))
         for before, after in ((healthy, alert), (alert, healthy)):
             (x0, y0, clock), (x1, y1, warning) = ui.updates(after, before)
             self.assertEqual((x0 % 32, x1 % 32, clock.width % 32, warning.width % 32), (0, 0, 0, 0))
