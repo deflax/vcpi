@@ -66,7 +66,7 @@ def main():
         ])
         # Large JUCE translation units can exhaust memory on small machines.
         jobs = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "2")
-        run_build_step(["cmake", "--build", str(build), "--parallel", jobs])
+        run_build_step(["cmake", "--build", str(build), "--config", "Release", "--parallel", jobs])
     except subprocess.CalledProcessError as error:
         return error.returncode if error.returncode > 0 else 1
     except OSError as error:

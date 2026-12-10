@@ -1,6 +1,7 @@
 """A copied checkout must build without reusing absolute-path CMake state."""
 
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
@@ -52,6 +53,29 @@ class RelocatedBuildTests(unittest.TestCase):
             copied_build = relocated / original_build.relative_to(original)
             self.assertEqual((copied_build / "CMakeCache.txt").read_bytes(), original_cache)
             self.assertEqual((original_build / "CMakeCache.txt").read_bytes(), original_cache)
+
+
+    @unittest.skipUnless(shutil.which("ninja"), "requires Ninja Multi-Config")
+    def test_multi_config_build_produces_release_artifact(self):
+        with tempfile.TemporaryDirectory(prefix="vcpi-build-config-") as directory:
+            checkout = Path(directory)
+            source = checkout / "src" / "engine"
+            source.mkdir(parents=True)
+            shutil.copy2(ROOT / "build_native.py", checkout / "build_native.py")
+            (source / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.22)\n"
+                "project(config_probe NONE)\n"
+                'add_custom_target(config_probe ALL COMMAND "${CMAKE_COMMAND}" '
+                '-E touch "${CMAKE_BINARY_DIR}/built-$<CONFIG>")\n'
+            )
+            result = subprocess.run(
+                [sys.executable, str(checkout / "build_native.py")], cwd=checkout,
+                env={**os.environ, "CMAKE_GENERATOR": "Ninja Multi-Config"},
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((native_build_directory(checkout) / "built-Release").is_file())
+            self.assertFalse((native_build_directory(checkout) / "built-Debug").exists())
 
 
 if __name__ == "__main__":
