@@ -22,7 +22,7 @@ from vcpi.controllers.bindings import (
     ControlBinding, cached_value, deck_loop_bars_from_cc,
     input_availability, parameter_range, parameter_value, supported_parameter,
 )
-from vcpi.controllers.held_midi import HeldMidi
+from vcpi.controllers.held_midi import HeldMidi, HeldNudges
 from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, DECK_LOOP_SIZES, deck_loop_bars_label, playlist_by_bpm
 
 
@@ -108,7 +108,7 @@ def _effect_binding(track, ordinal):
 
 class BeatStepProController:
     def __init__(self, engine, timeline, track_focus, screen_pages: ScreenPages, *,
-                 profile: BeatStepProProfile = DEFAULT_PROFILE):
+                 profile: BeatStepProProfile = DEFAULT_PROFILE, nudges=None):
         self._engine = engine
         self._timeline = timeline
         self.profile = profile
@@ -132,6 +132,7 @@ class BeatStepProController:
         self._pad_targets = {}  # pad ordinal -> original (track, generation)
         self._holds = {}  # (channel, index, generation) -> pressed pad ordinals
         self._instruments = HeldMidi(engine)
+        self._nudges = nudges if nudges is not None else HeldNudges(engine)
         self._pending = {}  # (index, generation, field) -> (observed, requested)
         self._last_rotary = {}  # (index, generation, rotary) -> absolute value
         self._trim_pickup = None  # (track index, generation, last CC, engaged)
@@ -299,7 +300,7 @@ class BeatStepProController:
                 if matches(ch, index):
                     held = self._holds.pop(key)
                     if held & {4, 5}:
-                        self._engine.enqueue_param_change(index, "nudge", 0.0, generation=generation)
+                        self._nudges.update(self, *key)
             for pad, (index, generation) in list(self._pad_targets.items()):
                 if matches(self.profile.control_channel, index):
                     self._pad_targets.pop(pad)
@@ -467,8 +468,7 @@ class BeatStepProController:
             held.discard(pad)
         action = PAD_ACTIONS[pad]
         if pad in (4, 5):
-            value = float((5 in held) - (4 in held))
-            self._engine.enqueue_param_change(index, "nudge", value, generation=generation)
+            self._nudges.update(self, *key, 4 in held, 5 in held)
         elif pressed:
             if action == "sync":
                 observed = bool(track.deck.get("sync", False))

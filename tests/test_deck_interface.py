@@ -10,8 +10,10 @@ from unittest.mock import Mock
 
 from rich.console import Console
 
+from vcpi.audio.control import AudioEngine
 from vcpi.audio.cue import HeadphoneCue
 from vcpi.controllers.akai_midimix import KNOB_CCS, MUTE_NOTES, MidiMixController
+from vcpi.controllers.held_midi import HeldNudges
 from vcpi.controllers.midi_input import MidiInputController
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot, apply_deck_status
 from vcpi.commands.cli import HostCLI
@@ -373,6 +375,30 @@ class DeckMidiTests(unittest.TestCase):
         self.send(0x91, 64, 0)
         self.assertEqual([msg.type for _, msg, _ in self.engine.midi], ["note_on", "note_off"])
         self.assertTrue(all((index, generation) == (1, 8) for index, _, generation in self.engine.midi))
+
+    def test_failed_deck_can_be_unrouted_and_reassigned_without_worker_rpc(self):
+        routes = AudioEngine.__new__(AudioEngine)
+        failed = SimpleNamespace(source_type="deck", midi_channels={0, 1},
+                                 render_owner=Mock(request=Mock(side_effect=RuntimeError("failed"))))
+        target = SimpleNamespace(midi_channels=set())
+        routes.tracks = [failed, target]
+        routes.channel_map = {0: 0, 1: 0}
+        routes.unroute(0)
+        routes.route(1, 1)
+        self.assertEqual(routes.channel_map, {1: 1})
+        self.assertEqual((failed.midi_channels, target.midi_channels), (set(), {1}))
+
+    def test_unrouting_one_input_preserves_other_inputs_held_nudge(self):
+        self.engine.channel_map[1] = 0
+        shared = HeldNudges(self.engine)
+        first = MidiInputController(self.engine, nudges=shared)
+        second = MidiInputController(self.engine, nudges=shared)
+        first.on_midi(([0x90, 63, 1], 0))
+        second.on_midi(([0x91, 64, 1], 0))
+        with first.route_change(0), second.route_change(0):
+            del self.engine.channel_map[0]
+        second.close()
+        self.assertEqual(self.engine.commands, [(0, "nudge", v, 7) for v in (-1, 0, 1, 0)])
 
     def test_reroute_flushes_each_note_and_pedal_only_on_retired_channel(self):
         for index in (0, 1):

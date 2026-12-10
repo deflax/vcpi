@@ -359,7 +359,7 @@ class DeckOwnerTests(unittest.TestCase):
         engine.set_track_state(0, gain=0.5)
         self.assertEqual(engine.tracks[0].gain, 0.5)
 
-    def test_cached_status_updates_while_stopped_and_route_removal_clears_nudge(self):
+    def test_cached_status_updates_while_stopped_and_unroute_preserves_unrelated_nudge(self):
         engine = self.remote()
         engine.request("load_deck", track_index=0,
                        catalog=make_catalog("set", self.entries, sync_filter=False))
@@ -370,7 +370,7 @@ class DeckOwnerTests(unittest.TestCase):
         engine.unroute(2)
         with engine.state_lock:
             ready = engine._state_condition.wait_for(
-                lambda: engine.tracks[0].deck["nudge"] == 0, timeout=5)
+                lambda: engine.tracks[0].deck["nudge"] == 1, timeout=5)
         self.assertTrue(ready)
         engine.set_parameter(0, "index", 4)
         with engine.state_lock:

@@ -97,7 +97,6 @@ class AudioEngine:
             raise ValueError(f"track must be 1-{NUM_TRACKS}")
         previous = self.channel_map.get(midi_channel)
         if previous is not None and self.tracks[previous] is not None:
-            self._clear_deck_nudge(previous)
             self.tracks[previous].midi_channels.discard(midi_channel)
         self.channel_map[midi_channel] = track_index
         if self.tracks[track_index] is not None:
@@ -106,17 +105,7 @@ class AudioEngine:
     def unroute(self, midi_channel):
         index = self.channel_map.pop(midi_channel, None)
         if index is not None and self.tracks[index] is not None:
-            self._clear_deck_nudge(index)
             self.tracks[index].midi_channels.discard(midi_channel)
-
-    def _clear_deck_nudge(self, index):
-        track = self.tracks[index]
-        if track.source_type != "deck":
-            return
-        if track.render_owner is not None:
-            track.render_owner.request("set_parameter", name="nudge", value=0)
-        else:
-            self.set_parameter(index, "nudge", 0)
 
     def _control_track(self, index):
         if not isinstance(index, int) or not 0 <= index < NUM_TRACKS:

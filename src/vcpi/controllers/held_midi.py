@@ -1,5 +1,7 @@
 """Per-input note and damper ownership; callers serialize with route changes."""
 
+from threading import Lock
+
 from vcpi.deps import mido
 
 
@@ -52,3 +54,25 @@ class HeldMidi:
             return False
         self.engine.enqueue_midi(index, message, generation=track.generation)
         return True
+
+
+class HeldNudges:
+    """Combine momentary generic and BeatStep nudges across input ports."""
+
+    def __init__(self, engine):
+        self._engine = engine
+        self._lock = Lock()
+        self._targets = {}
+
+    def update(self, source, channel, index, generation, down=False, up=False):
+        with self._lock:
+            target = index, generation
+            holds = self._targets.setdefault(target, {})
+            if down or up:
+                holds[source, channel] = (down, up)
+            else:
+                holds.pop((source, channel), None)
+            value = any(up for _, up in holds.values()) - any(down for down, _ in holds.values())
+            if not holds:
+                del self._targets[target]
+            self._engine.enqueue_param_change(index, "nudge", float(value), generation=generation)

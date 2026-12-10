@@ -13,7 +13,7 @@ from threading import RLock
 from typing import Optional
 
 from vcpi.controllers.bindings import deck_loop_bars_from_cc
-from vcpi.controllers.held_midi import HeldMidi
+from vcpi.controllers.held_midi import HeldMidi, HeldNudges
 from vcpi.deck_bank import playlist_by_bpm
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.midi import MidiInPort
@@ -35,13 +35,14 @@ DECK_LOOP_BARS_CC = 22
 class MidiInputController:
     """Forward MIDI input from any device into routed instrument tracks."""
 
-    def __init__(self, engine, label: str = "MIDI-in"):
+    def __init__(self, engine, label: str = "MIDI-in", *, nudges=None):
         self._engine = engine
         self._port = MidiInPort()
         self.label = label  # human-readable name for logging / status
         self._deck_holds: dict[tuple[int, int, int], set[int]] = {}
         self._deck_lock = RLock()
         self._instruments = HeldMidi(engine)
+        self._nudges = nudges if nudges is not None else HeldNudges(engine)
 
     @property
     def port_name(self) -> Optional[str]:
@@ -80,15 +81,7 @@ class MidiInputController:
                 continue
             held = self._deck_holds.pop(key)
             if held.intersection((63, 64)):
-                self._engine.enqueue_param_change(
-                    index, "nudge", self._deck_nudge(index, generation), generation=generation)
-
-    def _deck_nudge(self, index, generation):
-        notes = set()
-        for (_, held_index, held_generation), held in self._deck_holds.items():
-            if (held_index, held_generation) == (index, generation):
-                notes.update(held)
-        return float((64 in notes) - (63 in notes))
+                self._nudges.update(self, held_channel, index, generation)
 
     def _handle_deck_midi(self, track_index, track, msg):
         generation = track.generation
@@ -97,7 +90,8 @@ class MidiInputController:
         # the replacement. Host lifecycle hooks clear live holds before routing.
         for old in list(self._deck_holds):
             if old[1] == track_index and old[2] != generation:
-                self._deck_holds.pop(old)
+                if self._deck_holds.pop(old).intersection((63, 64)):
+                    self._nudges.update(self, *old)
         if msg.type in ("note_on", "note_off") and msg.note in DECK_NOTE_BINDINGS:
             held = self._deck_holds.setdefault(key, set())
             pressed = msg.type == "note_on" and msg.velocity > 0
@@ -108,9 +102,7 @@ class MidiInputController:
                 held.discard(msg.note)
             if msg.note in (63, 64):
                 if pressed != was_pressed:
-                    self._engine.enqueue_param_change(
-                        track_index, "nudge", self._deck_nudge(track_index, generation),
-                        generation=generation)
+                    self._nudges.update(self, *key, 63 in held, 64 in held)
             elif pressed and not was_pressed:
                 self._engine.enqueue_deck_command(
                     track_index, DECK_NOTE_BINDINGS[msg.note], generation=generation)
