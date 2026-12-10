@@ -63,13 +63,13 @@ def signal_check_state(host: VcpiCore) -> SignalCheckState:
         tracks = engine.tracks
         track = tracks[index]
         running, failure = cached_audio_health(engine)
-        running = running and host.master_route is not None
+        running = running and host.outputs.master_route is not None
         blockers = track_blockers(track, first_solo(tracks), running, failure,
                                   engine.master_gain, detailed=True)
         reason, severity = next(blockers, ("no known blocker", "neutral"))
         notice = " ".join(reason.split())
         audio = "Failed" if failure else "Running" if running else "Stopped"
-        device = format_audio_route(host.master_route if running else None)
+        device = format_audio_route(host.outputs.master_route if running else None)
         stages = (
             ("MIDI input", _midi_path(host, index, track is not None and track.source_type == "deck")),
             ("Source", _source_text(track)),

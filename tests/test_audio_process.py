@@ -150,7 +150,7 @@ class AudioProcessTests(unittest.TestCase):
         ):
             with (
                 self.subTest(cue=cue),
-                patch.object(self.host.cue, "snapshot", return_value=cue),
+                patch.object(self.host.outputs.cue, "snapshot", return_value=cue),
                 patch.object(type(self.host.engine), "running", new_callable=PropertyMock, return_value=True),
                 patch("vcpi.presentation.signal_flow.cached_audio_health", return_value=(True, None)),
             ):
@@ -362,7 +362,7 @@ class AudioProcessTests(unittest.TestCase):
         self.assertTrue(restored.engine.tracks[15].solo)
         self.assertEqual(restored.channel_map, {15: 15})
         self.assertEqual(restored.engine.master_gain, 0.7)
-        self.assertIsNone(restored.audio_output_name)
+        self.assertIsNone(restored.outputs.master_name)
 
     def test_native_session_chunks_round_trip_all_rpc_targets_without_parameter_replay(self):
         plugin_path = self.native_bundle("plugdata.vst3", "PLUGDATA_VST3_PATH")

@@ -207,7 +207,7 @@ def _complete_inspection(ctx):
             return choices(("input", "output", "master", "cue"))
         if args[0] not in ("master", "cue") or len(args) > 3:
             return empty
-        devices = ctx.host.audio_devices("output")  # cached only; never refresh on Tab
+        devices = ctx.host.outputs.devices("output")  # cached only; never refresh on Tab
         if len(args) == 1:
             endpoints = (device["selector"] for device in devices
                          if device["selector"] is not None and device["max_output_channels"] >= 2)

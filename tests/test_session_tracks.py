@@ -97,12 +97,12 @@ class TrackSessionTests(unittest.TestCase):
     def test_patch_eq_survives_session_snapshot_and_restore(self):
         host = Mock()
         host.channel_map = {}
-        host.preferred_master_route = None
+        host.outputs.preferred_master_route = None
         host.preferred_xonek2_ports = {"input": None, "output": None}
         host.engine.state_lock = nullcontext()
         host.engine.master_effects = []
         host.track_focus = TrackFocus()
-        host.cue = HeadphoneCue(host.engine, host.track_focus)
+        host.outputs.cue = HeadphoneCue(host.engine, host.track_focus)
         for kind in ("vcv", "pd"):
             with self.subTest(kind=kind):
                 track = InstrumentTrack(
@@ -238,13 +238,13 @@ class TrackSessionTests(unittest.TestCase):
             focus.select(3)
             host = SimpleNamespace(
                 track_focus=focus, engine=SimpleNamespace(running=True),
-                stop_audio=Mock(), timeline=SimpleNamespace(bpm=123))
+                outputs=SimpleNamespace(pause=Mock()), timeline=SimpleNamespace(bpm=123))
             for value in (0, NUM_TRACKS + 1, -1, True, False, 1.0, "1", None):
                 with self.subTest(value=value):
                     path.write_text(json.dumps({"version": 4, "focus": value, "bpm": 99}))
                     with self.assertRaisesRegex(ValueError, "focus"):
                         restore(host, path)
-                    host.stop_audio.assert_not_called()
+                    host.outputs.pause.assert_not_called()
                     self.assertTrue(host.engine.running)
                     self.assertEqual(host.timeline.bpm, 123)
                     self.assertEqual(focus.snapshot()[0], 3)

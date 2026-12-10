@@ -289,9 +289,9 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> Dashboa
     engine = host.engine
     failure = engine.failure
     running = engine.running and not failure
-    master_on = running and host.master_route is not None
+    master_on = running and host.outputs.master_route is not None
     master_status = "FAILED" if failure else "ON" if master_on else "STOPPED"
-    output = format_audio_route(host.master_route) if master_on else "No device open"
+    output = format_audio_route(host.outputs.master_route) if master_on else "No device open"
     warning = None
     if failure:
         warning = Notice(f"Audio: {' '.join(failure.split())}", _RED)
@@ -308,7 +308,7 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> Dashboa
         whole_beat = floor(sample.beat)
         beat = whole_beat + 1
         bar_phase = whole_beat % _BAR_BEATS
-    cue = host.cue.snapshot()
+    cue = host.outputs.cue.snapshot()
     cue_route = cue.route or cue.preferred_route
     if cue.error:
         cue_status = "FAILED"

@@ -209,18 +209,18 @@ class StartupTests(unittest.TestCase):
         self.assertTrue(host.link.enabled)
         self.assertEqual(host.engine.master_gain, 0.45)
         self.assertEqual((host.sample_rate, host.buffer_size), (44100, 512))
-        self.assertEqual(host.preferred_master_route, AudioRoute("Studio Output", "Test", (4, 3)))
+        self.assertEqual(host.outputs.preferred_master_route, AudioRoute("Studio Output", "Test", (4, 3)))
         self.assertTrue(host.engine.running)
         self.assertEqual(host.engine.opened_outputs, ["Studio Output"])
         self.assertEqual(host.engine.opened_pairs, [(4, 3)])
-        self.assertEqual(host.audio_output_name, "Studio Output")
+        self.assertEqual(host.outputs.master_name, "Studio Output")
 
     def test_periodic_scan_recovers_late_master_by_name_and_backend(self):
         self.session(connections={"audio_output": route_data("Studio Output", (4, 3))})
         with patch.object(DeviceEngine, "outputs", ("Built-in",)), \
                 self.assertLogs("vcpi.sessions.persistence", "WARNING"):
             host = self.boot()
-        self.assertIsNone(host.audio_output_name)
+        self.assertIsNone(host.outputs.master_name)
         studio = dict(host.engine.audio_devices[0], name="Studio Output", index=9)
         wrong_backend = dict(studio, hostapi_name="Other")
         opened = threading.Event()
@@ -238,19 +238,19 @@ class StartupTests(unittest.TestCase):
                 opened.set()
 
         with patch.object(host.engine, "request", side_effect=signal_open), \
-                patch("vcpi.host._AUDIO_RETRY_INTERVAL", 0.01), \
-                patch("vcpi.host.cue_audio._probe_devices", side_effect=[
+                patch("vcpi.audio.outputs._AUDIO_RETRY_INTERVAL", 0.01), \
+                patch("vcpi.audio.outputs.cue_audio._probe_devices", side_effect=[
                     [wrong_backend], RuntimeError("probe busy"), [studio], [studio],
                 ]) as probe:
             try:
-                host.start_audio_recovery()
+                host.outputs.start_recovery()
                 self.assertTrue(opened.wait(2), "late master was not opened")
             finally:
-                host._stop_audio_recovery()
-            host._retry_audio_outputs()
+                host.outputs.stop_recovery()
+            host.outputs.retry_pending()
         self.assertEqual(probe.call_count, 4)
         self.assertEqual(attempts, 2)
-        self.assertEqual(host.audio_output_name, "Studio Output")
+        self.assertEqual(host.outputs.master_name, "Studio Output")
         self.assertEqual(host.engine.opened_outputs, ["Studio Output"])
         self.assertEqual(host.engine.opened_pairs, [(4, 3)])
 
@@ -259,10 +259,10 @@ class StartupTests(unittest.TestCase):
         with patch.object(DeviceEngine, "outputs", ("Built-in",)), \
                 self.assertLogs("vcpi.main", "WARNING"):
             host = self.boot("--output", "Studio Output")
-        self.assertIsNone(host.audio_output_name)
+        self.assertIsNone(host.outputs.master_name)
         studio = dict(host.engine.audio_devices[0], name="Studio Output", index=9)
-        with patch("vcpi.host.cue_audio._probe_devices", return_value=[studio]):
-            host._retry_audio_outputs()
+        with patch("vcpi.audio.outputs.cue_audio._probe_devices", return_value=[studio]):
+            host.outputs.retry_pending()
         self.assertEqual(host.engine.opened_outputs, ["Studio Output"])
         self.assertEqual(host.engine.opened_pairs, [(1, 2)])
 
@@ -274,22 +274,22 @@ class StartupTests(unittest.TestCase):
         studio = dict(host.engine.audio_devices[0], name="Studio Output", index=9)
 
         def stop_during_scan():
-            host.stop_audio()
+            host.outputs.stop_master()
             return [studio]
 
-        with patch("vcpi.host.cue_audio._probe_devices", side_effect=stop_during_scan) as probe:
-            host._retry_audio_outputs()
-            host._retry_audio_outputs()
+        with patch("vcpi.audio.outputs.cue_audio._probe_devices", side_effect=stop_during_scan) as probe:
+            host.outputs.retry_pending()
+            host.outputs.retry_pending()
         self.assertEqual(probe.call_count, 1)
         self.assertEqual(host.engine.opened_outputs, [])
-        self.assertIsNone(host.preferred_master_route)
+        self.assertIsNone(host.outputs.preferred_master_route)
 
     def test_periodic_scan_respects_a_session_loaded_without_audio(self):
         self.session(connections={"audio_output": route_data("Studio Output")})
         host = self.boot("--no-restore")
         host.restore_session(start_audio=False)
-        with patch("vcpi.host.cue_audio._probe_devices", return_value=host.engine.audio_devices) as probe:
-            host._retry_audio_outputs()
+        with patch("vcpi.audio.outputs.cue_audio._probe_devices", return_value=host.engine.audio_devices) as probe:
+            host.outputs.retry_pending()
         probe.assert_not_called()
         self.assertEqual(host.engine.opened_outputs, [])
 
@@ -311,7 +311,7 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(host.engine.opened_outputs, ["Studio Output"])
         self.assertTrue(host.engine.running)
         self.assertEqual((host.sample_rate, host.buffer_size), (48000, 256))
-        self.assertEqual(host.audio_output_name, "Studio Output")
+        self.assertEqual(host.outputs.master_name, "Studio Output")
 
     def test_omitted_midi_connections_restore_and_link_uses_explicit_tempo(self):
         self.session(bpm=83, link_enabled=True, connections={
@@ -328,13 +328,13 @@ class StartupTests(unittest.TestCase):
         self.session(master_gain=0.6)
         original = self.path.read_text()
         host = self.boot()
-        host.start_audio("Built-in")
+        host.outputs.start_master("Built-in")
         named = self.path.with_name("named.json")
         named.write_text(json.dumps({"version": 4, "routing": {"1": 1}}))
         with patch.object(host, "route", side_effect=RuntimeError("MIDI routing unavailable")):
             with self.assertRaisesRegex(RuntimeError, "MIDI routing unavailable"):
                 host.restore_session(str(named))
-        self.assertEqual(host.audio_output_name, "Built-in")
+        self.assertEqual(host.outputs.master_name, "Built-in")
         host.shutdown()
         self.assertEqual(self.path.read_text(), original)
 
@@ -360,7 +360,7 @@ class StartupTests(unittest.TestCase):
         host = self.boot("--no-restore")
         self.assertEqual(host.link.bpm, 120)
         self.assertFalse(host.link.enabled)
-        self.assertIsNone(host.preferred_master_route)
+        self.assertIsNone(host.outputs.preferred_master_route)
         self.assertEqual(host.engine.opened_outputs, [])
         explicit = self.boot("--no-restore", "--bpm", "142", "--link", "--output", "Built-in")
         self.assertTrue(explicit.link.enabled)
@@ -544,30 +544,30 @@ class StartupTests(unittest.TestCase):
 
     def test_named_route_survives_reordering_and_explicit_stop_clears_it(self):
         host = self.boot("--no-restore")
-        host.start_audio("Studio Output", (3, 4))
+        host.outputs.start_master("Studio Output", (3, 4))
         host.save_session()
         self.assertEqual(json.loads(self.path.read_text())["connections"]["audio_output"],
                          route_data("Studio Output", (3, 4)))
         with patch.object(DeviceEngine, "outputs", tuple(reversed(DeviceEngine.outputs))):
             restored = self.boot()
-            self.assertEqual(restored.audio_output_name, "Studio Output")
+            self.assertEqual(restored.outputs.master_name, "Studio Output")
             self.assertEqual(restored.engine.audio_output_index, 0)
             self.assertEqual(restored.engine.opened_pairs, [(3, 4)])
         with self.assertRaises(ValueError):
-            restored.start_audio("unavailable")
-        self.assertEqual(restored.master_route, AudioRoute("Studio Output", "Test", (3, 4)))
-        restored.stop_audio()
+            restored.outputs.start_master("unavailable")
+        self.assertEqual(restored.outputs.master_route, AudioRoute("Studio Output", "Test", (3, 4)))
+        restored.outputs.stop_master()
         restored.save_session()
         self.assertIsNone(json.loads(self.path.read_text())["connections"]["audio_output"])
         self.assertFalse(self.boot().engine.running)
 
     def test_shutdown_saves_active_output_for_automatic_restart(self):
         host = self.boot("--no-restore")
-        host.start_audio("Built-in")
+        host.outputs.start_master("Built-in")
         host.shutdown()
         restored = self.boot()
         self.assertTrue(restored.engine.running)
-        self.assertEqual(restored.audio_output_name, "Built-in")
+        self.assertEqual(restored.outputs.master_name, "Built-in")
         self.assertEqual(restored.engine.opened_outputs, ["Built-in"])
 
     def test_fresh_or_unselected_session_leaves_audio_stopped(self):
@@ -583,17 +583,17 @@ class StartupTests(unittest.TestCase):
 
     def test_runtime_load_disables_saved_link_and_retains_running_default_output(self):
         host = self.boot("--no-restore", "--link")
-        host.start_audio("Studio Output")
+        host.outputs.start_master("Studio Output")
         self.session(bpm=97, link_enabled=False)
         host.restore_session()
         self.assertFalse(host.link.enabled)
         self.assertEqual(host.link.bpm, 97)
         self.assertTrue(host.engine.running)
-        self.assertEqual(host.audio_output_name, "Studio Output")
+        self.assertEqual(host.outputs.master_name, "Studio Output")
 
     def test_invalid_saved_tempo_rejected_before_mutating_live_state(self):
         host = self.boot("--no-restore")
-        host.start_audio("Studio Output")
+        host.outputs.start_master("Studio Output")
         for value in (0, -1, float("nan"), float("inf"), "bad", None):
             with self.subTest(value=value):
                 self.session(bpm=value, master_gain=0.1)

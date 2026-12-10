@@ -43,7 +43,7 @@ class _CachedEngine:
 class CompletionProtocolTests(unittest.TestCase):
     def setUp(self):
         self.engine = _CachedEngine()
-        self.host = SimpleNamespace(engine=self.engine, audio_devices=lambda direction: self.engine.audio_devices)
+        self.host = SimpleNamespace(engine=self.engine, outputs=SimpleNamespace(devices=lambda direction: self.engine.audio_devices))
         self.server = VcpiServer(cast(VcpiCore, cast(object, self.host)))
         self.sock, peer = socket.socketpair()
         self.sock.settimeout(2)

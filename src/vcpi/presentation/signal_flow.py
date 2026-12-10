@@ -186,8 +186,8 @@ def _build_flow_snapshot(host, engine):
     sample = host.timeline.cached_snapshot
     sequencer_running = host.sequencer._running and sample.running
     clock = f"{sample.active_source}; {_value(sample.bpm)} BPM; {sample.status}"
-    master_live = running and host.master_route is not None
-    output = format_audio_route(host.master_route if master_live else None)
+    master_live = running and host.outputs.master_route is not None
+    output = format_audio_route(host.outputs.master_route if master_live else None)
     backend = engine.backend_label or "not opened"
     audio_state = "failed" if failure else "running" if running else "stopped"
     master_state = audio_state if master_live or failure else "stopped"
@@ -343,7 +343,7 @@ def _build_flow_snapshot(host, engine):
                   ["Stream", stream, "output only"], ["Master", f"{master_chain} -> gain {_value(master_gain)}", "gain zero" if master_gain == 0 else "track sum -> output"],
                   ["Problems", failure or ("audio stopped" if not running else "none cached"), audio_state]]
     audio_states = [audio_token, None, None, "warning" if master_gain == 0 else None, audio_token]
-    cue = host.cue.snapshot()
+    cue = host.outputs.cue.snapshot()
     cue_device = format_audio_route(cue.route if running else None)
     if cue.error:
         cue_state, cue_token = cue.error, "error"

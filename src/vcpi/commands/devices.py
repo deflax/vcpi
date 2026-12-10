@@ -22,7 +22,7 @@ def quote_endpoint(name):
 
 
 def _audio_devices(ctx, direction):
-    devices = ctx.host.audio_devices(direction, refresh=True)
+    devices = ctx.host.outputs.devices(direction, refresh=True)
     if not devices:
         ctx.emit(f"  No audio {direction} devices found.")
     for device in devices:
@@ -52,18 +52,18 @@ def audio(ctx, arg):
                     ctx.emit("Error: output channels must be integers (left, right)")
                     ctx.emit(f"Usage: {usage}")
                     return
-                start = host.start_audio if role == "master" else host.start_cue
+                start = host.outputs.start_master if role == "master" else host.outputs.start_cue
                 start(endpoint, channels)
             case ["master", "stop"]:
-                host.stop_audio()
+                host.outputs.stop_master()
             case ["cue", "stop"]:
-                host.stop_cue()
+                host.outputs.stop_cue()
             case ["cue", "on" | "off" as setting]:
-                host.cue.arm(setting == "on")
+                host.outputs.cue.arm(setting == "on")
             case ["cue", "level", value]:
-                host.cue.set_level(float(value))
+                host.outputs.cue.set_level(float(value))
             case ["cue", "mix", value]:
-                host.cue.set_mix(float(value))
+                host.outputs.cue.set_mix(float(value))
             case ["cue"]:
                 pass
             case _:

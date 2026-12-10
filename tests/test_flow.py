@@ -64,13 +64,12 @@ class FlowTests(unittest.TestCase):
         )
         self.host = SimpleNamespace(
             engine=self.engine, channel_map=self.engine.channel_map,
-            master_route=AudioRoute("Output", "ALSA"),
             midi_inputs=[SimpleNamespace(port_name="Keyboard")],
             midimix=SimpleNamespace(input_port_name="Mixer", output_port_name=None, bank_offset=0),
             sequencer=SimpleNamespace(banks=[SequenceBank([60], linked_track=15)] + [None]*15,
                                       _running=True),
             link=LinkSync(),
-            cue=SimpleNamespace(snapshot=CueStatus),
+            outputs=SimpleNamespace(master_route=AudioRoute("Output", "ALSA"), cue=SimpleNamespace(snapshot=CueStatus)),
         )
         self.host.timeline = MusicalTimeline(self.host.link)
         self.host.track_focus = TrackFocus()
@@ -386,11 +385,11 @@ class FlowTests(unittest.TestCase):
 
     def test_headphone_cue_failure_does_not_mark_master_failed(self):
         self.track.muted = True
-        self.host.cue.snapshot = lambda: CueStatus(route=AudioRoute("K2", "ALSA"), armed=True)
+        self.host.outputs.cue.snapshot = lambda: CueStatus(route=AudioRoute("K2", "ALSA"), armed=True)
         cue = next(row for row in self.rows("audio") if row[0] == "Headphone cue")
         self.assertIn("Track 1: Lead; pre-fader; level 0.1", cue[-1])
         self.assertNotIn("silent", cue[-1])
-        self.host.cue.snapshot = lambda: CueStatus(error="cue output disconnected")
+        self.host.outputs.cue.snapshot = lambda: CueStatus(error="cue output disconnected")
         rows = {row[0]: row[1:] for row in self.rows("audio")}
         self.assertEqual(rows["Headphone cue"][-1], "cue output disconnected")
         self.assertEqual(rows["Master output"][-1], "running")

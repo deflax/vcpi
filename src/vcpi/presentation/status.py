@@ -24,12 +24,12 @@ def format_audio_route(route) -> str:
 
 
 def format_master_output(host: VcpiCore) -> str:
-    return format_audio_route(host.master_route if host.engine.running else None)
+    return format_audio_route(host.outputs.master_route if host.engine.running else None)
 
 
 def format_headphone_cue(host: VcpiCore) -> str:
     """Describe the cached headphone output without querying either audio process."""
-    cue = host.cue.snapshot()
+    cue = host.outputs.cue.snapshot()
     if cue.route is None or not host.engine.running:
         return f"closed | {cue.error}" if cue.error else "closed"
 
@@ -113,7 +113,7 @@ def render_status(host: VcpiCore) -> str:
     rows.append(("Audio owner", f"PID {engine.owner_pid} (output mixer and master effects)"))
     rows.append(("Audio failure", str(failure) if failure else "(none)"))
     rows.append(("Master output", format_master_output(host)))
-    rows.append(("Preferred master", format_audio_route(host.preferred_master_route)))
+    rows.append(("Preferred master", format_audio_route(host.outputs.preferred_master_route)))
     rows.append(("Backend", engine.backend_label))
     rows.append(("Output realtime", format_realtime(engine.output_realtime)))
     rows.append(("Headphone cue", format_headphone_cue(host)))

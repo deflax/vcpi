@@ -31,15 +31,15 @@ class RestoreApplyError(RuntimeError):
 
 def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> RestoreResult:
     """Replace the live set; track/device failures remain visible to the caller."""
-    master = host.master_route if plan.keep_master else plan.master
+    master = host.outputs.master_route if plan.keep_master else plan.master
     if master and plan.cue and master.conflicts(plan.cue):
         raise ValueError("headphone_cue.device channels overlap connections.audio_output")
 
     was_running = host.engine.running
-    previous_master = host.preferred_master_route
-    previous_cue = host.cue.snapshot()
+    previous_master = host.outputs.preferred_master_route
+    previous_cue = host.outputs.cue.snapshot()
     errors, warnings = [], []
-    host.pause_outputs()
+    host.outputs.pause()
     try:
         if plan.bpm is not None:
             host.timeline.bpm = plan.bpm
@@ -52,8 +52,8 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
             host.timeline.select_source(plan.clock_source)
         if plan.master_gain is not None:
             host.engine.set_master_gain(plan.master_gain)
-        host.preferred_master_route = master
-        host.cue.restore_settings(level=plan.cue_level, mix=plan.cue_mix,
+        host.outputs.preferred_master_route = master
+        host.outputs.cue.restore_settings(level=plan.cue_level, mix=plan.cue_mix,
                                   route=plan.cue, armed=plan.cue_armed)
 
         for index, track in enumerate(host.engine.tracks):
@@ -69,13 +69,13 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
                              skip_settings=plan.skip_settings)
     except Exception as exc:
         # A late application failure must not strand a previously active output.
-        host.preferred_master_route = previous_master
-        host.cue.restore_settings(level=previous_cue.level, mix=previous_cue.mix,
+        host.outputs.preferred_master_route = previous_master
+        host.outputs.cue.restore_settings(level=previous_cue.level, mix=previous_cue.mix,
                                   route=previous_cue.preferred_route,
                                   armed=previous_cue.preferred_armed, error=previous_cue.error)
         if was_running:
             try:
-                for issue in host.resume_outputs():
+                for issue in host.outputs.resume():
                     logger.warning("[Session] Could not restore previous output: %s", issue)
             except Exception:
                 logger.exception("[Session] Could not restore previous outputs")
@@ -239,4 +239,4 @@ def _restore_connections(
             host.preferred_xonek2_ports[direction] = target
             _restore_port(f"Xone:K2 {direction}", target, partial(host.open_xonek2_midi, direction))
     if start_audio:
-        errors.extend(host.resume_outputs())
+        errors.extend(host.outputs.resume())

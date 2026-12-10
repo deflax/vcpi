@@ -89,18 +89,18 @@ class RouteReplacementTests(unittest.TestCase):
         with patch('vcpi.host.RemoteAudioEngine', return_value=self.engine):
             self.host = VcpiCore()
         self.addCleanup(self.host.shutdown, save=False)
-        self.host.start_audio('USB', (2, 1))
+        self.host.outputs.start_master('USB', (2, 1))
 
     def test_failed_open_reopens_previous_role_and_channel_order(self):
         with self.assertRaisesRegex(ValueError, 'DAC unavailable'):
-            self.host.start_audio('DAC')
+            self.host.outputs.start_master('DAC')
         self.assertEqual(self.active, 'USB')
-        self.assertEqual(self.host.master_route, AudioRoute('USB', 'ALSA', (2, 1)))
+        self.assertEqual(self.host.outputs.master_route, AudioRoute('USB', 'ALSA', (2, 1)))
 
     def test_failed_rollback_retains_saved_identity_but_not_an_active_master(self):
         self.available.clear()
-        with self.assertLogs('vcpi.host', level='ERROR'), self.assertRaises(ValueError):
-            self.host.start_audio('DAC')
+        with self.assertLogs('vcpi.audio.outputs', level='ERROR'), self.assertRaises(ValueError):
+            self.host.outputs.start_master('DAC')
         self.assertIsNone(self.active)
-        self.assertIsNone(self.host.master_route)
-        self.assertEqual(self.host.preferred_master_route, AudioRoute('USB', 'ALSA', (2, 1)))
+        self.assertIsNone(self.host.outputs.master_route)
+        self.assertEqual(self.host.outputs.preferred_master_route, AudioRoute('USB', 'ALSA', (2, 1)))

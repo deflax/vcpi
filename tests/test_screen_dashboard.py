@@ -43,7 +43,7 @@ class ScreenDashboardTests(unittest.TestCase):
             status="waiting for clock",
         ))
         engine = SimpleNamespace(running=False, failure="owner exited", audio_output_name="USB Audio")
-        host = SimpleNamespace(timeline=timeline, engine=engine, cue=SimpleNamespace(snapshot=CueStatus))
+        host = SimpleNamespace(timeline=timeline, engine=engine, outputs=SimpleNamespace(master_route=None, cue=SimpleNamespace(snapshot=CueStatus)))
         state = dashboard_state(cast("VcpiCore", host))
         self.assertEqual((state.clock, state.master_output), ("Internal", OutputRow("No device open", "FAILED")))
         assert state.clock_health is not None and state.warning is not None
@@ -53,7 +53,7 @@ class ScreenDashboardTests(unittest.TestCase):
         sample = SimpleNamespace(bpm=170.0, active_source="internal", source="internal",
                                  status="internal", running=True)
         host = cast("VcpiCore", SimpleNamespace(timeline=SimpleNamespace(cached_snapshot=sample),
-                                                cue=SimpleNamespace(snapshot=CueStatus),
+                                                outputs=SimpleNamespace(master_route=None, cue=SimpleNamespace(snapshot=CueStatus)),
                                                 engine=SimpleNamespace(audio_output_name=None,
                                                                        running=False, failure=None, tracks=())))
         for beat, expected in ((-0.25, (0, 3)), (0.0, (1, 0)), (0.99, (1, 0)),
@@ -70,7 +70,7 @@ class ScreenDashboardTests(unittest.TestCase):
         link = SimpleNamespace(num_peers=0)
         engine = SimpleNamespace(audio_output_name=None, running=False, failure=None, tracks=())
         host = cast("VcpiCore", SimpleNamespace(timeline=SimpleNamespace(cached_snapshot=sample),
-                                                link=link, engine=engine, cue=SimpleNamespace(snapshot=CueStatus)))
+                                                link=link, engine=engine, outputs=SimpleNamespace(master_route=None, cue=SimpleNamespace(snapshot=CueStatus))))
         for active, source, status, confirmed, peers, expected in (
             ("link", "auto", "holdover", True, 2, "2 PEERS"),
             ("link", "link", "link", True, 1, "1 PEER"),
@@ -96,8 +96,7 @@ class ScreenDashboardTests(unittest.TestCase):
                                  failure="audio callback stopped making progress; owner stopped",
                                  tracks=[None, track])
         host = cast("VcpiCore", SimpleNamespace(timeline=SimpleNamespace(cached_snapshot=sample),
-                                                master_route=AudioRoute("Studio USB", "ALSA"),
-                                                engine=engine, cue=SimpleNamespace(snapshot=CueStatus)))
+                                                engine=engine, outputs=SimpleNamespace(master_route=AudioRoute("Studio USB", "ALSA"), cue=SimpleNamespace(snapshot=CueStatus))))
 
         def warning():
             notice = dashboard_state(host, recent_underrun=True).warning
@@ -184,8 +183,7 @@ class ScreenDashboardTests(unittest.TestCase):
         phones = AudioRoute("USB Headphones", "ALSA")
         engine = SimpleNamespace(running=True, failure=None, audio_output_name="Master DAC", tracks=())
         host = cast("VcpiCore", SimpleNamespace(timeline=SimpleNamespace(cached_snapshot=sample),
-                                                master_route=AudioRoute("Master DAC", "ALSA"),
-                                                engine=engine, cue=SimpleNamespace(snapshot=lambda: cue)))
+                                                engine=engine, outputs=SimpleNamespace(master_route=AudioRoute("Master DAC", "ALSA"), cue=SimpleNamespace(snapshot=lambda: cue))))
         ui = Dashboard((480, 320))
         before = dashboard_state(host)
         self.assertEqual(before.cue_output, _CLOSED_CUE)
@@ -220,7 +218,7 @@ class ScreenDashboardTests(unittest.TestCase):
             screen_pages=ScreenPages(), track_focus=TrackFocus(),
             timeline=SimpleNamespace(cached_snapshot=sample),
             engine=SimpleNamespace(running=False, failure=None, audio_output_name=None, tracks=()),
-            cue=SimpleNamespace(snapshot=lambda: cue),
+            outputs=SimpleNamespace(master_route=None, cue=SimpleNamespace(snapshot=lambda: cue)),
         ))
         ui = Dashboard((480, 320))
         before = screen_state(host)
@@ -718,7 +716,7 @@ class ScreenDashboardTests(unittest.TestCase):
                                  master_gain=1.0, master_effects=[], audio_output_name="Stage Box",
                                  audio_output_index=3)
         host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus, engine=engine,
-                                               master_route=AudioRoute("Stage Box", "ALSA"),
+                                               outputs=SimpleNamespace(master_route=AudioRoute("Stage Box", "ALSA")),
                                                channel_map={0: 1}, midi_inputs=[],
                                                sequencer=SimpleNamespace(banks=[]),
                                                beatstep=SimpleNamespace(input_port_name=None)))

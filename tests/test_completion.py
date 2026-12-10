@@ -47,10 +47,9 @@ class CompletionTests(unittest.TestCase):
         )
         self.host = SimpleNamespace(
             engine=self.engine, midi_input_names=["Open A", "Open B"],
-            audio_devices=lambda direction: [
+            outputs=SimpleNamespace(devices=lambda direction: [
                 entry for entry in self.engine.audio_devices if entry[f"max_{direction}_channels"]
-            ],
-            start_audio=self.forbidden, stop_audio=self.forbidden,
+            ], start_master=self.forbidden, stop_master=self.forbidden),
             load_vcv_patch=self.forbidden, load_pd_patch=self.forbidden, load_effect=self.forbidden,
             open_midi_input=self.forbidden, close_midi_input=self.forbidden,
         )

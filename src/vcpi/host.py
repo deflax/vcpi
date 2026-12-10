@@ -15,9 +15,7 @@ from vcpi.controllers.midi_input import MidiInputController
 from vcpi.controllers.beatstep_pro import BeatStepProController
 from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.audio.client import RemoteAudioEngine
-from vcpi.audio.cue import HeadphoneCue
-from vcpi.audio import cue as cue_audio
-from vcpi.audio.routes import AudioRoute, directional_catalog, resolve_output
+from vcpi.audio.outputs import OutputRouting
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
@@ -28,8 +26,6 @@ from vcpi.sessions.restore import RestoreApplyError
 
 
 logger = logging.getLogger(__name__)
-_AUDIO_RETRY_INTERVAL = 2.0
-
 
 
 class VcpiCore:
@@ -37,15 +33,6 @@ class VcpiCore:
                  session_path: Optional[str] = None):
         self.sample_rate = sample_rate
         self.buffer_size = buffer_size
-        self.master_route: AudioRoute | None = None
-        self.preferred_master_route: AudioRoute | None = None
-        self._primary = None  # (backend-qualified endpoint, master pair, integrated cue pair)
-        self._audio_catalog = None
-        self._audio_probe_lock = threading.Lock()
-        self._master_override: str | None = None  # An explicit selector not yet resolved.
-        self._outputs_paused = False
-        self._audio_recovery_stop = threading.Event()
-        self._audio_recovery_thread: threading.Thread | None = None
         session_module = importlib.import_module("vcpi.sessions.persistence")
         self.session_path = Path(session_path) if session_path else session_module.DEFAULT_SESSION_PATH
         self._checkpoint_blocked = False
@@ -60,7 +47,6 @@ class VcpiCore:
         self._controller_check_at = 0.0
         self.controller_discovery_enabled = False
         self._controller_lock = threading.RLock()
-        self._audio_device_lock = threading.RLock()
         self._shutdown_lock = threading.Lock()
         self._shutdown = False
         self._note_lock = threading.Lock()
@@ -69,8 +55,7 @@ class VcpiCore:
         self._deck_clock_thread: threading.Thread | None = None
         self.engine = RemoteAudioEngine(sample_rate, buffer_size)
         try:
-            self.cue = HeadphoneCue(self.engine, self.track_focus,
-                                    on_integrated_failure=self._retire_failed_cue)
+            self.outputs = OutputRouting(self.engine, self.track_focus)
             self.engine.on_control_activity = pages.activity
             self.link = LinkSync()
             self.timeline = MusicalTimeline(self.link)
@@ -79,9 +64,9 @@ class VcpiCore:
                 self.engine, self.timeline, self.track_focus, self.screen_pages)
             self.midimix = MidiMixController(
                 self.engine, self.track_focus, on_bank_change=lambda: pages.activity("mixer"))
-            self.xonek2 = XoneK2Controller(self.engine, self.timeline, self.track_focus, pages, self.cue)
+            self.xonek2 = XoneK2Controller(self.engine, self.timeline, self.track_focus, pages, self.outputs.cue)
             self.engine.on_deck_jump = self.xonek2.flash_jump
-            self.track_focus.add_listener(self.cue.follow_focus)
+            self.track_focus.add_listener(self.outputs.cue.follow_focus)
             self.track_focus.add_listener(self._follow_track_focus)
             self.engine.add_state_listener(self.midimix.refresh_leds)
             self.track_focus.add_listener(self.xonek2.refresh_leds)
@@ -162,11 +147,6 @@ class VcpiCore:
     @property
     def mixer_midi_out_name(self) -> Optional[str]:
         return self.midimix.output_port_name
-
-    @property
-    def audio_output_name(self) -> Optional[str]:
-        """Active master, never the device clocking a cue-only configuration."""
-        return self.master_route.name if self.master_route and self.engine.running else None
 
     @staticmethod
     def _midi_name(port, direction, restoring=False):
@@ -527,237 +507,6 @@ class VcpiCore:
 
     # -- audio / link --------------------------------------------------------
 
-    def audio_devices(self, direction, *, refresh=False):
-        """List endpoints; refresh in isolation without stopping playback."""
-        if refresh:
-            previous = self._audio_catalog
-            with self._audio_probe_lock:
-                # Share a scan that finished while this caller waited for the probe.
-                if self._audio_catalog is previous:
-                    self._audio_catalog = cue_audio._probe_devices()
-        catalog = self._audio_catalog
-        return directional_catalog(self.engine.audio_devices if catalog is None else catalog, direction)
-
-    def start_audio_recovery(self):
-        """Check for missing outputs without blocking MIDI or deck timing."""
-        self._audio_recovery_thread = threading.Thread(
-            target=self._run_audio_recovery, name="vcpi-audio-recovery", daemon=True)
-        self._audio_recovery_thread.start()
-
-    def _run_audio_recovery(self):
-        while not self._audio_recovery_stop.wait(_AUDIO_RETRY_INTERVAL):
-            self._retry_audio_outputs()
-
-    def _stop_audio_recovery(self):
-        self._audio_recovery_stop.set()
-        thread = self._audio_recovery_thread
-        if thread is not None and thread.ident is not None:
-            thread.join()
-
-    def _audio_outputs_pending(self):
-        cue = self.cue.snapshot()
-        return not self._outputs_paused and (
-            self._master_override is not None
-            or self.preferred_master_route != self.master_route
-            or cue.preferred_route != cue.route
-        )
-
-    def _retry_audio_outputs(self):
-        with self._audio_device_lock:
-            if self._shutdown or not self._audio_outputs_pending() or self.engine.failure is not None:
-                return
-        # Probe in isolation, without holding the route lock over device discovery.
-        try:
-            catalog = self.audio_devices("output", refresh=True)
-        except (OSError, RuntimeError, ValueError) as exc:
-            logger.debug("[Audio] Device discovery failed: %s", exc)
-            return
-        with self._audio_device_lock:
-            # A stop, route change, or session load may have happened during the probe.
-            if self._shutdown or not self._audio_outputs_pending() or self.engine.failure is not None:
-                return
-            master, cue = self.master_route, self.cue.snapshot().route
-            errors = self._restore_available_outputs(catalog)
-            for role, old, active in (
-                ("master", master, self.master_route),
-                ("cue", cue, self.cue.snapshot().route),
-            ):
-                if active is not None and active != old:
-                    logger.info("[Audio] Reconnected %s: %s (%s), channels %d and %d",
-                                role, active.name, active.hostapi_name, *active.channels)
-            if errors:
-                logger.debug("[Audio] Output retry: %s", "; ".join(errors))
-
-    def _apply_outputs(self, master, cue, armed):
-        """Move at most the sinks that actually need a different configuration."""
-        sink = master or cue  # A cue-only primary clocks the graph on the cue device.
-        primary = sink.endpoint if sink else None
-        shared = cue is not None and (master is None or master.shares_device(cue))
-        master_pair = master.channels if master else None
-        cue_pair = cue.channels if shared else None
-        target = (primary, master_pair, cue_pair) if primary else None
-        current = self.cue.snapshot()
-        was_shared = self._primary is not None and self._primary[2] is not None
-        keep_cue = current.route == cue and was_shared == shared
-        if not keep_cue and current.route is not None:
-            self.cue.stop(forget=False)
-
-        if target != self._primary or (target is not None and not self.engine.running):
-            previous, self._primary = self._primary, None
-            self.master_route = None
-            if target is None:
-                self.engine.request("stop_audio")
-            else:
-                pairs = dict(master_channels=master_pair, cue_channels=cue_pair)
-                width = max(*(master_pair or (1, 2)), *(cue_pair or (1, 2)))
-                if (previous and previous[0] == primary and self.engine.running
-                        and width <= self.engine.output_channels):
-                    self.engine.request("set_output_channels", **pairs)
-                else:
-                    self.engine.request("start_audio", output_device=primary, **pairs)
-                self._primary = target
-                self.master_route = master
-
-        if cue is not None:
-            if not keep_cue:
-                self.cue.open(cue, integrated=shared, armed=armed)
-            elif current.armed != armed:
-                self.cue.arm(armed)
-
-    def _set_outputs(self, master, cue, *, armed):
-        if self._shutdown:
-            raise RuntimeError("host is shutting down")
-        if master and cue and master.conflicts(cue):
-            raise ValueError("master and cue channels overlap on this output")
-        old_master, old_cue = self.master_route, self.cue.snapshot()
-        try:
-            self._apply_outputs(master, cue, armed)
-        except Exception as error:
-            # A failed open can have already retired its predecessor. Rebuild
-            # the previous configuration, never just put back its cache.
-            try:
-                self._apply_outputs(old_master, old_cue.route, old_cue.armed)
-            except Exception:
-                logger.exception("[Audio] Could not restore previous outputs")
-                try:
-                    self.cue.stop(forget=False)
-                finally:
-                    self.master_route = self._primary = None
-                    if self.engine.running:
-                        self.engine.request("stop_audio")
-            if self.cue.snapshot().route is None:
-                self.cue.restore_settings(level=old_cue.level, mix=old_cue.mix,
-                                          route=old_cue.preferred_route,
-                                          armed=old_cue.preferred_armed,
-                                          error=str(error) if cue or old_cue.route else old_cue.error)
-            raise
-
-    def _retire_failed_cue(self, failed):
-        # Called off the focus listener and outside the cue lifecycle lock.
-        with self._audio_device_lock:
-            if self._shutdown or self.cue.snapshot() is not failed:
-                return
-            try:
-                self._apply_outputs(self.master_route, None, False)
-            except (ValueError, RuntimeError, OSError):
-                logger.warning("[Cue] Could not retire failed integrated route", exc_info=True)
-
-    def start_audio(self, endpoint, channels=(1, 2)):
-        with self._audio_device_lock:
-            master = resolve_output(self.audio_devices("output"), endpoint, channels)
-            cue = self.cue.snapshot()
-            self._set_outputs(master, cue.route, armed=cue.armed)
-            self.preferred_master_route = master
-            self._master_override = None
-
-    def start_cue(self, endpoint, channels=(1, 2), *, armed=True):
-        with self._audio_device_lock:
-            cue = resolve_output(self.audio_devices("output"), endpoint, channels)
-            self._set_outputs(self.master_route, cue, armed=armed)
-
-    def stop_audio(self):
-        with self._audio_device_lock:
-            cue = self.cue.snapshot()
-            self._set_outputs(None, cue.route, armed=cue.armed)
-            self.preferred_master_route = None
-            self._master_override = None
-
-    def stop_cue(self):
-        with self._audio_device_lock:
-            self._set_outputs(self.master_route, None, armed=False)
-            self.cue.stop()
-
-    def pause_outputs(self):
-        """Retire both sinks before loading session state."""
-        with self._audio_device_lock:
-            self._set_outputs(None, None, armed=False)
-            self._outputs_paused = True
-            self._master_override = None
-
-    def resume_outputs(self, *, master_override=None):
-        """Resume saved routes, retaining any that aren't ready for a later scan."""
-        with self._audio_device_lock:
-            self._outputs_paused = False
-            if master_override is not None:
-                self._master_override = master_override
-            if not self._audio_outputs_pending():
-                return []
-            return self._restore_available_outputs(self.audio_devices("output"))
-
-    def _restore_available_outputs(self, catalog):
-        errors = []
-        current_master = master = self.master_route
-        cue_state = self.cue.snapshot()
-        cue = cue_state.route
-        desired_master = self.preferred_master_route
-        armed = cue_state.preferred_armed
-        if self._master_override is not None or desired_master != current_master:
-            try:
-                if self._master_override is not None:
-                    master = resolve_output(catalog, self._master_override, (1, 2))
-                    self._master_override = None
-                elif desired_master is not None:
-                    master = resolve_output(catalog, desired_master, desired_master.channels)
-                self.preferred_master_route = master
-            except ValueError as exc:
-                errors.append(f"audio master: {exc}")
-        if cue is None and (saved := cue_state.preferred_route) is not None:
-            try:
-                cue = resolve_output(catalog, saved, saved.channels)
-            except ValueError as exc:
-                errors.append(f"audio cue: {exc}")
-        if master and cue and master.conflicts(cue):
-            errors.append("audio cue: master and cue channels overlap on this output")
-            cue = None
-
-        def apply(master, cue, label):
-            try:
-                self._set_outputs(master, cue, armed=armed)
-                return True
-            except (ValueError, RuntimeError, OSError) as exc:
-                errors.append(f"{label}: {exc}")
-                return False
-
-        if master != current_master:
-            # Keep an already-open cue, or open both pairs on one interface at once.
-            if cue and (cue_state.route or master.shares_device(cue)):
-                if apply(master, cue, "audio master" if cue_state.route else "shared audio output"):
-                    return errors
-                if cue_state.route:
-                    return errors  # Rollback kept the existing cue; don't take it down to retry.
-                if apply(master, None, "audio master"):
-                    cue = None  # Retry adding the missing shared cue on the next scan.
-            else:
-                apply(master, None, "audio master")
-        if cue is not None and cue != cue_state.route:
-            apply(self.master_route, cue, "audio cue")
-        if errors and cue_state.preferred_route and self.cue.snapshot().route is None:
-            state = self.cue.snapshot()
-            self.cue.restore_settings(level=state.level, mix=state.mix,
-                                      route=cue_state.preferred_route, armed=armed,
-                                      error="; ".join(errors))
-        return errors
-
     def start_link(self, bpm: Optional[float] = None):
         if bpm is not None:
             self.timeline.bpm = bpm
@@ -780,7 +529,7 @@ class VcpiCore:
         """Save current state to a JSON session file."""
         session_module = importlib.import_module("vcpi.sessions.persistence")
         p = Path(path) if path else self.session_path
-        with self._audio_device_lock:
+        with self.outputs.transaction:
             if path is None and self._checkpoint_blocked:
                 return
             session_module.save(self, p)
@@ -790,7 +539,7 @@ class VcpiCore:
         """Restore a session; startup may defer audio and override saved settings."""
         session_module = importlib.import_module("vcpi.sessions.persistence")
         p = Path(path) if path else self.session_path
-        with self._audio_device_lock:
+        with self.outputs.transaction:
             try:
                 result = session_module.restore(self, p, start_audio=start_audio, skip_settings=skip_settings)
             except BaseException as exc:
@@ -828,12 +577,16 @@ class VcpiCore:
 
     def _close_resources(self):
         """Try every cleanup even when another subsystem has failed."""
-        actions = [self._stop_audio_recovery, self._stop_deck_clock, self._cancel_note_timers]
+        actions = [self._stop_deck_clock, self._cancel_note_timers]
+        outputs = getattr(self, "outputs", None)
+        if outputs is not None:
+            outputs.begin_shutdown()
+            actions.insert(0, outputs.stop_recovery)
         focus = getattr(self, "track_focus", None)
         if focus is not None:
             actions.append(lambda: focus.remove_listener(self._follow_track_focus))
-        cue = getattr(self, "cue", None)
-        if cue is not None:
+        if outputs is not None:
+            cue = outputs.cue
             actions.extend((lambda: focus.remove_listener(cue.follow_focus), cue.stop))
         sequencer = getattr(self, "sequencer", None)
         if sequencer is not None:
@@ -870,10 +623,11 @@ class VcpiCore:
     def shutdown(self, *, save: bool = True):
         """Release all resources, optionally saving a fully initialized session."""
         with self._shutdown_lock:
-            with self._audio_device_lock:
+            with self.outputs.transaction:
                 if self._shutdown:
                     return
                 self._shutdown = True
+                self.outputs.begin_shutdown()
             save_error = None
             if save:
                 try:

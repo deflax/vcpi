@@ -221,7 +221,7 @@ class DeckCLITests(unittest.TestCase):
         self.engine.state_lock = RLock()
         self.engine.master_gain = 1.0
         self.host.channel_map = {0: 0}
-        self.host.preferred_master_route = None
+        self.host.outputs = SimpleNamespace(preferred_master_route=None)
         self.host.preferred_beatstep_input = None
         self.host.preferred_xonek2_ports = {"input": None, "output": None}
         self.host.midi_input_names = []
@@ -233,7 +233,7 @@ class DeckCLITests(unittest.TestCase):
         self.host.timeline = SimpleNamespace(bpm=120, source="auto")
         self.host.sequencer = SimpleNamespace(snapshot=lambda: [])
         self.host.track_focus = TrackFocus()
-        self.host.cue = HeadphoneCue(self.engine, self.host.track_focus)
+        self.host.outputs.cue = HeadphoneCue(self.engine, self.host.track_focus)
         saved = snapshot(self.host)["tracks"][0]
         self.assertNotIn("native_state", saved)
         self.assertEqual(base64.b64decode(saved["effects"][0]["native_state"]), b"effect-state")

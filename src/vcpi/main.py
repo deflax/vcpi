@@ -120,7 +120,7 @@ def _boot_host(args) -> "VcpiCore":
                 logger.warning("session restore failed: %s", e)
 
         if args.output is not None:
-            for error in host.resume_outputs(master_override=args.output):
+            for error in host.outputs.resume(master_override=args.output):
                 logger.warning("audio startup: %s", error)
         if args.link is not None:
             try:
@@ -209,7 +209,7 @@ def _cmd_serve(args):
                 try:
                     host = _boot_host(args)
                     show_dashboard(host)
-                    host.start_audio_recovery()
+                    host.outputs.start_recovery()
                     run_server(host, args.socket, autosave_interval=args.autosave_interval)
                 finally:
                     if host is not None:
