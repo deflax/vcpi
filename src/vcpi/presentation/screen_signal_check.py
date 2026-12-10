@@ -8,9 +8,8 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from vcpi.controllers.beatstep_pro import SEQUENCE_TRACKS
 from vcpi.deck_bank import current_song_label
-from vcpi.presentation.signal_flow import (
-    cached_audio_health, effect_chain, first_solo, plugin_name, track_blockers,
-)
+from vcpi.presentation.health import first_solo, output_health, track_blockers
+from vcpi.presentation.signal_flow import effect_chain, plugin_name
 from vcpi.presentation.status import format_audio_route
 
 if TYPE_CHECKING:
@@ -62,14 +61,14 @@ def signal_check_state(host: VcpiCore) -> SignalCheckState:
     with getattr(engine, "state_lock", nullcontext()):
         tracks = engine.tracks
         track = tracks[index]
-        running, failure = cached_audio_health(engine)
-        running = running and host.outputs.master_route is not None
-        blockers = track_blockers(track, first_solo(tracks), running, failure,
+        health = output_health(host)
+        running, failure = health.master is not None, health.failure
+        blockers = track_blockers(track, first_solo(tracks), health,
                                   engine.master_gain, detailed=True)
         reason, severity = next(blockers, ("no known blocker", "neutral"))
         notice = " ".join(reason.split())
         audio = "Failed" if failure else "Running" if running else "Stopped"
-        device = format_audio_route(host.outputs.master_route if running else None)
+        device = format_audio_route(health.master)
         stages = (
             ("MIDI input", _midi_path(host, index, track is not None and track.source_type == "deck")),
             ("Source", _source_text(track)),

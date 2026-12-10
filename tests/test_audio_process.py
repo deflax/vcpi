@@ -16,7 +16,7 @@ import unittest
 import wave
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import PropertyMock, patch
+from unittest.mock import patch
 
 import numpy as np
 
@@ -151,8 +151,7 @@ class AudioProcessTests(unittest.TestCase):
             with (
                 self.subTest(cue=cue),
                 patch.object(self.host.outputs.cue, "snapshot", return_value=cue),
-                patch.object(type(self.host.engine), "running", new_callable=PropertyMock, return_value=True),
-                patch("vcpi.presentation.signal_flow.cached_audio_health", return_value=(True, None)),
+                patch.object(self.host.engine, "_health", [1, *self.host.engine._health[1:]]),
             ):
                 self.assertIn(f": {expected}", next(
                     line for line in self.command_output("status").splitlines() if "Headphone cue" in line))

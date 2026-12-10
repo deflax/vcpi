@@ -4,6 +4,8 @@ from threading import RLock
 from types import SimpleNamespace
 import unittest
 
+from vcpi.audio.routes import AudioRoute
+from vcpi.audio.cue import CueStatus
 from vcpi.audio_state import PluginSnapshot
 from vcpi.models import InstrumentTrack, NUM_TRACKS, TrackFocus
 from vcpi.presentation.screen_signal_check import signal_check_state
@@ -18,9 +20,11 @@ class SignalCheckTests(unittest.TestCase):
         tracks[5] = self.track
         # No running/failure getters, RPCs, or serialization methods on this cache.
         self.engine = SimpleNamespace(tracks=tracks, state_lock=RLock(), master_effects=[],
-                                      master_gain=1.0, _closed=False, _failure=None, _health=[1],
+                                      master_gain=1.0, _closed=False, _failure=None, _health=[1, 0],
                                       audio_output_name="Stage Box", audio_output_index=3)
         self.host = SimpleNamespace(engine=self.engine, track_focus=TrackFocus(),
+                                    outputs=SimpleNamespace(master_route=AudioRoute("Stage Box", "ALSA"),
+                                                            cue=SimpleNamespace(snapshot=CueStatus)),
                                     channel_map={}, midi_inputs=[], sequencer=SimpleNamespace(banks=[]),
                                     beatstep=SimpleNamespace(input_port_name=None))
         self.host.track_focus.select(5)
@@ -81,6 +85,12 @@ class SignalCheckTests(unittest.TestCase):
         self.engine._health[0] = 1
         self.assert_notice("Muted", "warning")
 
+    def test_running_cue_does_not_unblock_the_focused_master_path(self):
+        self.host.outputs.master_route = None
+        self.host.outputs.cue.snapshot = lambda: CueStatus(route=AudioRoute("Phones", "ALSA"), armed=True)
+        state = self.assert_notice("Master output closed", "warning")
+        self.assertEqual(dict(state.stages)["Output"], "Stopped: closed")
+
     def test_mute_and_solo_block_the_focused_track_not_every_track(self):
         self.engine.tracks[9] = InstrumentTrack("Drums", "", None, source_type="deck", solo=True)
         self.track.muted = True
@@ -116,4 +126,4 @@ class SignalCheckTests(unittest.TestCase):
         self.assertEqual(stages["Source"], "VCV: Pulse / Cardinal")
         self.assertEqual(stages["Track FX"], "Delay -> Reverb; gain 0.8")
         self.assertEqual(stages["Master"], "EQ -> Limiter; gain 0.5")
-        self.assertEqual(stages["Output"], "Running: [3] Stage Box")
+        self.assertEqual(stages["Output"], "Running: Stage Box (ALSA) ch 1 2")

@@ -26,6 +26,7 @@ def _deck_host(*tracks):
     pages = ScreenPages()
     pages.select("decks")
     return SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
+                           timeline=SimpleNamespace(cached_snapshot=SimpleNamespace(bpm=120)),
                            engine=SimpleNamespace(tracks=tracks, underruns=0))
 
 
@@ -182,7 +183,7 @@ class StartupScreenTests(unittest.TestCase):
         host = SimpleNamespace(
             screen_pages=ScreenPages(), track_focus=TrackFocus(),
             outputs=SimpleNamespace(master_route=None, cue=SimpleNamespace(snapshot=CueStatus)),
-            engine=SimpleNamespace(underruns=0, running=False, failure=None, audio_output_name=None, tracks=()),
+            engine=SimpleNamespace(underruns=0, _closed=False, _health=[0, 0], _failure=None, audio_output_name=None, tracks=()),
             timeline=SimpleNamespace(cached_snapshot=SimpleNamespace(
                 bpm=120.0, active_source="internal", source="internal", running=False, beat=0.0, status="internal",
             )),

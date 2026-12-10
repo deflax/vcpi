@@ -30,6 +30,7 @@ class TimelineSnapshot:
     active_source: str
     status: str
     reset_revision: int
+    link_peers: int | None  # None when Link is disabled.
 
 
 class MusicalTimeline:
@@ -78,6 +79,7 @@ class MusicalTimeline:
         self._publish_phase = False
         self._publish_transport = False
         self._link_was_enabled = link.enabled
+        self._link_peers = link.num_peers if link.enabled else None
         self._cached = self._make_snapshot(self._time)
 
     def _position(self, now):
@@ -112,7 +114,7 @@ class MusicalTimeline:
             return self._source
         if self._midi_valid(now):
             return "beatstep"
-        if self.link.enabled and self.link.num_peers:
+        if self._link_peers:
             return "link"
         return "internal"
 
@@ -154,6 +156,7 @@ class MusicalTimeline:
         if self.link.enabled and not self._link_was_enabled and self._active == "beatstep":
             self._publish_phase = self._publish_transport = True
         self._link_was_enabled = self.link.enabled
+        self._link_peers = self.link.num_peers if self.link.enabled else None
         wanted = self._wanted(now)
         if wanted != self._active:
             lost = ((self._active == "beatstep" and not self._midi_valid(now))
@@ -221,7 +224,7 @@ class MusicalTimeline:
             status += f"; acquiring {self._pending[0]} at bar"
         return TimelineSnapshot(self._bpm, self._position(now), now, self._running,
                                 self._revision, self._confirmed, self._source,
-                                self._active, status, self._reset_revision)
+                                self._active, status, self._reset_revision, self._link_peers)
 
     def _cache_snapshot(self, now, *, activity=False):
         previous = self._cached

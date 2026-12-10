@@ -58,7 +58,7 @@ class FlowTests(unittest.TestCase):
         self.track = InstrumentTrack("Lead", "lead.vst3", instrument, effects=[effect], source_type="vcv")
         self.engine = SimpleNamespace(
             tracks=[self.track] + [None] * (NUM_TRACKS - 1), master_effects=[master], master_gain=1.0,
-            channel_map={0: 0, 15: 15}, _failure=None, _closed=False, _health=[1],
+            channel_map={0: 0, 15: 15}, _failure=None, _closed=False, _health=[1, 0],
             audio_output_name="Output", audio_output_index=0, backend_label="", sample_rate=48000,
             buffer_size=256, output_channels=2,
         )
@@ -382,6 +382,16 @@ class FlowTests(unittest.TestCase):
         self.engine._failure = "owner crashed"
         self.assertIn("audio owner failed", self.track_state())
         self.assertEqual(self.section("track1")["cell_states"][0][-1], "error")
+
+    def test_cue_only_clock_does_not_make_the_master_or_track_path_healthy(self):
+        self.host.outputs.master_route = None
+        self.host.outputs.cue.snapshot = lambda: CueStatus(route=AudioRoute("Phones", "ALSA"), armed=True)
+        section = self.section("audio")
+        states = {row[0]: (row[1:], tokens[-1])
+                  for row, tokens in zip(section["rows"], section["cell_states"])}
+        self.assertEqual(states["Master output"], (["closed", "stopped"], "warning"))
+        self.assertEqual(states["Headphone cue"][1], "healthy")
+        self.assertIn("master output closed", self.track_state())
 
     def test_headphone_cue_failure_does_not_mark_master_failed(self):
         self.track.muted = True

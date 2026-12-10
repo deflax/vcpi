@@ -20,6 +20,7 @@ from vcpi.models import SCREEN_PAGES, SourceControl
 from vcpi.presentation.banner import SHORT_REVISION
 from vcpi.presentation.logo import logo_colour
 from vcpi.presentation.screen_session import SessionColumn, SessionState, session_state
+from vcpi.presentation.health import output_health
 from vcpi.presentation.screen_signal_check import SignalCheckState, signal_check_state
 from vcpi.presentation.screen_svg import SvgTile, svg_wordmark
 from vcpi.presentation.status import format_audio_route
@@ -263,9 +264,9 @@ class UnderrunMonitor:
         return self._until is not None and now < self._until
 
 
-def _clock_health(host: VcpiCore, sample: TimelineSnapshot) -> Notice | None:
+def _clock_health(sample: TimelineSnapshot) -> Notice | None:
     if sample.active_source == "link":
-        peers = host.link.num_peers
+        peers = sample.link_peers or 0
         return Notice(f"{peers} {'PEER' if peers == 1 else 'PEERS'}", _GREEN if peers else _MUTED)
     if sample.active_source == "beatstep":
         return Notice("LOCKED", _GREEN) if sample.position_confirmed else Notice("UNCONFIRMED", _AMBER)
@@ -287,11 +288,11 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> Dashboa
     bpm = sample.bpm
     tempo = f"{bpm:.1f}" if 0.1 <= bpm < 1000 else f"{bpm:.3g}"
     engine = host.engine
-    failure = engine.failure
-    running = engine.running and not failure
-    master_on = running and host.outputs.master_route is not None
+    health = output_health(host)
+    failure, running = health.failure, health.running
+    master_on = health.master is not None
     master_status = "FAILED" if failure else "ON" if master_on else "STOPPED"
-    output = format_audio_route(host.outputs.master_route) if master_on else "No device open"
+    output = format_audio_route(health.master) if master_on else "No device open"
     warning = None
     if failure:
         warning = Notice(f"Audio: {' '.join(failure.split())}", _RED)
@@ -308,22 +309,15 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> Dashboa
         whole_beat = floor(sample.beat)
         beat = whole_beat + 1
         bar_phase = whole_beat % _BAR_BEATS
-    cue = host.outputs.cue.snapshot()
+    cue = health.cue
     cue_route = cue.route or cue.preferred_route
-    if cue.error:
-        cue_status = "FAILED"
-    elif cue_route and not running:
-        cue_status = "WAITING"
-    elif cue.route is None:
-        cue_status = "CLOSED"
-    else:
-        cue_status = "ON" if cue.armed else "OFF"
+    cue_status = health.cue_state.upper()
     cue_device = format_audio_route(cue_route) if cue_route else "No device open"
     return DashboardState(tempo, _CLOCKS[sample.active_source],
                           "RUNNING" if sample.running else "STOPPED", beat, bar_phase,
                           OutputRow(output, master_status), OutputRow(cue_device, cue_status),
                           round(cue.level * 100), round(cue.mix * 100),
-                          _clock_health(host, sample), warning)
+                          _clock_health(sample), warning)
 
 
 def decks_state(host: VcpiCore) -> DecksState:

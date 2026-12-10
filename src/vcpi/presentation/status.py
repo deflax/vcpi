@@ -10,6 +10,7 @@ import os
 from typing import TYPE_CHECKING
 
 from vcpi.deck_bank import current_song_label
+from vcpi.presentation.health import OutputHealth, output_health
 from vcpi.deps import HAS_LINK, HAS_RTMIDI, HAS_MIDO
 
 if TYPE_CHECKING:
@@ -23,23 +24,23 @@ def format_audio_route(route) -> str:
     return f"{route.name} ({route.hostapi_name}) ch {left} {right}"
 
 
-def format_master_output(host: VcpiCore) -> str:
-    return format_audio_route(host.outputs.master_route if host.engine.running else None)
-
-
-def format_headphone_cue(host: VcpiCore) -> str:
-    """Describe the cached headphone output without querying either audio process."""
-    cue = host.outputs.cue.snapshot()
-    if cue.route is None or not host.engine.running:
-        return f"closed | {cue.error}" if cue.error else "closed"
+def format_headphone_cue(health: OutputHealth, focus) -> str:
+    """Describe the headphone path using the same sample as the master row."""
+    cue = health.cue
+    if health.cue_state == "failed":
+        return f"closed | {cue.error}"
+    if health.cue_state == "waiting":
+        return f"waiting | {format_audio_route(cue.route or cue.preferred_route)}"
+    if health.cue_state == "closed":
+        return "closed"
 
     source = "off"
     if cue.armed:
         if cue.mix == 1:
             source = "on (master)"
         else:
-            focus, _ = host.track_focus.snapshot()
-            source = f"on (track {focus + 1})"
+            index, _ = focus.snapshot()
+            source = f"on (track {index + 1})"
     device = format_audio_route(cue.route)
     return f"{device} | {source} | level={cue.level:g} | mix={cue.mix:g}"
 
@@ -100,28 +101,28 @@ def render_status(host: VcpiCore) -> str:
         The running host instance.
     """
     engine = host.engine
-    link = host.link
+    health = output_health(host)
 
     rows: list[tuple[str, str]] = []
 
     # -- Audio ---------------------------------------------------------------
     # Failure wins over the last shared running flag: an owner failure is
     # explicitly stopped, even if its final callback could not publish health.
-    failure = engine.failure
-    audio_state = "RUNNING" if engine.running and not failure else "STOPPED"
+    failure = health.failure
+    audio_state = "RUNNING" if health.running else "STOPPED"
     rows.append(("Audio", f"{audio_state}  (sr={host.sample_rate} buf={host.buffer_size})"))
     rows.append(("Audio owner", f"PID {engine.owner_pid} (output mixer and master effects)"))
     rows.append(("Audio failure", str(failure) if failure else "(none)"))
-    rows.append(("Master output", format_master_output(host)))
+    rows.append(("Master output", format_audio_route(health.master)))
     rows.append(("Preferred master", format_audio_route(host.outputs.preferred_master_route)))
     rows.append(("Backend", engine.backend_label))
     rows.append(("Output realtime", format_realtime(engine.output_realtime)))
-    rows.append(("Headphone cue", format_headphone_cue(host)))
+    rows.append(("Headphone cue", format_headphone_cue(health, host.track_focus)))
 
     # -- Render capacity and callback health ---------------------------------
     # Capacity is the maximum worker count, not active threads/eligible tracks.
     workers = engine.render_workers
-    tracks = engine.render_tracks
+    tracks = health.render_tracks
     cpus = os.cpu_count() or 0
     mode = "idle" if tracks == 0 else "isolated processes"
     track_label = "track" if tracks == 1 else "tracks"
@@ -176,12 +177,9 @@ def render_status(host: VcpiCore) -> str:
     rows.append(("", ""))  # spacer
 
     # -- Link ----------------------------------------------------------------
-    if link.enabled:
-        rows.append(("Link", f"{link.bpm:.1f} BPM  ({link.num_peers} peers)"))
-    else:
-        rows.append(("Link", "disabled"))
     timeline = host.timeline
-    sample = timeline.snapshot()
+    sample = timeline.cached_snapshot
+    rows.append(("Link", "disabled" if sample.link_peers is None else f"enabled ({sample.link_peers} peers)"))
     rows.append(("Clock", f"{sample.bpm:.2f} BPM | selected={sample.source} "
                  f"active={sample.active_source} | {sample.status}"))
     rows.append(("Transport", f"{'running' if sample.running else 'stopped'} | "

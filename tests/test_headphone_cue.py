@@ -98,6 +98,13 @@ class MasterOwner:
         self.cue_detached = threading.Event()
         self.requests = []
 
+    _closed = False
+    _failure = None
+
+    @property
+    def _health(self):
+        return self.running, 0
+
     def attach_cue(self, path):
         from vcpi.audio_deps import require_native
 

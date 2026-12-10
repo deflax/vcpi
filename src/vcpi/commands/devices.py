@@ -5,7 +5,8 @@ import math
 import shlex
 
 from vcpi.midi import list_midi_input_ports, list_midi_output_ports
-from vcpi.presentation.status import format_headphone_cue, format_master_output
+from vcpi.presentation.health import output_health
+from vcpi.presentation.status import format_headphone_cue, format_audio_route
 
 from .context import track_index
 from .help import HELP_TOPICS
@@ -70,9 +71,9 @@ def audio(ctx, arg):
                 ctx.emit(f"Usage: {usage}")
                 return
         if parts[0] == "master":
-            ctx.emit(f"  Master output: {format_master_output(host)}")
+            ctx.emit(f"  Master output: {format_audio_route(output_health(host).master)}")
         else:
-            ctx.emit(f"  Headphone cue: {format_headphone_cue(host)}")
+            ctx.emit(f"  Headphone cue: {format_headphone_cue(output_health(host), host.track_focus)}")
     except Exception as error:
         ctx.emit(f"Error: {error}")
 
