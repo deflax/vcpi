@@ -131,20 +131,50 @@ class NativeTransportTests(unittest.TestCase):
         self.transport.send_midi(bytes((0x90, 60, 127)))
         self.assertEqual(self.peer.stats()["midi_pending"], 1)
 
+    def playing_tone(self, backend):
+        sample_path = Path(self.path).with_suffix(".wav")
+        with wave.open(str(sample_path), "wb") as sample:
+            sample.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            sample.writeframes(struct.pack("<h", 4096) * 44100)
+        catalog = make_catalog("tone-test", [
+            {"id": "tone", "path": str(sample_path), "title": "Tone"},
+        ], play=True, sync=False, sync_filter=False)
+        return backend.Plugin(catalog, 44100, 64, "deck")
+
+    def test_muted_filter_does_not_resume_a_discarded_tail(self):
+        backend = require_native()
+        plugin = self.playing_tone(backend)
+        runner = backend.TrackRunner(self.peer, plugin, 44100, 64)
+        self.addCleanup(runner.shutdown)
+        engine = backend.Engine(44100, 64)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, self.transport, eq=(6, 0, 0))
+
+        def render(*routes):
+            block = engine.render_block(*routes)
+            runner.barrier()
+            return block
+
+        for _ in range(16):
+            tone = render()
+        self.assertGreater(float(tone.min()), 0.05)  # Low shelf charged on both channels.
+        engine.set_track(0, 1, True, False)
+        plugin.set_parameter("play", False)
+        for _ in range(32):
+            np.testing.assert_array_equal(render(), 0)
+        # Either route may resume the EQ, even before the strip is unmuted.
+        engine.set_cue(0, 1, 0)
+        np.testing.assert_allclose(render(None, (1, 2)), 0, atol=1e-6)
+        engine.set_track(0, 1, False, False)
+        np.testing.assert_allclose(render(), 0, atol=1e-6)
+
     @_both_wakeup_modes
     def test_requests_survive_prepublication_and_coalescing(self):
         backend = require_native()
         path = self.path + "." + os.environ["VCPI_TRACK_WAKEUP"]
         transport = backend.Transport(path, 64, True)
         peer = backend.Transport(path, 64, False)
-        sample_path = Path(self.path).with_suffix(".wav")
-        with wave.open(str(sample_path), "wb") as sample:
-            sample.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
-            sample.writeframes(struct.pack("<h", 4096) * 44100)
-        catalog = make_catalog("wakeup-test", [
-            {"id": "tone", "path": str(sample_path), "title": "Tone"},
-        ], play=True, sync=False, sync_filter=False)
-        plugin = backend.Plugin(catalog, 44100, 64, "deck")
+        plugin = self.playing_tone(backend)
         engine = backend.Engine(44100, 64)
         self.addCleanup(engine.shutdown)
         engine.attach(0, transport, 1.0, False, False)

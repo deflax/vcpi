@@ -516,7 +516,14 @@ void Engine::render(float* output, int channels, const OutputRouting& routes) no
         track.transport->consumePrevious(trackLeft.data(), trackRight.data());
         track.transport->request();
         const bool cueThisTrack = &track == cued && !track.failureReported;
-        if (!track.eligible && !cueThisTrack) continue;
+        if (!track.eligible && !cueThisTrack) {
+            track.filterInterrupted = true;
+            continue;
+        }
+        if (track.filterInterrupted) {
+            track.eqMemory = {};
+            track.filterInterrupted = false;
+        }
         track.filter(trackLeft.data(), trackRight.data(), frames);
         if (cueThisTrack && routes.cue.active()) {
             // Keep the post-EQ, pre-fader tap in its own destination channels

@@ -135,6 +135,7 @@ private:
         bool muted = false, solo = false;
         bool failureReported = false;
         bool eligible = false;
+        bool filterInterrupted = false;
         PeakWindow meter;
         Eq eq{};
         std::array<std::array<EqMemory, 2>, 3> eqMemory{};
