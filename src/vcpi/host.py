@@ -47,6 +47,7 @@ class VcpiCore:
         self._audio_recovery_thread: threading.Thread | None = None
         session_module = importlib.import_module("vcpi.sessions.persistence")
         self.session_path = Path(session_path) if session_path else session_module.DEFAULT_SESSION_PATH
+        self._checkpoint_blocked = False
         self.loaded_session_name: Optional[str] = None
         self.loaded_session_path: Optional[Path] = None
         self.patches_dir = configured_patches_root()
@@ -779,6 +780,8 @@ class VcpiCore:
         session_module = importlib.import_module("vcpi.sessions.persistence")
         p = Path(path) if path else self.session_path
         with self._audio_device_lock:
+            if path is None and self._checkpoint_blocked:
+                return
             session_module.save(self, p)
 
     def restore_session(self, path: Optional[str] = None, *,
@@ -787,7 +790,15 @@ class VcpiCore:
         session_module = importlib.import_module("vcpi.sessions.persistence")
         p = Path(path) if path else self.session_path
         with self._audio_device_lock:
-            session_module.restore(self, p, start_audio=start_audio, skip_settings=skip_settings)
+            try:
+                session_module.restore(self, p, start_audio=start_audio, skip_settings=skip_settings)
+            except Exception:
+                if path is None and not self._checkpoint_blocked:
+                    self._checkpoint_blocked = True
+                    logger.warning("[Session] Automatic saves disabled to preserve %s", p)
+                raise
+            if path is None:
+                self._checkpoint_blocked = False
 
     # -- shutdown ------------------------------------------------------------
 

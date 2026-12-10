@@ -29,6 +29,9 @@ explicit `save`; periodic checkpoints do not update them.
 After an unexpected power loss, startup restores the last completed
 checkpoint, not any changes made since then. If a scheduled capture fails,
 the daemon logs the failure and tries again at the next interval.
+If startup rejects the automatic checkpoint, periodic and shutdown saves leave
+that file untouched. Save to a different name to keep new work, or start with
+`--no-restore` if you intend to replace the automatic checkpoint.
 
 Saved/restored session state includes:
 

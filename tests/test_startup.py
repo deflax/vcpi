@@ -324,6 +324,22 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(host.mixer_midi_out_name, "MIDI Mix")
         self.assertEqual(LinkHardware.created_tempos, [151])
 
+    def test_rejected_startup_checkpoint_survives_autosave_and_shutdown(self):
+        for original in ('{"version": 999, "master_gain": 0.6}\n', '{"version":'):
+            with self.subTest(original=original):
+                self.path.write_text(original)
+                with self.assertLogs("vcpi.main", "WARNING"):
+                    host = self.boot()
+                host.engine.set_master_gain(0.25)
+                host.save_session()
+                self.assertEqual(self.path.read_text(), original)
+                host.shutdown()
+                self.assertEqual(self.path.read_text(), original)
+
+        fresh = self.boot("--no-restore")
+        fresh.shutdown()
+        self.assertEqual(json.loads(self.path.read_text())["version"], 4)
+
     def test_no_restore_uses_defaults_and_explicit_flags(self):
         self.session(bpm=81, link_enabled=True, master_gain=0.1,
                      connections={"audio_output": route_data("Studio Output")})
