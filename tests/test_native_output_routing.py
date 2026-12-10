@@ -40,8 +40,10 @@ class NativeOutputRoutingTests(unittest.TestCase):
             return block
 
         for _ in range(16):  # Settle the deck startup ramp.
-            render()
-        reference = render()
+            render(None, None)
+        self.assertEqual(engine.stats()["output_peak"], 0)  # The unrouted master was not heard.
+        engine.set_master_gain(0.125)
+        reference = render() / 0.125
         self.assertGreater(float(reference[:, 0].min()), 0.1)
         self.assertLess(float(reference[:, 1].max()), -0.05)
 
@@ -54,6 +56,8 @@ class NativeOutputRoutingTests(unittest.TestCase):
         np.testing.assert_allclose(shared[:, [4, 1]], master, atol=1e-6)
         np.testing.assert_allclose(shared[:, [3, 0]], cue, atol=1e-6)
         np.testing.assert_array_equal(shared[:, 2], 0)
+        physical_peak = float(np.abs(shared).max())  # The direct cue is louder than master.
+        self.assertAlmostEqual(engine.stats()["output_peak"], physical_peak)
 
         cue_only = render(None, (4, 2))
         np.testing.assert_allclose(cue_only[:, [3, 1]], cue, atol=1e-6)
@@ -65,9 +69,12 @@ class NativeOutputRoutingTests(unittest.TestCase):
         # independently clocked phones, nor leak preview onto the clock device.
         buffer = native.CueBuffer(str(root / "phones.mmap"), frames, True)
         engine.attach_cue(buffer)
+        engine.set_master_gain(2)  # The remote phones are now louder than that physical peak.
         engine.set_cue(0, 0.5, 1)
         for _ in range(4):
             np.testing.assert_array_equal(render(None, None), 0)
         remote = buffer.read_block(frames, channels=5, pair=(4, 2))
-        np.testing.assert_allclose(remote[:, [3, 1]], master * 0.5, atol=1e-6)
+        np.testing.assert_allclose(remote[:, [3, 1]], reference * 0.5, atol=1e-6)
+        self.assertGreater(float(np.abs(remote).max()), physical_peak)
+        self.assertAlmostEqual(engine.stats()["output_peak"], physical_peak)
         np.testing.assert_array_equal(remote[:, [0, 2, 4]], 0)

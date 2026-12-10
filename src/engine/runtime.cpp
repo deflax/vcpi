@@ -592,6 +592,7 @@ void Engine::render(float* output, int channels, const OutputRouting& routes) no
             if (routes.master.active()) {
                 dest[routes.master.left] = finalLeft;
                 dest[routes.master.right] = finalRight;
+                outputPeak = std::max(outputPeak, std::max(std::abs(finalLeft), std::abs(finalRight)));
             } else if (ringNeedsMaster) {
                 // Silent clock feeding a separate cue sink: the master still
                 // exists for preview, but must never reach this device.
@@ -599,10 +600,12 @@ void Engine::render(float* output, int channels, const OutputRouting& routes) no
                 right[frame] = finalRight;
             }
             if (directCue) {
-                dest[routes.cue.left] = cueSample(dest[routes.cue.left], focusGain, finalLeft, previewGain);
-                dest[routes.cue.right] = cueSample(dest[routes.cue.right], focusGain, finalRight, previewGain);
+                const auto cueL = cueSample(dest[routes.cue.left], focusGain, finalLeft, previewGain);
+                const auto cueR = cueSample(dest[routes.cue.right], focusGain, finalRight, previewGain);
+                dest[routes.cue.left] = cueL;
+                dest[routes.cue.right] = cueR;
+                outputPeak = std::max(outputPeak, std::max(std::abs(cueL), std::abs(cueR)));
             }
-            outputPeak = std::max(outputPeak, std::max(std::abs(finalLeft), std::abs(finalRight)));
         }
         return peak;
     });
