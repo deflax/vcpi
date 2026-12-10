@@ -1,5 +1,26 @@
 #!/bin/bash
 
+# Cache by the full URL, including its query string, not by a display name.
+# Publish a refresh only after curl succeeds; a failed refresh leaves the
+# last complete archive usable. Print only the selected path on stdout.
+cache_image() {
+  local dir=$1 url=$2 refresh=$3 digest cached tmp
+  mkdir -p -- "$dir" || return 1
+  digest=$(printf '%s' "$url" | sha256sum) || return 1
+  cached="$dir/${digest%% *}.img.xz"
+  if [[ $refresh == 1 || ! -f $cached ]]; then
+    tmp=$(mktemp -- "$cached.part.XXXXXXXX") || return 1
+    echo "Downloading image to cache: $cached" >&2
+    if ! curl --globoff -fL --output "$tmp" -- "$url" || ! mv -f -- "$tmp" "$cached"; then
+      rm -f -- "$tmp"
+      return 1
+    fi
+  fi
+  printf '%s\n' "$cached"
+}
+
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return; fi
+
 set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -65,7 +86,7 @@ if [ "$#" -ne 1 ]; then
   exit 1
 fi
 if [ "$EUID" -ne 0 ]; then echo "ERROR: run as root (sudo)"; exit 1; fi
-for tool in curl xz losetup mount umount mountpoint sfdisk e2fsck resize2fs chroot tar truncate; do
+for tool in curl sha256sum xz losetup mount umount mountpoint sfdisk e2fsck resize2fs chroot tar truncate; do
   command -v "$tool" >/dev/null || { echo "ERROR: missing build tool: $tool"; exit 1; }
 done
 if ! [[ "$IMAGE_EXTRA_GIB" =~ ^[1-9][0-9]*$ ]]; then
@@ -93,17 +114,7 @@ if [ -z "$WIFI_SSID" ] || [ -z "$WIFI_PSK" ] || [ -z "$WIFI_COUNTRY" ]; then
 fi
 IMAGE_URL="$1"
 CACHE_DIR="${IMAGE_CACHE_DIR:-$SCRIPT_DIR/.image-cache}"
-mkdir -p "$CACHE_DIR"
-IMAGE_FILENAME=$(basename "${IMAGE_URL%%\?*}")
-CACHED_IMAGE="$CACHE_DIR/${IMAGE_FILENAME:-source.img.xz}"
-if [ "$REFRESH_CACHE" -eq 1 ]; then rm -f "$CACHED_IMAGE"; fi
-if [ ! -f "$CACHED_IMAGE" ]; then
-  echo "Downloading image to cache: $CACHED_IMAGE"
-  if ! curl -fL "$IMAGE_URL" --output "$CACHED_IMAGE.part"; then
-    rm -f "$CACHED_IMAGE.part"; exit 1
-  fi
-  mv "$CACHED_IMAGE.part" "$CACHED_IMAGE"
-fi
+CACHED_IMAGE=$(cache_image "$CACHE_DIR" "$IMAGE_URL" "$REFRESH_CACHE")
 rm -f "$WORK_IMAGE" "$WORK_IMAGE_XZ"
 cp "$CACHED_IMAGE" "$WORK_IMAGE_XZ"
 xz -T 0 -d "$WORK_IMAGE_XZ"

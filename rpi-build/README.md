@@ -95,6 +95,11 @@ sudo PLUGDATA_URL=https://mirror.example/plugdata-Debian-aarch64.tar.xz \
   ./rpi-build/prepare-image.sh <raspios-image-url>
 ```
 
+Each complete source URL has its own cached archive, including mirror paths
+and query parameters. `--refresh` replaces only that URL’s archive; a failed
+download leaves the cached copy intact. Old filename-only cache entries are
+not reused.
+
 ## What Is Installed During Build
 
 - OS packages and Python dependencies are installed inside the image.
