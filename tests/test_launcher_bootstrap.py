@@ -1,0 +1,91 @@
+"""Both launchers wait for a usable checkout when preparing a shared venv."""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class LauncherBootstrapTests(unittest.TestCase):
+    def test_client_waits_for_daemon_bootstrap_of_incomplete_venv(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        package = root / "src" / "vcpi"
+        package.mkdir(parents=True)
+        shutil.copy2(ROOT / "src/vcpi/_bootstrap_venv.py", package)
+        for name in ("vcpi", "vcpid", "requirements.txt", "pyproject.toml"):
+            shutil.copy2(ROOT / name, root)
+
+        venv = root / "shared env"
+        python = venv / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        (venv / "pyvenv.cfg").touch()
+        python.write_text(f"#!{sys.executable}\n" + '''
+import sys
+import time
+from pathlib import Path
+root = Path(__file__).parents[2]
+args = sys.argv[1:]
+pip_ready = root / 'pip-ready'
+installed = root / 'installed'
+if args[:1] == ['-c']:
+    raise SystemExit(not (pip_ready if args[1] == 'import pip' else installed).exists())
+if args[:2] == ['-m', 'ensurepip']:
+    (root / 'preparing').touch()
+    deadline = time.monotonic() + 5
+    while not (root / 'release').exists():
+        if time.monotonic() >= deadline:
+            raise SystemExit('test did not release bootstrap')
+        time.sleep(0.01)
+    pip_ready.touch()
+elif args[:2] == ['-m', 'pip']:
+    if not pip_ready.exists():
+        raise SystemExit('launch raced ahead of pip setup')
+    if '-e' in args:
+        with installed.open('a') as log:
+            print('installed', file=log)
+elif args[0].endswith('build_native.py'):
+    if not installed.exists():
+        raise SystemExit('build raced ahead of installation')
+    (root / 'built').touch()
+elif args[:2] == ['-m', 'vcpi'] and installed.exists():
+    print(args[2])
+else:
+    raise SystemExit(f'unexpected call: {args}')
+''')
+        python.chmod(0o755)
+        env = {**os.environ, "VENV_DIR": str(venv),
+               "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]}
+
+        def launch(name):
+            child = subprocess.Popen([root / name], stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, env=env)
+            self.addCleanup(child.wait)
+            self.addCleanup(lambda: child.poll() is None and child.kill())
+            return child
+
+        daemon = launch("vcpid")
+        deadline = time.monotonic() + 3
+        try:
+            while not (root / "preparing").exists():
+                self.assertIsNone(daemon.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            client = launch("vcpi")
+            with self.assertRaises(subprocess.TimeoutExpired):
+                client.communicate(timeout=0.25)
+        finally:
+            (root / "release").touch()
+
+        for child, mode in ((daemon, "serve"), (client, "cli")):
+            output, _ = child.communicate(timeout=5)
+            self.assertEqual(child.returncode, 0, output)
+            self.assertEqual(output.strip(), mode)
+        self.assertEqual((root / "installed").read_text(), "installed\n")
+        self.assertTrue((root / "built").exists())
