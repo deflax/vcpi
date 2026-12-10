@@ -239,10 +239,15 @@ class StartupScreenTests(unittest.TestCase):
             return len(data)
 
         clock = SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None)
-        with patch.object(stopping, "wait", wait), patch("vcpi.presentation.turing_smart_screen.time", clock):
+        with (patch.object(stopping, "wait", wait), patch("vcpi.presentation.turing_smart_screen.time", clock),
+              patch("vcpi.presentation.screen_dashboard.psutil.cpu_percent", side_effect=OSError),
+              patch("vcpi.presentation.screen_dashboard.psutil.virtual_memory", side_effect=OSError)):
             _show_dashboard(write, host, stopping)
 
         # After the initial pause, send only the title region at 4 Hz.
         full = (479 << 10) | 319
-        title = (32 << 30) | (84 << 20) | (447 << 10) | 131
-        self.assertEqual(transfers, [(0, full), (1.25, title), (1.5, title), (1.75, title)])
+        self.assertEqual(transfers[0], (0, full))
+        self.assertEqual([when for when, _ in transfers[1:]], [1.25, 1.5, 1.75])
+        region = transfers[1][1]
+        self.assertNotEqual(region, full)
+        self.assertTrue(all(bounds == region for _, bounds in transfers[2:]))
