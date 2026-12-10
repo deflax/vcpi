@@ -140,6 +140,7 @@ private:
     SharedHeader* header = nullptr;
     std::unique_ptr<Wakeup> wakeup;
     std::size_t requestCursor = 0;
+    std::uint64_t expectedSequence = 0; // Output producer only, for the immediately preceding callback.
     std::mutex midiProducer;
 };
 class MidiFull : public std::runtime_error {

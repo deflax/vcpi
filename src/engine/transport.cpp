@@ -196,7 +196,6 @@ void Transport::recordTiming(std::uint64_t state, std::uint64_t requestedNs,
     timing.publication.fetch_add(1, std::memory_order_release);
 }
 bool Transport::consumePrevious(float* left, float* right) noexcept {
-    const auto expectedSequence = header->sequence.load(std::memory_order_relaxed);
     bool found = false;
     for (std::size_t i = 0; i < handoffCells; ++i) {
         auto& cell = header->audio[i];
@@ -219,21 +218,22 @@ bool Transport::consumePrevious(float* left, float* right) noexcept {
     return found;
 }
 void Transport::request() noexcept {
-    const auto sequence = header->sequence.fetch_add(1, std::memory_order_relaxed) + 1;
+    expectedSequence = header->sequence.load(std::memory_order_relaxed) + 1;
     const auto midiEnd = header->midiWrite.load(std::memory_order_acquire);
-    // The worker owns at most one request cell. The producer may replace any
-    // unread ready cell, so three bounded attempts always find available storage.
+    // The renderer may win every cell race during this bounded scan. In
+    // that case the next callback discards late audio, but no barrier waits.
     for (std::size_t attempt = 0; attempt < handoffCells; ++attempt) {
         const auto index = (requestCursor + attempt) % handoffCells;
         auto& cell = header->requests[index];
         auto state = cell.state.load(std::memory_order_relaxed);
         if (state != 0 && state != 2) continue;
         if (!cell.state.compare_exchange_strong(state, 1, std::memory_order_acquire, std::memory_order_relaxed)) continue;
-        cell.sequence = sequence;
+        cell.sequence = expectedSequence;
         cell.midiEnd = midiEnd;
         cell.timingState = header->timing.state.load(std::memory_order_acquire);
         cell.requestedNs = (cell.timingState & 1) ? monotonicNanoseconds() : 0;
         cell.state.store(2, std::memory_order_release);
+        header->sequence.store(expectedSequence, std::memory_order_release);
         requestCursor = (index + 1) % handoffCells;
         notify();
         return;
