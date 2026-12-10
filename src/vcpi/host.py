@@ -20,7 +20,8 @@ from vcpi.audio.protocol import AudioProcessError
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
 from vcpi.midi import list_midi_input_ports, list_midi_output_ports, resolve_midi_index
-from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
+from vcpi.audio_state import TrackSnapshot
+from vcpi.models import NUM_TRACKS, ScreenPages, TrackFocus
 from vcpi.resources import configured_patches_root
 from vcpi.sessions.restore import RestoreApplyError
 
@@ -162,14 +163,14 @@ class VcpiCore:
             self.beatstep.clear_deck_holds(track_index=track_index)
             self.xonek2.clear_deck_holds(track_index=track_index)
 
-    def _loaded_track(self, track_index: int) -> InstrumentTrack:
+    def _loaded_track(self, track_index: int) -> TrackSnapshot:
         track = self.engine.tracks[track_index]
         if track is None:
             raise RuntimeError(f"Audio child did not publish track {track_index + 1}")
         return track
 
     def restore_patch(self, track_index: int, path: str, source_type: Literal["vcv", "pd"],
-                      name: Optional[str] = None) -> InstrumentTrack:
+                      name: Optional[str] = None) -> TrackSnapshot:
         """Stage a Cardinal/Pd backend for restoration from a saved native chunk."""
         if source_type not in ("vcv", "pd"):
             raise ValueError(f"unsupported patch source kind: {source_type!r}")
@@ -180,7 +181,7 @@ class VcpiCore:
 
     def load_deck(self, track_index: int, audio_path: str,
                   name: Optional[str] = None, *, bpm_hint=None,
-                  sync_filter=True) -> InstrumentTrack:
+                  sync_filter=True) -> TrackSnapshot:
         """Replace the playlist and its song memory, retaining mixer and inserts."""
         from uuid import uuid4
         from vcpi.deck_bank import AUDIO_SUFFIXES, audio_entry, make_catalog
@@ -221,7 +222,7 @@ class VcpiCore:
         return self._loaded_track(track_index)
 
     def restore_deck(self, track_index: int, deck: dict,
-                     name: Optional[str] = None) -> InstrumentTrack:
+                     name: Optional[str] = None) -> TrackSnapshot:
         """Restore a deck from its embedded playlist and durable song state."""
         from vcpi.deck_bank import make_catalog
 
@@ -247,7 +248,7 @@ class VcpiCore:
         self.engine.request("load_deck", track_index=track_index, catalog=catalog, name=name)
         return self._loaded_track(track_index)
 
-    def remove_instrument(self, track_index: int) -> InstrumentTrack:
+    def remove_instrument(self, track_index: int) -> TrackSnapshot:
         """Remove an instrument, retaining the previous snapshot for callers."""
         if not 0 <= track_index < NUM_TRACKS:
             raise ValueError(f"track must be 1-{NUM_TRACKS}")
@@ -267,7 +268,7 @@ class VcpiCore:
 
     def load_vcv(self, track_index: int, vcv_path: str,
                  cardinal_path: Optional[str] = None,
-                 name: Optional[str] = None) -> tuple[InstrumentTrack, str, str]:
+                 name: Optional[str] = None) -> tuple[TrackSnapshot, str, str]:
         self._clear_deck_holds(track_index=track_index)
         result = self.engine.request(
             "load_vcv", track_index=track_index, vcv_path=vcv_path,
@@ -277,7 +278,7 @@ class VcpiCore:
 
     def load_vcv_patch(self, track_index: int, patch_name: str,
                        cardinal_path: Optional[str] = None,
-                       name: Optional[str] = None) -> tuple[InstrumentTrack, str, str, Path]:
+                       name: Optional[str] = None) -> tuple[TrackSnapshot, str, str, Path]:
         self._clear_deck_holds(track_index=track_index)
         result = self.engine.request(
             "load_vcv_patch", track_index=track_index, patch_name=patch_name,
@@ -290,7 +291,7 @@ class VcpiCore:
 
     def load_pd(self, track_index: int, pd_path: str,
                 plugdata_path: Optional[str] = None,
-                name: Optional[str] = None) -> tuple[InstrumentTrack, str, str]:
+                name: Optional[str] = None) -> tuple[TrackSnapshot, str, str]:
         """Stage a plugdata patch and publish only after successful import."""
         self._clear_deck_holds(track_index=track_index)
         result = self.engine.request(
@@ -301,7 +302,7 @@ class VcpiCore:
 
     def load_pd_patch(self, track_index: int, patch_name: str,
                       plugdata_path: Optional[str] = None,
-                      name: Optional[str] = None) -> tuple[InstrumentTrack, str, str, Path]:
+                      name: Optional[str] = None) -> tuple[TrackSnapshot, str, str, Path]:
         self._clear_deck_holds(track_index=track_index)
         result = self.engine.request(
             "load_pd_patch", track_index=track_index, patch_name=patch_name,
