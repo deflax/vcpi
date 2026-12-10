@@ -1,0 +1,69 @@
+name: Smoke checks
+
+on:
+  push:
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      pi_image_url:
+        description: Official ARM64 Raspberry Pi OS image URL (optional override)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxext-dev
+      - name: Install package and build engine
+        run: |
+          python -m pip install -e .
+          python build_native.py
+      - name: Exercise commands, sessions, and native audio without devices
+        env:
+          PYTHONPATH: tests
+        run: |
+          python -m unittest test_server_socket test_completion_protocol test_launcher_bootstrap \
+            test_session_tracks test_track_process test_native_output_routing
+
+  pi-image:
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      PI_IMAGE_URL: ${{ inputs.pi_image_url || 'https://downloads.raspberrypi.com/raspios_lite_arm64_latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install image builder tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl xz-utils util-linux fdisk e2fsprogs tar
+      - name: Provision image and run its target-native smoke checks
+        run: |
+          test "${PI_IMAGE_URL#https://}" != "$PI_IMAGE_URL"
+          cp rpi-build/wpa_supplicant.conf.dist "$RUNNER_TEMP/wpa_supplicant.conf"
+          hash=$(openssl rand -hex 32 | openssl passwd -6 -stdin)
+          printf 'pi:%s\n' "$hash" > "$RUNNER_TEMP/userconf.txt"
+          sudo env USERCONF_PATH="$RUNNER_TEMP/userconf.txt" \
+            WPA_CONF_PATH="$RUNNER_TEMP/wpa_supplicant.conf" \
+            OUTPUT_IMAGE="$RUNNER_TEMP/vcpi-smoke.img" \
+            ./rpi-build/prepare-image.sh "$PI_IMAGE_URL"
+          test -s "$RUNNER_TEMP/vcpi-smoke.img"
