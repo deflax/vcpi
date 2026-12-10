@@ -233,6 +233,7 @@ class RemoteAudioEngine:
                          "audio_output_index", "output_realtime", "output_channels", "render_workers",
                          "audio_devices", "native_dependencies"):
                 setattr(self, name, state[name])
+            self._state_condition.notify_all()
         if loaded_deck is not None:
             # Keep tag I/O off the audio owners and out of the state lock.
             # Publish the applied state first so incoming transport updates are not lost.
@@ -257,6 +258,14 @@ class RemoteAudioEngine:
         notify_jump = self.on_deck_jump
         jumps = None
         with self._state_condition:
+            if epoch > self._epoch:
+                # Snapshots travel on the control pipe. Hold this complete
+                # batch on the sole update reader until its snapshot lands;
+                # the pipe bounds the backlog and preserves serial order.
+                self._state_condition.wait_for(
+                    lambda: epoch <= self._epoch or self._closed or self._failure is not None)
+                if self._closed or self._failure is not None:
+                    return
             if epoch == self._epoch:
                 for update in updates:
                     kind = update[0]
@@ -620,7 +629,9 @@ class RemoteAudioEngine:
                 if self._process.is_alive():
                     self._process.kill()
                     self._process.join(timeout=1)
-            self._closed = True
+            with self._state_condition:
+                self._closed = True
+                self._state_condition.notify_all()
             self._control_io.stop()
             for connection in (self._control, self._input_writer, self._updates):
                 connection.close()

@@ -4,6 +4,7 @@ import multiprocessing as mp
 import os
 import pickle
 import struct
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -84,3 +85,44 @@ class PartialFrameTests(unittest.TestCase):
         self.assertFalse(worker._io_thread.is_alive())
         self.assertTrue(worker._status.closed)
         self.assertNotIn(worker.pid, [p.pid for p in mp.active_children()])
+
+
+class EpochUpdateTests(unittest.TestCase):
+    def test_future_batch_waits_for_snapshot_without_losing_order_or_acknowledging_early(self):
+        engine = RemoteAudioEngine.__new__(RemoteAudioEngine)
+        engine._state_condition = threading.Condition()
+        engine._state_listeners = []
+        engine.tracks = [None] * NUM_TRACKS
+        engine._failure = None
+        engine._closed = False
+        engine._received_update = 0
+        engine._apply_state(_state())
+        jumps = []
+        engine.on_deck_jump = lambda index, generation, beats: jumps.append((beats, engine.master_gain))
+        arrived = threading.Event()
+
+        def deliver():
+            with engine.state_lock:
+                arrived.set()
+                engine._apply_updates(1, 1, [("master_gain", 0.25), ("deck_jump", 0, 1, 4)])
+            engine._apply_updates(1, 2, [("master_gain", 0.75), ("deck_jump", 0, 1, 8)])
+            engine._apply_updates(0, 3, [("master_gain", 0.5), ("deck_jump", 0, 0, -4)])
+
+        reader = threading.Thread(target=deliver)
+        reader.start()
+        try:
+            self.assertTrue(arrived.wait(1))
+            with engine.state_lock:
+                self.assertEqual(engine._received_update, 0)
+                self.assertEqual(engine.master_gain, 1.0)
+            engine._apply_state({**_state(), "epoch": 1})
+            reader.join(1)
+            self.assertFalse(reader.is_alive())
+            self.assertEqual(engine._received_update, 3)
+            self.assertEqual(jumps, [(4, 0.25), (8, 0.75)])
+            self.assertEqual(engine.master_gain, 0.75)
+        finally:
+            with engine.state_lock:
+                engine._closed = True
+                engine._state_condition.notify_all()
+            reader.join(1)
