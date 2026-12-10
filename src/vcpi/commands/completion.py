@@ -244,7 +244,7 @@ def _complete_midi(ctx):
         direction = MIDI_CONTROLLER_PORTS[args[1]]
     elif len(args) != 1:
         if args == ["generic", "stop"] and ctx.rest.split(None, 2)[1] == "stop":
-            return choices(ctx.host.midi_input_names)
+            return choices(ctx.host.midi.input_names)
         return empty
     ports = _port_choices(direction)
     result = choices(("stop", *ports))

@@ -98,7 +98,7 @@ class TrackSessionTests(unittest.TestCase):
         host = Mock()
         host.channel_map = {}
         host.outputs.preferred_master_route = None
-        host.preferred_xonek2_ports = {"input": None, "output": None}
+        host.midi.preferred_xonek2_ports = {"input": None, "output": None}
         host.engine.state_lock = nullcontext()
         host.engine.master_effects = []
         host.track_focus = TrackFocus()
@@ -227,7 +227,7 @@ class TrackSessionTests(unittest.TestCase):
                            observed.append(host.track_focus.snapshot()[0])):
                     host.restore_session(start_audio=False)
                 self.assertEqual(observed, [NUM_TRACKS - 1])
-                self.assertEqual(host.beatstep._focused_index(), NUM_TRACKS - 1)
+                self.assertEqual(host.midi.beatstep._focused_index(), NUM_TRACKS - 1)
             finally:
                 host.shutdown(save=False)
 

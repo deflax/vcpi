@@ -101,10 +101,10 @@ class HostShutdownTests(unittest.TestCase):
         from vcpi.controllers.midi_input import MidiInputController
 
         self.midi_input = MidiInputController(host.engine)
-        host.midi_inputs.append(self.midi_input)
+        host.midi.inputs.append(self.midi_input)
         wrappers = (
-            self.midi_input._port, host.midimix._in_port, host.midimix._out_port,
-            host.xonek2._input, host.xonek2._output,
+            self.midi_input._port, host.midi.midimix._in_port, host.midi.midimix._out_port,
+            host.midi.xonek2._input, host.midi.xonek2._output,
         )
         self.midi_handles = []
         for wrapper in wrappers:
@@ -125,12 +125,12 @@ class HostShutdownTests(unittest.TestCase):
         self.assertFalse(self.sequence_thread.is_alive())
         self.assertFalse(self.link_thread.is_alive())
         self.assertFalse(host._deck_clock_thread.is_alive())
-        self.assertEqual(host.midi_inputs, [])
+        self.assertEqual(host.midi.inputs, [])
         self.assertIsNone(self.midi_input.port_name)
-        self.assertIsNone(host.midimix.input_port_name)
-        self.assertIsNone(host.midimix.output_port_name)
-        self.assertIsNone(host.xonek2.input_port_name)
-        self.assertIsNone(host.xonek2.output_port_name)
+        self.assertIsNone(host.midi.midimix.input_port_name)
+        self.assertIsNone(host.midi.midimix.output_port_name)
+        self.assertIsNone(host.midi.xonek2.input_port_name)
+        self.assertIsNone(host.midi.xonek2.output_port_name)
         self.assertTrue(all(handle.deleted for handle in self.midi_handles))
         self.assertTrue(all(
             handle.handle.fileno() == -1 for handle in self.midi_handles

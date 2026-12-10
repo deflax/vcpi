@@ -365,7 +365,7 @@ class HeadphoneCueTests(unittest.TestCase):
     def test_k2_phones_shift_adjusts_headphones_and_keeps_all_strip_eq(self):
         self.engine.enqueue_track_change = Mock()
         self.engine.tracks[3] = InstrumentTrack("Synth", "", None, source_type="pd", generation=4)
-        k2 = self.host.xonek2
+        k2 = self.host.midi.xonek2
         k2.on_midi(([0x9E, 27, 127], 0))  # Tap P for Phones Shift.
         k2.on_midi(([0x8E, 27, 127], 0))
         k2.on_midi(([0xBE, 20, 1], 0))  # Turning in Phones Shift can't open the cue device.

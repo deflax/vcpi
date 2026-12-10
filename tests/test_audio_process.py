@@ -170,7 +170,7 @@ class AudioProcessTests(unittest.TestCase):
             (None, None), ("K2 input port", "K2 LED port"), (None, "K2 LED port"),
         ):
             ports = SimpleNamespace(input_port_name=input_name, output_port_name=output_name)
-            with self.subTest(ports=ports), patch.object(self.host, "xonek2", ports):
+            with self.subTest(ports=ports), patch.object(self.host.midi, "xonek2", ports):
                 status = self.command_output("status")
                 self.assertRegex(status, rf"Xone:K2 IN\s+: {input_name or 'closed'} +\|")
                 self.assertRegex(status, rf"Xone:K2 OUT\s+: {output_name or 'closed'} +\|")
@@ -216,7 +216,7 @@ class AudioProcessTests(unittest.TestCase):
                 if note == 29:
                     backward_jump.set()
 
-        k2 = self.host.xonek2
+        k2 = self.host.midi.xonek2
         with patch.object(k2, "_output", SimpleNamespace(name="K2", send=send)):
             for status, note in ((0x9E, 29), (0x8E, 29),  # At the start: rejected.
                                  (0x9E, 31), (0x9E, 30), (0x8E, 30), (0x8E, 31),
@@ -231,12 +231,12 @@ class AudioProcessTests(unittest.TestCase):
         engine.set_parameter(0, "sync", True)
         engine.enqueue_deck_command(0, "play_toggle")
         for elapsed in (0, 0.020, 0.020):
-            self.host.xonek2.on_midi(([0xBE, 20, 1], elapsed))
+            self.host.midi.xonek2.on_midi(([0xBE, 20, 1], elapsed))
         engine.sync_state()
         self.assertTrue(engine.tracks[0].deck["play"])
         self.assertEqual(engine.tracks[0].deck["phase_offset"], 3 / 128)
         engine.set_parameter(0, "sync", False)
-        self.host.xonek2.on_midi(([0xBE, 20, 5], 0))
+        self.host.midi.xonek2.on_midi(([0xBE, 20, 5], 0))
         engine.sync_state()
         self.assertEqual(engine.tracks[0].deck["phase_offset"], 3 / 128)
 
@@ -248,7 +248,7 @@ class AudioProcessTests(unittest.TestCase):
         host.screen_pages.activity("mixer")
 
         def midi(status, number, value):
-            host.xonek2.on_midi(([status, number, value], 0))
+            host.midi.xonek2.on_midi(([status, number, value], 0))
 
         def assert_pitch(expected, *, sync):
             engine.sync_state()
@@ -289,7 +289,7 @@ class AudioProcessTests(unittest.TestCase):
 
     def test_held_k2_nudge_does_not_resume_through_a_quick_pause(self):
         self.load_track(0, "Nudge deck")
-        engine, k2 = self.host.engine, self.host.xonek2
+        engine, k2 = self.host.engine, self.host.midi.xonek2
         engine.set_parameter(0, "play", True)
         k2.on_midi(([0x9E, 24, 127], 0))
         engine.sync_state()
@@ -306,25 +306,27 @@ class AudioProcessTests(unittest.TestCase):
         engine.sync_state()
         self.assertEqual(engine.tracks[0].deck["nudge"], 1)
 
-    def test_beatstep_resumes_only_decks_paused_by_stop(self):
+    def test_beatstep_transport_controls_sequences_without_stopping_or_starting_decks(self):
         self.load_track(0, "playing")
         self.load_track(1, "paused")
         self.load_track(2, "about to be replaced")
         engine = self.host.engine
-        beatstep = self.host.beatstep
+        beatstep = self.host.midi.beatstep
 
         # No snapshot barrier between the play commands and MIDI Stop.
         engine.enqueue_deck_command(0, "play_toggle")
         engine.enqueue_deck_command(2, "play_toggle")
         beatstep.on_midi(([0xFC], 0))
         engine.sync_state()
-        self.assertFalse(engine.tracks[0].deck["play"])
-        self.assertFalse(engine.tracks[2].deck["play"])
+        self.assertFalse(self.host.timeline.running)
+        self.assertTrue(engine.tracks[0].deck["play"])
+        self.assertTrue(engine.tracks[2].deck["play"])
 
-        beatstep.on_midi(([0xFC], 0))  # Stop again must not forget the first pause.
+        beatstep.on_midi(([0xFC], 0))
         self.load_track(2, "replacement")
         beatstep.on_midi(([0xFB], 0))
         engine.sync_state()
+        self.assertTrue(self.host.timeline.running)
         self.assertTrue(engine.tracks[0].deck["play"])
         self.assertFalse(engine.tracks[1].deck["play"])
         self.assertFalse(engine.tracks[2].deck["play"])

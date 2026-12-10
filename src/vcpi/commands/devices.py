@@ -111,7 +111,7 @@ def midi(ctx, arg):
         # Quoted and escaped spellings are names even for a port named "stop".
         stopping = args and args[0] == "stop" and arg.split(None, depth + 1)[depth] == "stop"
         if role == "generic" and stopping and len(args) == 2:
-            host.close_midi_input(args[1])
+            host.midi.close_input(args[1])
             ctx.emit(f"  Closed: {args[1]}")
             return
         if len(args) != 1:
@@ -123,32 +123,32 @@ def midi(ctx, arg):
             if role == "generic":
                 ctx.emit("Usage: midi generic stop <name>")
             elif role == "beatstep":
-                host.close_beatstep_midi()
+                host.midi.close_beatstep()
                 ctx.emit("  BeatStep Pro closed; automatic reconnection disabled.")
             elif role == "xonek2":
-                host.close_xonek2_midi(direction)
+                host.midi.close_xonek2(direction)
                 ctx.emit(f"  Xone:K2 MIDI {direction} closed.")
             elif direction == "input":
-                host.midimix.close_input()
+                host.midi.close_mixer("input")
                 ctx.emit("  MIDI Mix input closed.")
             else:
-                host.midimix.close_output()
+                host.midi.close_mixer("output")
                 ctx.emit("  MIDI Mix LED output closed.")
         elif role == "generic":
-            controller = host.open_midi_input(endpoint)
+            controller = host.midi.open_input(endpoint)
             ctx.emit(f"  Opened: {controller.port_name}")
         elif role == "beatstep":
-            host.open_beatstep_midi(endpoint)
-            ctx.emit(f"  BeatStep Pro opened: {host.beatstep.input_port_name}")
+            host.midi.open_beatstep(endpoint)
+            ctx.emit(f"  BeatStep Pro opened: {host.midi.beatstep.input_port_name}")
         elif role == "xonek2":
-            name = host.open_xonek2_midi(direction, endpoint)
+            name = host.midi.open_xonek2(direction, endpoint)
             ctx.emit(f"  Xone:K2 MIDI {direction} opened: {name}")
         elif direction == "input":
-            host.open_mixer_midi(endpoint)
-            ctx.emit(f"  MIDI Mix input opened: {host.mixer_midi_name}")
+            host.midi.open_mixer("input", endpoint)
+            ctx.emit(f"  MIDI Mix input opened: {host.midi.midimix.input_port_name}")
         else:
-            host.open_mixer_midi_out(endpoint)
-            ctx.emit(f"  MIDI Mix LED output opened: {host.mixer_midi_out_name}")
+            host.midi.open_mixer("output", endpoint)
+            ctx.emit(f"  MIDI Mix LED output opened: {host.midi.midimix.output_port_name}")
     except Exception as error:
         ctx.emit(f"Error: {error}")
 

@@ -130,17 +130,17 @@ def _build_flow_snapshot(host, engine):
     running, failure = health.running, health.failure
     solo = first_solo(tracks)
     statuses = [_track_status(track, solo, health, master_gain) for track in tracks]
-    inputs = [ctrl.port_name for ctrl in host.midi_inputs]
+    inputs = [ctrl.port_name for ctrl in host.midi.inputs]
     open_names = [name for name in inputs if name]
-    midimix_input = host.midimix.input_port_name
-    midimix_output = host.midimix.output_port_name
-    beatstep_input = host.beatstep.input_port_name
-    xonek2 = host.xonek2
+    midimix_input = host.midi.midimix.input_port_name
+    midimix_output = host.midi.midimix.output_port_name
+    beatstep_input = host.midi.beatstep.input_port_name
+    xonek2 = host.midi.xonek2
     xonek2_output = xonek2.output_port_name
     bindings = {
         "midimix": midimix_bindings(engine, midimix_input, midimix_output,
-                                   host.track_focus.snapshot()[0], host.midimix.bank_offset),
-        "beatstep": host.beatstep.control_bindings(),
+                                   host.track_focus.snapshot()[0], host.midi.midimix.bank_offset),
+        "beatstep": host.midi.beatstep.control_bindings(),
         "xonek2": xonek2.control_bindings(),
     }
     ports = {"midimix": midimix_input, "beatstep": beatstep_input, "xonek2": xonek2.input_port_name}
@@ -248,7 +248,7 @@ def _build_flow_snapshot(host, engine):
 
     beatstep_routes = {}
     for name, channel, target in zip(
-            ("SEQ1", "SEQ2", "DRUM"), host.beatstep.profile.sequence_channels, SEQUENCE_TRACKS):
+            ("SEQ1", "SEQ2", "DRUM"), host.midi.beatstep.profile.sequence_channels, SEQUENCE_TRACKS):
         state, token = statuses[target]
         track = tracks[target]
         if track is not None and track.source_type == "deck":

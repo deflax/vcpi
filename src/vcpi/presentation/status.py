@@ -162,17 +162,17 @@ def render_status(host: VcpiCore) -> str:
     rows.append(("", ""))  # spacer
 
     # -- MIDI ----------------------------------------------------------------
-    if host.midi_inputs:
-        for ctrl in host.midi_inputs:
+    if host.midi.inputs:
+        for ctrl in host.midi.inputs:
             rows.append(("MIDI IN", ctrl.port_name or getattr(ctrl, "label", "?")))
     else:
         rows.append(("MIDI IN", "(none)"))
 
-    rows.append(("MIDIMix IN", host.mixer_midi_name or "closed"))
-    rows.append(("MIDIMix OUT", host.mixer_midi_out_name or "closed"))
-    rows.append(("BeatStep Pro IN", host.beatstep.input_port_name or "closed"))
-    rows.append(("Xone:K2 IN", host.xonek2.input_port_name or "closed"))
-    rows.append(("Xone:K2 OUT", host.xonek2.output_port_name or "closed"))
+    rows.append(("MIDIMix IN", host.midi.midimix.input_port_name or "closed"))
+    rows.append(("MIDIMix OUT", host.midi.midimix.output_port_name or "closed"))
+    rows.append(("BeatStep Pro IN", host.midi.beatstep.input_port_name or "closed"))
+    rows.append(("Xone:K2 IN", host.midi.xonek2.input_port_name or "closed"))
+    rows.append(("Xone:K2 OUT", host.midi.xonek2.output_port_name or "closed"))
 
     rows.append(("", ""))  # spacer
 

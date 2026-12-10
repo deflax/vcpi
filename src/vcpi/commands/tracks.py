@@ -90,7 +90,7 @@ def clear_source(ctx, track_num, parts):
     idx = track_index(track_num)
     try:
         removed = ctx.host.remove_instrument(idx)
-        ctx.host.refresh_mixer_leds([idx])
+        ctx.host.midi.midimix.refresh_leds([idx])
         ctx.emit(f"  track {track_num} cleared ({removed.name})")
     except Exception as e:
         ctx.emit(f"Error: {e}")

@@ -10,16 +10,12 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from vcpi import deps
-from vcpi.controllers.akai_midimix import MidiMixController
-from vcpi.controllers.midi_input import MidiInputController
-from vcpi.controllers.beatstep_pro import BeatStepProController
-from vcpi.controllers.xone_k2 import XoneK2Controller
+from vcpi.midi_ports import MidiPorts
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.outputs import OutputRouting
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
-from vcpi.midi import list_midi_input_ports, list_midi_output_ports, resolve_midi_index
 from vcpi.audio_state import TrackSnapshot
 from vcpi.models import NUM_TRACKS, ScreenPages, TrackFocus
 from vcpi.resources import configured_patches_root
@@ -42,12 +38,6 @@ class VcpiCore:
         self.patches_dir = configured_patches_root()
         self.track_focus = TrackFocus(on_reselect=self._follow_track_focus)
         self.screen_pages = pages = ScreenPages()
-        self.midi_inputs: list[MidiInputController] = []
-        self.preferred_beatstep_input: str | None = None
-        self.preferred_xonek2_ports: dict[str, str | None] = {"input": None, "output": None}
-        self._controller_check_at = 0.0
-        self.controller_discovery_enabled = False
-        self._controller_lock = threading.RLock()
         self._shutdown_lock = threading.Lock()
         self._shutdown = False
         self._note_lock = threading.Lock()
@@ -61,22 +51,19 @@ class VcpiCore:
             self.link = LinkSync()
             self.timeline = MusicalTimeline(self.link)
             self.timeline.on_clock_activity = lambda: pages.activity("overview")
-            self.beatstep = BeatStepProController(
-                self.engine, self.timeline, self.track_focus, self.screen_pages)
-            self.midimix = MidiMixController(
-                self.engine, self.track_focus, on_bank_change=lambda: pages.activity("mixer"))
-            self.xonek2 = XoneK2Controller(self.engine, self.timeline, self.track_focus, pages, self.outputs.cue)
-            self.engine.on_deck_jump = self.xonek2.flash_jump
+            self.midi = MidiPorts(self.engine, self.timeline, self.track_focus, pages, self.outputs.cue)
+            self.engine.on_deck_jump = self.midi.xonek2.flash_jump
             self.track_focus.add_listener(self.outputs.cue.follow_focus)
             self.track_focus.add_listener(self._follow_track_focus)
-            self.engine.add_state_listener(self.midimix.refresh_leds)
-            self.track_focus.add_listener(self.xonek2.refresh_leds)
-            self.engine.add_state_listener(self.xonek2.refresh_leds)
+            self.engine.add_state_listener(self.midi.midimix.refresh_leds)
+            self.track_focus.add_listener(self.midi.xonek2.refresh_leds)
+            self.engine.add_state_listener(self.midi.xonek2.refresh_leds)
             sequencer_module = importlib.import_module("vcpi.sequencer")
             self.sequencer = sequencer_module.Sequencer(self)
             self._deck_clock_thread = threading.Thread(
                 target=self._run_deck_clock, name="vcpi-deck-clock", daemon=True)
             self._deck_clock_thread.start()
+            self.midi.start_monitor()
         except BaseException:
             self._shutdown = True
             self._close_resources()
@@ -107,7 +94,7 @@ class VcpiCore:
                 now = time.monotonic()
                 bpm, beat, sampled_at = self.timeline.clock_timeline()
                 if now >= next_controller_poll:
-                    self.xonek2.poll(beat)
+                    self.midi.xonek2.poll(beat)
                     next_controller_poll = now + 0.02
                 # Push tempo steps promptly without streaming small MIDI clock
                 # fluctuations on every tick. The periodic feed still carries phase.
@@ -115,10 +102,6 @@ class VcpiCore:
                     self._feed_deck_clock(bpm, beat, sampled_at)
                     last_bpm = bpm
                     next_feed = now + 0.1
-                if now >= self._controller_check_at:
-                    self._discover_beatstep()
-                    self._check_xonek2_ports()
-                    self._controller_check_at = now + 2.0
                 failed = False
             except Exception:
                 if not failed:
@@ -136,32 +119,7 @@ class VcpiCore:
     def channel_map(self) -> dict[int, int]:
         return self.engine.channel_map
 
-    @property
-    def midi_input_names(self) -> list[str]:
-        """Port names of all open MIDI inputs."""
-        return [c.port_name for c in self.midi_inputs if c.port_name]
-
-    @property
-    def mixer_midi_name(self) -> Optional[str]:
-        return self.midimix.input_port_name
-
-    @property
-    def mixer_midi_out_name(self) -> Optional[str]:
-        return self.midimix.output_port_name
-
-    @staticmethod
-    def _midi_name(port, direction, restoring=False):
-        names = list_midi_input_ports() if direction == "input" else list_midi_output_ports()
-        return names[resolve_midi_index(names, port, direction, restoring=restoring)]
-
     # -- plugin management ---------------------------------------------------
-
-    def _clear_deck_holds(self, *, track_index=None, channel=None):
-        for controller in self.midi_inputs:
-            controller.clear_deck_holds(track_index=track_index, channel=channel)
-        if channel is None:
-            self.beatstep.clear_deck_holds(track_index=track_index)
-            self.xonek2.clear_deck_holds(track_index=track_index)
 
     def _loaded_track(self, track_index: int) -> TrackSnapshot:
         track = self.engine.tracks[track_index]
@@ -174,7 +132,7 @@ class VcpiCore:
         """Stage a Cardinal/Pd backend for restoration from a saved native chunk."""
         if source_type not in ("vcv", "pd"):
             raise ValueError(f"unsupported patch source kind: {source_type!r}")
-        self._clear_deck_holds(track_index=track_index)
+        self.midi.clear_track_holds(track_index)
         self.engine.request("restore_patch", track_index=track_index, path=path,
                             source_type=source_type, name=name)
         return self._loaded_track(track_index)
@@ -212,7 +170,7 @@ class VcpiCore:
                 entry["bpm_hint"] = bpm_hint
         catalog = make_catalog(uuid4().hex, entries, sync_filter=sync_filter)
         track = self.engine.tracks[track_index]
-        self._clear_deck_holds(track_index=track_index)
+        self.midi.clear_track_holds(track_index)
         if track is not None and track.source_type == "deck":
             self.engine.request("update_deck_catalog", track_index=track_index,
                                 catalog=catalog, name=name)
@@ -244,7 +202,7 @@ class VcpiCore:
                                **{key: deck[key] for key in
                                   ("loop_bars", "loop_state", "active_loop_bars", "loop_start") if key in deck},
                                **settings)
-        self._clear_deck_holds(track_index=track_index)
+        self.midi.clear_track_holds(track_index)
         self.engine.request("load_deck", track_index=track_index, catalog=catalog, name=name)
         return self._loaded_track(track_index)
 
@@ -255,7 +213,7 @@ class VcpiCore:
         track = self.engine.tracks[track_index]
         if track is None:
             raise ValueError(f"Track {track_index + 1} is already empty")
-        self._clear_deck_holds(track_index=track_index)
+        self.midi.clear_track_holds(track_index)
         self.engine.request("remove_instrument", track_index=track_index)
         return track
 
@@ -269,7 +227,7 @@ class VcpiCore:
     def load_vcv(self, track_index: int, vcv_path: str,
                  cardinal_path: Optional[str] = None,
                  name: Optional[str] = None) -> tuple[TrackSnapshot, str, str]:
-        self._clear_deck_holds(track_index=track_index)
+        self.midi.clear_track_holds(track_index)
         result = self.engine.request(
             "load_vcv", track_index=track_index, vcv_path=vcv_path,
             cardinal_path=cardinal_path, name=name,
@@ -279,7 +237,7 @@ class VcpiCore:
     def load_vcv_patch(self, track_index: int, patch_name: str,
                        cardinal_path: Optional[str] = None,
                        name: Optional[str] = None) -> tuple[TrackSnapshot, str, str, Path]:
-        self._clear_deck_holds(track_index=track_index)
+        self.midi.clear_track_holds(track_index)
         result = self.engine.request(
             "load_vcv_patch", track_index=track_index, patch_name=patch_name,
             cardinal_path=cardinal_path, name=name,
@@ -293,7 +251,7 @@ class VcpiCore:
                 plugdata_path: Optional[str] = None,
                 name: Optional[str] = None) -> tuple[TrackSnapshot, str, str]:
         """Stage a plugdata patch and publish only after successful import."""
-        self._clear_deck_holds(track_index=track_index)
+        self.midi.clear_track_holds(track_index)
         result = self.engine.request(
             "load_pd", track_index=track_index, pd_path=pd_path,
             plugdata_path=plugdata_path, name=name,
@@ -303,7 +261,7 @@ class VcpiCore:
     def load_pd_patch(self, track_index: int, patch_name: str,
                       plugdata_path: Optional[str] = None,
                       name: Optional[str] = None) -> tuple[TrackSnapshot, str, str, Path]:
-        self._clear_deck_holds(track_index=track_index)
+        self.midi.clear_track_holds(track_index)
         result = self.engine.request(
             "load_pd_patch", track_index=track_index, patch_name=patch_name,
             plugdata_path=plugdata_path, name=name,
@@ -316,12 +274,12 @@ class VcpiCore:
     # -- routing -------------------------------------------------------------
 
     def route(self, midi_channel: int, track_index: int):
-        self._clear_deck_holds(channel=midi_channel)
-        self.engine.route(midi_channel, track_index)
+        with self.midi.route_change(midi_channel):
+            self.engine.route(midi_channel, track_index)
 
     def unroute(self, midi_channel: int):
-        self._clear_deck_holds(channel=midi_channel)
-        self.engine.unroute(midi_channel)
+        with self.midi.route_change(midi_channel):
+            self.engine.unroute(midi_channel)
 
     def set_track_midi_channels(self, track_index: int, channels: set[int]):
         """Replace a track's generic MIDI channels without taking another track's routes."""
@@ -335,141 +293,6 @@ class VcpiCore:
             self.unroute(channel)
         for channel in sorted(channels - existing):
             self.route(channel, track_index)
-
-    # -- MIDI controllers ----------------------------------------------------
-
-    def open_midi_input(self, port: str, *, restoring=False) -> MidiInputController:
-        """Add one uniquely named hardware input to the generic MIDI map."""
-        with self._controller_lock:
-            name = self._midi_name(port, "input", restoring)
-            if name in self.midi_input_names:
-                raise ValueError(f"Generic MIDI input {name!r} is already open")
-            if self.beatstep.input_port_name == name:
-                raise ValueError("BeatStep Pro input is already owned by its controller integration")
-            if self.xonek2.input_port_name == name:
-                raise ValueError("Xone:K2 input is already owned by its controller integration")
-            ctrl = MidiInputController(self.engine)
-            ctrl.open(name)
-            self.midi_inputs.append(ctrl)
-            logger.info("[MIDI IN] Opened: %s", name)
-            return ctrl
-
-    def close_midi_input(self, name: str):
-        """Close a generic input by its active name even after it is unplugged."""
-        with self._controller_lock:
-            index = resolve_midi_index((ctrl.port_name for ctrl in self.midi_inputs), name, "input")
-            ctrl = self.midi_inputs.pop(index)
-            ctrl.close()
-            logger.info("[MIDI IN] Closed: %s", name)
-
-    def open_mixer_midi(self, port: str, *, restoring=False):
-        name = self._midi_name(port, "input", restoring)
-        self.midimix.open_input(name)
-        logger.info("[MIDI Mix IN] Opened: %s", name)
-
-    def open_mixer_midi_out(self, port: str, *, restoring=False):
-        name = self._midi_name(port, "output", restoring)
-        self.midimix.open_output(name)
-        logger.info("[MIDI Mix OUT] Opened: %s", name)
-
-    def open_virtual_mixer_midi_out(self, name: str = "vcpi-MIDI-Mix-LED"):
-        port_name = self.midimix.open_virtual_output(name)
-        logger.info("[MIDI Mix OUT] Opened virtual: %s", port_name)
-
-    def refresh_mixer_leds(self, track_indices: Optional[list[int]] = None):
-        self.midimix.refresh_leds(track_indices)
-
-    def open_xonek2_midi(self, direction, port: str, *, restoring=False):
-        with self._controller_lock:
-            is_input = direction == "input"
-            name = self._midi_name(port, direction, restoring)
-            if is_input and (name in self.midi_input_names or
-                             name in (self.beatstep.input_port_name, self.midimix.input_port_name)):
-                raise ValueError("Close the existing MIDI input before opening Xone:K2")
-            current = self.xonek2.input_port_name if is_input else self.xonek2.output_port_name
-            if current != name:
-                open_port = self.xonek2.open_input if is_input else self.xonek2.open_output
-                open_port(name)
-            self.preferred_xonek2_ports[direction] = name
-            return name
-
-    def close_xonek2_midi(self, direction):
-        with self._controller_lock:
-            close = self.xonek2.close_input if direction == "input" else self.xonek2.close_output
-            close()
-            self.preferred_xonek2_ports[direction] = None
-
-    def _check_xonek2_ports(self):
-        with self._controller_lock:
-            for name, list_ports, close in (
-                (self.xonek2.input_port_name, list_midi_input_ports, self.xonek2.close_input),
-                (self.xonek2.output_port_name, list_midi_output_ports, self.xonek2.close_output),
-            ):
-                if name is None:
-                    continue
-                try:
-                    ports = list_ports()
-                except Exception:
-                    continue  # The MIDI backend itself may be temporarily unavailable.
-                if name not in ports:
-                    close()
-
-    def open_beatstep_midi(self, port: str, *, restoring=False):
-        """Open the dedicated controller using one unambiguous endpoint name."""
-        with self._controller_lock:
-            self._open_beatstep_midi(self._midi_name(port, "input", restoring))
-
-    def _open_beatstep_midi(self, name):
-        if name in self.midi_input_names:
-            raise ValueError("Close this generic MIDI input before opening BeatStep Pro")
-        if name == self.xonek2.input_port_name:
-            raise ValueError("Close the Xone:K2 input before opening BeatStep Pro")
-        if self.beatstep.input_port_name != name:
-            self.beatstep.open_input(name)
-        self.preferred_beatstep_input = name
-        logger.info("[BeatStep Pro] Opened: %s", name)
-
-    def close_beatstep_midi(self):
-        with self._controller_lock:
-            self.preferred_beatstep_input = ""
-            self.beatstep.close()
-
-    def _discover_beatstep(self):
-        """Reconnect the selected device, or identify one unambiguous USB device."""
-        with self._controller_lock:
-            self._discover_beatstep_locked()
-
-    def _discover_beatstep_locked(self):
-        if not self.controller_discovery_enabled:
-            return
-        if self.preferred_beatstep_input == "":
-            return
-        try:
-            ports = list_midi_input_ports()
-        except Exception:
-            return  # MIDI can be unavailable on a headless machine.
-        current = self.beatstep.input_port_name
-        if current is not None:
-            if current in ports:
-                return
-            self.beatstep.close()
-        target = self.preferred_beatstep_input
-        if target:
-            try:
-                name = ports[resolve_midi_index(ports, target, "input", restoring=True)]
-            except ValueError:
-                return
-        else:
-            matches = [name for name in ports if "beatstep" in name.lower().replace(" ", "")
-                       and name not in self.midi_input_names]
-            if len(matches) != 1:
-                return
-            name = matches[0]
-        try:
-            self._open_beatstep_midi(name)
-        except Exception:
-            logger.debug("[BeatStep Pro] Input not available", exc_info=True)
-
 
     # -- convenience ---------------------------------------------------------
 
@@ -592,21 +415,12 @@ class VcpiCore:
         sequencer = getattr(self, "sequencer", None)
         if sequencer is not None:
             actions.append(sequencer.stop)
-        midimix = getattr(self, "midimix", None)
-        if midimix is not None:
-            actions.append(lambda: self.engine.remove_state_listener(midimix.refresh_leds))
-        actions.extend(ctrl.close for ctrl in self.midi_inputs)
-        self.midi_inputs.clear()
-        if midimix is not None:
-            actions.append(midimix.close)
-        beatstep = getattr(self, "beatstep", None)
-        if beatstep is not None:
-            actions.append(beatstep.close)
-        xonek2 = getattr(self, "xonek2", None)
-        if xonek2 is not None:
-            actions.extend((lambda: focus.remove_listener(xonek2.refresh_leds),
-                            lambda: self.engine.remove_state_listener(xonek2.refresh_leds),
-                            xonek2.close_input, xonek2.close_output))
+        midi = getattr(self, "midi", None)
+        if midi is not None:
+            actions.extend((lambda: self.engine.remove_state_listener(midi.midimix.refresh_leds),
+                            lambda: focus.remove_listener(midi.xonek2.refresh_leds),
+                            lambda: self.engine.remove_state_listener(midi.xonek2.refresh_leds),
+                            midi.close))
         link = getattr(self, "link", None)
         if link is not None:
             actions.append(link.disable)

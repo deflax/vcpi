@@ -106,12 +106,12 @@ def _snapshot_cached(host: VcpiCore) -> dict:
 
     connections = {
         "audio_output": host.outputs.preferred_master_route.saved() if host.outputs.preferred_master_route else None,
-        "midi_inputs": host.midi_input_names,
-        "midi_mix_in": host.mixer_midi_name,
-        "midi_mix_out": host.mixer_midi_out_name,
-        "beatstep_in": host.preferred_beatstep_input,
-        "xonek2_in": host.preferred_xonek2_ports["input"],
-        "xonek2_out": host.preferred_xonek2_ports["output"],
+        "midi_inputs": host.midi.input_names,
+        "midi_mix_in": host.midi.midimix.input_port_name,
+        "midi_mix_out": host.midi.midimix.output_port_name,
+        "beatstep_in": host.midi.preferred_beatstep_input,
+        "xonek2_in": host.midi.preferred_xonek2_ports["input"],
+        "xonek2_out": host.midi.preferred_xonek2_ports["output"],
     }
 
     cue = host.outputs.cue.snapshot()

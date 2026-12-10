@@ -62,7 +62,7 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
         _restore_tracks(host, plan.tracks, errors)
         _restore_master_effects(host, plan.master_effects, errors)
         _restore_routing(host, plan.routing)
-        host.sequencer.restore(plan.sequences)
+        errors.extend(host.sequencer.restore(plan.sequences))
         host.track_focus.select(plan.focus)
         _restore_connections(host, plan.connections, warnings,
                              start_audio=start_audio and "output" not in plan.skip_settings,
@@ -202,41 +202,39 @@ def _restore_connections(
 
     midi_inputs = connections.get("midi_inputs") if "midi_input" not in skip_settings else None
     if isinstance(midi_inputs, list):
-        for port_name in host.midi_input_names:
+        for port_name in host.midi.input_names:
             if port_name not in midi_inputs:
-                host.close_midi_input(port_name)
-        already_open = set(host.midi_input_names)
+                host.midi.close_input(port_name)
+        already_open = set(host.midi.input_names)
         for port_name in dict.fromkeys(midi_inputs):
             if port_name not in already_open:
-                _restore_port(f"MIDI in '{port_name}'", port_name, host.open_midi_input)
+                _restore_port(f"MIDI in '{port_name}'", port_name, host.midi.open_input)
 
-    for option, field, label, active, close, opener in (
-        ("midimix_input", "midi_mix_in", "MIDI mix in", host.mixer_midi_name,
-         host.midimix.close_input, host.open_mixer_midi),
-        ("midimix_output", "midi_mix_out", "MIDI mix out", host.mixer_midi_out_name,
-         host.midimix.close_output, host.open_mixer_midi_out),
+    for option, field, label, direction, active in (
+        ("midimix_input", "midi_mix_in", "MIDI mix in", "input", host.midi.midimix.input_port_name),
+        ("midimix_output", "midi_mix_out", "MIDI mix out", "output", host.midi.midimix.output_port_name),
     ):
         if option not in skip_settings and field in connections and connections[field] != active:
             value = connections[field]
             if value is None:
-                close()
+                host.midi.close_mixer(direction)
             else:
-                _restore_port(label, value, opener)
+                _restore_port(label, value, partial(host.midi.open_mixer, direction))
     if "beatstep_input" not in skip_settings:
         target = connections.get("beatstep_in")
-        host.preferred_beatstep_input = target
+        host.midi.preferred_beatstep_input = target
         if target == "":
-            host.close_beatstep_midi()
+            host.midi.close_beatstep()
         elif target:
-            _restore_port("BeatStep Pro in", target, host.open_beatstep_midi, retries=1)
+            _restore_port("BeatStep Pro in", target, host.midi.open_beatstep, retries=1)
     for direction, key in (("input", "xonek2_in"), ("output", "xonek2_out")):
         if key not in connections:
             continue
         target = connections[key]
         if target is None:
-            host.close_xonek2_midi(direction)
+            host.midi.close_xonek2(direction)
         else:
-            host.preferred_xonek2_ports[direction] = target
-            _restore_port(f"Xone:K2 {direction}", target, partial(host.open_xonek2_midi, direction))
+            host.midi.preferred_xonek2_ports[direction] = target
+            _restore_port(f"Xone:K2 {direction}", target, partial(host.midi.open_xonek2, direction))
     if start_audio:
         errors.extend(host.outputs.resume())

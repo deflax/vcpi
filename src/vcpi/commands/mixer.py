@@ -64,6 +64,6 @@ def control(ctx, target, name, raw_value=None):
         else:
             track = engine.set_track_state(index, **{field: value})
             if bounds is None:
-                ctx.host.refresh_mixer_leds([index])
+                ctx.host.midi.midimix.refresh_leds([index])
     value = engine.master_gain if master else getattr(track, field)
     _emit_control(ctx.emit, name, value, describe=raw_value is None)

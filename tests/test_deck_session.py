@@ -410,7 +410,7 @@ class DeckSessionTests(unittest.TestCase):
         host = self.host()
         host.load_deck(0, self.entries[0]["path"], sync_filter=False)
         host.load_deck(1, str(self.pulse_song()), bpm_hint=120)
-        controller = host.xonek2
+        controller = host.midi.xonek2
         controller.on_midi(([0x9E, 41, 127], 0))  # Focus the second deck.
         focus = host.track_focus.snapshot()
         self.assertEqual(focus[0], 1)
@@ -434,7 +434,7 @@ class DeckSessionTests(unittest.TestCase):
         host = self.host()
         track = host.load_deck(0, str(self.root), sync_filter=False)
         first, second = (entry["id"] for entry in track.deck["tracks"])
-        controller = host.xonek2
+        controller = host.midi.xonek2
 
         def tap(note):
             controller.on_midi(([0x9E, note, 127], 0))
@@ -600,11 +600,11 @@ class DeckSessionTests(unittest.TestCase):
                 cue_led.append(message[0])
 
         port = SimpleNamespace(name="K2", send=send)
-        with patch.object(host.xonek2, "_output", port):
-            host.xonek2.refresh_leds()
+        with patch.object(host.midi.xonek2, "_output", port):
+            host.midi.xonek2.refresh_leds()
             self.assertEqual(cue_led, [0x8E])
-            host.xonek2.on_midi(([0x9E, 38, 127], 0))  # Press C at position zero.
-            host.xonek2.on_midi(([0x8E, 38, 127], 0))
+            host.midi.xonek2.on_midi(([0x9E, 38, 127], 0))  # Press C at position zero.
+            host.midi.xonek2.on_midi(([0x8E, 38, 127], 0))
             host.engine.sync_state()
             self.assertEqual(cue_led, [0x8E, 0x9E])
             host.track_focus.select(1)
@@ -616,22 +616,22 @@ class DeckSessionTests(unittest.TestCase):
         restored.restore_session(start_audio=False)
         restored._stop_deck_clock()
         cue_led.clear()
-        with patch.object(restored.xonek2, "_output", port):
-            restored.xonek2.refresh_leds()
+        with patch.object(restored.midi.xonek2, "_output", port):
+            restored.midi.xonek2.refresh_leds()
             self.assertEqual(cue_led, [0x9E])
             restored.load_deck(0, str(self.root / "second.wav"), sync_filter=False)
             self.assertEqual(cue_led, [0x9E, 0x8E])
             with patch("vcpi.controllers.xone_k2.monotonic", return_value=10) as clock:
-                restored.xonek2.on_midi(([0x9E, 38, 127], 0))
-                restored.xonek2.on_midi(([0x8E, 38, 127], 0))
+                restored.midi.xonek2.on_midi(([0x9E, 38, 127], 0))
+                restored.midi.xonek2.on_midi(([0x8E, 38, 127], 0))
                 restored.engine.sync_state()
                 self.assertEqual(cue_led, [0x9E, 0x8E, 0x9E])
-                restored.xonek2.on_midi(([0x9E, 38, 127], 0))
+                restored.midi.xonek2.on_midi(([0x9E, 38, 127], 0))
                 clock.return_value = 10.6
-                restored.xonek2.poll(0.5)
+                restored.midi.xonek2.poll(0.5)
                 restored.engine.sync_state()
                 self.assertEqual(cue_led, [0x9E, 0x8E, 0x9E, 0x8E])
-                restored.xonek2.on_midi(([0x8E, 38, 127], 0))
+                restored.midi.xonek2.on_midi(([0x8E, 38, 127], 0))
                 restored.engine.sync_state()
                 self.assertEqual(cue_led, [0x9E, 0x8E, 0x9E, 0x8E])
 
@@ -784,7 +784,7 @@ class DeckSessionTests(unittest.TestCase):
         host.route(0, 0)
         host.route(1, 1)
         controller = MidiInputController(host.engine)
-        host.midi_inputs.append(controller)
+        host.midi.inputs.append(controller)
 
         def send(raw):
             controller.on_midi((raw, 0.0))
@@ -825,16 +825,22 @@ class DeckSessionTests(unittest.TestCase):
         host = self.host()
         host.load_deck(3, str(self.root / "first.wav"), sync_filter=False)
         host.track_focus.select(3)
-        profile = host.beatstep.profile
+        profile = host.midi.beatstep.profile
         status = (0x90 if profile.pad_type == "note" else 0xB0) | profile.control_channel
-        host.beatstep.on_midi(([status, profile.pad_numbers[4], 127], 0))
+        host.midi.beatstep.on_midi(([status, profile.pad_numbers[4], 127], 0))
         host.engine.sync_state()
         self.await_status(host, 3, lambda state: state.get("nudge") == -1)
-        host.route(profile.control_channel, 1)
+        with (patch("vcpi.midi_ports.list_midi_input_ports", return_value=["Keys"]),
+              patch("vcpi.midi.MidiInPort.open_input_port", return_value="Keys")):
+            keys = host.midi.open_input("Keys")
+        host.route(profile.control_channel, 3)
+        keys.on_midi(([0x90 | profile.control_channel, 64, 127], 0))
+        host.engine.sync_state()
+        self.await_status(host, 3, lambda state: state.get("nudge") == 0)
         host.unroute(profile.control_channel)
         host.engine.sync_state()
         self.assertEqual(host.engine.tracks[3].deck["nudge"], -1)
-        host.beatstep.on_midi(([status, profile.pad_numbers[4], 0], 0))
+        host.midi.beatstep.on_midi(([status, profile.pad_numbers[4], 0], 0))
         host.engine.sync_state()
         self.await_status(host, 3, lambda state: state.get("nudge") == 0)
 

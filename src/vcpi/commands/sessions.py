@@ -54,7 +54,7 @@ def load(ctx, arg):
         if result is None:
             ctx.emit(f"Error: session not found: {path}")
             return
-        ctx.host.refresh_mixer_leds()
+        ctx.host.midi.midimix.refresh_leds()
         for warning in result.warnings:
             ctx.emit(f"  Warning: {warning}")
         if result.errors:

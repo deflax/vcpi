@@ -48,9 +48,6 @@ class DeckClockTests(unittest.TestCase):
         host = VcpiCore.__new__(VcpiCore)
         host.link = LinkSync(120)
         host.timeline = MusicalTimeline(host.link)
-        host._controller_lock = threading.RLock()
-        host.controller_discovery_enabled = False
-        host._controller_check_at = 0.0
         host._deck_clock_stop = threading.Event()
         host._deck_clock_thread = None
         host.engine = SimpleNamespace(
@@ -60,7 +57,8 @@ class DeckClockTests(unittest.TestCase):
             enqueue_deck_clock=Mock(return_value=True), track_peak=lambda _: 0.0, master_peak=0.0)
         host.track_focus = TrackFocus()
         host.screen_pages = ScreenPages()
-        host.xonek2 = XoneK2Controller(host.engine, host.timeline, host.track_focus, host.screen_pages)
+        host.midi = SimpleNamespace(xonek2=XoneK2Controller(host.engine, host.timeline, host.track_focus,
+                                                            host.screen_pages))
         return host
 
     def test_tempo_step_is_forwarded_before_the_periodic_refresh(self):
@@ -97,7 +95,7 @@ class DeckClockTests(unittest.TestCase):
         host.engine.tracks[0].deck = {}
         port = Mock(spec=MidiOutPort)
         port.name = "XONE:K2"
-        host.xonek2._output = port
+        host.midi.xonek2._output = port
         messages = []
 
         with (patch("vcpi.host.time.monotonic", return_value=10.0) as clock,
@@ -140,10 +138,9 @@ class DeckClockTests(unittest.TestCase):
         port = Mock(spec=MidiOutPort)
         port.name = "XONE:K2"
         messages = []
-        with (patch("vcpi.host.time.monotonic", return_value=10.0) as clock,
-              patch("vcpi.host.list_midi_output_ports", return_value=[port.name])):
+        with patch("vcpi.host.time.monotonic", return_value=10.0) as clock:
             host = self.host()
-            host.xonek2._output = port
+            host.midi.xonek2._output = port
             host.track_focus.select(1)  # No deck is needed for clock feedback.
 
             def send(message):
@@ -175,7 +172,7 @@ class DeckClockTests(unittest.TestCase):
 
             host._deck_clock_stop.wait = next_tick
             host._run_deck_clock()
-            host.xonek2.close_output()
+            host.midi.xonek2.close_output()
 
         self.assertEqual(messages, [
             (10.0, 0x9E), (10.3, 0x8E), (10.5, 0x9E), (10.8, 0x8E), (11.0, 0x9E),

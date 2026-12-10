@@ -43,8 +43,8 @@ class CLICommandTests(unittest.TestCase):
         self.engine = MixerState()
         self.notes = []
         self.host = SimpleNamespace(
-            engine=self.engine, link=LinkSync(), midi_inputs=[],
-            refresh_mixer_leds=Mock(),
+            engine=self.engine, link=LinkSync(),
+            midi=SimpleNamespace(inputs=[], midimix=SimpleNamespace(refresh_leds=Mock())),
             send_note=lambda *event: self.notes.append(event))
         self.host.timeline = MusicalTimeline(self.host.link)
         self.output = io.StringIO()
@@ -194,17 +194,17 @@ class CLICommandTests(unittest.TestCase):
                     _, text = self.execute(f"set 1 {param} {value}")
                     self.assertIn(f"  {param} = {value}", text)
                     self.assertEqual(getattr(self.engine.tracks[0], field), value == "on")
-                    self.host.refresh_mixer_leds.assert_called_with([0])
-                    self.host.refresh_mixer_leds.reset_mock()
+                    self.host.midi.midimix.refresh_leds.assert_called_with([0])
+                    self.host.midi.midimix.refresh_leds.reset_mock()
                     _, text = self.execute(f"get 1 {param}")
                     self.assertIn(f"  {param} = {value}", text)
                     self.assertIn("on", text)
                     self.assertIn("off", text)
-                    self.host.refresh_mixer_leds.assert_not_called()
+                    self.host.midi.midimix.refresh_leds.assert_not_called()
                 for suffix in ("", " toggle", " yes"):
                     self.assert_rejected(f"set 1 {param}{suffix}")
                     self.assertFalse(getattr(self.engine.tracks[0], field))
-                    self.host.refresh_mixer_leds.assert_not_called()
+                    self.host.midi.midimix.refresh_leds.assert_not_called()
 
     def test_last_track_mixer_commands_do_not_change_first_track(self):
         last = InstrumentTrack("Last", "", PluginSnapshot(2), source_type="vcv")

@@ -64,8 +64,8 @@ class FlowTests(unittest.TestCase):
         )
         self.host = SimpleNamespace(
             engine=self.engine, channel_map=self.engine.channel_map,
-            midi_inputs=[SimpleNamespace(port_name="Keyboard")],
-            midimix=SimpleNamespace(input_port_name="Mixer", output_port_name=None, bank_offset=0),
+            midi=SimpleNamespace(inputs=[SimpleNamespace(port_name="Keyboard")],
+                                 midimix=SimpleNamespace(input_port_name="Mixer", output_port_name=None, bank_offset=0)),
             sequencer=SimpleNamespace(banks=[SequenceBank([60], linked_track=15)] + [None]*15,
                                       _running=True),
             link=LinkSync(),
@@ -74,9 +74,9 @@ class FlowTests(unittest.TestCase):
         self.host.timeline = MusicalTimeline(self.host.link)
         self.host.track_focus = TrackFocus()
         self.host.screen_pages = ScreenPages()
-        self.host.beatstep = BeatStepProController(
+        self.host.midi.beatstep = BeatStepProController(
             self.engine, self.host.timeline, self.host.track_focus, self.host.screen_pages)
-        self.host.xonek2 = XoneK2Controller(self.engine, self.host.timeline, self.host.track_focus, self.host.screen_pages)
+        self.host.midi.xonek2 = XoneK2Controller(self.engine, self.host.timeline, self.host.track_focus, self.host.screen_pages)
 
     def section(self, section_id):
         return next(section for section in build_flow_snapshot(self.host)["sections"]
@@ -189,7 +189,7 @@ class FlowTests(unittest.TestCase):
         rows = self.rows("track16")
         self.assertFalse(any(row[0].startswith("MIDI Mix:") for row in rows))
         self.assertIn("16", next(row[1] for row in rows if row[0] == "MIDI channels"))
-        self.host.midimix.bank_offset = 8
+        self.host.midi.midimix.bank_offset = 8
         self.assertTrue(any(row[0].startswith("MIDI Mix:") for row in self.rows("track16")))
         self.assertFalse(any(row[0].startswith("MIDI Mix:") for row in self.rows("track1")))
         right = next(row for row in self.rows("midimidimix") if row[0] == "Bank Right")
@@ -410,7 +410,7 @@ class FlowTests(unittest.TestCase):
         knob = next(row for row in connected if row[0] == "Track 1 knob 1")
         self.assertEqual(knob[2], "Track 1 high EQ")
         self.assertEqual(knob[-1], "mapped")
-        self.host.midimix.input_port_name = None
+        self.host.midi.midimix.input_port_name = None
         disconnected = self.rows("midimidimix")
         knob = next(row for row in disconnected if row[0] == "Track 1 knob 1")
         self.assertEqual(knob[2], "Track 1 high EQ")
@@ -478,7 +478,7 @@ class FlowTests(unittest.TestCase):
         self.assertIn("requires internal clock", tap_tempo[-1])
 
     def test_show_midi_groups_general_routes_and_controller_details(self):
-        self.host.midimix.output_port_name = "Mixer LEDs"
+        self.host.midi.midimix.output_port_name = "Mixer LEDs"
         output = io.StringIO()
         cli = HostCLI(self.host, stdout=output, owns_host=False)
         snapshot = build_flow_snapshot(self.host)

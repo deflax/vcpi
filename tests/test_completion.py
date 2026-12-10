@@ -46,12 +46,12 @@ class CompletionTests(unittest.TestCase):
             start=self.forbidden, stop=self.forbidden,
         )
         self.host = SimpleNamespace(
-            engine=self.engine, midi_input_names=["Open A", "Open B"],
+            engine=self.engine, midi=SimpleNamespace(input_names=["Open A", "Open B"],
+                                                  open_input=self.forbidden, close_input=self.forbidden),
             outputs=SimpleNamespace(devices=lambda direction: [
                 entry for entry in self.engine.audio_devices if entry[f"max_{direction}_channels"]
             ], start_master=self.forbidden, stop_master=self.forbidden),
             load_vcv_patch=self.forbidden, load_pd_patch=self.forbidden, load_effect=self.forbidden,
-            open_midi_input=self.forbidden, close_midi_input=self.forbidden,
         )
         self.cli = HostCLI(self.host, stdout=io.StringIO(), owns_host=False)
         self.temp = tempfile.TemporaryDirectory()
@@ -197,7 +197,7 @@ class CompletionTests(unittest.TestCase):
             self.assertEqual(self.matches("midi generic stop "), ["'Open A'", "'Open B'"])
             inputs.return_value = ["Replacement"]
             self.assertEqual(self.matches("midi generic In"), [])
-            self.host.midi_input_names.pop()
+            self.host.midi.input_names.pop()
             self.assertEqual(self.matches("midi generic stop "), ["'Open A'"])
 
     def test_unavailable_hardware_keeps_non_hardware_midi_choices(self):

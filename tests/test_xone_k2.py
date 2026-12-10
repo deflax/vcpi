@@ -408,7 +408,7 @@ class XoneK2Tests(unittest.TestCase):
             {"id": song, "title": song, "path": f"/missing/{song}.wav"} for song in ("one", "two")
         ])
         host = cast(VcpiCore, SimpleNamespace(engine=self.engine, screen_pages=self.pages,
-                                              track_focus=self.focus, xonek2=self.k2))
+                                              track_focus=self.focus, midi=SimpleNamespace(xonek2=self.k2)))
         self.pages.select("decks")
         self.tap(14)
         self.assertEqual(self.pages.snapshot(), ("decks", "pinned"))
@@ -458,7 +458,7 @@ class XoneK2Tests(unittest.TestCase):
                     tracks=[{"id": song, "title": song, "path": f"/missing/{song}.wav"}
                             for song in ("unknown", "slow", "fast")])
         host = cast(VcpiCore, SimpleNamespace(engine=self.engine, screen_pages=self.pages,
-                                              track_focus=self.focus, xonek2=self.k2))
+                                              track_focus=self.focus, midi=SimpleNamespace(xonek2=self.k2)))
         self.pages.enable_follow()
         self.cc(21, 1)
         self.engine.enqueue_deck_selection.assert_not_called()
@@ -483,7 +483,7 @@ class XoneK2Tests(unittest.TestCase):
             tracks=[{"id": str(i), "title": f"Song {i}", "path": f"/missing/{i}.wav"} for i in songs],
         )
         host = cast(VcpiCore, SimpleNamespace(engine=self.engine, screen_pages=self.pages,
-                                              track_focus=self.focus, xonek2=self.k2))
+                                              track_focus=self.focus, midi=SimpleNamespace(xonek2=self.k2)))
         self.pages.enable_follow()
         self.pages.activity("playlist", 0)
         ui = Dashboard((480, 320))

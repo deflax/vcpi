@@ -1,0 +1,217 @@
+"""MIDI port ownership, input holds, and off-clock hardware discovery."""
+
+from __future__ import annotations
+
+from contextlib import ExitStack, contextmanager
+import logging
+import threading
+
+from vcpi.controllers.akai_midimix import MidiMixController
+from vcpi.controllers.midi_input import MidiInputController
+from vcpi.controllers.beatstep_pro import BeatStepProController
+from vcpi.controllers.xone_k2 import XoneK2Controller
+from vcpi.controllers.held_midi import HeldNudges
+from vcpi.midi import list_midi_input_ports, list_midi_output_ports, resolve_midi_index
+
+logger = logging.getLogger(__name__)
+_DISCOVERY_INTERVAL = 2.0
+
+
+class MidiPorts:
+    def __init__(self, engine, timeline, focus, pages, cue):
+        self.engine = engine
+        self._stop = threading.Event()
+        self._monitor: threading.Thread | None = None
+        self._nudges = HeldNudges(engine)
+        self.inputs: list[MidiInputController] = []
+        self.preferred_beatstep_input: str | None = None
+        self.preferred_xonek2_ports: dict[str, str | None] = {"input": None, "output": None}
+        self._auto_beatstep = False
+        self._lock = threading.RLock()
+        self.beatstep = BeatStepProController(engine, timeline, focus, pages, nudges=self._nudges)
+        self.midimix = MidiMixController(engine, focus, on_bank_change=lambda: pages.activity("mixer"))
+        self.xonek2 = XoneK2Controller(engine, timeline, focus, pages, cue)
+
+    def start_monitor(self):
+        self._monitor = threading.Thread(target=self._monitor_ports, name="vcpi-midi-discovery", daemon=True)
+        self._monitor.start()
+
+    def _monitor_ports(self):
+        while not self._stop.wait(_DISCOVERY_INTERVAL):
+            try:
+                self.discover_beatstep()
+                self.check_xonek2_ports()
+            except Exception:
+                logger.warning("[MIDI] Port monitoring failed", exc_info=True)
+
+    @contextmanager
+    def route_change(self, channel):
+        # Freeze the set of inputs and exclude callbacks until the new map is published.
+        with self._lock, ExitStack() as stack:
+            for ctrl in self.inputs:
+                stack.enter_context(ctrl.route_change(channel))
+            yield
+
+    def clear_track_holds(self, track_index):
+        with self._lock:
+            for ctrl in self.inputs:
+                ctrl.clear_deck_holds(track_index=track_index)
+            self.beatstep.clear_deck_holds(track_index=track_index)
+            self.xonek2.clear_deck_holds(track_index=track_index)
+
+    def close(self):
+        self._stop.set()
+        if self._monitor is not None and self._monitor.ident is not None:
+            self._monitor.join()
+        # Close every reader/output even if one of the hardware drivers fails.
+        with ExitStack() as stack:
+            stack.callback(self.xonek2.close_output)
+            stack.callback(self.xonek2.close_input)
+            stack.callback(self.beatstep.close)
+            stack.callback(self.midimix.close)
+            for ctrl in self.inputs:
+                stack.callback(ctrl.close)
+            self.inputs.clear()
+
+    @property
+    def input_names(self) -> list[str]:
+        """Port names of all open MIDI inputs."""
+        return [c.port_name for c in self.inputs if c.port_name]
+
+    @staticmethod
+    def _midi_name(port, direction, restoring=False):
+        names = list_midi_input_ports() if direction == "input" else list_midi_output_ports()
+        return names[resolve_midi_index(names, port, direction, restoring=restoring)]
+
+    def open_input(self, port: str, *, restoring=False) -> MidiInputController:
+        """Add one uniquely named hardware input to the generic MIDI map."""
+        with self._lock:
+            name = self._midi_name(port, "input", restoring)
+            if name in self.input_names:
+                raise ValueError(f"Generic MIDI input {name!r} is already open")
+            if self.beatstep.input_port_name == name:
+                raise ValueError("BeatStep Pro input is already owned by its controller integration")
+            if self.xonek2.input_port_name == name:
+                raise ValueError("Xone:K2 input is already owned by its controller integration")
+            ctrl = MidiInputController(self.engine, nudges=self._nudges)
+            ctrl.open(name)
+            self.inputs.append(ctrl)
+            logger.info("[MIDI IN] Opened: %s", name)
+            return ctrl
+
+    def close_input(self, name: str):
+        """Close a generic input by its active name even after it is unplugged."""
+        with self._lock:
+            index = resolve_midi_index((ctrl.port_name for ctrl in self.inputs), name, "input")
+            ctrl = self.inputs.pop(index)
+            ctrl.close()
+            logger.info("[MIDI IN] Closed: %s", name)
+
+    def open_mixer(self, direction, port: str, *, restoring=False):
+        with self._lock:
+            name = self._midi_name(port, direction, restoring)
+            opener = self.midimix.open_input if direction == "input" else self.midimix.open_output
+            opener(name)
+            logger.info("[MIDI Mix %s] Opened: %s", direction, name)
+
+    def close_mixer(self, direction):
+        with self._lock:
+            close = self.midimix.close_input if direction == "input" else self.midimix.close_output
+            close()
+
+    def open_xonek2(self, direction, port: str, *, restoring=False):
+        with self._lock:
+            is_input = direction == "input"
+            name = self._midi_name(port, direction, restoring)
+            if is_input and (name in self.input_names or
+                             name in (self.beatstep.input_port_name, self.midimix.input_port_name)):
+                raise ValueError("Close the existing MIDI input before opening Xone:K2")
+            current = self.xonek2.input_port_name if is_input else self.xonek2.output_port_name
+            if current != name:
+                open_port = self.xonek2.open_input if is_input else self.xonek2.open_output
+                open_port(name)
+            self.preferred_xonek2_ports[direction] = name
+            return name
+
+    def close_xonek2(self, direction):
+        with self._lock:
+            close = self.xonek2.close_input if direction == "input" else self.xonek2.close_output
+            close()
+            self.preferred_xonek2_ports[direction] = None
+
+    def check_xonek2_ports(self):
+        with self._lock:
+            for name, list_ports, close in (
+                (self.xonek2.input_port_name, list_midi_input_ports, self.xonek2.close_input),
+                (self.xonek2.output_port_name, list_midi_output_ports, self.xonek2.close_output),
+            ):
+                if name is None:
+                    continue
+                try:
+                    ports = list_ports()
+                except Exception:
+                    continue  # The MIDI backend itself may be temporarily unavailable.
+                if name not in ports:
+                    close()
+
+    def open_beatstep(self, port: str, *, restoring=False):
+        """Open the dedicated controller using one unambiguous endpoint name."""
+        with self._lock:
+            self._connect_beatstep(self._midi_name(port, "input", restoring))
+
+    def _connect_beatstep(self, name):
+        if name in self.input_names:
+            raise ValueError("Close this generic MIDI input before opening BeatStep Pro")
+        if name == self.xonek2.input_port_name:
+            raise ValueError("Close the Xone:K2 input before opening BeatStep Pro")
+        if self.beatstep.input_port_name != name:
+            self.beatstep.open_input(name)
+        self.preferred_beatstep_input = name
+        logger.info("[BeatStep Pro] Opened: %s", name)
+
+    def close_beatstep(self):
+        with self._lock:
+            self.preferred_beatstep_input = ""
+            self.beatstep.close()
+
+    def enable_discovery(self):
+        # Apply startup/session choices before choosing an automatic device.
+        with self._lock:
+            self._auto_beatstep = True
+            self._discover_locked()
+
+    def discover_beatstep(self):
+        """Reconnect the selected device, or identify one unambiguous USB device."""
+        with self._lock:
+            self._discover_locked()
+
+    def _discover_locked(self):
+        if not self._auto_beatstep:
+            return
+        if self.preferred_beatstep_input == "":
+            return
+        try:
+            ports = list_midi_input_ports()
+        except Exception:
+            return  # MIDI can be unavailable on a headless machine.
+        current = self.beatstep.input_port_name
+        if current is not None:
+            if current in ports:
+                return
+            self.beatstep.close()
+        target = self.preferred_beatstep_input
+        if target:
+            try:
+                name = ports[resolve_midi_index(ports, target, "input", restoring=True)]
+            except ValueError:
+                return
+        else:
+            matches = [name for name in ports if "beatstep" in name.lower().replace(" ", "")
+                       and name not in self.input_names]
+            if len(matches) != 1:
+                return
+            name = matches[0]
+        try:
+            self._connect_beatstep(name)
+        except Exception:
+            logger.debug("[BeatStep Pro] Input not available", exc_info=True)

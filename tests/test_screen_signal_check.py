@@ -25,8 +25,8 @@ class SignalCheckTests(unittest.TestCase):
         self.host = SimpleNamespace(engine=self.engine, track_focus=TrackFocus(),
                                     outputs=SimpleNamespace(master_route=AudioRoute("Stage Box", "ALSA"),
                                                             cue=SimpleNamespace(snapshot=CueStatus)),
-                                    channel_map={}, midi_inputs=[], sequencer=SimpleNamespace(banks=[]),
-                                    beatstep=SimpleNamespace(input_port_name=None))
+                                    channel_map={}, sequencer=SimpleNamespace(banks=[]),
+                                    midi=SimpleNamespace(inputs=[], beatstep=SimpleNamespace(input_port_name=None)))
         self.host.track_focus.select(5)
 
     def assert_notice(self, text, severity):
@@ -39,14 +39,14 @@ class SignalCheckTests(unittest.TestCase):
         self.assertEqual((clean.number, clean.name), (6, "Bass"))
         self.assertIn("No generic route", dict(clean.stages)["MIDI input"])
         self.host.channel_map.update({0: 0, 3: 5, 15: 5})
-        self.host.midi_inputs = [SimpleNamespace(port_name=None)]
+        self.host.midi.inputs = [SimpleNamespace(port_name=None)]
         disconnected = self.assert_notice("No known blocker", "neutral")
         midi = dict(disconnected.stages)["MIDI input"]
         self.assertIn("Ch 4,16", midi)
         self.assertIn("no generic input open", midi)
-        self.host.midi_inputs[0].port_name = "Keys"
+        self.host.midi.inputs[0].port_name = "Keys"
         self.host.sequencer.banks = [None, SequenceBank(linked_track=5)]
-        self.host.beatstep = SimpleNamespace(input_port_name="BeatStep Pro",
+        self.host.midi.beatstep = SimpleNamespace(input_port_name="BeatStep Pro",
                                              profile=SimpleNamespace(sequence_channels=(4, 5, 6)))
         connected = self.assert_notice("No known blocker", "neutral")
         midi = dict(connected.stages)["MIDI input"]

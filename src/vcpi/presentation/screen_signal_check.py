@@ -27,7 +27,7 @@ class SignalCheckState(NamedTuple):
 def _midi_path(host: VcpiCore, index: int, is_deck: bool) -> str:
     channel_map = host.channel_map
     channels = ",".join(str(ch + 1) for ch in range(16) if channel_map.get(ch) == index)
-    ports = ", ".join(name for ctrl in host.midi_inputs if (name := ctrl.port_name))
+    ports = ", ".join(name for ctrl in host.midi.inputs if (name := ctrl.port_name))
     route = f"Ch {channels}" if channels else "No generic route"
     port_status = ports or "no generic input open"
     if is_deck:
@@ -36,8 +36,8 @@ def _midi_path(host: VcpiCore, index: int, is_deck: bool) -> str:
                      if bank is not None and bank.linked_track == index)
     if banks:
         route += f"; seq bank {banks}"
-    if index in SEQUENCE_TRACKS and host.beatstep.input_port_name:
-        channel = host.beatstep.profile.sequence_channels[SEQUENCE_TRACKS.index(index)]
+    if index in SEQUENCE_TRACKS and host.midi.beatstep.input_port_name:
+        channel = host.midi.beatstep.profile.sequence_channels[SEQUENCE_TRACKS.index(index)]
         route += f"; BeatStep ch {channel + 1}"
     return f"{route}; {port_status}"
 

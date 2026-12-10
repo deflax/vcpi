@@ -549,7 +549,7 @@ class ScreenDashboardTests(unittest.TestCase):
             host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
                                                    engine=SimpleNamespace(tracks=tracks),
                                                    timeline=MusicalTimeline(LinkSync())))
-            host.xonek2 = XoneK2Controller(host.engine, host.timeline, host.track_focus, pages)
+            host.midi = SimpleNamespace(xonek2=XoneK2Controller(host.engine, host.timeline, host.track_focus, pages))
             track_display = SvgDashboard()
             for index, (name, label) in enumerate(expected.items(), 1):
                 with self.subTest(name=name):
@@ -583,7 +583,7 @@ class ScreenDashboardTests(unittest.TestCase):
         host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus,
                                                engine=SimpleNamespace(tracks=tracks),
                                                timeline=MusicalTimeline(LinkSync())))
-        host.xonek2 = XoneK2Controller(host.engine, host.timeline, focus, pages)
+        host.midi = SimpleNamespace(xonek2=XoneK2Controller(host.engine, host.timeline, focus, pages))
 
         loaded = screen_state(host)
         assert isinstance(loaded, PlaylistState)
@@ -717,9 +717,9 @@ class ScreenDashboardTests(unittest.TestCase):
         host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus, engine=engine,
                                                outputs=SimpleNamespace(master_route=AudioRoute("Stage Box", "ALSA"),
                                                                        cue=SimpleNamespace(snapshot=CueStatus)),
-                                               channel_map={0: 1}, midi_inputs=[],
+                                               channel_map={0: 1},
                                                sequencer=SimpleNamespace(banks=[]),
-                                               beatstep=SimpleNamespace(input_port_name=None)))
+                                               midi=SimpleNamespace(inputs=[], beatstep=SimpleNamespace(input_port_name=None))))
         before = screen_state(host)
         assert isinstance(before, SignalCheckState)
         self.assertEqual((before.number, before.notice, before.severity), (2, "Muted", "warning"))
@@ -788,7 +788,7 @@ class ScreenDashboardTests(unittest.TestCase):
         engine = SimpleNamespace(tracks=tracks, master_gain=0.72, master_peak=0.5, running=True, track_peaks=peaks)
         controller = SimpleNamespace(input_port_name="MIDI Mix", bank_offset=0)
         host = cast("VcpiCore", SimpleNamespace(
-            screen_pages=pages, track_focus=focus, midimix=controller,
+            screen_pages=pages, track_focus=focus, midi=SimpleNamespace(midimix=controller),
             engine=engine,
         ))
         first = screen_state(host)
@@ -821,7 +821,7 @@ class ScreenDashboardTests(unittest.TestCase):
         engine = SimpleNamespace(tracks=[track, *([None] * 14), track], master_gain=0.5,
                                  master_peak=0.25, running=True, track_peaks=[0.25] * 16)
         host = cast("VcpiCore", SimpleNamespace(track_focus=focus, engine=engine,
-                                              midimix=SimpleNamespace(input_port_name=None)))
+                                              midi=SimpleNamespace(midimix=SimpleNamespace(input_port_name=None))))
         focus.select(0)
         first = mixer_state(host)
         focus.select(15)

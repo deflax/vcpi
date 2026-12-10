@@ -380,7 +380,7 @@ def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
     deck = track.deck
     current = deck.get("track_id")
     pending = deck.get("requested_track_id") if deck.get("loading") else None
-    browsed = host.xonek2.browsed_song_id(index, track)
+    browsed = host.midi.xonek2.browsed_song_id(index, track)
     songs = playlist_by_bpm(deck, selectable_only=True)
     target = browsed or pending or current
     position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == target), None)
@@ -463,7 +463,7 @@ def _db_label(level: float | None) -> str:
 
 def mixer_state(host: VcpiCore) -> MixerState:
     focus = host.track_focus.snapshot()[0]
-    offset = (host.midimix.bank_offset if host.midimix.input_port_name
+    offset = (host.midi.midimix.bank_offset if host.midi.midimix.input_port_name
               else focus // STRIPS_PER_BANK * STRIPS_PER_BANK)
     engine = host.engine
     running = engine.running

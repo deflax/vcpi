@@ -145,6 +145,30 @@ class StartupTests(unittest.TestCase):
         self.addCleanup(host.shutdown, save=False)
         return host
 
+    def test_blocked_port_discovery_does_not_interrupt_deck_clock(self):
+        scanning, release, fed = threading.Event(), threading.Event(), threading.Event()
+
+        def blocked_ports():
+            scanning.set()
+            release.wait(2)
+            return []
+
+        def deck_clock(index, bpm, beat, sampled_at, *, generation):
+            if index == 0 and generation == 7 and scanning.is_set() and not release.is_set():
+                fed.set()
+
+        with patch("vcpi.midi_ports._DISCOVERY_INTERVAL", 0.01):
+            host = self.boot("--no-restore")
+            tracks = [SimpleNamespace(source_type="deck", generation=7)]
+            with (patch.object(host.engine, "enqueue_deck_clock", side_effect=deck_clock, create=True),
+                  patch.object(host.engine, "tracks", tracks),
+                  patch("vcpi.midi_ports.list_midi_input_ports", side_effect=blocked_ports)):
+                try:
+                    self.assertTrue(scanning.wait(1), "port monitor did not enter discovery")
+                    self.assertTrue(fed.wait(1), "deck clock stalled during device enumeration")
+                finally:
+                    release.set()
+
     def test_follow_starts_on_overview_after_restore_then_tracks_live_controls(self):
         self.session(focus=3)
         host = self.boot()
@@ -158,15 +182,15 @@ class StartupTests(unittest.TestCase):
             self.assertEqual(host.screen_pages.page, "track")
             host.track_focus.select(1)
             self.assertEqual(host.screen_pages.page, "decks")
-            host.midimix.on_midi(([0x90, 26, 127], 0))
-            self.assertEqual((host.screen_pages.page, host.midimix.bank_offset), ("mixer", 8))
-            host.xonek2.on_midi(([0x9E, 41, 127], 0))
+            host.midi.midimix.on_midi(([0x90, 26, 127], 0))
+            self.assertEqual((host.screen_pages.page, host.midi.midimix.bank_offset), ("mixer", 8))
+            host.midi.xonek2.on_midi(([0x9E, 41, 127], 0))
             self.assertIsInstance(screen_state(host), DecksState)
             self.assertEqual(host.track_focus.snapshot()[0], 1)
             bpm = host.timeline.cached_snapshot.bpm
-            host.xonek2.on_midi(([0x9E, 31, 127], 0))  # Tap L, then turn the lower-right encoder.
-            host.xonek2.on_midi(([0x8E, 31, 127], 0))
-            host.xonek2.on_midi(([0xBE, 21, 3], 0))
+            host.midi.xonek2.on_midi(([0x9E, 31, 127], 0))  # Tap L, then turn the lower-right encoder.
+            host.midi.xonek2.on_midi(([0x8E, 31, 127], 0))
+            host.midi.xonek2.on_midi(([0xBE, 21, 3], 0))
             self.assertAlmostEqual(host.timeline.cached_snapshot.bpm, bpm + 0.3)
             self.assertEqual(host.screen_pages.page, "overview")
 
@@ -175,13 +199,13 @@ class StartupTests(unittest.TestCase):
         cli = HostCLI(host, stdout=io.StringIO(), owns_host=False)
         focus_before = host.track_focus.snapshot()
         selectors = {
-            "MIDI Mix": lambda: host.midimix.on_midi(([0x90, 3, 127], 0)),
-            "Xone:K2": lambda: host.xonek2.on_midi(([0x9E, 40, 127], 0)),
+            "MIDI Mix": lambda: host.midi.midimix.on_midi(([0x90, 3, 127], 0)),
+            "Xone:K2": lambda: host.midi.xonek2.on_midi(([0x9E, 40, 127], 0)),
             "focus": lambda: cli.onecmd("focus 1"),
             ".focus": lambda: cli.onecmd("set 1 .focus on"),
         }
         if HAS_MIDO:
-            selectors["BeatStep Pro"] = lambda: host.beatstep.on_midi(([0xBF, 20, 127], 0))
+            selectors["BeatStep Pro"] = lambda: host.midi.beatstep.on_midi(([0xBF, 20, 127], 0))
         for control, select in selectors.items():
             with self.subTest(control=control):
                 host.screen_pages.activity("mixer")
@@ -190,7 +214,7 @@ class StartupTests(unittest.TestCase):
                 self.assertEqual(host.track_focus.snapshot(), focus_before)
 
         host.screen_pages.activity("mixer")
-        host.xonek2.on_midi(([0xBE, 20, 1], 0))  # No phase control on an empty track.
+        host.midi.xonek2.on_midi(([0xBE, 20, 1], 0))  # No phase control on an empty track.
         self.assertEqual(host.track_focus.snapshot(), focus_before)
         self.assertEqual(host.screen_pages.snapshot(), ("mixer", "follow"))
         host.screen_pages.select("overview")
@@ -304,9 +328,9 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(host.link.bpm, 147)
         self.assertFalse(host.link.enabled)
         self.assertEqual(LinkHardware.created_tempos, [])
-        self.assertEqual(host.midi_input_names, ["Live Keyboard"])
-        self.assertEqual(host.mixer_midi_name, "MIDI Mix")
-        self.assertEqual(host.mixer_midi_out_name, "MIDI Mix")
+        self.assertEqual(host.midi.input_names, ["Live Keyboard"])
+        self.assertEqual(host.midi.midimix.input_port_name, "MIDI Mix")
+        self.assertEqual(host.midi.midimix.output_port_name, "MIDI Mix")
         self.assertNotIn("Saved Keyboard", MidiHardware.opened)
         self.assertEqual(host.engine.opened_outputs, ["Studio Output"])
         self.assertTrue(host.engine.running)
@@ -319,10 +343,21 @@ class StartupTests(unittest.TestCase):
             "midi_mix_out": "MIDI Mix"})
         host = self.boot("--bpm", "151")
         self.assertEqual(host.link.bpm, 151)
-        self.assertEqual(host.midi_input_names, ["Saved Keyboard"])
-        self.assertEqual(host.mixer_midi_name, "MIDI Mix")
-        self.assertEqual(host.mixer_midi_out_name, "MIDI Mix")
+        self.assertEqual(host.midi.input_names, ["Saved Keyboard"])
+        self.assertEqual(host.midi.midimix.input_port_name, "MIDI Mix")
+        self.assertEqual(host.midi.midimix.output_port_name, "MIDI Mix")
         self.assertEqual(LinkHardware.created_tempos, [151])
+
+    def test_unrestorable_sequence_bank_preserves_checkpoint_and_valid_banks(self):
+        self.session(sequences=[{"notes": ["C4"]}, {"notes": ["not a note"]}])
+        original = self.path.read_bytes()
+        host = self.boot("--no-restore")
+        result = host.restore_session()
+        self.assertIn("sequence bank 2", "; ".join(result.errors))
+        self.assertEqual(host.sequencer.banks[0].notes, [60])
+        self.assertIsNone(host.sequencer.banks[1])
+        host.shutdown()
+        self.assertEqual(self.path.read_bytes(), original)
 
     def test_application_failure_reopens_live_output_and_preserves_checkpoint(self):
         self.session(master_gain=0.6)
@@ -383,18 +418,18 @@ class StartupTests(unittest.TestCase):
     def test_auto_controller_connection_is_dedicated_and_close_stays_closed(self):
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro")):
             host = self.boot("--no-restore")
-            self.assertEqual(host.beatstep.input_port_name, "Arturia BeatStep Pro")
-            self.assertEqual(host.midi_input_names, [])
+            self.assertEqual(host.midi.beatstep.input_port_name, "Arturia BeatStep Pro")
+            self.assertEqual(host.midi.input_names, [])
             with self.assertRaises(ValueError):
-                host.open_midi_input("Arturia BeatStep Pro")
-            host.close_beatstep_midi()
-            host._discover_beatstep()
-            self.assertIsNone(host.beatstep.input_port_name)
+                host.midi.open_input("Arturia BeatStep Pro")
+            host.midi.close_beatstep()
+            host.midi.discover_beatstep()
+            self.assertIsNone(host.midi.beatstep.input_port_name)
             host.save_session()
             restored = self.boot()
-            self.assertIsNone(restored.beatstep.input_port_name)
-            host.open_beatstep_midi("Arturia BeatStep Pro")
-            self.assertEqual(host.beatstep.input_port_name, "Arturia BeatStep Pro")
+            self.assertIsNone(restored.midi.beatstep.input_port_name)
+            host.midi.open_beatstep("Arturia BeatStep Pro")
+            self.assertEqual(host.midi.beatstep.input_port_name, "Arturia BeatStep Pro")
 
     def test_midi_cli_selects_exact_names_and_stops_roles_independently(self):
         host = self.boot("--no-restore")
@@ -415,34 +450,34 @@ class StartupTests(unittest.TestCase):
         self.assertIn("Opened: Live Keyboard", command('midi generic "Live Keyboard"'))
         self.assertIn("Opened: Saved Keyboard", command('midi generic "Saved Keyboard"'))
         self.assertIn("Error:", command("midi generic stop 0"))
-        self.assertEqual(host.midi_input_names, ["Live Keyboard", "Saved Keyboard"])
+        self.assertEqual(host.midi.input_names, ["Live Keyboard", "Saved Keyboard"])
         with patch.object(MidiHardware, "names", ("Saved Keyboard", "MIDI Mix")):
             command('midi generic stop "Live Keyboard"')
-        self.assertEqual(host.midi_input_names, ["Saved Keyboard"])
+        self.assertEqual(host.midi.input_names, ["Saved Keyboard"])
 
         for retired in ('midi midimix "MIDI Mix"', 'midi midimix-leds "MIDI Mix"'):
             self.assertIn("Usage:", command(retired))
-        self.assertIsNone(host.mixer_midi_name)
-        self.assertIsNone(host.mixer_midi_out_name)
+        self.assertIsNone(host.midi.midimix.input_port_name)
+        self.assertIsNone(host.midi.midimix.output_port_name)
         self.assertIn("MIDI Mix input opened: MIDI Mix", command('midi midimix input "MIDI Mix"'))
         self.assertIn("MIDI Mix LED output opened: MIDI Mix", command('midi midimix leds "MIDI Mix"'))
         command("midi midimix input stop")
-        self.assertIsNone(host.mixer_midi_name)
-        self.assertEqual(host.mixer_midi_out_name, "MIDI Mix")
+        self.assertIsNone(host.midi.midimix.input_port_name)
+        self.assertEqual(host.midi.midimix.output_port_name, "MIDI Mix")
         command('midi midimix input "MIDI Mix"')
         command("midi midimix leds stop")
-        self.assertIsNone(host.mixer_midi_out_name)
-        self.assertEqual(host.mixer_midi_name, "MIDI Mix")
+        self.assertIsNone(host.midi.midimix.output_port_name)
+        self.assertEqual(host.midi.midimix.input_port_name, "MIDI Mix")
 
         self.assertIn("Usage:", command("midi beatstep"))
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro", "BeatStep Pro 2")):
             self.assertIn("BeatStep Pro opened: BeatStep Pro 2", command('midi beatstep "BeatStep Pro 2"'))
             self.assertIn("automatic reconnection disabled", command("midi beatstep stop"))
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro")):
-            host._discover_beatstep()
-            self.assertIsNone(host.beatstep.input_port_name)
+            host.midi.discover_beatstep()
+            self.assertIsNone(host.midi.beatstep.input_port_name)
             self.assertIn("BeatStep Pro opened: Arturia BeatStep Pro", command('midi beatstep "Arturia BeatStep Pro"'))
-        self.assertEqual(host.midi_input_names, ["Saved Keyboard"])
+        self.assertEqual(host.midi.input_names, ["Saved Keyboard"])
 
     def test_xonek2_cli_rejects_ambiguous_ports_and_cleans_up_on_unplug(self):
         host = self.boot("--no-restore")
@@ -464,10 +499,10 @@ class StartupTests(unittest.TestCase):
             self.assertIn("Xone:K2 MIDI output opened: XONE:K2 A",
                           command('midi xonek2 leds "XONE:K2 A"'))
             self.assertIn("Xone:K2 MIDI output closed", command("midi xonek2 leds stop"))
-            self.assertEqual(host.xonek2.input_port_name, "XONE:K2 A")
+            self.assertEqual(host.midi.xonek2.input_port_name, "XONE:K2 A")
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Xone K2 B")):
-            host._check_xonek2_ports()
-            self.assertIsNone(host.xonek2.input_port_name)
+            host.midi.check_xonek2_ports()
+            self.assertIsNone(host.midi.xonek2.input_port_name)
             self.assertIn("Xone:K2 MIDI input opened: Xone K2 B", command('midi xonek2 input "Xone K2 B"'))
             self.assertIn("Xone:K2 MIDI input closed", command("midi xonek2 input stop"))
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "stop")):
@@ -489,19 +524,19 @@ class StartupTests(unittest.TestCase):
         input_name, output_name = f"{controls} 28:0", f"{leds} 28:1"
         with patch.object(MidiHardware, "names", (output_name, *MidiHardware.names, input_name)):
             skipped = self.boot("--no-restore")
-            self.assertIsNone(skipped.xonek2.input_port_name)
-            self.assertIsNone(skipped.xonek2.output_port_name)
+            self.assertIsNone(skipped.midi.xonek2.input_port_name)
+            self.assertIsNone(skipped.midi.xonek2.output_port_name)
             restored = self.boot()
-            self.assertEqual(restored.xonek2.input_port_name, input_name)
-            self.assertEqual(restored.xonek2.output_port_name, output_name)
+            self.assertEqual(restored.midi.xonek2.input_port_name, input_name)
+            self.assertEqual(restored.midi.xonek2.output_port_name, output_name)
             HostCLI(restored, stdout=io.StringIO(), owns_host=False).onecmd("midi xonek2 leds stop")
             restored.shutdown()
             restarted = self.boot()
-            self.assertEqual(restarted.xonek2.input_port_name, input_name)
-            self.assertIsNone(restarted.xonek2.output_port_name)
-            restarted.open_xonek2_midi("output", output_name)
+            self.assertEqual(restarted.midi.xonek2.input_port_name, input_name)
+            self.assertIsNone(restarted.midi.xonek2.output_port_name)
+            restarted.midi.open_xonek2("output", output_name)
             restarted.restore_session()
-            self.assertIsNone(restarted.xonek2.output_port_name)
+            self.assertIsNone(restarted.midi.xonek2.output_port_name)
 
     def test_unavailable_xonek2_port_survives_another_shutdown(self):
         input_name, output_name = "Xone:K2 Controls", "Xone:K2 LEDs"
@@ -512,33 +547,33 @@ class StartupTests(unittest.TestCase):
                 self.assertLogs("vcpi.sessions.persistence", "WARNING"),
             ):
                 host = self.boot()
-            self.assertIsNone(host.xonek2.input_port_name)
-            self.assertEqual(host.xonek2.output_port_name, output_name)
+            self.assertIsNone(host.midi.xonek2.input_port_name)
+            self.assertEqual(host.midi.xonek2.output_port_name, output_name)
             host.shutdown()
         with patch.object(MidiHardware, "names", (*MidiHardware.names, input_name, output_name)):
             restored = self.boot()
-            self.assertEqual(restored.xonek2.input_port_name, input_name)
-            self.assertEqual(restored.xonek2.output_port_name, output_name)
+            self.assertEqual(restored.midi.xonek2.input_port_name, input_name)
+            self.assertEqual(restored.midi.xonek2.output_port_name, output_name)
 
     def test_loading_disabled_controller_session_closes_current_input(self):
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro")):
             host = self.boot("--no-restore")
-            self.assertIsNotNone(host.beatstep.input_port_name)
+            self.assertIsNotNone(host.midi.beatstep.input_port_name)
             self.session(connections={"beatstep_in": ""})
             host.restore_session(start_audio=False)
-            self.assertIsNone(host.beatstep.input_port_name)
-            host._discover_beatstep()
-            self.assertIsNone(host.beatstep.input_port_name)
+            self.assertIsNone(host.midi.beatstep.input_port_name)
+            host.midi.discover_beatstep()
+            self.assertIsNone(host.midi.beatstep.input_port_name)
 
     def test_deferred_named_controller_selection_resolves_after_device_arrives(self):
         target = "Stage BeatStep Pro"
         with self.assertLogs("vcpi.main", level="WARNING"):
             host = self.boot("--no-restore", "--beatstep-input", target)
-        self.assertIsNone(host.beatstep.input_port_name)
+        self.assertIsNone(host.midi.beatstep.input_port_name)
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Other BeatStep Pro", target)):
-            host._discover_beatstep()
-        self.assertEqual(host.beatstep.input_port_name, target)
-        self.assertEqual(host.preferred_beatstep_input, target)
+            host.midi.discover_beatstep()
+        self.assertEqual(host.midi.beatstep.input_port_name, target)
+        self.assertEqual(host.midi.preferred_beatstep_input, target)
 
 
 

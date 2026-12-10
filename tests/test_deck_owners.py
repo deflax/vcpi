@@ -13,9 +13,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from vcpi.controllers.akai_midimix import MidiMixController
-from vcpi.controllers.beatstep_pro import BeatStepProController
-from vcpi.controllers.xone_k2 import XoneK2Controller
+from vcpi.midi_ports import MidiPorts
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
 
@@ -154,15 +152,11 @@ class DeckOwnerTests(unittest.TestCase):
         engine = self.remote()
         host = VcpiCore.__new__(VcpiCore)
         host.engine = engine
-        host.midi_inputs = []
         host.track_focus = TrackFocus()
         host.screen_pages = ScreenPages()
-        host.midimix = MidiMixController(engine, host.track_focus)
         host.timeline = MusicalTimeline(LinkSync())
-        host.beatstep = BeatStepProController(engine, host.timeline, host.track_focus, host.screen_pages)
-        host.xonek2 = XoneK2Controller(engine, host.timeline, host.track_focus, host.screen_pages)
-        self.addCleanup(host.beatstep.close)
-        self.addCleanup(host.midimix.close)
+        host.midi = MidiPorts(engine, host.timeline, host.track_focus, host.screen_pages, None)
+        self.addCleanup(host.midi.close)
         folder = self.root / "playlist"
         folder.mkdir()
         for filename in ("b.WAV", "a.wav"):

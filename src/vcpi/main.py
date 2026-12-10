@@ -133,19 +133,19 @@ def _boot_host(args) -> "VcpiCore":
 
         for port in args.midi_input or ():
             try:
-                host.open_midi_input(port)
+                host.midi.open_input(port)
             except Exception as e:
                 logger.warning("MIDI input startup failed for '%s': %s", port, e)
 
         if args.midimix_input is not None:
             try:
-                host.open_mixer_midi(args.midimix_input)
+                host.midi.open_mixer("input", args.midimix_input)
             except Exception as e:
                 logger.warning("MIDI Mix startup failed: %s", e)
 
         if args.midimix_output is not None:
             try:
-                host.open_mixer_midi_out(args.midimix_output)
+                host.midi.open_mixer("output", args.midimix_output)
             except Exception as e:
                 logger.warning("MIDI Mix OUT startup failed: %s", e)
 
@@ -153,12 +153,11 @@ def _boot_host(args) -> "VcpiCore":
             host.timeline.select_source(args.clock_source)
         if args.beatstep_input is not None:
             try:
-                host.open_beatstep_midi(args.beatstep_input)
+                host.midi.open_beatstep(args.beatstep_input)
             except Exception as e:
-                host.preferred_beatstep_input = args.beatstep_input
+                host.midi.preferred_beatstep_input = args.beatstep_input
                 logger.warning("BeatStep Pro startup failed: %s", e)
-        host.controller_discovery_enabled = True
-        host._discover_beatstep()
+        host.midi.enable_discovery()
         # Startup controls and restored focus must not replace the first Overview.
         host.screen_pages.enable_follow()
 
