@@ -31,7 +31,7 @@ _MIDI_TO_NAME = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
 
 def note_name_to_midi(name: str, default_octave: int = 4) -> int:
     """Convert a note name such as C, Db3 or F#6 to a MIDI note number."""
-    match = _NOTE_RE.match(name.strip())
+    match = _NOTE_RE.fullmatch(name.strip()) if isinstance(name, str) else None
     if not match:
         raise ValueError(f"invalid note name: {name!r}")
     octave = int(match.group(2)) if match.group(2) is not None else default_octave
@@ -43,6 +43,12 @@ def note_name_to_midi(name: str, default_octave: int = 4) -> int:
 
 def midi_to_note_name(midi: int) -> str:
     return f"{_MIDI_TO_NAME[midi % 12]}{midi // 12 - 1}"
+
+
+def _integer(value, low, high, field):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{field} must be an integer from {low} to {high}")
+    return value
 
 
 @dataclass
@@ -77,11 +83,12 @@ class Sequencer:
 
     @staticmethod
     def _check_index(index):
-        if not 0 <= index < NUM_SEQ_BANKS:
+        if type(index) is not int or not 0 <= index < NUM_SEQ_BANKS:
             raise ValueError(f"bank must be 1-{NUM_SEQ_BANKS}")
 
     def set_bank(self, bank_index, note_names, velocity=100):
         self._check_index(bank_index)
+        _integer(velocity, 0, 127, "velocity")
         notes = [note_name_to_midi(name) for name in note_names]
         with self._lock:
             bank = self.banks[bank_index]
@@ -103,6 +110,7 @@ class Sequencer:
 
     def link(self, bank_index, track_index):
         self._check_index(bank_index)
+        _integer(track_index, 0, len(self._host.engine.tracks) - 1, "track index")
         with self._lock:
             bank = self.banks[bank_index]
             if bank is None:
@@ -283,25 +291,39 @@ class Sequencer:
                 "linked_track": bank.linked_track + 1 if bank.linked_track is not None else None,
             } for bank in self.banks]
 
-    def restore(self, data):
+    def restore(self, data) -> tuple[str, ...]:
+        """Publish valid banks together; report malformed slots without scheduling them."""
+        if not isinstance(data, list):
+            raise ValueError("sequences must be a list")
+        banks = [None] * NUM_SEQ_BANKS
+        warnings = []
+        track_count = len(self._host.engine.tracks)
+        for index, entry in enumerate(data):
+            if entry is None:
+                continue
+            try:
+                self._check_index(index)
+                if not isinstance(entry, dict) or not isinstance(entry.get("notes"), list):
+                    raise ValueError("expected a bank with a list of note names")
+                velocity = _integer(entry.get("velocity", 100), 0, 127, "velocity")
+                linked = entry.get("linked_track")
+                track = None if linked is None else _integer(linked, 1, track_count, "linked_track") - 1
+                banks[index] = SequenceBank([note_name_to_midi(n) for n in entry["notes"]],
+                                            velocity, track)
+            except ValueError as error:
+                warnings.append(f"sequence bank {index + 1}: {error}")
+                logger.warning("[SEQ] %s", warnings[-1])
+
         with self._lock:
             self._silence()
-            self._playback.clear()
-            self.banks = [None] * NUM_SEQ_BANKS
             sample = self._host.timeline.snapshot()
-            for index, entry in enumerate(data[:NUM_SEQ_BANKS]):
-                if entry is None:
-                    continue
-                try:
-                    linked = entry.get("linked_track")
-                    self.banks[index] = SequenceBank(
-                        notes=[note_name_to_midi(n) for n in entry.get("notes", [])],
-                        velocity=entry.get("velocity", 100),
-                        linked_track=int(linked) - 1 if linked is not None else None)
-                    if linked is not None:
-                        self._playback[index] = self._pending_playback(self.banks[index], sample)
-                except Exception as error:
-                    logger.warning("[SEQ] restore bank %d failed: %s", index + 1, error)
-            linked = any(b and b.linked_track is not None for b in self.banks)
+            self.banks = banks
+            self._playback = {i: self._pending_playback(bank, sample)
+                              for i, bank in enumerate(banks)
+                              if bank is not None and bank.linked_track is not None}
+            linked = bool(self._playback)
         if linked:
             self.start()
+        else:
+            self.stop()
+        return tuple(warnings)

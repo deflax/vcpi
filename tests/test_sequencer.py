@@ -252,6 +252,23 @@ class SequencerTimingTests(unittest.TestCase):
         self.seq.stop()
         self.assertEqual(self.offs(), [(1.8, 60)])
 
+    def test_bad_restored_banks_do_not_stop_or_redirect_valid_notes(self):
+        banks = [{"notes": ["C4"], "linked_track": 1, "velocity": 50}]
+        for field, value in (("velocity", 128), ("linked_track", 0), ("velocity", True),
+                             ("linked_track", 9), ("linked_track", 1.5), ("velocity", "60"),
+                             ("notes", [None])):
+            banks.append({**banks[0], field: value})
+        banks.append({"notes": ["F4"], "linked_track": 8, "velocity": 72})
+        with patch.object(self.seq, "start"), self.assertLogs("vcpi.sequencer", level="WARNING"):
+            warnings = self.seq.restore(banks)
+        self.assertEqual([w.split(":")[0] for w in warnings],
+                         [f"sequence bank {i}" for i in range(2, 9)])
+        self.assertEqual(self.seq.banks[1:8], [None] * 7)
+        self.tick(2)
+        self.tick(4)
+        self.assertEqual([(i, msg.note, msg.velocity) for _, i, msg, _ in self.events
+                          if msg.type == "note_on"], [(0, 60, 50), (7, 65, 72)] * 2)
+
     def test_restore_preserves_patterns_and_defers_launch_to_next_bar(self):
         self.bank(0, ["C4", "D4", "E4"])
         saved = self.seq.snapshot()
