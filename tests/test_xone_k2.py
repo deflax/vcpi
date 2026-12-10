@@ -101,6 +101,16 @@ class XoneK2Tests(unittest.TestCase):
         self.tap(36)  # Empty focus doesn't route to another deck.
         self.assertEqual(self.engine.enqueue_deck_command.call_count, 7)
 
+    def test_intermediate_loop_echo_does_not_consume_later_detents(self):
+        for _ in range(2):
+            self.cc(0, 1)
+        self.engine.tracks[0].deck["loop_bars"] = 8
+        self.cc(0, 1)
+        self.engine.enqueue_param_change.assert_called_with(0, "loop_bars", 32, generation=2)
+        self.engine.tracks[0].deck["loop_bars"] = 0.25
+        self.cc(0, 127)
+        self.engine.enqueue_param_change.assert_called_with(0, "loop_bars", 0.125, generation=2)
+
     def test_loop_detent_at_limit_follows_the_strip_not_track_focus(self):
         self.tap(41)
         self.engine.tracks[0].deck["loop_bars"] = 32

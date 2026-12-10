@@ -7,6 +7,7 @@ from time import monotonic
 from typing import Literal
 
 from vcpi.controllers.bindings import ControlBinding, cached_value, input_availability, mixer_eq_from_cc
+from vcpi.controllers.encoder import EncoderRequests
 from vcpi.deck_bank import DECK_LOOP_SIZES, deck_loop_bars_label, playlist_by_bpm
 from vcpi.midi import MidiInPort, MidiOutPort
 from vcpi.models import MIXER_EQ_BANDS
@@ -106,7 +107,7 @@ class XoneK2Controller:
         self._nudge_target: _DeckHold | None = None
         self._nudges: set[int] = set()
         self._faders = {}
-        self._pending = {}
+        self._pending = EncoderRequests()
         self._browse = None
 
     @property
@@ -388,11 +389,14 @@ class XoneK2Controller:
         if cc < STRIPS:
             track = tracks[cc]
             if delta and _deck(track) is not None:
-                current, key, observed = self._param_state(cc, track, "loop_bars", 16)
+                key = (cc, track.generation, "loop_bars")
+                observed = track.deck.get("loop_bars", 16)
+                current = self._pending.current(key, observed)
                 step = DECK_LOOP_SIZES.index(current)
                 target = DECK_LOOP_SIZES[_clamp_step(step, delta, len(DECK_LOOP_SIZES))]
                 if target != current:
-                    self._set_param(key, observed, target)
+                    self._engine.enqueue_param_change(cc, "loop_bars", target, generation=track.generation)
+                    self._pending.remember(key, observed, target)
                 elif track.worker_failure is None:
                     self._pages.activity("session", cc)
         elif cc in GAIN_CCS:
@@ -439,23 +443,6 @@ class XoneK2Controller:
         if _deck(track) is not None:
             self._engine.enqueue_deck_command(index, "pitch_adjust", delta * PITCH_STEP,
                                               generation=track.generation)
-
-    def _param_state(self, index, track, field, default):
-        key = (index, track.generation, field)
-        observed = track.deck.get(field, default)
-        pending = self._pending.get(key)
-        if pending is None:
-            return observed, key, observed
-        before, requested = pending
-        if observed != before:
-            self._pending.pop(key)
-            return observed, key, observed
-        return requested, key, observed
-
-    def _set_param(self, key, observed, target):
-        index, generation, field = key
-        self._engine.enqueue_param_change(index, field, target, generation=generation)
-        self._pending[key] = (observed, target)
 
     def _press(self, note):
         if note == EXIT_SETUP:

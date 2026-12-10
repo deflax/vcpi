@@ -506,6 +506,18 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual((limit, zero), (6, 0))
         self.assertAlmostEqual(down, 6 - 64 * 6 / 127)
 
+    def test_intermediate_trim_echo_preserves_later_detents_and_external_edits(self):
+        track = self.engine.tracks[0]
+        self.configure(rotary_modes=("offset",) * 16)
+        self.rotary(1, 65)
+        self.rotary(1, 65)
+        track.trim_db = 6 / 127
+        self.rotary(1, 65)
+        self.assertAlmostEqual(self.engine.commands[-1][2]["trim_db"], 18 / 127)
+        track.trim_db = 4
+        self.rotary(1, 63)
+        self.assertAlmostEqual(self.engine.commands[-1][2]["trim_db"], 4 - 6 / 127)
+
     def test_rotary_seven_selects_eleven_loop_sizes_and_reports_cached_selection(self):
         self.press(4)
         for value in (0, 12, 24, 35, 47, 59, 70, 82, 94, 105, 127):

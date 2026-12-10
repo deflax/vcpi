@@ -22,6 +22,7 @@ from vcpi.controllers.bindings import (
     ControlBinding, cached_value, deck_loop_bars_from_cc,
     input_availability, parameter_range, parameter_value, supported_parameter,
 )
+from vcpi.controllers.encoder import EncoderRequests
 from vcpi.controllers.held_midi import HeldMidi, HeldNudges
 from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, DECK_LOOP_SIZES, deck_loop_bars_label, playlist_by_bpm
 
@@ -133,7 +134,7 @@ class BeatStepProController:
         self._holds = {}  # (channel, index, generation) -> pressed pad ordinals
         self._instruments = HeldMidi(engine)
         self._nudges = nudges if nudges is not None else HeldNudges(engine)
-        self._pending = {}  # (index, generation, field) -> (observed, requested)
+        self._pending = EncoderRequests()
         self._last_rotary = {}  # (index, generation, rotary) -> absolute value
         self._trim_pickup = None  # (track index, generation, last CC, engaged)
         self._last_transport = None
@@ -426,18 +427,10 @@ class BeatStepProController:
         return track
 
     def _current(self, index, track, field, observed):
-        key = (index, track.generation, field)
-        pending = self._pending.get(key)
-        if pending is None:
-            return observed
-        before, requested = pending
-        if observed != before or observed == requested:
-            self._pending.pop(key)
-            return observed
-        return requested
+        return self._pending.current((index, track.generation, field), observed)
 
     def _set(self, index, track, field, value, observed):
-        self._pending[(index, track.generation, field)] = (observed, value)
+        self._pending.remember((index, track.generation, field), observed, value)
         self._engine.enqueue_param_change(index, field, value, generation=track.generation)
 
     def _pad(self, pad, pressed):
@@ -475,7 +468,7 @@ class BeatStepProController:
                 self._set(index, track, "sync", not self._current(index, track, "sync", observed), observed)
             elif action == "phase_reset":
                 observed = float(track.deck.get("phase_offset", 0))
-                self._pending[(index, track.generation, "phase_offset")] = (observed, 0.0)
+                self._pending.remember((index, track.generation, "phase_offset"), observed, 0.0)
                 self._engine.enqueue_deck_command(index, action, generation=generation)
             else:
                 self._engine.enqueue_deck_command(index, action, generation=generation)
@@ -513,7 +506,7 @@ class BeatStepProController:
         else:
             trim = max(0.0, min(MIXER_TRIM_MAX_DB, current + delta * MIXER_TRIM_MAX_DB / 127))
         if trim != current:
-            self._pending[(index, track.generation, "trim_db")] = (observed, trim)
+            self._pending.remember((index, track.generation, "trim_db"), observed, trim)
             self._engine.enqueue_track_change(index, trim_db=trim, generation=track.generation)
 
     def _rotary(self, rotary, value):
@@ -541,7 +534,7 @@ class BeatStepProController:
                                      if entry["id"] == current), start)
                     slot, entry, _ = songs[max(0, min(len(songs) - 1, position + delta))]
                     if entry["id"] != current:
-                        self._pending[(index, track.generation, "index")] = (observed, entry["id"])
+                        self._pending.remember((index, track.generation, "index"), observed, entry["id"])
                         self._engine.enqueue_deck_selection(index, slot, entry["id"],
                                                             generation=track.generation)
             else:
@@ -557,7 +550,7 @@ class BeatStepProController:
             observed = track.gain
             current = self._current(index, track, "gain", observed)
             gain = value / 127.0 if delta is None else max(0.0, min(1.0, current + delta / 127.0))
-            self._pending[(index, track.generation, "gain")] = (observed, gain)
+            self._pending.remember((index, track.generation, "gain"), observed, gain)
             self._engine.enqueue_track_change(index, gain=gain, generation=track.generation)
         elif rotary == TRIM:
             self._trim(index, track, value, delta)
@@ -611,7 +604,8 @@ class BeatStepProController:
         if not supported_parameter(parameter):
             return
         if parameter.kind == "bool":
-            normalized = float(bool(effect.values.get(name, False)))
+            observed = bool(effect.values.get(name, False))
+            normalized = float(observed)
         elif parameter.kind == "enum":
             observed = effect.values.get(name, parameter.valid_values[0])
             if observed not in parameter.valid_values:
@@ -625,8 +619,8 @@ class BeatStepProController:
             if not isinstance(observed, (int, float)) or not math.isfinite(observed):
                 return
             normalized = (observed - low) / (high - low) if high != low else 0.0
-        field = ("effect", effect.token, name)
-        current = self._current(index, track, field, normalized)
+        key = (index, track.generation, ("effect", effect.token, name))
+        current = self._pending.current(key, observed, normalized)
         fraction = value / 127.0 if delta is None else max(0.0, min(1.0, current + delta / 127.0))
         if parameter.kind == "bool":
             mapped = fraction >= 0.5
@@ -636,7 +630,7 @@ class BeatStepProController:
             mapped = low + fraction * (high - low)
             if parameter.kind == "int":
                 mapped = round(mapped)
-        self._pending[(index, track.generation, field)] = (normalized, fraction)
+        self._pending.remember(key, observed, fraction, echo=mapped)
         self._engine.enqueue_param_change(index, name, mapped, fx_index=fx_index,
                                          fx_token=effect.token if fx_index is not None else None,
                                          generation=track.generation)
