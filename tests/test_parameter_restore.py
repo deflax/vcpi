@@ -8,7 +8,7 @@ import pickle
 import threading
 import unittest
 from types import SimpleNamespace
-
+from unittest.mock import patch
 
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.owner import _OwnerRuntime
@@ -281,14 +281,8 @@ class ParameterRestoreTests(unittest.TestCase):
         effect = ControlledInstrument()
         self.engine.master_effects = [effect]
         self.owner.audio_output_name = None
-        runtime = _OwnerRuntime.__new__(_OwnerRuntime)
-        runtime.owner = self.owner
-        runtime.engine = self.engine
-        runtime.generations = [0] * 8
-        runtime.epoch = 0
-        runtime.devices = []
-        runtime.master_snapshots = []
-        runtime.update_serial = 0
+        with patch("vcpi.audio.owner._discover_devices", return_value=[]):
+            runtime = _OwnerRuntime(self.owner, None, None, None, None)
         saved = json.dumps([0.6, False, "Quiet Mode"]).encode()
         reply = pickle.loads(runtime.execute(
             "load_plugin_state", {"track_index": None, "fx_index": 0, "state": saved}))
