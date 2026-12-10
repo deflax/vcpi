@@ -22,6 +22,7 @@ from vcpi.controllers.bindings import (
     ControlBinding, cached_value, deck_loop_bars_from_cc,
     input_availability, parameter_range, parameter_value, supported_parameter,
 )
+from vcpi.controllers.held_midi import HeldMidi
 from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, DECK_LOOP_SIZES, deck_loop_bars_label, playlist_by_bpm
 
 
@@ -130,8 +131,7 @@ class BeatStepProController:
         self._banks = {}  # track index -> (generation, bank)
         self._pad_targets = {}  # pad ordinal -> original (track, generation)
         self._holds = {}  # (channel, index, generation) -> pressed pad ordinals
-        self._notes = {}  # (channel, note) -> (index, generation)
-        self._sustain = {}  # channel -> (index, generation)
+        self._instruments = HeldMidi(engine)
         self._pending = {}  # (index, generation, field) -> (observed, requested)
         self._last_rotary = {}  # (index, generation, rotary) -> absolute value
         self._trim_pickup = None  # (track index, generation, last CC, engaged)
@@ -309,17 +309,7 @@ class BeatStepProController:
             for index in list(self._banks):
                 if matches(self.profile.control_channel, index):
                     self._banks.pop(index)
-            for key, (index, generation) in list(self._notes.items()):
-                ch, note = key
-                if matches(ch, index):
-                    self._notes.pop(key)
-                    self._engine.enqueue_midi(index, mido.Message(
-                        "note_off", channel=ch, note=note), generation=generation)
-            for ch, (index, generation) in list(self._sustain.items()):
-                if matches(ch, index):
-                    self._sustain.pop(ch)
-                    self._engine.enqueue_midi(index, mido.Message(
-                        "control_change", channel=ch, control=64, value=0), generation=generation)
+            self._instruments.clear(track_index, channel)
             for mapping in (self._pending, self._last_rotary):
                 for key in list(mapping):
                     index = key[0]
@@ -390,31 +380,7 @@ class BeatStepProController:
         index = self._routes.get(message.channel)
         if index is None:
             return
-        key = (message.channel, getattr(message, "note", None))
-        released = (message.type == "note_off"
-                    or message.type == "note_on" and message.velocity == 0)
-        if released:
-            original = self._notes.pop(key, None)
-            if original is not None:
-                index, generation = original
-                self._engine.enqueue_midi(index, mido.Message(
-                    "note_off", channel=message.channel, note=message.note,
-                    velocity=message.velocity), generation=generation)
-            return
-        track = self._engine.tracks[index]
-        if track is None or track.source_type == "deck":
-            return
-        generation = track.generation
-        if message.type == "note_on":
-            self._notes[key] = (index, generation)
-        elif message.type == "control_change" and message.control == 64:
-            if message.value >= 64:
-                self._sustain[message.channel] = (index, generation)
-            else:
-                original = self._sustain.pop(message.channel, None)
-                if original is not None:
-                    index, generation = original
-        self._engine.enqueue_midi(index, message, generation=generation)
+        self._instruments.dispatch(message, index, self._engine.tracks[index])
 
     @staticmethod
     def _gate(message, kind):

@@ -7,11 +7,13 @@ appropriate instrument track.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import logging
 from threading import RLock
 from typing import Optional
 
 from vcpi.controllers.bindings import deck_loop_bars_from_cc
+from vcpi.controllers.held_midi import HeldMidi
 from vcpi.deck_bank import playlist_by_bpm
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.midi import MidiInPort
@@ -39,6 +41,7 @@ class MidiInputController:
         self.label = label  # human-readable name for logging / status
         self._deck_holds: dict[tuple[int, int, int], set[int]] = {}
         self._deck_lock = RLock()
+        self._instruments = HeldMidi(engine)
 
     @property
     def port_name(self) -> Optional[str]:
@@ -46,6 +49,7 @@ class MidiInputController:
 
     def open(self, port_name: str) -> str:
         """Open a hardware MIDI input by exact endpoint name."""
+        self.close()
         name = self._port.open_input_port(port_name, self.on_midi)
         self.label = name
         return name
@@ -54,10 +58,18 @@ class MidiInputController:
         self._port.close()
         self.clear_deck_holds()
 
+    @contextmanager
+    def route_change(self, channel):
+        """Do not admit new input between releasing a channel and rerouting it."""
+        with self._deck_lock:
+            self.clear_deck_holds(channel=channel)
+            yield
+
     def clear_deck_holds(self, track_index=None, channel=None):
         """Release momentary controls before disconnect, reroute or replacement."""
         with self._deck_lock:
             self._clear_deck_holds(track_index, channel)
+            self._instruments.clear(track_index, channel)
 
     def _clear_deck_holds(self, track_index, channel):
         for key in list(self._deck_holds):
@@ -70,11 +82,6 @@ class MidiInputController:
             if held.intersection((63, 64)):
                 self._engine.enqueue_param_change(
                     index, "nudge", self._deck_nudge(index, generation), generation=generation)
-
-    def _deck_midi(self, track_index, track, msg):
-        """Interpret transport locally; unrelated source MIDI remains unchanged."""
-        with self._deck_lock:
-            self._handle_deck_midi(track_index, track, msg)
 
     def _deck_nudge(self, index, generation):
         notes = set()
@@ -138,12 +145,6 @@ class MidiInputController:
         channel = status & 0x0F
         msg_type = status & 0xF0
 
-        track_index = self._engine.channel_map.get(channel)
-        if track_index is None:
-            logger.debug("[%s] ch %d raw=%s dropped (unrouted)",
-                         self.label, channel + 1, raw)
-            return
-
         try:
             msg = None
             if msg_type == 0x90 and len(raw) >= 3:
@@ -166,13 +167,12 @@ class MidiInputController:
                 msg = mido.Message("aftertouch", value=raw[1], channel=channel)
 
             if msg is not None:
-                track = self._engine.tracks[track_index]
-                if track is not None and track.source_type == "deck":
-                    self._deck_midi(track_index, track, msg)
-                else:
-                    self._engine.enqueue_midi(track_index, msg)
-                logger.debug("[%s] ch %d -> track %d: %s",
-                             self.label, channel + 1, track_index + 1, msg)
+                with self._deck_lock:
+                    track_index = self._engine.channel_map.get(channel)
+                    track = self._engine.tracks[track_index] if track_index is not None else None
+                    if not self._instruments.dispatch(msg, track_index, track):
+                        if track is not None and track.source_type == "deck":
+                            self._handle_deck_midi(track_index, track, msg)
             else:
                 logger.debug("[%s] ch %d raw=%s ignored",
                              self.label, channel + 1, raw)

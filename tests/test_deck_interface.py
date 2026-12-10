@@ -254,8 +254,8 @@ class RecordingDeckEngine:
     def enqueue_deck_command(self, index, action, value=0, *, generation):
         self.commands.append((index, action, value, generation))
 
-    def enqueue_midi(self, index, message):
-        self.midi.append((index, message))
+    def enqueue_midi(self, index, message, *, generation):
+        self.midi.append((index, message, generation))
 
     def enqueue_track_change(self, index, **fields):
         self.commands.append((index, "track", fields))
@@ -371,8 +371,33 @@ class DeckMidiTests(unittest.TestCase):
         self.engine.tracks[1] = replace(self.engine.tracks[1], source_type="vcv")
         self.send(0x91, 64, 127)
         self.send(0x91, 64, 0)
-        self.assertEqual([msg.type for _, msg in self.engine.midi], ["note_on", "note_off"])
-        self.assertTrue(all(index == 1 for index, _ in self.engine.midi))
+        self.assertEqual([msg.type for _, msg, _ in self.engine.midi], ["note_on", "note_off"])
+        self.assertTrue(all((index, generation) == (1, 8) for index, _, generation in self.engine.midi))
+
+    def test_reroute_flushes_each_note_and_pedal_only_on_retired_channel(self):
+        for index in (0, 1):
+            self.engine.tracks[index] = replace(self.engine.tracks[index], source_type="pd")
+        for status, value in [(0x90, 60), (0x90, 60), (0xB0, 64), (0x91, 61)]:
+            self.send(status, value, 127)
+        self.engine.midi.clear()
+        with self.controller.route_change(0):
+            self.engine.channel_map[0] = 1
+        self.send(0x80, 60, 0)
+        self.send(0xB0, 64, 0)
+        self.controller.close()
+        self.assertEqual([(i, msg.bytes(), g) for i, msg, g in self.engine.midi], [
+            (0, [0x80, 60, 64], 7), (0, [0x80, 60, 64], 7),
+            (0, [0xB0, 64, 0], 7), (1, [0x81, 61, 64], 8)])
+
+    def test_late_note_and_damper_releases_keep_their_original_generation(self):
+        self.engine.tracks[0] = replace(self.engine.tracks[0], source_type="pd")
+        self.send(0x90, 70, 127)
+        self.send(0xB0, 64, 127)
+        self.engine.tracks[0] = replace(self.engine.tracks[0], generation=100)
+        self.send(0x90, 70, 0)
+        self.send(0xB0, 64, 0)
+        self.assertEqual([(i, msg.type, g) for i, msg, g in self.engine.midi[-2:]],
+                         [(0, "note_off", 7), (0, "control_change", 7)])
 
     def test_disconnect_route_removal_and_replacement_clear_holds(self):
         self.send(0x90, 64, 127)
