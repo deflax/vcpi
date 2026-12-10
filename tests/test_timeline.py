@@ -474,6 +474,21 @@ class TimelineTests(unittest.TestCase):
         self.clock.now = 4
         self.assertEqual(self.timeline.active_source, "link")
 
+    def test_link_phase_changes_reach_decks_without_seeking_stopped_sequence(self):
+        self.timeline.stop()
+        self.link.enabled = True
+        self.timeline.select_source("link")
+        self.clock.now = 2.5
+        self.link.origin = 6.75
+        self.assertEqual(self.timeline.clock_timeline(), (120, 11.75, 2.5))
+        stopped = self.timeline.snapshot()
+        self.assertFalse(stopped.running)
+        self.assertEqual(stopped.beat, 0)
+        self.timeline.resume()
+        self.clock.now += 0.25
+        self.assertEqual(self.timeline.clock_timeline()[1], 12.25)
+        self.assertEqual(self.timeline.snapshot().beat, 0.5)
+
     def test_link_peer_transport_edges_stop_and_continue_without_rewind(self):
         self.link.enabled = True
         self.link.num_peers = 1

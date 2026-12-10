@@ -86,13 +86,16 @@ class MusicalTimeline:
     def _phase_position(self, now):
         return self._phase_beat + (now - self._phase_time) * self._bpm / 60
 
-    def _anchor(self, now, beat=None, bpm=None):
-        phase = self._phase_position(now)
-        if beat is not None and self._running:
+    def _anchor(self, now, beat=None, bpm=None, *, phase=None):
+        position = self._position(now) if beat is None else beat
+        if phase is not None:
+            self._phase_offset = phase - position
+        elif beat is not None and self._running:
             phase = beat + self._phase_offset
+        else:
+            phase = self._phase_position(now)
         self._phase_beat, self._phase_time = phase, now
-        self._beat = self._position(now) if beat is None else beat
-        self._time = now
+        self._beat, self._time = position, now
         if bpm is not None:
             self._bpm = bpm
 
@@ -118,8 +121,12 @@ class MusicalTimeline:
             return self._midi_beat
         return self._midi_beat + (now - self._midi_time) * self._midi_bpm / 60
 
+    def _link_sample(self, now):
+        bpm, beat, sampled = self.link.timeline()
+        return bpm, beat + (now - sampled) * bpm / 60
+
     def _acquire(self, source, now):
-        old = beat = self._position(now)
+        old = self._position(now)
         if self._active == "beatstep" and source == "internal" and self._midi_running:
             self._midi_confirmed = False
             self._first_pulse = True
@@ -129,23 +136,17 @@ class MusicalTimeline:
         self._pending = None
         if source == "beatstep":
             beat = self._midi_position(now)
-            self._anchor(now, beat if self._running else old, self._midi_bpm)
+            self._anchor(now, beat if self._running else old, self._midi_bpm, phase=beat)
             self._confirmed = self._midi_confirmed
             # Acquisition never implicitly starts or stops transport.
             self._publish_phase = True
             self._publish_transport = True
         elif source == "link":
-            bpm, beat, sampled = self.link.timeline()
-            beat += (now - sampled) * bpm / 60
+            bpm, beat = self._link_sample(now)
             self._link_offset = 0.0
-            self._anchor(now, beat if self._running else old, bpm)
+            self._anchor(now, beat if self._running else old, bpm, phase=beat)
             self._link_playing = self.link.playing
             self._confirmed = True
-        if source in ("beatstep", "link"):
-            # Deck phase follows the acquired clock, independently of a
-            # stopped sequence position or a previous Stop/Continue offset.
-            self._phase_beat, self._phase_time = beat, now
-            self._phase_offset = beat - self._beat
         if abs(self._beat - old) > 1e-6:
             self._revision += 1
 
@@ -189,7 +190,7 @@ class MusicalTimeline:
                     self._last_phase_publish = now
                 self._publish_phase = self._publish_transport = False
         elif self._active == "link":
-            bpm, beat, sampled = self.link.timeline()
+            bpm, beat = self._link_sample(now)
             playing = self.link.playing
             transport_changed = (playing is not None and self._link_playing is not None
                                  and playing != self._link_playing)
@@ -198,15 +199,14 @@ class MusicalTimeline:
                 self._running = playing
                 if playing:
                     self._link_offset = self._beat - beat
-                    self._phase_offset = self._phase_position(now) - self._beat
             self._link_playing = playing
             if self._running:
-                target = beat + (now - sampled) * bpm / 60 + self._link_offset
+                target = beat + self._link_offset
                 if abs(target - self._position(now)) > 0.25:
                     self._revision += 1
-                self._anchor(now, target, bpm)
+                self._anchor(now, target, bpm, phase=beat)
             else:
-                self._anchor(now, bpm=bpm)
+                self._anchor(now, bpm=bpm, phase=beat)
             return transport_changed
         return False
 
@@ -373,7 +373,7 @@ class MusicalTimeline:
             self._first_pulse = True
             self._midi_time = now
             if self._active == "link":
-                self._link_offset = 0.0 if beat is not None else self._beat - self.link.timeline()[1]
+                self._link_offset = 0.0 if beat is not None else self._beat - self._link_sample(now)[1]
                 self._link_playing = self._running
         self.link.publish(self._bpm, self._beat, self._running,
                           phase=beat is not None, transport=True)

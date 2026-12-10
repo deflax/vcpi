@@ -151,7 +151,12 @@ class DeckClockTests(unittest.TestCase):
                     messages.append((clock.return_value, message[0]))
 
             def enable_link():
-                host.link._link = SimpleNamespace(tempo=60, beat=4.75, num_peers=1, playing=False)
+                class Peer(SimpleNamespace):
+                    @property
+                    def beat(self):
+                        return 4.75 + clock.return_value - 11.2
+
+                host.link._link = Peer(tempo=60, num_peers=1, playing=False)
                 host.link._enabled = True
 
             port.send.side_effect = send
