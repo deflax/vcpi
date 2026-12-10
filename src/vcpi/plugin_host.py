@@ -316,11 +316,11 @@ class PluginHost:
     def load_deck(self, track_index: int, catalog: str,
                   name: Optional[str] = None) -> InstrumentTrack:
         """Prepare the selected playlist asset before publishing any replacement."""
-        from vcpi.deck_bank import validate_catalog
+        from vcpi.deck_bank import SESSION_CATALOG_LIMIT, validate_catalog
 
         if not 0 <= track_index < NUM_TRACKS:
             raise ValueError(f"track must be 1-{NUM_TRACKS}")
-        bank = json.loads(validate_catalog(catalog))
+        bank = json.loads(validate_catalog(catalog, limit=SESSION_CATALOG_LIMIT))
         plugin = NativePlugin(catalog, self.sample_rate, self.buffer_size, "deck")
         object.__setattr__(plugin, "_vcpi_path", bank["bank_path"])
         self._set_plugin_info_type(plugin, "Deck")

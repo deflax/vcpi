@@ -10,6 +10,8 @@ from uuid import uuid4
 
 # Catalogs use the existing multipart pipe framing, never a larger frame limit.
 CATALOG_LIMIT = 512 * 1024
+# An admitted playlist may later carry one full performance state per song.
+SESSION_CATALOG_LIMIT = 8 * 1024 * 1024
 TEXT_LIMIT = 1024
 AUDIO_SUFFIXES = frozenset({".wav", ".wave", ".aif", ".aiff", ".aifc", ".mp3", ".flac"})
 DECK_GRID_LABELS = {0: "AUTO", 1: "x2", -1: "x1/2"}
@@ -164,12 +166,20 @@ def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
     catalog = {"version": 1, "id": identity,
                "bank_path": _text(bank_path or f"session:{identity}", "playlist locator"),
                "tracks": entries, "initial_track": initial, **initial_state,
-               "song_states": states, "sync_filter": sync_filter,
+               "sync_filter": sync_filter,
                "loop_bars": loop_bars, "loop_state": loop_state,
                "active_loop_bars": active_loop_bars, "loop_start": loop_start}
-    if not analyze_on_load:
-        catalog["analyze_on_load"] = False
-    return validate_catalog(json.dumps(catalog, ensure_ascii=False, separators=(",", ":")))
+    if analyze_on_load:
+        catalog["song_states"] = states
+        return validate_catalog(json.dumps(catalog, ensure_ascii=False, separators=(",", ":")))
+
+    catalog["analyze_on_load"] = False
+    metadata = json.dumps(catalog, ensure_ascii=False, separators=(",", ":"))
+    # Leave room for the active song's extra fields and its larger slot number.
+    validate_catalog(metadata, limit=CATALOG_LIMIT + 16 * 1024)
+    state = json.dumps(states, ensure_ascii=False, separators=(",", ":"))
+    return validate_catalog(metadata[:-1] + ',"song_states":' + state + "}",
+                            limit=SESSION_CATALOG_LIMIT)
 
 
 def _playlist_entries(deck, *, selectable_only):
@@ -197,11 +207,11 @@ def selectable_indexes(deck):
     return [index for index, _, _ in _playlist_entries(deck, selectable_only=True)]
 
 
-def validate_catalog(catalog):
+def validate_catalog(catalog, *, limit=CATALOG_LIMIT):
     if not isinstance(catalog, str) or not catalog:
         raise ValueError("deck catalog must be a nonempty JSON string")
-    if len(catalog.encode("utf-8")) > CATALOG_LIMIT:
-        raise ValueError(f"resolved deck catalog exceeds {CATALOG_LIMIT} bytes")
+    if len(catalog.encode("utf-8")) > limit:
+        raise ValueError(f"resolved deck catalog exceeds {limit} bytes")
     return catalog
 
 
@@ -209,13 +219,14 @@ def encode_deck_message(message, ordinary_limit):
     """Budget only the catalog separately; all other metadata keeps its limit."""
     metadata = dict(message)
     arguments = dict(message["arguments"])
-    validate_catalog(arguments["catalog"])
+    limit = SESSION_CATALOG_LIMIT if message["operation"] == "load_deck" else CATALOG_LIMIT
+    validate_catalog(arguments["catalog"], limit=limit)
     arguments["catalog"] = None
     metadata["arguments"] = arguments
     if len(pickle.dumps(metadata, protocol=pickle.HIGHEST_PROTOCOL)) > ordinary_limit:
         raise ValueError(f"deck metadata exceeds {ordinary_limit} bytes")
     data = pickle.dumps(message, protocol=pickle.HIGHEST_PROTOCOL)
-    if len(data) > CATALOG_LIMIT + ordinary_limit:
+    if len(data) > limit + ordinary_limit:
         raise ValueError("deck catalog transfer exceeds bounded message allowance")
     return data
 

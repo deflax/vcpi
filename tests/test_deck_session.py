@@ -653,7 +653,7 @@ class DeckSessionTests(unittest.TestCase):
 
     def test_large_song_maps_propagate_through_live_status_channels(self):
         host = self.host()
-        count = 1200
+        count = 1800
         identities = [f"song-{index:04d}-" + "x" * 64 for index in range(count)]
         host.restore_deck(0, {
             "bank_id": "large-set", "bank_path": "session:large-set", "track_id": identities[0],
@@ -684,6 +684,14 @@ class DeckSessionTests(unittest.TestCase):
         captured = host.engine.tracks[0].deck
         self.assertEqual(set(captured["song_bpms"]), set(identities))
         self.assertIn("analyzing_track_id", captured)
+
+        restored = self.host()
+        result = restored.restore_session(start_audio=False)
+        self.assertEqual(result.errors, ())
+        restored_deck = restored.engine.tracks[0].deck
+        self.assertEqual(len(restored_deck["tracks"]), count)
+        self.assertEqual(restored_deck["track_id"], identities[0])
+        self.assertEqual(restored_deck["phase_offset"], 0.25)
 
     def test_invalid_phase_offset_restore_preserves_existing_deck(self):
         host = self.host()
