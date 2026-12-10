@@ -2,8 +2,10 @@
 
 from dataclasses import replace
 import io
+from threading import Event
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.commands.cli import HostCLI
@@ -133,6 +135,39 @@ class BeatStepProTests(unittest.TestCase):
     def load_sequence_sources(self):
         for index, generation in enumerate((9, 10, 11), start=4):
             self.engine.tracks[index] = self.synth(1, generation=generation)
+
+    def test_queued_endpoint_clock_uses_receipt_deltas_and_reanchors_after_reopen(self):
+        self.timeline.stop()  # A stable clock can acquire immediately while stopped.
+        self.timeline.select_source("beatstep")
+        for bpm in (100, 145):
+            period = 60 / bpm / 24
+            events = [([0xF8], 0)] + [event for _ in range(24) for event in
+                                       (([0xB6, 9, 0], period * .75), ([0xF8], period * .25))]
+            stream = iter(events)
+            endpoint = Mock(get_message=lambda: next(stream, None),
+                            get_port_count=lambda: 1, get_port_name=lambda _: "BSP")
+            def open_port(_):
+                self.now += period * 24  # The entire burst is already queued at dispatch.
+            endpoint.open_port = open_port
+            received = Event()
+            timestamps = []
+            def dispatch(event, timestamp):
+                self.controller.on_midi(event, timestamp)
+                if event[0] == [0xF8]:
+                    timestamps.append(timestamp)
+                    if len(timestamps) == 25:
+                        received.set()
+            self.now += 20
+            start = self.now
+            with patch("vcpi.midi.monotonic", lambda: self.now), patch("vcpi.midi.HAS_RTMIDI", True), \
+                    patch("vcpi.midi.rtmidi", SimpleNamespace(MidiIn=lambda: endpoint)):
+                self.controller._port.open_input_port("BSP", dispatch)
+                self.assertTrue(received.wait(1))
+                self.assertAlmostEqual(timestamps[0], start)
+                self.assertAlmostEqual(timestamps[-1], self.now)
+                self.assertEqual(self.timeline.active_source, "beatstep")
+                self.assertAlmostEqual(self.timeline.bpm, bpm)
+                self.controller.close()
 
     def test_mmc_stop_and_resume_preserve_unknown_external_position(self):
         for _ in range(110):

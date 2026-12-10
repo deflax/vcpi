@@ -321,12 +321,10 @@ class BeatStepProController:
             if self._trim_pickup is not None and matches(self.profile.control_channel, self._trim_pickup[0]):
                 self._trim_pickup = None
 
-    def on_midi(self, event, data=None):
-        del data
+    def on_midi(self, event, timestamp=None):
         raw, _delta = event
         if not raw:
             return
-        # rtmidi delta is NOT a monotonic timestamp. Timeline samples its clock.
         if raw[0] == 0xF0:
             logger.debug("MIDI SysEx raw=%s", raw)
             # Universal realtime MMC: device ID may be specific or all-call.
@@ -334,20 +332,20 @@ class BeatStepProController:
                     and raw[3] == 0x06 and raw[5] == 0xF7):
                 command = raw[4]
                 if command in (0x01, 0x09):  # Stop / Pause
-                    self._transport([0xFC])
+                    self._transport([0xFC], timestamp)
                 elif command in (0x02, 0x03):  # Play / Deferred Play
                     # MMC Play contains no position. Never fabricate bar zero.
                     if self._last_transport not in (0xFA, 0xFB):
-                        self._transport([0xFB])
+                        self._transport([0xFB], timestamp)
             return
         if raw[0] in (0xFA, 0xFB, 0xFC):
             logger.debug("MIDI transport raw=%s", raw)
-            self._transport(raw)
+            self._transport(raw, timestamp)
             return
         if raw[0] in (0xF8, 0xF2):
             if raw[0] == 0xF2:
                 logger.debug("MIDI song position raw=%s", raw)
-            self._timeline.midi_message(raw)
+            self._timeline.midi_message(raw, timestamp)
             return
         if raw[0] >= 0xF0 or not HAS_MIDO:
             return
@@ -371,12 +369,12 @@ class BeatStepProController:
             else:
                 self._sequence(message)
 
-    def _transport(self, raw):
+    def _transport(self, raw, timestamp):
         # Real MIDI Start is an explicit restart, even if Start was the last
         # transport message. Only the redundant MMC Play is filtered above.
         with self._lock:
             self._last_transport = raw[0]
-            self._timeline.midi_message(raw)
+            self._timeline.midi_message(raw, timestamp)
 
     def _sequence(self, message):
         index = self._routes.get(message.channel)

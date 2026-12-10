@@ -486,6 +486,7 @@ class MusicalTimeline:
         with self._lock:
             self._stable = False
             self._intervals.clear()
+            self._last_pulse = None
             self._midi_confirmed = False
             self._first_pulse = True
             self.snapshot()

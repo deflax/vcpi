@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 from threading import Event, Thread
+from time import monotonic
 from typing import Callable, Optional
 
 from vcpi.deps import HAS_RTMIDI, rtmidi
@@ -63,6 +65,33 @@ def list_midi_output_ports() -> list[str]:
         midi_out.delete()
 
 
+def _clock_batch(port, first, previous, opened):
+    """Date a queued burst in the monotonic epoch, including non-clock events."""
+    events = []
+    span = 0.0
+    # Bound one drain even if an endpoint is continuously flooded.
+    while len(events) < 1024 and (event := port.get_message()) is not None:
+        delta = event[1]
+        if math.isfinite(delta) and delta >= 0:
+            span += delta
+        events.append(event)
+    now = monotonic()
+    delta = first[1]
+    # The first delta has no epoch. Backdate the first batch from its end;
+    # thereafter follow hardware intervals, never future-date an event.
+    timestamp = max(opened, now - span)
+    if previous is not None:
+        if math.isfinite(delta) and delta >= 0:
+            timestamp = min(timestamp, previous + delta)
+        timestamp = max(previous, timestamp)
+    yield first, timestamp
+    for event in events:
+        delta = event[1]
+        if math.isfinite(delta) and delta >= 0:
+            timestamp = min(now, timestamp + delta)
+        yield event, timestamp
+
+
 class MidiInPort:
     """Open one hardware or virtual MIDI input port and dispatch callbacks."""
 
@@ -86,12 +115,13 @@ class MidiInPort:
         try:
             if self._receive_clock or self._receive_sysex:
                 port.ignore_types(timing=not self._receive_clock, sysex=not self._receive_sysex)
+            opened = monotonic()
             _open_named_port(port, name, "input")
         except Exception:
             port.delete()
             raise
         self._port, self._name = port, name
-        self._start_reader(callback)
+        self._start_reader(callback, opened)
         return name
 
     def open_virtual_input_port(self, name: str, callback: Callable) -> str:
@@ -102,28 +132,39 @@ class MidiInPort:
         if self._receive_clock or self._receive_sysex:
             self._port.ignore_types(timing=not self._receive_clock,
                                     sysex=not self._receive_sysex)
+        opened = monotonic()
         self._port.open_virtual_port(name)
         self._name = name
-        self._start_reader(callback)
+        self._start_reader(callback, opened)
         return str(self._name)
 
-    def _start_reader(self, callback: Callable):
+    def _start_reader(self, callback: Callable, opened):
         # python-rtmidi closes a port with the GIL held. ALSA joins its
         # native reader there, so a native callback waiting for the GIL
         # can deadlock close. Poll RtMidi's queue from a Python thread instead.
         port = self._port
         self._stop.clear()
 
+        def dispatch(*args):
+            try:
+                callback(*args)
+            except Exception:
+                logger.exception("MIDI input callback failed")
+
         def read():
+            previous = None  # Each open starts a new RtMidi delta stream.
             while not self._stop.is_set():
                 event = port.get_message()
                 if event is None:
                     self._stop.wait(0.001)
                     continue
-                try:
-                    callback(event)
-                except Exception:
-                    logger.exception("MIDI input callback failed")
+                if self._receive_clock:
+                    for item, previous in _clock_batch(port, event, previous, opened):
+                        if self._stop.is_set():
+                            break
+                        dispatch(item, previous)
+                else:
+                    dispatch(event)
 
         self._reader = Thread(target=read, name="vcpi-midi-input", daemon=True)
         self._reader.start()
