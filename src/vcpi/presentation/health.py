@@ -3,39 +3,62 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, NamedTuple, Sequence
 
 from vcpi.audio.cue import CueStatus
+from vcpi.audio.protocol import MASTER_PEAK_INDEX, TRACK_PEAKS_OFFSET
 from vcpi.audio.routes import AudioRoute
+
+
+class StreamHealth(NamedTuple):
+    # The meter bank remains in shared memory; read only the strips on screen.
+    counters: Sequence[float] | None
+    failure: str | None
+
+    @property
+    def running(self):
+        return self.counters is not None
+
+    @property
+    def render_tracks(self):
+        return int(self.counters[1]) if self.counters is not None else 0
+
+    @property
+    def master_peak(self):
+        return self.counters[MASTER_PEAK_INDEX] if self.counters is not None else 0.0
+
+    def track_peak(self, index):
+        return self.counters[TRACK_PEAKS_OFFSET + index] if self.counters is not None else 0.0
+
+
+def stream_health(engine) -> StreamHealth:
+    # Public running/failure getters can detect process exit and mutate state.
+    failure = engine._failure
+    active = not engine._closed and failure is None and engine._health[0]
+    return StreamHealth(engine._health if active else None, failure)
 
 
 @dataclass(frozen=True, slots=True)
 class OutputHealth:
-    running: bool  # Primary callback; may clock only the headphone mix.
-    failure: str | None
-    render_tracks: int
+    stream: StreamHealth  # A running primary may clock only the headphone mix.
     master: AudioRoute | None  # Active master, never the cue-only primary.
     cue: CueStatus
     cue_state: Literal["failed", "waiting", "closed", "on", "off"]
 
 
 def output_health(host) -> OutputHealth:
-    # The public running/failure getters can detect process exit and mutate
-    # state. Only the owner's shared counters and control-side caches belong here.
-    engine = host.engine
-    failure = engine._failure
-    running = not engine._closed and failure is None and bool(engine._health[0])
-    master = host.outputs.master_route if running else None
+    stream = stream_health(host.engine)
+    master = host.outputs.master_route if stream.running else None
     cue = host.outputs.cue.snapshot()
     if cue.error:
         state = "failed"
-    elif running and cue.route:
+    elif stream.running and cue.route:
         state = "on" if cue.armed else "off"
     elif cue.preferred_route or cue.route:
         state = "waiting"
     else:
         state = "closed"
-    return OutputHealth(running, failure, int(engine._health[1]) if running else 0, master, cue, state)
+    return OutputHealth(stream, master, cue, state)
 
 
 def first_solo(tracks) -> tuple[int, str] | None:
@@ -45,14 +68,14 @@ def first_solo(tracks) -> tuple[int, str] | None:
 
 def track_blockers(track, solo, health: OutputHealth, master_gain, *, detailed=False):
     """Yield known blockers in display priority order (errors before warnings)."""
-    if failure := health.failure:
+    if failure := health.stream.failure:
         yield (f"audio owner failed: {failure}" if detailed else "audio owner failed"), "error"
     if track is not None and track.worker_failure:
         yield f"worker failed: {track.worker_failure}", "error"
     if track is not None and track.source_type == "deck" and track.deck.get("error"):
         yield f"deck error: {track.deck['error']}", "error"
     if health.master is None and not failure:
-        yield ("master output closed" if health.running else "audio stopped"), "warning"
+        yield ("master output closed" if health.stream.running else "audio stopped"), "warning"
     if track is None:
         yield "empty track", "warning"
         return

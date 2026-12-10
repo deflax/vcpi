@@ -62,7 +62,7 @@ def signal_check_state(host: VcpiCore) -> SignalCheckState:
         tracks = engine.tracks
         track = tracks[index]
         health = output_health(host)
-        running, failure = health.master is not None, health.failure
+        running, failure = health.master is not None, health.stream.failure
         blockers = track_blockers(track, first_solo(tracks), health,
                                   engine.master_gain, detailed=True)
         reason, severity = next(blockers, ("no known blocker", "neutral"))

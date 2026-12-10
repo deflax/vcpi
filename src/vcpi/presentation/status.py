@@ -108,8 +108,8 @@ def render_status(host: VcpiCore) -> str:
     # -- Audio ---------------------------------------------------------------
     # Failure wins over the last shared running flag: an owner failure is
     # explicitly stopped, even if its final callback could not publish health.
-    failure = health.failure
-    audio_state = "RUNNING" if health.running else "STOPPED"
+    failure = health.stream.failure
+    audio_state = "RUNNING" if health.stream.running else "STOPPED"
     rows.append(("Audio", f"{audio_state}  (sr={host.sample_rate} buf={host.buffer_size})"))
     rows.append(("Audio owner", f"PID {engine.owner_pid} (output mixer and master effects)"))
     rows.append(("Audio failure", str(failure) if failure else "(none)"))
@@ -122,7 +122,7 @@ def render_status(host: VcpiCore) -> str:
     # -- Render capacity and callback health ---------------------------------
     # Capacity is the maximum worker count, not active threads/eligible tracks.
     workers = engine.render_workers
-    tracks = health.render_tracks
+    tracks = health.stream.render_tracks
     cpus = os.cpu_count() or 0
     mode = "idle" if tracks == 0 else "isolated processes"
     track_label = "track" if tracks == 1 else "tracks"

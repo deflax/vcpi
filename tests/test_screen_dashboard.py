@@ -12,6 +12,7 @@ from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageChops, ImageColor
 
+from vcpi.audio.protocol import MASTER_PEAK_INDEX, TRACK_PEAKS_OFFSET
 from vcpi.audio.cue import CueStatus
 from vcpi.audio.routes import AudioRoute
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
@@ -783,9 +784,9 @@ class ScreenDashboardTests(unittest.TestCase):
         focus.select(9)
         tracks: list[SimpleNamespace | None] = [None] * 16
         tracks[9] = SimpleNamespace(gain=0.46, eq_low=-12, eq_mid=2.5, eq_high=0, muted=False, solo=True)
-        peaks = [0.0] * 16
-        peaks[9] = 0.25
-        engine = SimpleNamespace(tracks=tracks, master_gain=0.72, master_peak=0.5, running=True, track_peaks=peaks)
+        health = [0.0] * (TRACK_PEAKS_OFFSET + 16)
+        health[0], health[MASTER_PEAK_INDEX], health[TRACK_PEAKS_OFFSET + 9] = 1, 0.5, 0.25
+        engine = SimpleNamespace(tracks=tracks, master_gain=0.72, _health=health, _closed=False, _failure=None)
         controller = SimpleNamespace(input_port_name="MIDI Mix", bank_offset=0)
         host = cast("VcpiCore", SimpleNamespace(
             screen_pages=pages, track_focus=focus, midi=SimpleNamespace(midimix=controller),
@@ -807,10 +808,10 @@ class ScreenDashboardTests(unittest.TestCase):
 
         for amplitude, expected in ((0.9999, -0.1), (1.0, 0), (2.0, 6), (0.01, -40), (0, None)):
             with self.subTest(amplitude=amplitude):
-                peaks[9] = amplitude
+                health[TRACK_PEAKS_OFFSET + 9] = amplitude
                 self.assertEqual(mixer_state(host).strips[1].peak_db, expected)
-        peaks[9] = 2.0
-        engine.running = False
+        health[TRACK_PEAKS_OFFSET + 9] = 2.0
+        health[0] = 0
         self.assertIsNone(mixer_state(host).strips[1].peak_db)
         self.assertIsNone(mixer_state(host).master.peak_db)
 
@@ -818,8 +819,10 @@ class ScreenDashboardTests(unittest.TestCase):
         dashboard = Dashboard((480, 320))
         focus = TrackFocus()
         track = SimpleNamespace(gain=1.0, eq_low=0, eq_mid=0, eq_high=0, muted=False, solo=False)
+        health = [0.0] * TRACK_PEAKS_OFFSET + [0.25] * 16
+        health[0], health[MASTER_PEAK_INDEX] = 1, 0.25
         engine = SimpleNamespace(tracks=[track, *([None] * 14), track], master_gain=0.5,
-                                 master_peak=0.25, running=True, track_peaks=[0.25] * 16)
+                                 _health=health, _closed=False, _failure=None)
         host = cast("VcpiCore", SimpleNamespace(track_focus=focus, engine=engine,
                                               midi=SimpleNamespace(midimix=SimpleNamespace(input_port_name=None))))
         focus.select(0)
@@ -836,7 +839,7 @@ class ScreenDashboardTests(unittest.TestCase):
         (_, _, expected), = dashboard.updates(last)
         self.assertEqual(image.tobytes(), expected.tobytes())
 
-        engine.master_peak = 1.25
+        health[MASTER_PEAK_INDEX] = 1.25
         hot = mixer_state(host)
         self.assertEqual(hot.master.peak_db, 1.9)
         red = ImageColor.getrgb("#ff8b89")

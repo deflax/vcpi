@@ -127,7 +127,7 @@ def _build_flow_snapshot(host, engine):
     master_effects = list(engine.master_effects)
     master_gain = engine.master_gain
     health = output_health(host)
-    running, failure = health.running, health.failure
+    running, failure = health.stream.running, health.stream.failure
     solo = first_solo(tracks)
     statuses = [_track_status(track, solo, health, master_gain) for track in tracks]
     inputs = [ctrl.port_name for ctrl in host.midi.inputs]
@@ -190,12 +190,12 @@ def _build_flow_snapshot(host, engine):
     if problems:
         problem_parts.append(f"{problems} blocked track{'s' if problems != 1 else ''}")
     overview.extend([
-        ["Master", master_chain, f"gain {gain_values['Master']}", "gain zero" if master_gain == 0 else audio_state],
+        ["Master", master_chain, f"gain {gain_values['Master']}", "gain zero" if master_gain == 0 else master_state],
         ["Master output", output, f"{engine.sample_rate} Hz", master_state],
         ["Controls", ", ".join(connected) or "none connected", f"{len(open_names)} MIDI inputs", "connected" if connected else "-"],
         ["Problems", "; ".join(problem_parts) or "none cached", "", "see track/audio" if problem_parts else "-"],
     ])
-    overview_states.extend(["warning" if master_gain == 0 else audio_token, master_token,
+    overview_states.extend(["warning" if master_gain == 0 else master_token, master_token,
                             "healthy" if connected else "neutral",
                             "error" if failure else "warning" if problem_parts else "neutral"])
     overview.extend([["Clock", clock, "sequencer", "running" if sequencer_running else "stopped"],

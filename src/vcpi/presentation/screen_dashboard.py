@@ -20,7 +20,7 @@ from vcpi.models import SCREEN_PAGES, SourceControl
 from vcpi.presentation.banner import SHORT_REVISION
 from vcpi.presentation.logo import logo_colour
 from vcpi.presentation.screen_session import SessionColumn, SessionState, session_state
-from vcpi.presentation.health import output_health
+from vcpi.presentation.health import output_health, stream_health
 from vcpi.presentation.screen_signal_check import SignalCheckState, signal_check_state
 from vcpi.presentation.screen_svg import SvgTile, svg_wordmark
 from vcpi.presentation.status import format_audio_route
@@ -289,7 +289,7 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> Dashboa
     tempo = f"{bpm:.1f}" if 0.1 <= bpm < 1000 else f"{bpm:.3g}"
     engine = host.engine
     health = output_health(host)
-    failure, running = health.failure, health.running
+    failure, running = health.stream.failure, health.stream.running
     master_on = health.master is not None
     master_status = "FAILED" if failure else "ON" if master_on else "STOPPED"
     output = format_audio_route(health.master) if master_on else "No device open"
@@ -466,8 +466,8 @@ def mixer_state(host: VcpiCore) -> MixerState:
     offset = (host.midi.midimix.bank_offset if host.midi.midimix.input_port_name
               else focus // STRIPS_PER_BANK * STRIPS_PER_BANK)
     engine = host.engine
-    running = engine.running
-    peaks = engine.track_peaks if running else ()
+    stream = stream_health(engine)
+    running = stream.running
     strips = []
     for index, track in enumerate(islice(engine.tracks, offset, offset + STRIPS_PER_BANK), offset):
         controls = None if track is None else MixerControls(
@@ -475,9 +475,9 @@ def mixer_state(host: VcpiCore) -> MixerState:
             (round(track.eq_low, 1), round(track.eq_mid, 1), round(track.eq_high, 1)),
             track.muted, track.solo,
         )
-        peak = _peak_db(peaks[index]) if running and track is not None else None
+        peak = _peak_db(stream.track_peak(index)) if running and track is not None else None
         strips.append(MixerStrip(index + 1, index == focus, controls, peak))
-    master = MasterStrip(_gain_db(engine.master_gain), _peak_db(engine.master_peak) if running else None)
+    master = MasterStrip(_gain_db(engine.master_gain), _peak_db(stream.master_peak) if running else None)
     return MixerState(offset, master, running, tuple(strips))
 
 
