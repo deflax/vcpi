@@ -37,6 +37,7 @@ import os
 import queue
 import signal
 import socket
+import stat
 import sys
 import threading
 import time
@@ -84,7 +85,7 @@ class VcpiServer:
         self._shutdown_lock = threading.Lock()
         self._shutdown_done = False
         self._server_sock: socket.socket | None = None
-        self._socket_bound = False
+        self._socket_identity: tuple[int, int] | None = None
         self._running = False
         # Commands enqueued by reader threads, executed on the main thread.
         self._cmd_queue: queue.Queue[_CommandRequest] = queue.Queue()
@@ -99,9 +100,7 @@ class VcpiServer:
         executing queued commands so that all CLI work (including native
         plugin loading) runs on the main thread.
         """
-        # Remove stale socket file
-        if self.sock_path.exists():
-            self.sock_path.unlink()
+        self._remove_stale_socket()
 
         try:
             self.sock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -114,7 +113,8 @@ class VcpiServer:
 
         self._server_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._server_sock.bind(str(self.sock_path))
-        self._socket_bound = True
+        bound = self.sock_path.lstat()
+        self._socket_identity = (bound.st_dev, bound.st_ino)
         self._server_sock.listen(4)
         self._server_sock.settimeout(0.05)
 
@@ -153,6 +153,28 @@ class VcpiServer:
                     next_save = time.monotonic() + interval
         finally:
             self._close_listener()
+
+    def _remove_stale_socket(self):
+        try:
+            existing = self.sock_path.lstat()
+        except FileNotFoundError:
+            return
+        if not stat.S_ISSOCK(existing.st_mode):
+            raise FileExistsError(f"refusing to replace non-socket path '{self.sock_path}'")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+            peer.settimeout(0.1)
+            try:
+                peer.connect(str(self.sock_path))
+            except FileNotFoundError:
+                return
+            except ConnectionRefusedError:
+                pass
+            else:
+                raise FileExistsError(f"socket '{self.sock_path}' is already accepting connections")
+        current = self.sock_path.lstat()
+        if (current.st_dev, current.st_ino) != (existing.st_dev, existing.st_ino):
+            raise FileExistsError(f"socket path '{self.sock_path}' changed during startup")
+        self.sock_path.unlink()
 
     def _drain_commands(self):
         """Execute all pending commands on the main thread."""
@@ -222,12 +244,16 @@ class VcpiServer:
         except Exception:
             logger.exception("host shutdown failed")
         finally:
-            if self._socket_bound:
+            if self._socket_identity is not None:
                 try:
-                    self.sock_path.unlink(missing_ok=True)
+                    current = self.sock_path.lstat()
+                    if (current.st_dev, current.st_ino) == self._socket_identity:
+                        self.sock_path.unlink()
+                except FileNotFoundError:
+                    pass
                 except OSError:
                     logger.exception("could not remove daemon socket")
-                self._socket_bound = False
+                self._socket_identity = None
 
     # ------------------------------------------------------------------
 

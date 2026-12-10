@@ -272,6 +272,9 @@ For a custom socket, pass the same path to both launchers:
 ./vcpi --socket /tmp/my-vcpi.sock
 ```
 
+The daemon replaces a stale socket only. It refuses to overwrite a regular
+file, symlink, or a socket that is already accepting connections.
+
 ## Setting lifetime
 
 | Settings | Lifetime and source |
