@@ -128,6 +128,9 @@ class PiUpdaterTests(unittest.TestCase):
     def run_command(self, *args, cwd=None):
         if args == ("sudo", "-v"):
             return
+        if args[0] == "cmake":
+            subprocess.run(args, cwd=cwd, check=True, capture_output=True)
+            return
         if args[0] == "git":
             subprocess.run(args, cwd=cwd, check=True, capture_output=True)
             return
@@ -360,6 +363,75 @@ class PiUpdaterTests(unittest.TestCase):
         self.install.update(self.remote.as_uri(), after_restore)
         self.assertEqual(subprocess.check_output([self.binary], text=True).strip(), "base")
         self.assertEqual(self.builds, ["native base", "python only", "native changed", "new after restore"])
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("cc"), "requires CMake and C")
+    def test_pins_refresh_on_update_and_survive_disconnected_rollback(self):
+        dependency = self.home / "dependency"
+        dependency.mkdir()
+        self.git(dependency, "init", "-q")
+        self.git(dependency, "config", "user.name", "Test")
+        self.git(dependency, "config", "user.email", "test@example.test")
+        engine = self.remote / "src/engine"
+        shutil.copyfile(SCRIPT.parent / "build_native.py", self.remote / "build_native.py")
+        self.write(engine / "main.c", '#include <stdio.h>\n#include "value.h"\n'
+                                      'int main(void) { puts(VALUE); }\n')
+
+        def revision(value):
+            self.write(dependency / "value.h", f'#define VALUE "{value}"\n')
+            self.git(dependency, "add", "value.h")
+            self.git(dependency, "commit", "-qm", value)
+            pin = self.git(dependency, "rev-parse", "HEAD")
+            # Unlike a local commit SHA, a tracking branch ordinarily contacts
+            # its remote on reconfigure. The offline checks hide that remote.
+            self.git(dependency, "branch", "pin-" + pin)
+            self.write(engine / "CMakeLists.txt",
+                       "cmake_minimum_required(VERSION 3.22)\nproject(probe C)\ninclude(FetchContent)\n"
+                       f'FetchContent_Declare(dep GIT_REPOSITORY "{dependency.as_uri()}" GIT_TAG pin-{pin})\n'
+                       "FetchContent_MakeAvailable(dep)\nadd_executable(probe main.c)\n"
+                       'target_include_directories(probe PRIVATE "${dep_SOURCE_DIR}")\n'
+                       "set_target_properties(probe PROPERTIES OUTPUT_NAME _vcpi_native_probe.so "
+                       'RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../vcpi")\n')
+            return self.commit(value)
+
+        self.base = revision("one")
+        self.install_checkout()
+        self.real_build = True
+        self.run_command(self.root / ".venv/bin/python", "build_native.py", cwd=self.root)
+        build = self.script["native_build_dir"](self.root)
+        self.run_command("cmake", "-S", self.root / "src/engine", "-B", build,
+                         "-DFETCHCONTENT_FULLY_DISCONNECTED=ON", cwd=self.root)
+        two = revision("two")
+        # A previous-generation target has no native_build_directory helper
+        # and uses the ABI directory directly, including on offline launches.
+        self.write(self.remote / "build_native.py", """\
+from pathlib import Path
+import platform, subprocess, sys
+if __name__ == "__main__":
+    build = Path("build/engine") / f"{sys.platform}-{platform.machine()}-{sys.implementation.cache_tag}"
+    subprocess.run(["cmake", "-S", "src/engine", "-B", build], check=True)
+    subprocess.run(["cmake", "--build", build], check=True)
+""")
+        three = revision("three")
+        self.install.update(self.remote.as_uri(), two)
+
+        def assert_program(value):
+            self.assertEqual(subprocess.check_output([self.binary], text=True).strip(), value)
+
+        def offline_build(value):
+            self.binary.unlink()
+            self.run_command(self.root / ".venv/bin/python", "build_native.py", cwd=self.root)
+            assert_program(value)
+
+        assert_program("two")
+        hidden = dependency.rename(self.home / "unavailable")
+        offline_build("two")
+        self.install.rollback()
+        offline_build("one")
+        hidden.rename(dependency)
+        self.install.update(self.remote.as_uri(), three)
+        assert_program("three")
+        dependency.rename(hidden)
+        offline_build("three")
 
 
 class ReadinessTests(unittest.TestCase):

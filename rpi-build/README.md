@@ -266,10 +266,15 @@ vcpiadm --rollback
 The first visit to a revision fetches it if needed, stops `payload.service`,
 and checks it out in place with a detached HEAD. The updater reuses the
 existing virtual environment and CMake build directory, so an update only
-rebuilds what CMake finds out of date. It refreshes Python dependencies when
-`pyproject.toml` or `requirements.txt` changes. Plan for downtime while the
-build runs. The default HTTPS remote needs no SSH key; a private repository
-requires credentials.
+rebuilds what CMake finds out of date. Before compiling, `vcpiadm` enables
+network access for CMake to resolve the requested native dependency pins, even
+on an offline-ready image. When the CMake definitions change, it keeps a
+separate dependency tree so the old one still works on rollback. Regular
+startup and incremental builds use the prepared sources without fetching.
+Budget disk space for those cached dependencies. The updater also refreshes
+Python dependencies when `pyproject.toml` or `requirements.txt` changes. Plan
+for downtime while the build runs. The default HTTPS remote needs no SSH key;
+a private repository requires credentials.
 
 Before leaving a revision, `vcpiadm` saves the native binary, automatic session
 (`~/.config/vcpi/session.json`), and local assets under

@@ -178,9 +178,67 @@ def apply_assets(root, backup, *, carry_from=None):
         shutil.copy2(saved, destination, follow_symlinks=False)
 
 
-def sync_native(root, backup):
+def native_build_dir(root):
+    # Use the target interpreter: the cache path includes its Python ABI.
+    locate = """\
+from pathlib import Path
+import platform, sys
+import build_native
+
+root = Path.cwd()
+if hasattr(build_native, "native_build_directory"):
+    print(build_native.native_build_directory(root))
+else:
+    # Images/releases before checkout-specific caches.
+    print(root / "build/engine" / f"{sys.platform}-{platform.machine()}-{sys.implementation.cache_tag}")
+"""
+    path = subprocess.check_output((root / ".venv/bin/python", "-c", locate), cwd=root, text=True)
+    return Path(path.rstrip("\n"))
+
+
+def save_fetch_base(root, backup):
+    if not (root / "src/engine/CMakeLists.txt").is_file():
+        return
+    build = native_build_dir(root)
+    cache = build / "CMakeCache.txt"
+    if cache.exists():
+        with cache.open() as stream:
+            for line in stream:
+                if line.startswith("FETCHCONTENT_BASE_DIR:PATH="):
+                    (backup / "fetch-base").write_text(line.partition("=")[2].rstrip("\n"))
+                    break
+
+
+def configure_fetch(root, build, base, *, offline):
+    run("cmake", "-S", root / "src/engine", "-B", build,
+        "-DCMAKE_BUILD_TYPE=Release", f"-DPython_EXECUTABLE={root / '.venv/bin/python'}",
+        f"-DFETCHCONTENT_BASE_DIR:PATH={base}",
+        f"-DFETCHCONTENT_FULLY_DISCONNECTED:BOOL={'ON' if offline else 'OFF'}", cwd=root)
+
+
+def sync_native(root, backup, *, departing=None, current=None):
     package = root / "src/vcpi"
     saved = list((backup / "native").glob(NATIVE_GLOB)) if backup else []
+    if (root / "src/engine/CMakeLists.txt").is_file():
+        build = native_build_dir(root)
+        # Keep the old dependency sources intact for disconnected rollbacks.
+        # Python-only or C++-only changes can reuse the same dependency tree.
+        snapshot = backup
+        if snapshot is None and departing is not None and not git(
+            root, "diff", "--name-only", "-z", current, "HEAD", "--",
+            ":(glob)**/CMakeLists.txt", ":(glob)**/*.cmake", ":(glob)**/*.cmake.in",
+        ):
+            snapshot = departing
+        recorded = snapshot / "fetch-base" if snapshot else None
+        if recorded and recorded.is_file():
+            base = Path(recorded.read_text())
+        else:
+            base = build / ("_deps" if backup else f"_deps-{head(root)}")
+        if not saved:
+            configure_fetch(root, build, base, offline=False)
+        # Pin the ordinary launcher's configure to the prepared sources. Do
+        # this before compiling, not in a finally block after a failed fetch.
+        configure_fetch(root, build, base, offline=True)
     if not saved:
         run(root / ".venv/bin/python", "build_native.py", cwd=root)
         return
@@ -258,6 +316,7 @@ class Deployment:
         backup = Path(tempfile.mkdtemp(prefix="snapshot-", dir=directory))
         try:
             save_assets(root, backup)
+            save_fetch_base(root, backup)
             if self.session.exists():
                 shutil.copy2(self.session, backup / self.session.name)
             binaries = (root / "src/vcpi").glob(NATIVE_GLOB)
@@ -344,7 +403,7 @@ class Deployment:
             checkout(root, target)
             apply_assets(root, restore or backup, carry_from=None if restore else current)
             sync_python(root)
-            sync_native(root, restore)
+            sync_native(root, restore, departing=backup, current=current)
             if restore is not None:
                 self.restore_session(restore)
             starting = True

@@ -153,8 +153,8 @@ cp "$PROJECT_DIR/requirements.txt" "$PROJECT_DIR/.venv/.vcpi-requirements.txt"
 cp "$PROJECT_DIR/pyproject.toml" "$PROJECT_DIR/.venv/.vcpi-pyproject.toml"
 "$PYTHON" "$PROJECT_DIR/build_native.py"
 
-# Keep the build cache and fetched sources for offline incremental ./vcpid runs.
-# build_native.py reconfigures each time; suppress FetchContent remote updates.
+# Startup consumes the exact sources fetched during image construction.
+# vcpiadm explicitly enables fetching when preparing an online update.
 "$PYTHON" - <<'PY'
 from pathlib import Path
 import subprocess
