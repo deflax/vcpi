@@ -20,7 +20,7 @@ from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
 
 from vcpi.audio.client import RemoteAudioEngine
-from vcpi.audio_state import PluginSnapshot
+from vcpi.audio_state import PluginSnapshot, hydrate_tracks
 from vcpi.deck_bank import make_catalog
 from vcpi.audio.control import AudioEngine
 from vcpi.host import VcpiCore
@@ -299,6 +299,10 @@ class DeckOwnerTests(unittest.TestCase):
         self.assertEqual(len(updated.deck["tracks"]), 1901)
         self.assertEqual(updated.deck["tracks"][0]["path"], str(self.wav))
         self.assertEqual(updated.plugin.parameters["index"].range, (1, 1901))
+        # A caller retaining the old publication still sees the old catalog,
+        # including its matching parameter metadata.
+        self.assertEqual(len(track.deck["tracks"]), 1801)
+        self.assertEqual(track.plugin.parameters["index"].range, (1, 1801))
 
     def test_playlist_edits_preserve_transport_and_mixer_then_remove_active(self):
         worker, engine = self.worker(track_id="2", cue=0.25, pitch=-1.25)
@@ -423,12 +427,13 @@ class DeckCacheTests(unittest.TestCase):
         engine._state_listeners = []
         engine._epoch = 4
         engine._received_update = 0
-        engine.tracks = [None] * NUM_TRACKS
-        track = InstrumentTrack("deck", "bank", PluginSnapshot(1),
-                                source_type="deck", generation=7,
-                                deck={"track_id": "new", "position": 0, "sync_filter": True,
-                                      "song_bpms": {"new": None}, "analyzing_track_id": "new"})
-        engine.tracks[0] = track
+        record = dict(name="deck", path="bank", plugin=PluginSnapshot(1),
+                      source_type="deck", generation=7,
+                      deck={"track_id": "new", "position": 0, "sync_filter": True,
+                            "song_bpms": {"new": None}, "analyzing_track_id": "new"})
+        engine.tracks = hydrate_tracks([record] + [None] * (NUM_TRACKS - 1))
+        track = engine.tracks[0]
+        self.assertFalse(hasattr(track, "render_owner"))
         stale = {"track_id": "old", "song_bpms": {"old": 150.0},
                  "analyzing_track_id": "old", "sync_filter": False}
         engine._apply_updates(3, 1, [("deck", 0, 7, stale)])

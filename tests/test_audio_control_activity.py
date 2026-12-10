@@ -8,15 +8,14 @@ from unittest.mock import Mock
 
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.protocol import AudioProcessError
-from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
-from vcpi.models import InstrumentTrack
+from vcpi.audio_state import ParameterSnapshot, PluginSnapshot, TrackSnapshot
 
 
 class AudioControlActivityTests(unittest.TestCase):
     def setUp(self):
         engine = self.engine = RemoteAudioEngine.__new__(RemoteAudioEngine)
-        engine.tracks = [InstrumentTrack("Deck", "", None, source_type="deck", generation=2),
-                         InstrumentTrack("Patch", "", None, source_type="pd", generation=3), None]
+        engine.tracks = [TrackSnapshot("Deck", "", PluginSnapshot(1), source_type="deck", generation=2),
+                         TrackSnapshot("Patch", "", PluginSnapshot(2), source_type="pd", generation=3), None]
         engine._closed = engine._closing = False
         engine._failure = None
         engine._process = SimpleNamespace(exitcode=None, pid=None)

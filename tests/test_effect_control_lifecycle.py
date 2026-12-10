@@ -11,7 +11,7 @@ from unittest.mock import patch
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.control import AudioEngine
 from vcpi.audio.owner import _OwnerRuntime
-from vcpi.audio_state import ParameterSnapshot, PluginSnapshot, capture_plugin
+from vcpi.audio_state import ParameterSnapshot, PluginSnapshot, TrackSnapshot, capture_plugin
 from vcpi.controllers.beatstep_pro import BeatStepProController
 from vcpi.deps import HAS_MIDO
 from vcpi.models import InstrumentTrack, ScreenPages, TrackFocus
@@ -88,7 +88,8 @@ class EffectControlLifecycleTests(unittest.TestCase):
         self.client._input_lock = threading.Lock()
         self.client._events = queue.Queue(maxsize=64)
         self.client._last_input = 0
-        self.client.tracks = [replace(self.output.tracks[0])] + [None] * 7
+        self.client.tracks = [None] * 8
+        self.refresh_client()
         self.controller = BeatStepProController(
             self.client, MusicalTimeline(LinkSync()), TrackFocus(), ScreenPages())
         self.addCleanup(self.controller.close)
@@ -118,7 +119,10 @@ class EffectControlLifecycleTests(unittest.TestCase):
         self.runtime.apply_track_parameters()
 
     def refresh_client(self):
-        self.client.tracks[0] = replace(self.output.tracks[0])
+        track = self.output.tracks[0]
+        self.client.tracks[0] = TrackSnapshot(
+            track.name, track.path, track.plugin, effects=track.effects,
+            source_type=track.source_type, generation=track.generation)
 
     def test_removal_drops_shifted_and_out_of_range_inputs_received_while_waiting(self):
         self.rotary(8, 127)

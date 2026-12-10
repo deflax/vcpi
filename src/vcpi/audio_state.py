@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from collections.abc import Iterator
 from pathlib import Path
 import re
 
-from vcpi.models import InstrumentTrack
+from vcpi.models import TrackFields
 
 
 PARAMETER_GROUPS = ("controls", "settings", "midi", "unused")
@@ -88,6 +88,19 @@ class PluginSnapshot:
         for name, parameter in self.parameters.items():
             if group == "all" or self.parameter_group(name) == group:
                 yield name, parameter
+
+
+@dataclass(slots=True)
+class TrackSnapshot(TrackFields[PluginSnapshot]):
+    """Control-process cache, never a native plugin or render-worker handle.
+
+    Consumers treat this as read-only. RemoteAudioEngine replaces the track
+    list on full publication and mutates current entries under state_lock for
+    incremental updates. Hold that lock for coherent multi-field reads.
+    """
+
+
+_TRACK_FIELDS = tuple(f.name for f in fields(TrackSnapshot))
 
 
 def plain_value(value, value_type=None):
@@ -213,9 +226,7 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
             continue
         if engine.running and track.render_owner is None:
             raise RuntimeError("native track metadata capture requires stopped audio")
-        tracks.append({
-            "name": track.name,
-            "path": track.path,
+        record = {
             "plugin": capture_plugin(track.plugin, values, readers,
                                      capture_native_state=capture_native_state),
             "effects": [capture_plugin(effect, values, readers,
@@ -223,24 +234,19 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
                         for effect in track.effects],
             "midi_channels": set(track.midi_channels),
             "gain": float(track.gain),
-            "trim_db": track.trim_db,
             "muted": bool(track.muted),
             "solo": bool(track.solo),
-            "eq_low": track.eq_low,
-            "eq_mid": track.eq_mid,
-            "eq_high": track.eq_high,
             "enabled": bool(track.enabled),
-            "source_type": track.source_type,
-            "vcv_patch_path": track.vcv_patch_path,
-            "pd_patch_path": track.pd_patch_path,
             "deck": dict(track.deck),
             "generation": generations[index],
-            "worker_pid": track.worker_pid,
-            "worker_failure": track.worker_failure,
-            "worker_misses": track.worker_misses,
             "worker_realtime": dict(track.worker_realtime),
-            "buffering_samples": track.buffering_samples,
-        })
+        }
+        # Forward the rest of the published schema, not the live object's
+        # attributes. New shared fields cannot silently revert to defaults.
+        for name in _TRACK_FIELDS:
+            if name not in record:
+                record[name] = getattr(track, name)
+        tracks.append(record)
     master_effects = (
         [capture_plugin(effect, values, readers, capture_native_state=capture_native_state)
          for effect in engine.master_effects]
@@ -268,5 +274,5 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
     }
 
 
-def hydrate_tracks(records):
-    return [InstrumentTrack(**record) if record is not None else None for record in records]
+def hydrate_tracks(records) -> list[TrackSnapshot | None]:
+    return [TrackSnapshot(**record) if record is not None else None for record in records]

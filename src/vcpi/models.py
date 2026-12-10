@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 from time import monotonic
-from typing import Literal, NamedTuple
+from typing import Generic, Literal, NamedTuple, TypeVar
 
 NUM_TRACKS = 16
 MIXER_EQ_BANDS = ("eq_low", "eq_mid", "eq_high")
@@ -139,15 +139,18 @@ class ScreenPages:
             return SCREEN_PAGES[self._index]
 
 
-@dataclass
-class InstrumentTrack:
-    """A playable track source with optional insert-effects chain."""
+_Plugin = TypeVar("_Plugin")
+
+
+@dataclass(slots=True)
+class TrackFields(Generic[_Plugin]):
+    """Source, routing and mixer fields shared by live and published tracks."""
 
     name: str
     path: str
-    plugin: object  # native plugin in track owner, PluginSnapshot elsewhere
-    effects: list = field(default_factory=list)
-    midi_channels: set = field(default_factory=set)  # routed MIDI channels (0-15)
+    plugin: _Plugin
+    effects: list[_Plugin] = field(default_factory=list)
+    midi_channels: set[int] = field(default_factory=set)  # routed MIDI channels (0-15)
     gain: float = 0.8
     muted: bool = False
     solo: bool = False
@@ -157,7 +160,6 @@ class InstrumentTrack:
     pd_patch_path: str = ""      # .pd patch file (when source_type == "pd")
     deck: dict = field(default_factory=dict)  # control-side transport/catalog cache
     generation: int = 0  # protects queued inputs from instrument replacement
-    render_owner: object = field(default=None, repr=False, compare=False)
     worker_pid: int | None = None
     worker_failure: str | None = None
     worker_misses: int = 0
@@ -186,3 +188,10 @@ class InstrumentTrack:
             patch_stem = Path(self.pd_patch_path).stem if self.pd_patch_path else self.name
             return f"pd::{patch_stem}"
         raise ValueError(f"unsupported track source kind: {self.source_type!r}")
+
+
+@dataclass(slots=True)
+class InstrumentTrack(TrackFields[object]):
+    """Live audio-owner track, with an optional isolated render worker."""
+
+    render_owner: object | None = field(default=None, repr=False, compare=False)

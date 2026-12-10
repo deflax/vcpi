@@ -13,7 +13,7 @@ from collections.abc import Callable
 from itertools import islice
 from multiprocessing.connection import wait as wait_connections
 
-from vcpi.audio_state import apply_deck_status, hydrate_tracks
+from vcpi.audio_state import TrackSnapshot, apply_deck_status, hydrate_tracks
 from vcpi.deck_bank import encode_deck_message, read_song_labels
 from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS, SourceControl
 from vcpi.native_output import output_destination
@@ -42,7 +42,7 @@ class RemoteAudioEngine:
         self.sample_rate = sample_rate
         self.buffer_size = buffer_size
         self.output_channels = 0
-        self.tracks = [None] * NUM_TRACKS
+        self.tracks: list[TrackSnapshot | None] = [None] * NUM_TRACKS
         self.master_effects = []
         self.master_gain = 1.0
         self.channel_map = {}
