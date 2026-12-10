@@ -62,7 +62,8 @@ class NativeDeckCacheTests(unittest.TestCase):
 import json, sys
 from vcpi.audio_deps import require_native
 plugin = require_native().Plugin(sys.argv[1], 48000, 512, "deck")
-print(json.dumps(plugin.deck_status()))
+status = plugin.deck_status()
+print(json.dumps({key: status[key] for key in ("state", "bpm", "beat_offset", "beat_confidence")}))
 """
         result = subprocess.run([sys.executable, "-c", script, self.catalog(song or self.song, bpm_hint)],
                                 cwd=Path(__file__).resolve().parents[1],
