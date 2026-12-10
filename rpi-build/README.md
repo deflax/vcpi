@@ -277,7 +277,11 @@ revision that was running before the last successful switch.
 
 The updater waits for a `status` response after restarting the service.
 A failed build or restart attempts to restore the previous revision and its
-files automatically. The `status` check confirms the daemon is serving
+files automatically. After a power loss, rerun the same update: `vcpiadm`
+first restores the last running installation before trying the target again.
+Use `--rollback` instead to recover without retrying. An interrupted or failed
+switch does not replace the previous rollback pointer. The `status` check
+confirms the daemon is serving
 requests, not that it restored your set or opened audio. After updating, check
 `status` and `journalctl -u payload` before relying on the new version live.
 Connect with `./vcpi` and check `Revision:` in the startup banner for the full

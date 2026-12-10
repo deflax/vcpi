@@ -92,6 +92,14 @@ def import_image(root, repo, revision):
     return target
 
 
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def sync_python(root):
     venv = root / ".venv"
     inputs = [(root / name, venv / f".vcpi-{name}") for name in PACKAGE_INPUTS]
@@ -100,6 +108,7 @@ def sync_python(root):
     # Don't trust the old markers if pip gets interrupted halfway through.
     for _, saved in inputs:
         saved.unlink(missing_ok=True)
+    sync_directory(venv)
     run(venv / "bin/python", "-m", "pip", "install", "-e", ".", cwd=root)
     for source, saved in inputs:
         shutil.copyfile(source, saved)
@@ -214,6 +223,16 @@ class Deployment:
         self.backups = self.store / "backups"
         self.session = home / ".config/vcpi/session.json"
         self.previous = self.store / "previous"
+        self.pending = self.store / "pending"
+
+    def mark_pending(self, state):
+        tmp = self.pending.with_suffix(".tmp")
+        with tmp.open("w") as stream:
+            stream.write(state + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        tmp.replace(self.pending)
+        sync_directory(self.store)
 
     def save(self, root, commit):
         directory = self.backups / commit
@@ -254,6 +273,34 @@ class Deployment:
         else:
             self.session.unlink(missing_ok=True)
 
+    def recover(self, root, *, stop=True):
+        state = self.pending.read_text().strip()
+        if state != "preparing":
+            # A complete, synced snapshot precedes this marker. Recovery is
+            # itself replayable: never replace the snapshot while it is pending.
+            if stop:
+                service("stop")
+            backup = (self.backups / state / "latest").resolve(strict=True)
+            clear_assets(root)
+            checkout(root, state)
+            apply_assets(root, backup)
+            sync_python(root)
+            sync_native(root, backup)
+            self.restore_session(backup)
+        service("start")
+        wait_for_status()
+        os.sync()
+        self.pending.unlink()
+        sync_directory(self.store)
+
+    def recover_pending(self, root):
+        if not self.pending.exists():
+            return False
+        print("Restoring the installation from an interrupted update.", file=sys.stderr)
+        run("sudo", "-v")
+        self.recover(root)
+        return True
+
     def switch(self, root, target):
         current = head(root)
         staged = git_paths(root, "diff", "--cached", "--name-only", "-z")
@@ -269,10 +316,14 @@ class Deployment:
         restore = latest.resolve(strict=True) if latest.is_symlink() else None
         run("sudo", "-v")
         starting = False
-        backup = None
+        self.mark_pending("preparing")
         try:
             service("stop")
             backup = self.save(root, current)
+            # Persist the Git state, assets, session and native binary before
+            # authorizing any changes to the checkout or runtime.
+            os.sync()
+            self.mark_pending(current)
             clear_assets(root)
             checkout(root, target)
             apply_assets(root, restore or backup, carry_from=None if restore else current)
@@ -283,32 +334,24 @@ class Deployment:
             starting = True
             service("start")
             wait_for_status()
-            pending = self.previous.with_suffix(".tmp")
-            pending.write_text(current + "\n")
-            pending.replace(self.previous)
+            os.sync()
         except BaseException as exc:
             print("Update failed; restarting the previous installation.", file=sys.stderr)
             try:
-                if starting:
-                    service("stop")
-                if backup is not None:
-                    clear_assets(root)
-                    if head(root) != current:
-                        checkout(root, current)
-                    apply_assets(root, backup)
-                    sync_python(root)
-                    sync_native(root, backup)
-                    self.restore_session(backup)
-                service("start")
-                wait_for_status()
+                self.recover(root, stop=starting)
             except Exception as recovery_error:
                 raise RuntimeError(f"Update failed ({exc}); recovery also failed: {recovery_error}") from recovery_error
             raise
 
+        # Atomic commit: the journal becomes the rollback pointer. A power cut
+        # leaves either a recoverable switch or a complete, verified deployment.
+        self.pending.replace(self.previous)
+        sync_directory(self.store)
         print(f"vcpi now runs at {target}" + (" (restored saved files)" if restore else ""))
 
     def update(self, repo, revision):
         root = self.live.resolve()
+        self.recover_pending(root)
         if not (root / ".venv/bin/python").is_file():
             raise RuntimeError(f"No provisioned vcpi installation at {self.live}")
         target = (resolve_revision(root, repo, revision) if (root / ".git").exists()
@@ -316,6 +359,8 @@ class Deployment:
         self.switch(root, target)
 
     def rollback(self):
+        if self.recover_pending(self.live.resolve()):
+            return
         if not self.previous.is_file():
             raise RuntimeError("No previous revision is available for rollback")
         self.switch(self.live.resolve(), self.previous.read_text().strip())

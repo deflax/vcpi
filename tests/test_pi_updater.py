@@ -16,6 +16,35 @@ from unittest.mock import patch
 SCRIPT = Path(__file__).resolve().parents[1] / "vcpiadm"
 
 
+# Each invocation loads a fresh updater. Only the appliance's systemd and
+# compiler are substituted; the checkout, runtime files and journal are real.
+CRASH_DRIVER = """\
+import os, runpy, sys
+from pathlib import Path
+
+script, home, target, action = sys.argv[1:]
+ns = runpy.run_path(script)["main"].__globals__
+deployment = ns["Deployment"](Path(home))
+run = ns["run"]
+def command(*args, cwd=None):
+    if args == ("sudo", "-v"):
+        return
+    if args[-1] == "build_native.py":
+        binary = cwd / "src/vcpi/_vcpi_native_probe.so"
+        binary.write_text("partial")
+        deployment.session.write_text("partial session")
+        if action == "crash":
+            os._exit(73)
+        if action == "fail":
+            raise RuntimeError("broken build")
+        binary.write_text((cwd / "src/vcpi/version").read_text())
+    else:
+        run(*args, cwd=cwd)
+ns.update(run=command, service=lambda action: None, wait_for_status=lambda: None)
+deployment.update((Path(home) / "remote").as_uri(), target)
+"""
+
+
 @unittest.skipUnless(shutil.which("git"), "requires Git")
 class PiUpdaterTests(unittest.TestCase):
     script: dict[str, Any]
@@ -160,6 +189,40 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertEqual(self.installs, [])
         self.assertEqual(self.install.live.resolve(), self.root)
         self.assertEqual(cache.stat().st_ino, inode)
+
+    def test_interrupted_checkout_repaired_by_fresh_same_target_updater(self):
+        self.install_checkout()
+        working = self.commit("working")
+        target = self.commit("target")
+        self.install.update(self.remote.as_uri(), working)
+        self.session.write_text("working session")
+
+        def update(action):
+            return subprocess.run(
+                (sys.executable, "-c", CRASH_DRIVER, str(SCRIPT), str(self.home), target, action),
+                capture_output=True, text=True,
+            )
+
+        crash = update("crash")
+        self.assertEqual(crash.returncode, 73, crash.stderr)
+        self.assert_revision(target)
+        self.assertEqual(self.binary.read_text(), "partial")
+        self.assertEqual(self.install.previous.read_text().strip(), self.base)
+        failed_retry = update("fail")
+        self.assertNotEqual(failed_retry.returncode, 0)
+        self.assertIn("broken build", failed_retry.stderr)
+        self.assert_revision(working)
+        self.assertEqual(self.binary.read_text(), "working")
+        self.assertEqual(self.session.read_text(), "working session")
+        self.assertEqual(self.install.previous.read_text().strip(), self.base)
+
+        self.assertEqual(update("crash").returncode, 73)
+        success = update("succeed")
+        self.assertEqual(success.returncode, 0, success.stderr)
+        self.assert_revision(target)
+        self.assertEqual(self.binary.read_text(), "target")
+        self.assertEqual(self.install.previous.read_text().strip(), working)
+
 
     def test_failed_build_restores_checkout_binary_and_changed_dependencies(self):
         self.install_checkout()
