@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from vcpi.audio_deps import require_native
+from vcpi.audio.backend import require_native
 from vcpi.deck_bank import make_catalog
 
 

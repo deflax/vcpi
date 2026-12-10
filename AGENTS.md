@@ -54,7 +54,7 @@ Hidden directories present in the workspace:
 | Generic MIDI input | `src/vcpi/controllers/midi_input.py` |
 | Akai MIDI Mix mapping | `src/vcpi/controllers/akai_midimix.py` |
 | Signal/status/terminal rendering | `src/vcpi/presentation/` |
-| Plugin installation and discovery | `docs/plugins.md`, `src/vcpi/commands/assets.py`, `src/vcpi/plugin_host.py` |
+| Plugin installation and discovery | `docs/plugins.md`, `src/vcpi/commands/assets.py`, `src/vcpi/audio/plugin_host.py` |
 | Raspberry Pi deployment | `rpi-build/README.md`, `rpi-build/services/` |
 
 ## Runtime model

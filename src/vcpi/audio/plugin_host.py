@@ -1,4 +1,4 @@
-"""Native plugin and audio-device owner, imported only by the audio child."""
+"""Native plugin and audio-device ownership for the audio subprocesses."""
 
 from __future__ import annotations
 
@@ -9,10 +9,11 @@ import time
 from pathlib import Path
 from typing import Literal, Optional
 
-from vcpi import audio_deps as deps
-from vcpi.audio.control import AudioEngine
 from vcpi.models import InstrumentTrack, NUM_TRACKS
 from vcpi.resources import configured_patches_root
+
+from .backend import require_native
+from .control import AudioEngine
 
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ class NativePlugin:
             if not path.exists():
                 raise FileNotFoundError(f"plugin not found: {path}")
             native_path = str(path)
-        object.__setattr__(self, "native", deps.require_native().Plugin(
+        object.__setattr__(self, "native", require_native().Plugin(
             native_path, sample_rate, frames, kind))
         object.__setattr__(self, "_kind", kind)
         object.__setattr__(self, "_descriptor_type", SimpleNamespace)

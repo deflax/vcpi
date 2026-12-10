@@ -75,7 +75,7 @@ class PartialFrameTests(unittest.TestCase):
 
     def test_partial_deck_status_never_blocks_control_or_shutdown(self):
         with patch("vcpi.audio.track_client._track_owner", _partial_status), \
-             patch("vcpi.audio_deps.require_native"):
+             patch("vcpi.audio.backend.require_native"):
             worker = TrackWorker(44100, 64, 0, "load_deck", {"catalog": "{}"})
         self.addCleanup(worker.shutdown)
         self.assertIsNone(worker.poll_deck_status())

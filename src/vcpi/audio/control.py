@@ -9,7 +9,7 @@ import threading
 import time
 from contextlib import contextmanager
 
-from vcpi.audio_deps import require_native
+from vcpi.audio.backend import require_native
 from vcpi.audio_state import plain_value
 from vcpi.models import (
     MIXER_EQ_BANDS, MIXER_EQ_MAX_DB, MIXER_EQ_MIN_DB, MIXER_TRIM_MAX_DB,

@@ -26,12 +26,12 @@ from vcpi.audio.cue import CueStatus
 from vcpi.audio.owner import _OwnerRuntime
 from vcpi.audio.protocol import AudioProcessError, TRACK_PEAKS_OFFSET
 from vcpi.audio.routes import AudioRoute
-from vcpi.audio_deps import require_native
+from vcpi.audio.backend import require_native
 from vcpi.commands.cli import HostCLI
 from vcpi.deck_bank import make_catalog
 from vcpi.host import VcpiCore
 from vcpi.models import NUM_TRACKS
-from vcpi.plugin_host import NativePlugin
+from vcpi.audio.plugin_host import NativePlugin
 
 
 class MeterCacheTests(unittest.TestCase):
@@ -50,7 +50,7 @@ class MeterCacheTests(unittest.TestCase):
             device.start.side_effect = lambda *_: stats.update(running=True)
             engine = AudioEngine(health_buffer=health)
         self.addCleanup(engine.shutdown)
-        with patch("vcpi.audio.owner._discover_devices", return_value=[]):
+        with patch("vcpi.audio.backend.discover_devices", return_value=[]):
             owner = _OwnerRuntime(SimpleNamespace(engine=engine), None, None, None, None)
 
         levels = [0.0] * NUM_TRACKS

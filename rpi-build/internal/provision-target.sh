@@ -192,8 +192,8 @@ import numpy as np
 import prompt_toolkit
 import rich
 import rtmidi
-from vcpi.audio_deps import require_native
-from vcpi.plugin_host import NativePlugin
+from vcpi.audio.backend import require_native
+from vcpi.audio.plugin_host import NativePlugin
 
 native = require_native()
 with tempfile.TemporaryDirectory(prefix="vcpi-image-smoke-") as directory:

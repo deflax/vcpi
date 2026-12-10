@@ -63,7 +63,7 @@ class TrackWorker:
         descriptor, self.transport_path = tempfile.mkstemp(prefix="vcpi-track-", suffix=".mmap")
         os.close(descriptor)
         try:
-            from vcpi.audio_deps import require_native
+            from .backend import require_native
 
             self.transport = require_native().Transport(self.transport_path, buffer_size, True)
         except BaseException:

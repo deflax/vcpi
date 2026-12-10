@@ -58,7 +58,7 @@ def _cue_child(path, rate, frames, route, reports, stop, destination):
     threading.Thread(target=_parent_watch, args=(path,), daemon=True).start()
     try:
         with native_output("cue", destination):
-            from vcpi.audio_deps import require_native
+            from .backend import require_native
 
             native = require_native()
             buffer = native.CueBuffer(path, frames, False)
@@ -131,9 +131,9 @@ def _probe_child(result_fd, destination):
     with os.fdopen(result_fd.detach(), 'wb') as result:
         try:
             with native_output('audio devices', destination):
-                from .owner import _discover_devices
+                from .backend import discover_devices
 
-                data = json.dumps(_discover_devices()).encode()
+                data = json.dumps(discover_devices()).encode()
                 if len(data) > _CATALOG_LIMIT:
                     raise ValueError('audio device catalog exceeds size limit')
         except Exception as error:

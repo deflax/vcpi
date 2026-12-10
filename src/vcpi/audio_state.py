@@ -213,7 +213,7 @@ def apply_deck_status(track, status):
 def capture_state(owner, generations, epoch, devices, cached_master_effects=None,
                   *, capture_native_state=False):
     """Copy remote track state; inspect native plugins only when stopped."""
-    from vcpi import audio_deps
+    from vcpi.audio import backend
 
     engine = owner.engine
     if engine.running and cached_master_effects is None:
@@ -270,7 +270,7 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
         "output_channels": engine.output_channels,
         "render_workers": engine.render_workers,
         "audio_devices": devices,
-        "native_dependencies": {"native": audio_deps.HAS_NATIVE},
+        "native_dependencies": {"native": backend.HAS_NATIVE},
     }
 
 

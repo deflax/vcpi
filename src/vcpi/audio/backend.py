@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-import numpy as np
-
 try:
     from vcpi import _vcpi_native as native
 except ImportError:
     native = None
 
 HAS_NATIVE = native is not None
+
+
+def discover_devices():
+    """Enumerate endpoints inside a native audio process or device probe."""
+    return native.devices() if native is not None else []
 
 
 def require_native():

@@ -38,20 +38,14 @@ def _worker_failure_summary(message):
     return message
 
 
-def _discover_devices():
-    from vcpi import audio_deps
-
-    if not audio_deps.HAS_NATIVE:
-        return []
-    return audio_deps.native.devices()
-
-
 class _OwnerRuntime:
     """Output dispatcher; only native master/device edits quiesce the stream."""
 
     _parameter_log_quiet_seconds = 0.3
 
     def __init__(self, owner, control, inputs, updates, cancelled):
+        from .backend import discover_devices
+
         self.owner = owner
         self.engine = owner.engine
         self.control = control
@@ -63,7 +57,7 @@ class _OwnerRuntime:
         self.previous_tracks = [None] * NUM_TRACKS
         self.received_input = 0
         self.update_serial = 0
-        self.devices = _discover_devices()
+        self.devices = discover_devices()
         self.pending_parameters = deque()
         self._pending_parameter_logs = {}
         self._pending_deck_logs = {}
@@ -749,7 +743,7 @@ def _run_audio_owner(sample_rate, buffer_size, health, control, inputs, updates,
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     configure_logging()
     try:
-        from vcpi.plugin_host import PluginHost
+        from .plugin_host import PluginHost
 
         owner = PluginHost(sample_rate=sample_rate, buffer_size=buffer_size)
         owner.engine.health_buffer = health

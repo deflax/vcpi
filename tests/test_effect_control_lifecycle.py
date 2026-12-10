@@ -96,7 +96,7 @@ class EffectControlLifecycleTests(unittest.TestCase):
         clock = patch("vcpi.audio.owner.time.monotonic", return_value=10.0)
         clock.start()
         self.addCleanup(clock.stop)
-        with patch("vcpi.audio.owner._discover_devices", return_value=[]):
+        with patch("vcpi.audio.backend.discover_devices", return_value=[]):
             self.runtime = _OwnerRuntime(
                 SimpleNamespace(engine=self.output), None,
                 QueueConnection(self.client._events), QueueConnection(),

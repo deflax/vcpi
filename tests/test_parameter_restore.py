@@ -281,7 +281,7 @@ class ParameterRestoreTests(unittest.TestCase):
         effect = ControlledInstrument()
         self.engine.master_effects = [effect]
         self.owner.audio_output_name = None
-        with patch("vcpi.audio.owner._discover_devices", return_value=[]):
+        with patch("vcpi.audio.backend.discover_devices", return_value=[]):
             runtime = _OwnerRuntime(self.owner, None, None, None, None)
         saved = json.dumps([0.6, False, "Quiet Mode"]).encode()
         reply = pickle.loads(runtime.execute(

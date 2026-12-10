@@ -19,7 +19,7 @@ import mido
 import numpy as np
 
 from vcpi.audio_state import PluginSnapshot
-from vcpi.audio_deps import require_native
+from vcpi.audio.backend import require_native
 from vcpi.audio.control import AudioEngine
 from vcpi.audio.track_client import TrackWorker
 from vcpi.audio.track_protocol import MIDI_CAPACITY, TrackProcessError

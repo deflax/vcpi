@@ -9,9 +9,9 @@ import unittest
 
 import numpy as np
 
-from vcpi.audio_deps import require_native
+from vcpi.audio.backend import require_native
 from vcpi.audio_state import capture_plugin
-from vcpi.plugin_host import NativePlugin
+from vcpi.audio.plugin_host import NativePlugin
 
 
 MIDI_VOICE = """#N canvas 0 0 450 300 12;

@@ -15,12 +15,12 @@ from unittest.mock import patch
 import mido
 import numpy as np
 
-from vcpi.audio_deps import require_native
+from vcpi.audio.backend import require_native
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.control import AudioEngine
 from vcpi.deck_bank import make_catalog
 from vcpi.models import InstrumentTrack
-from vcpi.plugin_host import NativePlugin
+from vcpi.audio.plugin_host import NativePlugin
 from vcpi.audio_state import capture_plugin
 
 

@@ -70,7 +70,7 @@ class WorkerDiagnosticTests(unittest.TestCase):
                                  refresh_health=Mock(), output_realtime={},
                                  control_error=None, buffer_size=64)
         updates = Mock()
-        with patch("vcpi.audio.owner._discover_devices", return_value=[]):
+        with patch("vcpi.audio.backend.discover_devices", return_value=[]):
             runtime = _OwnerRuntime(SimpleNamespace(engine=engine), None, None, updates,
                                     SimpleNamespace(value=False))
         with patch("vcpi.audio.owner.time.monotonic", return_value=10):
@@ -95,7 +95,7 @@ class AppliedKnobLoggingTests(unittest.TestCase):
         track.render_owner = worker
         engine = SimpleNamespace(tracks=[track] + [None] * 7, _applied_updates=deque(),
                                  control_error=None, clear_track=Mock(return_value=track))
-        with patch("vcpi.audio.owner._discover_devices", return_value=[]):
+        with patch("vcpi.audio.backend.discover_devices", return_value=[]):
             runtime = _OwnerRuntime(SimpleNamespace(engine=engine), None, None, None,
                                     SimpleNamespace(value=False))
         runtime.generations[0] = 1

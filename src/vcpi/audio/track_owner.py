@@ -216,8 +216,8 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
         name="vcpi-track-parent", daemon=True)
     parent_watch.start()
     try:
-        from vcpi.audio_deps import require_native
-        from vcpi.plugin_host import PluginHost
+        from .backend import require_native
+        from .plugin_host import PluginHost
 
         backend = require_native()
         transport = backend.Transport(transport_path, frames, False)

@@ -23,7 +23,7 @@ from vcpi.deck_bank import make_catalog
 from vcpi.audio.control import AudioEngine
 from vcpi.host import VcpiCore
 from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
-from vcpi.plugin_host import PluginHost
+from vcpi.audio.plugin_host import PluginHost
 from vcpi.audio.track_client import TrackWorker
 
 

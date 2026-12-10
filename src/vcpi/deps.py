@@ -1,4 +1,4 @@
-"""Control-process dependencies; native audio imports live in audio_deps."""
+"""Control-process dependencies; the native audio extension lives in audio.backend."""
 
 from __future__ import annotations
 

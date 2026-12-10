@@ -49,7 +49,7 @@ class DeviceOutput:
 
 
 def _device_child(*args):
-    from vcpi.audio_deps import require_native
+    from vcpi.audio.backend import require_native
 
     with patch.object(require_native(), 'CueOutput', DeviceOutput):
         run_child(*args)
@@ -67,7 +67,7 @@ def saved_route(name, channels=(1, 2)):
 def _replugged_probe(*args):
     outputs = [endpoint(0, 'Replugged K2'), endpoint(2, 'Pi DAC', outputs=2),
                endpoint(4, 'Mic Only', outputs=0, inputs=1)]
-    with patch('vcpi.audio.owner._discover_devices', return_value=outputs):
+    with patch('vcpi.audio.backend.discover_devices', return_value=outputs):
         run_probe(*args)
 
 
@@ -106,7 +106,7 @@ class MasterOwner:
         return self.running, 0
 
     def attach_cue(self, path):
-        from vcpi.audio_deps import require_native
+        from vcpi.audio.backend import require_native
 
         self.buffer = require_native().CueBuffer(path, self.buffer_size, True) if path is not None else None
         if path is None:
@@ -150,7 +150,7 @@ class MasterOwner:
 
 def _abandon_cue(connection):
     # Sentinels let the grandparent observe exit even for an unreaped zombie.
-    from vcpi.audio_deps import require_native
+    from vcpi.audio.backend import require_native
 
     with tempfile.TemporaryDirectory(prefix='vcpi-cue-test-') as directory:
         path = str(Path(directory) / 'ring')

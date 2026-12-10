@@ -14,7 +14,7 @@ from vcpi.audio.cue import HeadphoneCue
 from vcpi.audio_state import PluginSnapshot
 from vcpi.host import VcpiCore
 from vcpi.models import InstrumentTrack, NUM_TRACKS, TrackFocus
-from vcpi.plugin_host import PluginHost
+from vcpi.audio.plugin_host import PluginHost
 from vcpi.sessions.persistence import restore
 from vcpi.sessions.restore import _restore_tracks
 from vcpi.sessions.snapshot import snapshot
@@ -190,7 +190,7 @@ class TrackSessionTests(unittest.TestCase):
                 owner.engine = SimpleNamespace(tracks=[None] * NUM_TRACKS)
                 owner._resolve_cardinal_path = Mock(return_value=Path("/saved/Cardinal.vst3"))
                 owner._resolve_plugdata_path = Mock(return_value=Path("/saved/plugdata.vst3"))
-                with patch("vcpi.plugin_host.NativePlugin") as native:
+                with patch("vcpi.audio.plugin_host.NativePlugin") as native:
                     track = owner.restore_patch(0, "/saved/backend.vst3", kind, "Saved patch")
                 getattr(owner, resolver).assert_called_once_with("/saved/backend.vst3")
                 other = "_resolve_plugdata_path" if kind == "vcv" else "_resolve_cardinal_path"
@@ -204,7 +204,7 @@ class TrackSessionTests(unittest.TestCase):
     def test_patch_loaders_reject_unsupported_kinds_before_loading_native_plugins(self):
         owner = PluginHost.__new__(PluginHost)
         host = VcpiCore.__new__(VcpiCore)
-        with patch("vcpi.plugin_host.NativePlugin") as native:
+        with patch("vcpi.audio.plugin_host.NativePlugin") as native:
             for kind in ("plugin", "deck", "unknown", None):
                 for loader in (owner.restore_patch, owner._load_patch_plugin, host.restore_patch):
                     with self.subTest(kind=kind, loader=loader.__name__):

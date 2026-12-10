@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from vcpi.commands import assets
-from vcpi.plugin_host import PluginHost
+from vcpi.audio.plugin_host import PluginHost
 
 
 class PluginDiscoveryTests(unittest.TestCase):
@@ -56,7 +56,7 @@ class PluginDiscoveryTests(unittest.TestCase):
             try:
                 os.chdir(root)
                 with patch.dict(os.environ, {"PLUGDATA_VST3_PATH": ""}), \
-                        patch("vcpi.plugin_host.PLUGDATA_VST3_CANDIDATES", (str(installed),)):
+                        patch("vcpi.audio.plugin_host.PLUGDATA_VST3_CANDIDATES", (str(installed),)):
                     self.assertEqual(owner._resolve_plugdata_path(None), installed)
                     installed.rmdir()
                     with self.assertRaises(FileNotFoundError):
