@@ -85,6 +85,7 @@ private:
     enum LoopError { noLoopError, loopTooLong, loopReadFailed };
     enum LoopStep { loopUnchanged, loopWaiting, loopWrapped };
     enum Mode { selection, seek, cueJump, beatJump, jogSeek, restart, recall, restore, reanalysis, gridChange };
+    enum class GridLoad { cached, analyzeMissing, refresh };
     static bool liveSeek(Mode mode) noexcept {
         return mode == seek || mode == cueJump || mode == beatJump || mode == jogSeek;
     }
@@ -104,7 +105,6 @@ private:
     struct AnalysisMemory {
         // Negative means pending; grids themselves remain worker-owned.
         std::atomic<double> bpm{-1};
-        std::atomic<bool> force{false};
     };
     struct Waveform {
         std::string overview, detail;
@@ -123,6 +123,7 @@ private:
         std::vector<Track> tracks;
         int initialTrack = 1;
         bool syncFilter = true;
+        bool analyzeOnLoad = true;
     };
     static Catalog parseCatalog(const juce::var& catalog);
     struct Request {
@@ -187,15 +188,15 @@ private:
     void setSlice(int pad, bool pressed) noexcept;
     void mixSlice(double ratio, float& left, float& right) noexcept;
     bool request(int track, double seconds, Mode mode);
-    bool prepare(Stream& stream, const Request& request, Track& track, bool requireGrid = false);
+    bool prepare(Stream& stream, const Request& request, Track& track, bool requireGrid, GridLoad load);
     bool prepareAudio(Stream& stream, double target, bool loopReturn = false);
     bool prepareLoop();
-    void prepareCatalog(Stream& stream, Request request, std::vector<Track>& entries, bool filter);
+    void prepareCatalog(Stream& stream, Request request, std::vector<Track>& entries, bool filter, GridLoad load);
     bool fill(Stream& stream);
     bool feedStreams();
     bool scanWaveform(WaveformScan& scan);
     std::unique_ptr<juce::AudioFormatReader> openReader(const Track& track);
-    bool ensureGrid(Track& track, std::uint64_t id, juce::AudioFormatReader* reader = nullptr);
+    bool ensureGrid(Track& track, std::uint64_t id, GridLoad load, juce::AudioFormatReader* reader = nullptr);
     bool analyze(Track& track, juce::AudioFormatReader& reader, std::uint64_t id, BeatAnalysis& grid);
     void unavailable(Track& track, std::uint64_t id);
     void publishGrid(const Stream& stream) noexcept;
@@ -235,6 +236,10 @@ private:
         return trackToSlot.empty() ? track : trackToSlot[track - 1];
     }
     bool syncFilter = true; // Control-owned; worker changes only while joined.
+    // One playlist pass per load. Only the worker advances it; a successful
+    // replacement resets it after joining the worker.
+    GridLoad playlistGridLoad = GridLoad::analyzeMissing;
+    std::size_t nextPlaylistEntry = 0;
     std::array<Stream, 3> streams;
     juce::AudioBuffer<float> decode{2, decodeFrames};
     juce::AudioFormatManager formats;

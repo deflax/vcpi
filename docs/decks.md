@@ -57,9 +57,10 @@ omitting the setting means filtering is on.
 
 With filtering enabled, BeatStep Pro, generic MIDI selection and index
 completion offer only entries whose analysis has completed successfully.
-Pending entries become selectable as background analysis finishes. Explicit
-`set <track> index <n>` may prioritize analysis of a pending entry, but an
-unreliable result is rejected before switching and the current audio continues.
+Pending entries become selectable as the playlist's load-time scan finishes.
+While that scan is still running, explicit `set <track> index <n>` may
+prioritize a pending entry. An unavailable grid is rejected before switching,
+and the current audio continues.
 `show <track>` displays the filter mode and marks unavailable entries excluded.
 Filtering does not change play/pause, seek, cue, or reanalysis behavior for the
 already-loaded entry. In particular, reanalysis still pauses immediately and
@@ -311,12 +312,20 @@ detectors are no longer used. Analysis normalizes its private input to 22.05 kHz
 with a 512-frame FFT and 256-frame hop; this never resamples or filters the
 playback signal. Source audio is decoded in chunks, not retained in full.
 
-After preparing the selected entry, the deck analyzes the remaining playlist
-entries in the background, reusing source- and BPM-hint-validated cache results.
-Selection, seek and reanalysis take priority; background analysis does not
-change selection, position or play/pause. A failed background entry is marked
-unavailable without stopping another entry's playback. BPMs update in the
-published status as analysis finishes; `show` itself never starts analysis.
+Loading a playlist with `track <n> deck <path>` starts one beat-grid pass.
+It reuses valid cached results and analyzes the remaining entries once,
+continuing in the background after the initial song is ready. Selection and
+seek take priority without restarting the completed portion of the pass.
+This keeps BPM browsing and sync-ready controller selection available for
+unvisited songs as their results arrive. The scan does not change selection,
+position or play/pause, and a failed entry does not stop another song.
+
+Session restore reads cached grids only. Entries without a valid cached grid
+are unavailable for sync-ready browsing; if none are ready on a filtered deck,
+restore reports an error for that deck. Load the playlist explicitly to fill
+missing grids. Playback, seeking, selecting songs after the pass, adding
+inserts, and `show` don't start fresh beat-grid analysis. Use `reanalyze` to
+force analysis for the current song only.
 Analysis remains derived cache data, not saved session song state.
 
 An uncached load waits for analysis and read-ahead preparation before becoming

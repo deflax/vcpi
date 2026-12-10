@@ -241,6 +241,40 @@ print(json.dumps(plugin.deck_status()))
         self.assertEqual(json.loads(high.read_text())["source"]["bpm_hint"], 174)
         self.assertEqual(low.read_bytes(), snapshots[low][2])
 
+    def test_seek_and_selection_do_not_rescan_a_completed_playlist(self):
+        second = self.tone("second")
+        catalog = json.loads(self.catalog(self.song))
+        catalog["tracks"].append({"id": "second", "path": str(second), "title": second.stem})
+        plugin = self.backend.Plugin(json.dumps(catalog), 48000, 512, "deck")
+        transport = self.backend.Transport(str(self.root / "playlist.mmap"), 512, True)
+        runner = self.backend.TrackRunner(transport, plugin, 48000, 512)
+        self.addCleanup(runner.shutdown)
+        bpms = {"song": 0, "second": 0}
+        self.await_status(plugin, runner, lambda state: state["song_bpms"] == bpms)
+        cached = {entry: entry.read_bytes() for entry in self.entries()}
+        self.assertEqual(len(cached), 2)
+
+        # Invalidate both on-disk results after the initial pass without changing
+        # the audio. The live deck can still seek and select in manual mode.
+        for path in (self.song, second):
+            info = path.stat()
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
+        plugin.deck_command("seek", 0.25)
+        sought = self.await_status(plugin, runner, lambda state: not state["loading"])
+        self.assertAlmostEqual(sought["position"], 0.25)
+        self.assertEqual(sought["error"], "")
+        plugin.set_parameter("index", 2)
+        selected = self.await_status(plugin, runner, lambda state: not state["loading"])
+        self.assertEqual(selected["track_id"], "second")
+        self.assertEqual(selected["error"], "")
+        self.assertEqual({entry: entry.read_bytes() for entry in self.entries()}, cached)
+
+        catalog["id"] = "new-playlist"
+        plugin.update_deck_catalog(json.dumps(catalog))
+        self.await_status(plugin, runner, lambda state: state["song_bpms"] == bpms)
+        for entry, content in cached.items():
+            self.assertNotEqual(entry.read_bytes(), content)
+
     def test_reanalyze_replaces_live_and_disk_grid_without_resetting_deck(self):
         self.load()
         entry, data = self.entry()

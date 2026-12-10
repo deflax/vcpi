@@ -111,8 +111,9 @@ def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
                  cue=0, cue_set=False, pitch=0, sync=True, phase_offset=0,
                  position=None, play=False, song_states=None, sync_filter=True,
                  grid_octave=0, pitch_base=1,
-                 loop_bars=16, loop_state="off", active_loop_bars=0, loop_start=None):
-    """Encode a bounded playlist and durable song state."""
+                 loop_bars=16, loop_state="off", active_loop_bars=0, loop_start=None,
+                 analyze_on_load=True):
+    """Encode a bounded playlist, song state, and load policy."""
     if type(sync_filter) is not bool:
         raise ValueError("deck sync_filter must be a boolean")
     identity = _text(identity, "playlist ID")
@@ -169,6 +170,8 @@ def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
                "song_states": states, "sync_filter": sync_filter,
                "loop_bars": loop_bars, "loop_state": loop_state,
                "active_loop_bars": active_loop_bars, "loop_start": loop_start}
+    if not analyze_on_load:
+        catalog["analyze_on_load"] = False
     return validate_catalog(json.dumps(catalog, ensure_ascii=False, separators=(",", ":")))
 
 

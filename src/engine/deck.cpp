@@ -131,6 +131,11 @@ Deck::Catalog Deck::parseCatalog(const juce::var& parsed) {
             throw std::invalid_argument("Deck sync_filter must be a boolean");
         result.syncFilter = static_cast<bool>(parsed["sync_filter"]);
     }
+    if (parsed.hasProperty("analyze_on_load")) {
+        if (!parsed["analyze_on_load"].isBool())
+            throw std::invalid_argument("Deck analyze_on_load must be a boolean");
+        result.analyzeOnLoad = static_cast<bool>(parsed["analyze_on_load"]);
+    }
     const auto initialLoop = parseLoop(parsed);
     const auto* entries = parsed["tracks"].getArray();
     if (result.bank.empty() || entries == nullptr || entries->isEmpty())
@@ -194,6 +199,7 @@ Deck::Deck(const std::string& catalog, double rate)
     locator = std::move(resolved.locator);
     tracks = std::move(resolved.tracks);
     syncFilter = resolved.syncFilter;
+    playlistGridLoad = resolved.analyzeOnLoad ? GridLoad::analyzeMissing : GridLoad::cached;
     const auto initial = resolved.initialTrack;
     auto initialState = tracks[static_cast<std::size_t>(initial - 1)].memory->load();
     requested = {0, static_cast<int>(initial), initialState.position, restore, initialState};
@@ -203,7 +209,7 @@ Deck::Deck(const std::string& catalog, double rate)
     formats.registerFormat(new juce::FlacAudioFormat(), false);
     // Nothing is published and no thread exists until the first reader and its
     // bounded read-ahead have succeeded. A throwing constructor cannot leak a worker.
-    prepareCatalog(streams[0], requested, tracks, syncFilter);
+    prepareCatalog(streams[0], requested, tracks, syncFilter, playlistGridLoad);
     requested = streams[0].request;
     initialState = requested.song;
     requestedTrack.store(requested.track);
@@ -277,16 +283,17 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
         auto& replacementTrack = replacement.tracks[static_cast<std::size_t>(remap[i] - 1)];
         replacementTrack.memory->store(tracks[i].memory->load());
         if (replacementTrack.bpmHint != tracks[i].bpmHint) continue;
-        replacementTrack.analysis->force.store(tracks[i].analysis->force.load());
         if (!tracks[i].gridSource ||
             !BeatAnalysisCache(replacementTrack.path, replacementTrack.bpmHint).matches(*tracks[i].gridSource))
             continue;
         replacementTrack.grid = tracks[i].grid;
         replacementTrack.gridSource = tracks[i].gridSource;
         replacementTrack.waveform = tracks[i].waveform;
-        replacementTrack.analysis->bpm.store(tracks[i].analysis->bpm.load());
+        if (replacementTrack.grid)
+            replacementTrack.analysis->bpm.store(replacementTrack.grid->bpm);
     }
     int oldTrack, newTrack, prepared = -1;
+    const auto load = replacement.analyzeOnLoad ? GridLoad::analyzeMissing : GridLoad::cached;
     bool refreshActive = false;
     DeckSongState activeSong;
     std::uint64_t id;
@@ -338,7 +345,7 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
             if (replacement.syncFilter && !refreshActive && replacement.bank == bank) song.play = false;
             // A hint change refreshes analysis, not the song's performance controls.
             const Request wanted{id, newTrack, song.position, refreshActive ? seek : selection, song};
-            prepareCatalog(streams[prepared], wanted, replacement.tracks, replacement.syncFilter);
+            prepareCatalog(streams[prepared], wanted, replacement.tracks, replacement.syncFilter, load);
             newTrack = streams[prepared].request.track;
         }
         {
@@ -371,6 +378,8 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
     }
     slotToTrack.clear();
     trackToSlot.clear();
+    playlistGridLoad = load;
+    nextPlaylistEntry = 0;
     worker = std::thread([this] { work(); });
 }
 bool Deck::cancelled(std::uint64_t id) const noexcept {
@@ -413,11 +422,6 @@ bool Deck::request(int track, double seconds, Mode mode) {
         if (mode == reanalysis || mode == gridChange) song.loop = savedLoop();
         if (mode == gridChange)
             song.gridOctave = song.gridOctave == 0 ? 1 : song.gridOctave == 1 ? -1 : 0;
-    }
-    if (mode == reanalysis) {
-        auto& analysis = *tracks[static_cast<std::size_t>(track - 1)].analysis;
-        analysis.force.store(true, std::memory_order_release);
-        analysis.bpm.store(-1, std::memory_order_release);
     }
     requested = {previous + 1, track, mode == selection ? song.position : seconds, mode, song};
     requestedTrack.store(track, std::memory_order_relaxed);
@@ -674,39 +678,29 @@ bool Deck::analyze(Track& track, juce::AudioFormatReader& reader, std::uint64_t 
     analyzingTrackId.clear();
     return !cancelled(id);
 }
-bool Deck::ensureGrid(Track& track, std::uint64_t id, juce::AudioFormatReader* reader) {
+bool Deck::ensureGrid(Track& track, std::uint64_t id, GridLoad load, juce::AudioFormatReader* reader) {
     if (cancelled(id)) return false;
-    auto source = std::make_shared<BeatAnalysisCache>(track.path, track.bpmHint);
-    const bool forced = track.analysis->force.load(std::memory_order_acquire);
-    if (forced) source->erase();
-    if (forced || !track.gridSource || !source->matches(*track.gridSource)) {
-        track.grid.reset();
-        if (track.waveform) {
-            std::lock_guard<std::mutex> lock(controlMutex);
-            track.waveform.reset();
-        }
-        track.gridSource.reset();
-        track.analysis->bpm.store(-1, std::memory_order_release);
+    BeatAnalysisCache source(track.path, track.bpmHint);
+    const bool sameSource = track.gridSource && source.matches(*track.gridSource);
+    std::optional<BeatAnalysis> grid;
+    if (load == GridLoad::refresh) source.erase();
+    else grid = sameSource && track.grid ? track.grid : source.load();
+    if (!grid && load != GridLoad::cached) {
+        // Cache hits never open or decode a separate analysis reader.
+        auto ownedReader = reader ? nullptr : openReader(track);
+        BeatAnalysis analyzed;
+        if (!analyze(track, reader ? *reader : *ownedReader, id, analyzed)) return false;
+        source.store(analyzed);
+        grid = analyzed;
     }
-    if (!track.grid) {
-        auto grid = forced ? std::optional<BeatAnalysis>{} : source->load();
-        if (!grid) {
-            // Background cache hits never open or decode the source audio.
-            auto ownedReader = reader ? nullptr : openReader(track);
-            BeatAnalysis analyzed;
-            if (!analyze(track, reader ? *reader : *ownedReader, id, analyzed)) return false;
-            source->store(analyzed);
-            grid = analyzed;
-        }
-        track.grid = grid;
-        track.gridSource = std::move(source);
-    }
-    // Serialize publication with reanalysis invalidation. A cancelled result
-    // may remain a reusable grid, but cannot overwrite a newer pending display.
+    // A completed result can stay on disk even if a newer request superseded it.
+    auto identity = sameSource ? nullptr : std::make_shared<BeatAnalysisCache>(std::move(source));
     std::lock_guard<std::mutex> lock(controlMutex);
     if (cancelled(id)) return false;
-    track.analysis->bpm.store(track.grid->bpm, std::memory_order_release);
-    track.analysis->force.store(false, std::memory_order_release);
+    if (identity) track.gridSource = std::move(identity);
+    if (!sameSource || load == GridLoad::refresh) track.waveform.reset();
+    track.grid = grid;
+    track.analysis->bpm.store(grid ? grid->bpm : 0, std::memory_order_release);
     return true;
 }
 void Deck::unavailable(Track& track, std::uint64_t id) {
@@ -715,7 +709,6 @@ void Deck::unavailable(Track& track, std::uint64_t id) {
     track.grid.reset();
     track.gridSource.reset();
     track.analysis->bpm.store(0, std::memory_order_release);
-    track.analysis->force.store(false, std::memory_order_release);
 }
 void Deck::publishGrid(const Stream& stream) noexcept {
     sourceRate.store(stream.rate, std::memory_order_relaxed);
@@ -726,7 +719,7 @@ void Deck::publishGrid(const Stream& stream) noexcept {
     syncActive.store(false, std::memory_order_relaxed);
     beatPhaseError.store(0, std::memory_order_relaxed);
 }
-void Deck::prepareCatalog(Stream& stream, Request wanted, std::vector<Track>& entries, bool filter) {
+void Deck::prepareCatalog(Stream& stream, Request wanted, std::vector<Track>& entries, bool filter, GridLoad load) {
     const int initial = wanted.track;
     const int count = static_cast<int>(entries.size());
     for (int offset = 0; offset < (filter ? count : 1); ++offset) {
@@ -739,22 +732,24 @@ void Deck::prepareCatalog(Stream& stream, Request wanted, std::vector<Track>& en
             wanted.mode = selection;
         }
         try {
-            if (prepare(stream, wanted, track, filter)) return;
+            if (prepare(stream, wanted, track, filter, load)) return;
             throw std::runtime_error("Deck playlist preparation was cancelled");
         } catch (const std::exception&) {
             if (!filter || cancelled(wanted.id)) throw;
             unavailable(track, wanted.id);
         }
     }
+    if (load == GridLoad::cached)
+        throw std::runtime_error("No sync-ready playlist entries in the beat-grid cache; load the playlist to analyze it");
     throw std::runtime_error("No sync-ready playlist entries: no readable audio with a reliable beat grid");
 }
-bool Deck::prepare(Stream& stream, const Request& wanted, Track& track, bool requireGrid) {
+bool Deck::prepare(Stream& stream, const Request& wanted, Track& track, bool requireGrid, GridLoad load) {
     stream.request = wanted;
     stream.reader = openReader(track);
     stream.rate = stream.reader->sampleRate;
     stream.length = stream.reader->lengthInSamples;
-    if (!ensureGrid(track, wanted.id, stream.reader.get())) return false;
-    stream.grid = *track.grid;
+    if (!ensureGrid(track, wanted.id, load, stream.reader.get())) return false;
+    stream.grid = track.grid.value_or(BeatAnalysis{});
     stream.grid.bpm = std::ldexp(stream.grid.bpm, wanted.song.gridOctave);
     if (requireGrid && stream.grid.bpm <= 0)
         throw std::runtime_error("Deck playlist entry is not sync-ready: no reliable beat grid");
@@ -1005,7 +1000,6 @@ void Deck::mixSlice(double ratio, float& left, float& right) noexcept {
 
 void Deck::work() noexcept {
     std::uint64_t handled = 0;
-    std::size_t background = 0;
     WaveformScan waveform;
     while (!stopping.load(std::memory_order_acquire)) {
         bool didWork = false;
@@ -1024,24 +1018,27 @@ void Deck::work() noexcept {
         const auto newest = latestRequest.load(std::memory_order_acquire);
         if (newest != handled) {
             waveform = {};
-            background = 0;
             Request wanted;
             { std::lock_guard<std::mutex> lock(controlMutex); wanted = requested; }
             if (wanted.id == finishedRequest.load(std::memory_order_acquire)) handled = wanted.id;
             else for (auto& stream : streams) {
                 if (stream.state.load(std::memory_order_acquire) != free) continue;
                 stream.state.store(preparing, std::memory_order_release);
+                auto& track = tracks[static_cast<std::size_t>(wanted.track - 1)];
+                const auto load = wanted.mode == reanalysis ? GridLoad::refresh
+                    : wanted.mode == selection && track.analysis->bpm.load(std::memory_order_acquire) < 0
+                        ? playlistGridLoad : GridLoad::cached;
                 try {
-                    if (prepare(stream, wanted, tracks[static_cast<std::size_t>(wanted.track - 1)],
-                                (syncFilter && wanted.mode == selection) || wanted.mode == gridChange))
+                    if (prepare(stream, wanted, track,
+                                (syncFilter && wanted.mode == selection) || wanted.mode == gridChange, load))
                         stream.state.store(ready, std::memory_order_release);
                     else stream.state.store(retired, std::memory_order_release);
                 } catch (const std::exception& error) {
-                    unavailable(tracks[static_cast<std::size_t>(wanted.track - 1)], wanted.id);
+                    if (wanted.mode == selection) unavailable(track, wanted.id);
                     setError(wanted.id, error.what());
                     stream.state.store(retired, std::memory_order_release);
                 } catch (...) {
-                    unavailable(tracks[static_cast<std::size_t>(wanted.track - 1)], wanted.id);
+                    if (wanted.mode == selection) unavailable(track, wanted.id);
                     setError(wanted.id, "Unknown deck preparation failure");
                     stream.state.store(retired, std::memory_order_release);
                 }
@@ -1058,19 +1055,19 @@ void Deck::work() noexcept {
         if (!didWork && latestRequest.load(std::memory_order_acquire) == handled
             && finishedRequest.load(std::memory_order_acquire) == handled)
             didWork = scanWaveform(waveform);
-        // First top up playback and prepare the newest selection/seek. A new
-        // request cancels background QM at its existing bounded checkpoints.
+        // Continue the load's one playlist pass. Transport requests preempt
+        // unfinished analysis but never rewind to entries already handled.
         if (!didWork && latestRequest.load(std::memory_order_acquire) == handled) {
-            while (background < tracks.size() &&
-                   tracks[background].analysis->bpm.load(std::memory_order_acquire) >= 0)
-                ++background;
-            if (background < tracks.size()) {
-                auto& track = tracks[background];
+            while (nextPlaylistEntry < tracks.size() &&
+                   tracks[nextPlaylistEntry].analysis->bpm.load(std::memory_order_acquire) >= 0)
+                ++nextPlaylistEntry;
+            if (nextPlaylistEntry < tracks.size()) {
+                auto& track = tracks[nextPlaylistEntry];
                 try {
-                    if (ensureGrid(track, handled)) ++background;
+                    if (ensureGrid(track, handled, playlistGridLoad)) ++nextPlaylistEntry;
                 } catch (...) {
                     unavailable(track, handled);
-                    if (!cancelled(handled)) ++background;
+                    if (!cancelled(handled)) ++nextPlaylistEntry;
                 }
                 didWork = true;
             }
@@ -1828,6 +1825,7 @@ DeckStatus Deck::status() const {
     // With catalog edits serialized by the control owner, only a render commit
     // can change this identity/duration tuple. The render thread never waits
     // for snapshot readers; readers retry on the control thread.
+    const Track* reanalyzing = nullptr;
     for (;;) {
         const auto sequence = commitSequence.load(std::memory_order_acquire);
         if (sequence & 1) { std::this_thread::yield(); continue; }
@@ -1872,6 +1870,8 @@ DeckStatus Deck::status() const {
             result.requestedTrackSelect = requestedTrack.load(std::memory_order_acquire);
             result.requestId = latestRequest.load(std::memory_order_acquire);
             result.loading = result.requestId != finishedRequest.load(std::memory_order_acquire);
+            reanalyzing = result.loading && requested.mode == reanalysis
+                ? &tracks[static_cast<std::size_t>(requested.track - 1)] : nullptr;
             const auto& waveform = tracks[static_cast<std::size_t>(result.trackSelect - 1)].waveform;
             result.waveform.reset();
             result.waveformDetail.reset();
@@ -1900,7 +1900,7 @@ DeckStatus Deck::status() const {
     }
     for (const auto& track : tracks) {
         const auto bpm = track.analysis->bpm.load(std::memory_order_acquire);
-        result.songBpms.emplace(track.id, bpm < 0 ? std::nullopt :
+        result.songBpms.emplace(track.id, bpm < 0 || &track == reanalyzing ? std::nullopt :
             std::optional<double>{std::ldexp(bpm, result.songStates.at(track.id).gridOctave)});
     }
     const auto& selected = tracks[static_cast<std::size_t>(result.trackSelect - 1)];

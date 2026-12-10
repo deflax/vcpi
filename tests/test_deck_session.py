@@ -20,6 +20,7 @@ from vcpi.audio.protocol import CONTROL_LIMIT, STATE_LIMIT
 from vcpi.controllers.midi_input import MidiInputController
 from vcpi.client import _read_response_lines
 from vcpi.commands.cli import HostCLI
+from vcpi.deck_bank import make_catalog
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.host import VcpiCore
 from vcpi.server import VcpiServer
@@ -356,12 +357,9 @@ class DeckSessionTests(unittest.TestCase):
             {"id": "missing", "path": str(self.root / "absent.wav"), "title": "Missing"},
         ]
         host = self.host()
-        host.restore_deck(0, {
-            "bank_id": "analysis", "bank_path": "session:analysis", "track_id": "first",
-            "tracks": entries, "cue": 0.1, "pitch": 2, "position": 0.25,
-            "play": False, "sync": False, "phase_offset": 0.125, "song_states": {},
-            "sync_filter": False,
-        })
+        host.engine.request("load_deck", track_index=0, catalog=make_catalog(
+            "analysis", entries, track_id="first", cue=0.1, pitch=2, position=0.25,
+            sync=False, phase_offset=0.125, sync_filter=False))
         track = host.engine.tracks[0]
         identity = (track.worker_pid, track.generation)
         transport = {key: track.deck[key] for key in (
@@ -387,18 +385,26 @@ class DeckSessionTests(unittest.TestCase):
         host.save_session()
         self.assertEqual(host.engine.tracks[0].deck["song_bpms"], expected)
         self.assertEqual(host.engine.tracks[0].deck["analyzing_track_id"], "")
-        saved = json.loads(self.session.read_text())["tracks"][0]["deck"]
-        self.assertEqual(saved["tracks"], entries)
+        saved = json.loads(self.session.read_text())
+        saved_deck = saved["tracks"][0]["deck"]
+        self.assertEqual(saved_deck["tracks"], entries)
         for field in ("song_bpms", "analyzing_track_id", "bpm", "beat_confidence"):
-            self.assertNotIn(field, saved)
-            self.assertTrue(all(field not in entry for entry in saved["tracks"]))
+            self.assertNotIn(field, saved_deck)
+            self.assertTrue(all(field not in entry for entry in saved_deck["tracks"]))
+        # A readable entry that wasn't in the load pass must not start analysis
+        # on restore, even though its audio would produce a reliable grid.
+        entries = [*entries, {**entries[1], "id": "uncached", "bpm_hint": 120}]
+        saved_deck["tracks"] = entries
+        self.session.write_text(json.dumps(saved))
         restored = self.host()
         restored.restore_session(start_audio=False)
         completed = self.await_status(
-            restored, 0, lambda state: state.get("song_bpms") == expected
-            and state.get("analyzing_track_id") == "", timeout=15)
+            restored, 0, lambda state: len(state.get("song_bpms", {})) == len(entries)
+            and all(bpm is not None for bpm in state["song_bpms"].values()))
         self.assertEqual(completed["tracks"], entries)
         self.assertEqual(completed["track_id"], "first")
+        self.assertEqual(completed["song_bpms"], {**expected, "uncached": 0})
+        self.assertEqual(completed["analyzing_track_id"], "")
 
     def test_k2_phase_detents_accumulate_clamp_and_leave_focus_alone(self):
         host = self.host()
@@ -462,12 +468,9 @@ class DeckSessionTests(unittest.TestCase):
             {"id": "missing", "path": str(self.root / "absent.wav"), "title": "Missing"},
         ]
         host = self.host()
-        host.restore_deck(0, {
-            "bank_id": "sort", "bank_path": "session:sort", "track_id": "fast",
-            "tracks": entries, "cue": 0.1, "pitch": 2, "position": 0.25,
-            "play": False, "sync": False, "phase_offset": 0.125, "song_states": {},
-            "sync_filter": False,
-        })
+        host.engine.request("load_deck", track_index=0, catalog=make_catalog(
+            "sort", entries, track_id="fast", cue=0.1, pitch=2, position=0.25,
+            sync=False, phase_offset=0.125, sync_filter=False))
         before = self.await_status(host, 0, lambda s: not s["analyzing_track_id"]
                                    and all(s["song_bpms"].get(e["id"]) is not None for e in entries))
         keep = {key: before[key] for key in ("track_id", "position", "cue", "pitch",

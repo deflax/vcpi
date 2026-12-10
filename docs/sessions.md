@@ -66,7 +66,10 @@ A cue explicitly set at the start of a song is saved as a set cue.
 They do not store a VST3 chunk for the source; insert chunks are preserved normally.
 Restore prepares the selected song at its saved position and restores its play
 flag: saved playing decks become audible when audio output starts. Nudge resets
-to zero; derived BPM/grid data uses the source-validated analysis cache.
+to zero. Restore reuses source-validated beat-grid cache entries without
+running fresh analysis. A sync-filtered deck with no readable song that has a
+valid cached grid reports a track restore error; load its playlist explicitly
+to analyze it again.
 Deck sessions require an embedded playlist; external bank manifests are not
 restored. Missing audio or song IDs are reported per track; unaffected tracks
 continue restoring. A pending selection is never persisted in place of the committed track.

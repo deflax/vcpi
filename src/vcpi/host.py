@@ -257,6 +257,7 @@ class VcpiCore:
         catalog = make_catalog(deck["bank_id"], deck["tracks"],
                                bank_path=deck.get("bank_path"),
                                sync_filter=deck.get("sync_filter", True),
+                               analyze_on_load=False,
                                **{key: deck[key] for key in
                                   ("loop_bars", "loop_state", "active_loop_bars", "loop_start") if key in deck},
                                **settings)
