@@ -12,7 +12,7 @@ import time
 from multiprocessing.connection import wait as wait_connections
 
 from vcpi.audio_state import capture_plugin
-from vcpi.deck_bank import deck_status_frames, encode_deck_message
+from vcpi.deck_bank import encode_deck_message, encode_deck_status
 from vcpi.logging_setup import configure_logging, set_log_level
 from vcpi.native_output import native_output
 from vcpi.state_transport import (
@@ -20,7 +20,7 @@ from vcpi.state_transport import (
 )
 
 from .track_protocol import (
-    CONTROL_LIMIT, PARAMETER_BATCH_LIMIT, STATE_LIMIT, TrackProcessError, _encode,
+    CONTROL_LIMIT, PARAMETER_BATCH_LIMIT, SHUTDOWN_TIMEOUT, STATE_LIMIT, TrackProcessError, _encode,
 )
 
 logger = logging.getLogger(__name__)
@@ -185,6 +185,16 @@ def _execute(owner, index, operation, arguments):
     return reply
 
 
+def _send_status(connection, pending):
+    with connection:
+        try:
+            while (data := pending.get()) is not None:
+                send_frame(connection, data, CONTROL_LIMIT)
+                del data
+        except (EOFError, OSError):
+            pass  # The output owner closed its end.
+
+
 def _track_owner(sample_rate, frames, index, operation, arguments,
                  transport_path, control, lifeline, output, status):
     with native_output(f"track {index + 1}", output):
@@ -199,6 +209,7 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
     owner = None
     transport = None
     ready = False
+    status_sender = None
     stopping = threading.Event()
     parent_watch = threading.Thread(
         target=_watch_parent, args=(lifeline, transport_path, stopping),
@@ -226,6 +237,11 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
             "state": _track_state(owner, index), "updates": [],
         }, STATE_LIMIT))
         ready = True
+        if status is not None:
+            pending_status = queue.Queue(maxsize=1)
+            status_sender = threading.Thread(target=_send_status, args=(status, pending_status),
+                                             name="vcpi-deck-status-writer", daemon=True)
+            status_sender.start()
         last_status = 0.0
         deck_metadata_key = None
         deck_parameters = None
@@ -257,10 +273,8 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
                                   if key != "parameters")
                 # A single pending snapshot bounds memory and never stalls DSP
                 # or control if the output owner is busy staging another source.
-                try:
-                    status.put_nowait(deck_status_frames(current, CONTROL_LIMIT, STATE_LIMIT))
-                except queue.Full:
-                    pass
+                if not pending_status.full():
+                    pending_status.put_nowait(encode_deck_status(current, CONTROL_LIMIT, STATE_LIMIT))
             if not control.poll(0.05):
                 continue
             request = receive_frame(control, CONTROL_LIMIT, native_state=True)
@@ -313,9 +327,18 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
         # Normal teardown must run native cleanup and Python finalizers; a
         # closed lifeline must not make the watchdog short-circuit either.
         stopping.set()
+        if status_sender is not None and status_sender.is_alive():
+            # Only the producer adds items; discard any unsent snapshot rather
+            # than letting a full queue delay native teardown.
+            try:
+                pending_status.get_nowait()
+            except queue.Empty:
+                pass
+            pending_status.put_nowait(None)
+            status_sender.join(SHUTDOWN_TIMEOUT)
+        elif status is not None:
+            status.close()
         control.close()
-        status.cancel_join_thread()
-        status.close()
         try:
             if owner is not None:
                 owner.shutdown()

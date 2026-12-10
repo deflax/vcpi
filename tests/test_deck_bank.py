@@ -8,11 +8,24 @@ from pathlib import Path
 
 from vcpi.audio.protocol import CONTROL_LIMIT, STATE_LIMIT, UPDATE_LIMIT
 from vcpi.deck_bank import (
-    CATALOG_LIMIT, audio_entry, deck_status_frames, encode_deck_message,
-    encode_deck_status, encode_deck_update, make_catalog, receive_deck_status,
-    selectable_indexes,
+    CATALOG_LIMIT, audio_entry, encode_deck_message, encode_deck_status,
+    encode_deck_update, make_catalog, selectable_indexes,
 )
 from vcpi.state_transport import receive_frame, send_frame
+
+
+class Frames:
+    def __init__(self):
+        self.parts = []
+
+    def send_bytes(self, part):
+        self.parts.append(bytes(part))
+
+    def recv_bytes(self, limit):
+        part = self.parts.pop(0)
+        if len(part) > limit:
+            raise AssertionError("frame exceeds existing limit")
+        return part
 
 
 class DeckBankTests(unittest.TestCase):
@@ -132,19 +145,6 @@ class DeckBankTests(unittest.TestCase):
         self.assertGreater(len(data), 65536)
         self.assertLess(len(data), CATALOG_LIMIT + 65536)
 
-        class Frames:
-            def __init__(self):
-                self.parts = []
-
-            def send_bytes(self, part):
-                self.parts.append(bytes(part))
-
-            def recv_bytes(self, limit):
-                part = self.parts.pop(0)
-                if len(part) > limit:
-                    raise AssertionError("frame exceeds existing limit")
-                return part
-
         frames = Frames()
         send_frame(frames, data, 65536)
         self.assertTrue(all(len(part) <= 65536 for part in frames.parts))
@@ -246,10 +246,11 @@ class DeckBankTests(unittest.TestCase):
         }
         for field in ("song_states", "song_bpms"):
             self.assertGreater(len(pickle.dumps(status[field])), CONTROL_LIMIT)
-        frames = deck_status_frames(status, CONTROL_LIMIT, STATE_LIMIT)
-        self.assertGreater(len(frames), 1)
-        self.assertTrue(all(len(frame) <= CONTROL_LIMIT for frame in frames))
-        self.assertEqual(receive_deck_status(frames, CONTROL_LIMIT), status)
+        frames = Frames()
+        send_frame(frames, encode_deck_status(status, CONTROL_LIMIT, STATE_LIMIT), CONTROL_LIMIT)
+        self.assertGreater(len(frames.parts), 1)
+        self.assertTrue(all(len(frame) <= CONTROL_LIMIT for frame in frames.parts))
+        self.assertEqual(receive_frame(frames, CONTROL_LIMIT, native_state=True), status)
         message = ("updates", 1, 2, [("deck", 0, 1, status)])
         data = encode_deck_update(message, UPDATE_LIMIT, STATE_LIMIT)
         self.assertGreater(len(data), UPDATE_LIMIT)
@@ -259,7 +260,7 @@ class DeckBankTests(unittest.TestCase):
             oversized = {**status, field: "x" * CONTROL_LIMIT}
             with self.subTest(field=field):
                 with self.assertRaisesRegex(BufferError, "metadata"):
-                    deck_status_frames(oversized, CONTROL_LIMIT, STATE_LIMIT)
+                    encode_deck_status(oversized, CONTROL_LIMIT, STATE_LIMIT)
                 with self.assertRaisesRegex(BufferError, "metadata"):
                     encode_deck_update(
                         ("updates", 1, 2, [("deck", 0, 1, oversized)]),

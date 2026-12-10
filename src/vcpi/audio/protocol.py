@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import pickle
+import queue
+import threading
+import time
 
 from vcpi.models import NUM_TRACKS
+from vcpi.state_transport import receive_frame, send_frame
+
+from .track_protocol import PARAMETER_TIMEOUT, REQUEST_TIMEOUT, SHUTDOWN_TIMEOUT
 
 # Nine output/callback health fields, then the live master peak and per-track peaks.
 MASTER_PEAK_INDEX = 9
@@ -22,6 +28,24 @@ LIFECYCLE_OPERATIONS = frozenset({
     "restore_patch", "remove_instrument", "load_effect",
     "remove_effect", "load_vcv", "load_vcv_patch", "load_pd", "load_pd_patch", "load_deck",
 })
+# Lifecycle/catalog work can call a long native operation. Every other track
+# command, including queued deck gestures and clocks, has a short local deadline.
+SLOW_OPERATIONS = LIFECYCLE_OPERATIONS | {
+    "start_audio", "sort_deck", "update_deck_catalog", "load_plugin_state",
+}
+OWNER_STARTUP_TIMEOUT = REQUEST_TIMEOUT + 30
+
+
+def owner_timeout(operation):
+    # Allow for an already-in-flight asynchronous gesture and for reaping its
+    # child before dispatching the caller's command. Fan-out operations visit
+    # each track in turn, using the short track deadline for each.
+    dispatch_margin = PARAMETER_TIMEOUT + 4 * SHUTDOWN_TIMEOUT + 5
+    if operation in {"sync_state", "set_log_level"}:
+        return NUM_TRACKS * PARAMETER_TIMEOUT + dispatch_margin
+    return (REQUEST_TIMEOUT if operation in SLOW_OPERATIONS else PARAMETER_TIMEOUT) + dispatch_margin
+
+
 REMOTE_ERRORS = {
     cls.__name__: cls for cls in
     (ValueError, TypeError, IndexError, KeyError, FileNotFoundError,
@@ -38,3 +62,53 @@ def _encode(message, limit):
     if len(data) > limit:
         raise BufferError(f"audio protocol message exceeds {limit} bytes")
     return data
+
+
+class FrameTransferError(RuntimeError):
+    """Pipe or deadline failure, distinct from an exception in owner dispatch."""
+
+
+class FrameExchange(threading.Thread):
+    """Single-flight pipe I/O; only this helper can block on partial frames."""
+
+    def __init__(self, connection, request_limit, reply_limit, name):
+        super().__init__(name=name, daemon=True)
+        self._connection = connection
+        self._request_limit = request_limit
+        self._reply_limit = reply_limit
+        self._jobs = queue.SimpleQueue()
+
+    def run(self):
+        while (job := self._jobs.get()) is not None:
+            data, native_state, done, outcome = job
+            try:
+                if data is not None:
+                    send_frame(self._connection, data, self._request_limit)
+                outcome.append(receive_frame(
+                    self._connection, self._reply_limit, native_state=native_state))
+            except Exception as error:
+                outcome.append(error)
+            finally:
+                done.set()
+                # Do not retain potentially large native chunks between jobs.
+                del job, data, outcome
+
+    def exchange(self, data, deadline, *, native_state=False, wait_hook=None):
+        done, outcome = threading.Event(), []
+        self._jobs.put((data, native_state, done, outcome))
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise FrameTransferError("control transfer timed out")
+            if done.wait(remaining if wait_hook is None else min(0.001, remaining)):
+                break
+            if wait_hook is not None:
+                wait_hook()
+        result = outcome[0]
+        if isinstance(result, Exception):
+            raise FrameTransferError(str(result)) from result
+        return result
+
+    def stop(self):
+        # If blocked in I/O, reaping the peer releases the current job first.
+        self._jobs.put(None)

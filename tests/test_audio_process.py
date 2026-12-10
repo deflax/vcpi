@@ -657,6 +657,19 @@ class AudioProcessTests(unittest.TestCase):
             os.kill(track.worker_pid, 0)
 
     @unittest.skipUnless(hasattr(signal, "SIGSTOP"), "requires POSIX suspension")
+    def test_hung_deck_command_leaves_another_deck_controllable(self):
+        healthy = self.load_track(0, "healthy")
+        stalled = self.load_track(1, "stalled")
+        engine = self.host.engine
+        os.kill(stalled.worker_pid, signal.SIGSTOP)
+        with self.assertRaisesRegex(RuntimeError, "timed out"):
+            engine.deck_command(1, "cue_set")
+        engine.deck_command(0, "cue_set")
+        self.assertIsNone(engine.failure)
+        self.assertEqual(engine.tracks[0].worker_pid, healthy.worker_pid)
+        self.assertTrue(engine.tracks[0].deck["cue_set"])
+
+    @unittest.skipUnless(hasattr(signal, "SIGSTOP"), "requires POSIX suspension")
     def test_large_state_send_timeout_is_terminal_and_releases_transfer_thread(self):
         engine = self.host.engine
         os.kill(engine.owner_pid, signal.SIGSTOP)

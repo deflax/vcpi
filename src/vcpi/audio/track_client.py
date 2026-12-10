@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import multiprocessing as mp
 import os
-import queue
 import tempfile
 import threading
 import time
+from collections import deque
 
 from vcpi.audio_state import apply_deck_status
-from vcpi.deck_bank import encode_deck_message, receive_deck_status
+from vcpi.deck_bank import encode_deck_message
 from vcpi.models import InstrumentTrack, NUM_TRACKS
 from vcpi.native_output import output_destination
-from vcpi.state_transport import encode_native_message, receive_frame, send_frame
+from vcpi.state_transport import encode_native_message, receive_frame
 
+from .protocol import FrameExchange, FrameTransferError, SLOW_OPERATIONS
 from .track_owner import _track_owner
 from .track_protocol import (
     CONTROL_LIMIT, PARAMETER_TIMEOUT, RENDER_TIMEOUT, REQUEST_TIMEOUT,
@@ -55,10 +56,9 @@ class TrackWorker:
         self._wait_hook = wait_hook
         self._progress = 0
         self._progress_time = time.monotonic()
+        self._latest_status = deque(maxlen=1)
         self._closed = False
         self._rpc_active = False
-        self._jobs = queue.Queue(maxsize=1)
-        self._io_stop = threading.Event()
         context = mp.get_context("spawn")
         descriptor, self.transport_path = tempfile.mkstemp(prefix="vcpi-track-", suffix=".mmap")
         os.close(descriptor)
@@ -71,29 +71,38 @@ class TrackWorker:
             raise
         self._control, child_control = context.Pipe(duplex=True)
         child_lifeline, self._lifeline = context.Pipe(duplex=False)
-        self._status = context.Queue(maxsize=1)
+        self._status, child_status = (context.Pipe(duplex=False) if operation == "load_deck"
+                                      else (None, None))
         self._process = context.Process(
             target=_track_owner,
             args=(sample_rate, buffer_size, track_index, operation,
                   {} if operation == "load_deck" else arguments,
                   self.transport_path, child_control, child_lifeline,
-                  output_destination(), self._status),
+                  output_destination(), child_status),
             name=f"vcpi-track-{track_index + 1}", daemon=False,
         )
-        self._io_thread = threading.Thread(target=self._io_loop,
-                                           name=f"vcpi-track-io-{track_index + 1}",
-                                           daemon=True)
+        self._io_thread = FrameExchange(self._control, CONTROL_LIMIT, STATE_LIMIT,
+                                        f"vcpi-track-io-{track_index + 1}")
+        self._status_thread = None
         try:
             self._process.start()
             child_control.close()
             child_lifeline.close()
             self._io_thread.start()
+            if child_status is not None:
+                child_status.close()  # A dead writer must produce EOF even mid-frame.
+                self._status_thread = threading.Thread(target=self._read_status,
+                                                       name=f"vcpi-track-status-{track_index + 1}",
+                                                       daemon=True)
+                self._status_thread.start()
             reply = self._exchange(initial_data, STARTUP_TIMEOUT, wait_hook)
             self._accept(reply)
             self.result = reply.get("result")
         except BaseException:
             child_control.close()
             child_lifeline.close()
+            if child_status is not None:
+                child_status.close()
             self.shutdown()
             raise
 
@@ -105,47 +114,18 @@ class TrackWorker:
         if threading.get_ident() != self._main_thread:
             raise RuntimeError("track RPC/cleanup must run on the owner main thread")
 
-    def _io_loop(self):
-        # Pipes may block on a partial frame even after poll reports readable.
-        # Only this helper can block; the main thread enforces the whole RPC
-        # deadline (including send and snapshot receive), and can kill the child.
-        while not self._io_stop.is_set():
-            try:
-                job = self._jobs.get(timeout=0.05)
-            except queue.Empty:
-                continue
-            data, done, outcome = job
-            try:
-                if data is not None:
-                    send_frame(self._control, data, CONTROL_LIMIT)
-                outcome.append(receive_frame(self._control, STATE_LIMIT, native_state=True))
-            except Exception as error:
-                outcome.append(error)
-            finally:
-                done.set()
-
     def _exchange(self, data, timeout, wait_hook):
-        done, outcome = threading.Event(), []
-        self._jobs.put_nowait((data, done, outcome))
-        deadline = time.monotonic() + timeout
-        while not done.wait(0.001):
-            if wait_hook is not None:
-                try:
-                    wait_hook()
-                except BaseException:
-                    self.failure = self.failure or "track control wait hook failed"
-                    self._stop_process()
-                    raise
-            if time.monotonic() >= deadline:
-                self.failure = self.failure or "track control acknowledgement timed out"
-                self._stop_process()
-                raise TrackProcessError(self.failure)
-        result = outcome[0]
-        if isinstance(result, Exception):
-            self.failure = self.failure or f"track control channel failed: {result}"
+        try:
+            return self._io_thread.exchange(data, time.monotonic() + timeout,
+                                            native_state=True, wait_hook=wait_hook)
+        except FrameTransferError as error:
+            self.failure = self.failure or f"track control failed: {error}"
             self._stop_process()
-            raise TrackProcessError(self.failure) from result
-        return result
+            raise TrackProcessError(self.failure) from error
+        except BaseException:
+            self.failure = self.failure or "track control interrupted"
+            self._stop_process()
+            raise
 
     def _accept(self, reply):
         if not reply.get("ok"):
@@ -195,8 +175,7 @@ class TrackWorker:
                 if operation == "load_plugin_state" else
                 encode_deck_message(message, CONTROL_LIMIT)
                 if operation == "update_deck_catalog" else _encode(message, CONTROL_LIMIT))
-        timeout = (PARAMETER_TIMEOUT if operation in {
-            "set_parameter", "set_parameters", "sync_state"} else REQUEST_TIMEOUT)
+        timeout = REQUEST_TIMEOUT if operation in SLOW_OPERATIONS else PARAMETER_TIMEOUT
         self._rpc_active = True
         try:
             reply = self._exchange(data, timeout,
@@ -207,19 +186,28 @@ class TrackWorker:
             self._rpc_active = False
             self._progress_time = time.monotonic()
 
+    def _read_status(self):
+        # A readable pipe may contain only a header. Publish complete, decoded
+        # snapshots to the dispatcher; never make it wait on this child's I/O.
+        with self._status:
+            try:
+                while True:
+                    self._latest_status.append(receive_frame(
+                        self._status, CONTROL_LIMIT, native_state=True))
+            except Exception as error:
+                self._latest_status.append(error)
 
     def poll_deck_status(self):
         """Drain the bounded latest-status channel without a control RPC."""
-        if self.track is None or self.track.source_type != "deck":
-            return None
-        latest = None
         try:
-            while True:
-                latest = receive_deck_status(self._status.get_nowait(), CONTROL_LIMIT)
-        except queue.Empty:
-            pass
-        if (latest is not None
-                and latest.get("status_time", 0) > self.track.deck.get("status_time", 0)):
+            latest = self._latest_status.pop()
+        except IndexError:
+            return None
+        if isinstance(latest, Exception):
+            self.failure = self.failure or f"track status channel failed: {latest}"
+            self._stop_process()
+            return None
+        if latest.get("status_time", 0) > self.track.deck.get("status_time", 0):
             apply_deck_status(self.track, latest)
         else:
             latest = None
@@ -272,14 +260,17 @@ class TrackWorker:
             try:
                 data = _encode({"operation": "shutdown", "arguments": {}}, CONTROL_LIMIT)
                 self._exchange(data, SHUTDOWN_TIMEOUT, None)
-            except (TrackProcessError, OSError, queue.Full):
+            except TrackProcessError:
                 pass
             self._process.join(SHUTDOWN_TIMEOUT)
         self._stop_process()
-        self._io_stop.set()
         self._lifeline.close()
+        self._io_thread.stop()
         self._control.close()
-        self._status.close()
+        if self._status_thread is not None and self._status_thread.is_alive():
+            self._status_thread.join(SHUTDOWN_TIMEOUT)
+        if self._status is not None:
+            self._status.close()
         if self._io_thread.is_alive():
             self._io_thread.join(SHUTDOWN_TIMEOUT)
         if hasattr(self.transport, "close"):

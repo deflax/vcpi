@@ -9,8 +9,10 @@ MIDI_MESSAGE_LIMIT = 1024
 CONTROL_LIMIT = 64 * 1024
 PARAMETER_BATCH_LIMIT = 64
 STATE_LIMIT = 16 * 1024 * 1024
-STARTUP_TIMEOUT = 90.0  # Leave cleanup time inside the outer 120-second RPC.
+# Large native lifecycle work; ordinary gestures, clocks and snapshots use
+# the shorter track deadline so a wedged worker is isolated before its caller.
 REQUEST_TIMEOUT = 90.0
+STARTUP_TIMEOUT = REQUEST_TIMEOUT
 PARAMETER_TIMEOUT = 5.0
 RENDER_TIMEOUT = 2.0
 SHUTDOWN_TIMEOUT = 0.5

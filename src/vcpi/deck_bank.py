@@ -5,11 +5,8 @@ from __future__ import annotations
 import json
 import math
 import pickle
-from collections import deque
 from pathlib import Path
 from uuid import uuid4
-
-from vcpi.state_transport import receive_frame, send_frame
 
 # Catalogs use the existing multipart pipe framing, never a larger frame limit.
 CATALOG_LIMIT = 512 * 1024
@@ -249,29 +246,3 @@ def encode_deck_update(message, ordinary_limit, state_limit):
     if len(data) > state_limit:
         raise BufferError(f"deck update exceeds {state_limit} bytes")
     return data
-
-
-class _StatusFrames:
-    """Adapt one bounded queue item to the existing multipart pipe framing."""
-
-    def __init__(self, frames=()):
-        self.frames = deque(frames)
-
-    def send_bytes(self, frame):
-        self.frames.append(bytes(frame))
-
-    def recv_bytes(self, limit):
-        frame = self.frames.popleft()
-        if len(frame) > limit:
-            raise ValueError("deck status frame exceeds existing limit")
-        return frame
-
-
-def deck_status_frames(status, ordinary_limit, state_limit):
-    frames = _StatusFrames()
-    send_frame(frames, encode_deck_status(status, ordinary_limit, state_limit), ordinary_limit)
-    return tuple(frames.frames)
-
-
-def receive_deck_status(frames, ordinary_limit):
-    return receive_frame(_StatusFrames(frames), ordinary_limit, native_state=True)

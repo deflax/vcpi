@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import multiprocessing as mp
 import os
-import pickle
 import queue
 import threading
 import time
@@ -19,14 +18,14 @@ from vcpi.deck_bank import encode_deck_message, read_song_labels
 from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS, SourceControl
 from vcpi.native_output import output_destination
 from vcpi.state_transport import (
-    encode_native_message, receive_frame, send_frame, validate_native_state,
+    encode_native_message, receive_frame, validate_native_state,
 )
 
 from .owner import _audio_owner
 from .protocol import (
-    AudioProcessError, CALLBACK_STALL_TIMEOUT, CONTROL_LIMIT, INPUT_CAPACITY,
-    INPUT_LIMIT, LIFECYCLE_OPERATIONS, MASTER_PEAK_INDEX, OWNER_SHUTDOWN_TIMEOUT, REMOTE_ERRORS,
-    SILENT_TRACK_PEAKS, STATE_LIMIT, TRACK_PEAKS_OFFSET, UPDATE_LIMIT, _encode,
+    AudioProcessError, CALLBACK_STALL_TIMEOUT, CONTROL_LIMIT, FrameExchange, INPUT_CAPACITY,
+    INPUT_LIMIT, MASTER_PEAK_INDEX, OWNER_SHUTDOWN_TIMEOUT, OWNER_STARTUP_TIMEOUT, REMOTE_ERRORS,
+    SILENT_TRACK_PEAKS, STATE_LIMIT, TRACK_PEAKS_OFFSET, UPDATE_LIMIT, _encode, owner_timeout,
 )
 
 logger = logging.getLogger(__name__)
@@ -73,6 +72,8 @@ class RemoteAudioEngine:
         self._health[8] = buffer_size / sample_rate * 1000
         self._control, child_control = context.Pipe(duplex=True)
         child_inputs, self._input_writer = context.Pipe(duplex=False)
+        self._control_io = FrameExchange(self._control, CONTROL_LIMIT, STATE_LIMIT,
+                                         "vcpi-audio-control")
         self._updates, child_updates = context.Pipe(duplex=False)
         self._process = context.Process(
             target=_audio_owner,
@@ -85,9 +86,9 @@ class RemoteAudioEngine:
             child_control.close()
             child_inputs.close()
             child_updates.close()
-            if not self._control.poll(120):
-                raise AudioProcessError("audio owner startup timed out")
-            ready = pickle.loads(self._control.recv_bytes(STATE_LIMIT))
+            self._control_io.start()
+            self._threads.append(self._control_io)
+            ready = self._transfer(None, "startup", time.monotonic() + OWNER_STARTUP_TIMEOUT)
             if not ready.get("ok"):
                 raise AudioProcessError(ready.get("error", "audio owner startup failed"))
             self._apply_state(ready["state"])
@@ -445,41 +446,16 @@ class RemoteAudioEngine:
         finally:
             self._rpc_lock.release()
 
-    def _exchange_native(self, message, operation, timeout):
-        # Large pipe writes and multipart reads can block after initial
-        # readiness. Keep the entire transfer under the caller's deadline.
-        done, outcome = threading.Event(), []
-
-        def transfer():
-            try:
-                send_frame(self._control, message, CONTROL_LIMIT)
-                outcome.append(receive_frame(
-                    self._control, STATE_LIMIT,
-                    native_state=operation == "sync_state"))
-            except Exception as error:
-                outcome.append(error)
-            finally:
-                done.set()
-
-        thread = threading.Thread(target=transfer, daemon=True,
-                                  name="vcpi-native-state-transfer")
-        self._threads.append(thread)
-        thread.start()
+    def _transfer(self, message, operation, deadline):
         try:
-            if not done.wait(timeout):
-                raise TimeoutError(f"audio operation '{operation}' timed out")
-            result = outcome[0]
-            if isinstance(result, Exception):
-                raise result
-            return result
-        finally:
-            if done.is_set():
-                thread.join(timeout=1)
-                if not thread.is_alive():
-                    self._threads.remove(thread)
+            return self._control_io.exchange(message, deadline, native_state=operation == "sync_state")
+        except Exception as error:
+            self._fail(f"audio operation '{operation}' failed: {error}", terminate=True)
+            raise AudioProcessError(self._failure) from error
 
     def _exchange(self, operation, arguments, timeout):
         self._check_owner(allow_closing=operation == "shutdown")
+        deadline = time.monotonic() + timeout
         with self._input_lock:
             after = self._last_input
         request = {"operation": operation, "arguments": arguments, "after": after}
@@ -487,17 +463,7 @@ class RemoteAudioEngine:
                    if operation == "load_plugin_state" else
                    encode_deck_message(request, CONTROL_LIMIT)
                    if operation in {"load_deck", "update_deck_catalog"} else _encode(request, CONTROL_LIMIT))
-        try:
-            if operation in {"sync_state", "load_plugin_state", "load_deck", "update_deck_catalog"}:
-                reply = self._exchange_native(message, operation, timeout)
-            else:
-                send_frame(self._control, message, CONTROL_LIMIT)
-                if not self._control.poll(timeout):
-                    raise TimeoutError(f"audio operation '{operation}' timed out")
-                reply = receive_frame(self._control, STATE_LIMIT)
-        except (EOFError, OSError, TimeoutError, pickle.UnpicklingError) as error:
-            self._fail(f"audio operation '{operation}' failed: {error}", terminate=True)
-            raise AudioProcessError(self._failure) from error
+        reply = self._transfer(message, operation, deadline)
         if "state" in reply:
             loaded_deck = (arguments["track_index"] if reply.get("ok")
                            and operation in {"load_deck", "update_deck_catalog"} else None)
@@ -509,7 +475,8 @@ class RemoteAudioEngine:
         expected = reply.get("update_serial", 0)
         with self._state_condition:
             delivered = self._state_condition.wait_for(
-                lambda: self._received_update >= expected or self._failure is not None, timeout=5)
+                lambda: self._received_update >= expected or self._failure is not None,
+                timeout=max(0, deadline - time.monotonic()))
         if not delivered:
             self._fail("audio applied-state acknowledgment timed out", terminate=True)
             raise AudioProcessError(self._failure)
@@ -525,9 +492,7 @@ class RemoteAudioEngine:
         return reply.get("result")
 
     def request(self, operation, **arguments):
-        timeout = (120 if operation in LIFECYCLE_OPERATIONS
-                   or operation in {"start_audio", "sync_state", "load_plugin_state"} else 10)
-        result = self._rpc(operation, arguments, timeout)
+        result = self._rpc(operation, arguments, owner_timeout(operation))
         if operation in {"route", "unroute"}:
             with self._state_condition:
                 self.channel_map = result
@@ -656,6 +621,7 @@ class RemoteAudioEngine:
                     self._process.kill()
                     self._process.join(timeout=1)
             self._closed = True
+            self._control_io.stop()
             for connection in (self._control, self._input_writer, self._updates):
                 connection.close()
             for thread in self._threads:
