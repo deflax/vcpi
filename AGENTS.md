@@ -39,6 +39,8 @@ Hidden directories present in the workspace:
 
 ## Where to look
 
+For architecture or cross-subsystem work, start with the [project codemap](docs/codemap.md) for runtime boundaries, source entry points, and focused tests.
+
 | Need | Start here |
 |---|---|
 | Startup flow and repo overview | `README.md` |

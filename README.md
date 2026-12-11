@@ -63,8 +63,9 @@ daemon.
   decks, audio diagnostics, MIDI controllers, timing, and sessions.
 - [Dashboard examples](docs/dashboard.md): the performance screens for a web
   browser or USB display.
-- [Development](docs/development.md): runtime architecture, source layout, and
-  native build cache.
+- [Codemap](docs/codemap.md): runtime boundaries, source entry points, deployment,
+  and focused regression tests.
+- [Development](docs/development.md): native build and cache.
 
 ## Raspberry Pi Builds
 

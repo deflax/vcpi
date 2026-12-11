@@ -12,7 +12,8 @@ Use these guides for startup options, interactive commands, and development.
 - [MIDI and timing](midi-and-timing.md): port routing, controllers, sequencing, Ableton Link, and transport.
 - [Sessions](sessions.md): save/load commands, persisted state, and restoration.
 - [Raspberry Pi deployment](../rpi-build/README.md): image setup and service configuration.
-- [Development](development.md): runtime architecture, source layout, and native build cache.
+- [Codemap](codemap.md): where the code lives, how it fits together, and which tests to start with.
+- [Development](development.md): native build and cache.
 
 Source of truth:
 
