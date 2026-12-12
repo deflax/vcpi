@@ -277,7 +277,7 @@ class _Dashboard(Generic[_Tile]):
         """Render a full page on selection, or just changed regions for the USB panel."""
         page_changed = type(state) is not type(previous)
         full = full_frame or page_changed
-        if page_changed or not isinstance(state, (DecksState, PlaylistState)):
+        if page_changed or not isinstance(state, DecksState):
             self._marquees.clear()
 
         if isinstance(state, DecksState):
@@ -287,7 +287,7 @@ class _Dashboard(Generic[_Tile]):
         elif isinstance(state, PlaylistState):
             page = "playlist"
             last_playlist = previous if isinstance(previous, PlaylistState) else None
-            tiles = self._playlist_tiles(state, last_playlist, monotonic() if now is None else now, full)
+            tiles = self._playlist_tiles(state, last_playlist, full)
         else:
             if full:
                 previous = None
@@ -511,7 +511,7 @@ class _Dashboard(Generic[_Tile]):
                 draw.text((16, 76), "No control moved", _MUTED, font=font, anchor="lm")
             yield 32, 166, tile
 
-    def _playlist_tiles(self, state: PlaylistState, previous: PlaylistState | None, now: float, full: bool
+    def _playlist_tiles(self, state: PlaylistState, previous: PlaylistState | None, full: bool
                         ) -> Iterator[tuple[int, int, _Tile]]:
         width = self._content_width
         old_rows = previous.rows if previous is not None else ()
@@ -527,32 +527,24 @@ class _Dashboard(Generic[_Tile]):
                 draw.text((width, 14), f"LOADED  #{state.loaded}", _GREEN, font=self._fonts[13], anchor="rm")
             yield 32, 49, heading
 
+        font = self._fonts[17]
         for i in range(max(len(state.rows), len(old_rows))):
             y = _PLAYLIST_ROW_Y + i * _PLAYLIST_ROW_HEIGHT
             row = state.rows[i] if i < len(state.rows) else None
             old = old_rows[i] if i < len(old_rows) else None
             height = _PLAYLIST_ROW_HEIGHT
             if row is None:
-                self._marquees.pop(y, None)
                 if not full:
                     yield 32, y, self._image((width, height), _BACKGROUND)
                 continue
-            changed = full or row != old
-            title = self._scrolling_text(
-                y=y, width=width - 160, height=height - 1, size=17,
-                label=(row.slot, row.title), old=(old.slot, old.title) if old else None, now=now,
-                repaint=changed,
-            )
-            if not changed:
-                if title is not None:
-                    yield _PLAYLIST_TITLE_X, y, title
+            if not full and row == old:
                 continue
             tile = self._image((width, height), _BACKGROUND)
-            if title is not None:
-                tile.paste(title, (_PLAYLIST_TITLE_X - 32, 0))
             draw = self._draw(tile)
             draw.line((0, height - 1, width - 1, height - 1), _LINE)
             draw.text((0, 15), f"#{row.slot}", _MUTED, font=self._fonts[13], anchor="lm")
+            draw.text((_PLAYLIST_TITLE_X - 32, 15), _clip(row.title, width - 160, font),
+                      _TEXT, font=font, anchor="lm")
             bpm = f"{row.bpm:.1f} BPM" if row.bpm is not None else "-- BPM"
             draw.text((width, 9 if row.status else 15), bpm, _TEXT, font=self._fonts[13], anchor="rm")
             if row.status:

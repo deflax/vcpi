@@ -141,19 +141,20 @@ class ScreenSvgTests(unittest.TestCase):
         self.assertGreaterEqual(first, 24)
         self.assertLess(master, 576 - 32)
 
-    def test_scrolling_moves_and_removing_a_row_stops_its_animation(self):
+    def test_long_playlist_titles_are_truncated_without_scrolling(self):
         title = ("A long song title that cannot fit on a single row of the playlist " * 2).rstrip()
         row = PlaylistRow(1, title, 128, "")
         playlist = PlaylistState(4, rows=(row,))
         for wide in (False, True):
             with self.subTest(wide=wide):
                 dashboard = SvgDashboard(wide=wide)
-                first = dashboard.frame(playlist, now=0)
-                self.assertEqual(first, dashboard.frame(playlist, now=0.5))
-                moved = dashboard.frame(playlist, now=1.5)
-                self.assertIn(title, _svg_text(_parse_frame(moved)))
-                self.assertNotEqual(first, moved)
+                labels = _svg_text(_parse_frame(dashboard.frame(playlist, now=0)))
+                (display_title,) = (label for label in labels if label.startswith("A long song title"))
+                self.assertTrue(display_title.endswith("..."), display_title)
+                self.assertTrue(title.startswith(display_title[:-3]), display_title)
+                self.assertIn("128.0 BPM", labels)
+                self.assertIsNone(dashboard.frame(playlist, now=1.5))
                 emptied = playlist._replace(rows=())
                 labels = _svg_text(_parse_frame(dashboard.frame(emptied, now=2)))
-                self.assertNotIn(title, labels)
+                self.assertNotIn(display_title, labels)
                 self.assertIsNone(dashboard.frame(emptied, now=3))
