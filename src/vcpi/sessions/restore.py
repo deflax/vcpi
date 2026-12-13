@@ -39,6 +39,8 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
     errors, warnings = [], []
     host.outputs.pause()
     try:
+        # Retire the old bank's gates before any replacement becomes visible.
+        host.sequencer.stop()
         if plan.bpm is not None:
             host.timeline.bpm = plan.bpm
         if "link" not in plan.skip_settings:

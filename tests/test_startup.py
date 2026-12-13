@@ -6,6 +6,7 @@ import json
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -415,6 +416,31 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(ports["midi_inputs"], ["Saved Keyboard"])
         self.assertEqual(ports["midi_mix_in"], "Offline Mix")
         self.assertIsNone(ports["midi_mix_out"])
+
+    @unittest.skipUnless(HAS_MIDO, "requires MIDI messages")
+    def test_loading_releases_previous_sequence_gate_before_retiring_its_track(self):
+        from vcpi.deps import mido
+
+        host = self.boot("--no-restore")
+        host.outputs.start_master("Built-in")
+        host.engine.tracks[0] = InstrumentTrack("Outgoing", "", None, source_type="pd", generation=8)
+        host.sequencer.set_bank(0, ["C4"])
+        deliveries = []
+
+        def remove_track(index):
+            deliveries.append(("retired", host.engine.tracks[index].generation))
+            host.engine.tracks[index] = None
+
+        with (patch.object(host.sequencer, "_run", host.sequencer._stop_event.wait),
+              patch.object(host.engine, "enqueue_midi",
+                           side_effect=lambda _, message, generation: deliveries.append((message.type, generation))),
+              patch.object(host, "remove_instrument", side_effect=remove_track)):
+            host.sequencer.link(0, 0)
+            host.sequencer._tick(replace(host.timeline.snapshot(), beat=4), mido)
+            self.session(tracks=[None])
+            host.restore_session()
+
+        self.assertEqual(deliveries, [("note_on", 8), ("note_off", 8), ("retired", 8)])
 
     def test_unrestorable_sequence_bank_preserves_checkpoint_and_valid_banks(self):
         self.session(sequences=[{"notes": ["C4"]}, {"notes": ["not a note"]}])
