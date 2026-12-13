@@ -217,7 +217,7 @@ class OwnerRuntimeTests(unittest.TestCase):
         events = []
         for beat in range(20):
             events.append(("deck_clock", (120, beat, beat)))
-        events.append(("deck", ("play_toggle", (0, None))))
+        events.append(("deck", ("play_toggle", (0, None), None, None)))
         for beat in range(20, 40):
             events.append(("deck_clock", (120, beat, beat)))
         message = runtime.mido.Message("note_off", note=60)

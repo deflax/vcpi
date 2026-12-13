@@ -110,24 +110,18 @@ class _OwnerRuntime:
                 raise RuntimeError("mido not installed")
             self.engine.enqueue_midi(index, self.mido.Message.from_dict(payload),
                                      generation=generation)
-        elif kind == "parameter":
-            name, value, fx_index, fx_token = payload
+        elif kind in ("parameter", "deck", "deck_select"):
+            name, value, fx_index, token = payload
             if index is None:
-                if fx_token is not None:
+                if token is not None:
                     effects = self.engine.master_effects
                     if (not isinstance(fx_index, int) or not 0 <= fx_index < len(effects)
-                            or id(effects[fx_index]) != fx_token):
+                            or id(effects[fx_index]) != token):
                         return
                 self.engine.enqueue_param_change(index, name, value, fx_index=fx_index)
             else:
                 self._queue_track_parameter((sequence, index, generation, name, value,
-                                             "parameter", fx_index, fx_token))
-        elif kind == "deck":
-            self._queue_track_parameter(
-                (sequence, index, generation, payload[0], payload[1], "deck", None, None))
-        elif kind == "deck_select":
-            self._queue_track_parameter(
-                (sequence, index, generation, "index", payload, "deck_select", None, None))
+                                             kind, fx_index, token))
         elif kind == "deck_clock":
             self._pending_deck_clocks.pop(index, None)
             self._pending_deck_clocks[index] = (
@@ -325,7 +319,7 @@ class _OwnerRuntime:
                 break
             if through is None and self.control is not None and self.control.poll():
                 break
-            sequence, index, generation, name, value, kind, fx_index, fx_token = self.pending_parameters.popleft()
+            sequence, index, generation, name, value, kind, fx_index, token = self.pending_parameters.popleft()
             if generation != self.generations[index]:
                 continue
             applied = False
@@ -333,12 +327,14 @@ class _OwnerRuntime:
                 track = self.engine.tracks[index]
                 if track is None or track.render_owner.failure is not None:
                     continue
-                if fx_token is not None:
-                    # A lifecycle request can receive inputs in service_wait before
-                    # refreshing the chain. Check identity here, after that refresh,
-                    # not when the input first arrives or against a stale index.
-                    if (not isinstance(fx_index, int) or not 0 <= fx_index < len(track.effects)
-                            or track.effects[fx_index].token != fx_token):
+                # Lifecycle waits admit input before the new snapshot lands.
+                # Check the playlist or insert identity here, not at receipt.
+                if token is not None:
+                    if fx_index is None:
+                        if track.deck.get("bank_id") != token:
+                            continue
+                    elif (not isinstance(fx_index, int) or not 0 <= fx_index < len(track.effects)
+                          or track.effects[fx_index].token != token):
                         continue
                 if kind == "deck_select":
                     if track.source_type != "deck":

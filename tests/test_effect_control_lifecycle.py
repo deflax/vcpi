@@ -264,6 +264,32 @@ class EffectControlLifecycleTests(unittest.TestCase):
         self.runtime.await_inputs(self.client._last_input)
         self.assertEqual(self.first.amount, 1.0)
 
+    def test_playlist_swap_rejects_source_edits_but_keeps_mixer_and_insert_edits(self):
+        source = SimpleNamespace(pitch=3.0, parameters={"pitch": ParameterSnapshot(range=(-16, 16))})
+        self.worker.engine.tracks[0].plugin = source
+        self.client.tracks[0].deck["bank_id"] = "old"
+        self.output.tracks[0].deck["bank_id"] = "old"
+        queued = self.client.enqueue_param_change(0, "pitch", 7, generation=7)
+        self.runtime.receive_input()  # Admitted by the worker wait hook.
+        self.rotary(8, 127)
+        self.client.enqueue_track_change(0, gain=0.375, generation=7)
+        self.output.tracks[0].deck["bank_id"] = "new"
+        late = self.client.enqueue_param_change(0, "pitch", -2)  # Old snapshot still visible.
+        self.client.tracks[0].deck["bank_id"] = "new"
+        self.runtime.await_inputs(self.client._last_input)
+        self.deliver_updates()
+        self.assertIs(queued.applied, False)
+        self.assertIs(late.applied, False)
+        self.assertEqual(source.pitch, 3.0)
+        self.assertEqual(self.first.amount, 1.0)
+        self.assertEqual(self.output.tracks[0].gain, 0.375)
+
+        fresh = self.client.enqueue_param_change(0, "pitch", 5)
+        self.apply_inputs()
+        self.deliver_updates()
+        self.assertIs(fresh.applied, True)
+        self.assertEqual(source.pitch, 5)
+
     def test_removal_drops_shifted_and_out_of_range_inputs_received_while_waiting(self):
         self.rotary(8, 127)
         self.rotary(9, 0)

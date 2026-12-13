@@ -199,6 +199,7 @@ class DeckClockTests(unittest.TestCase):
 
     def test_clock_backpressure_preserves_input_sequence_and_user_midi_capacity(self):
         engine = RemoteAudioEngine.__new__(RemoteAudioEngine)
+        engine.tracks = [SimpleNamespace(source_type="deck", generation=7, deck={"bank_id": "set"})]
         engine._check_owner = Mock()
         engine._input_lock = threading.Lock()
         engine._events = queue.Queue(maxsize=4)

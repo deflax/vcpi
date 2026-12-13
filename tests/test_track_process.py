@@ -729,6 +729,38 @@ class SpawnedTrackTests(unittest.TestCase):
         self.assertTrue(send("cue_clear", "first")["cue_set"])
         self.assertFalse(send("cue_clear", "second")["cue_set"])
 
+    def test_pending_gestures_cannot_start_or_select_in_a_replacement_playlist(self):
+        engine = RemoteAudioEngine()
+        self.addCleanup(engine.shutdown)
+        songs = [{"id": name, "path": str(self.sample)} for name in ("first", "second")]
+        engine.request("load_deck", track_index=0, name="set",
+                       catalog=make_catalog("old", songs, play=True, sync_filter=False))
+        generation = engine.tracks[0].generation
+        publish = engine._apply_state
+        receipts = []
+
+        def delayed_publication(state, **kwargs):
+            # The worker has committed, but controllers still see the outgoing
+            # playlist. Even the song IDs and slots are shared by both sets.
+            engine.enqueue_deck_command(0, "play_toggle", generation=generation)
+            receipts.append(engine.enqueue_deck_command(0, "phase_reset"))
+            receipts.append(engine.enqueue_deck_selection(0, 2, "second", generation=generation))
+            publish(state, **kwargs)
+
+        with patch.object(engine, "_apply_state", delayed_publication):
+            engine.request("update_deck_catalog", track_index=0,
+                           catalog=make_catalog("new", songs, sync_filter=False))
+        engine.sync_state()
+        track = engine.tracks[0]
+        self.assertEqual(track.generation, generation)
+        self.assertEqual(track.deck["bank_id"], "new")
+        self.assertFalse(track.deck["play"])
+        self.assertFalse(track.deck["loading"])
+        self.assertEqual([receipt.applied for receipt in receipts], [False, False])
+        engine.enqueue_deck_command(0, "play_toggle", generation=generation)
+        engine.sync_state()
+        self.assertTrue(engine.tracks[0].deck["play"])
+
     def test_rejected_insert_does_not_touch_the_render_chain_or_desync_rpc(self):
         with patch("vcpi.audio.track_client._track_owner", _track_owner_with_large_effect):
             worker = self.worker()

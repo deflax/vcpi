@@ -439,23 +439,38 @@ class RemoteAudioEngine:
     def enqueue_midi(self, track_index, message, generation=None):
         self._enqueue("midi", track_index, message.dict(), generation)
 
+    def _enqueue_control(self, kind, index, name, value, generation, *, activity,
+                         track_result, fx_index=None, fx_token=None):
+        # A deck can replace its playlist without replacing its worker or
+        # inserts. Bind only source gestures to the playlist visible now.
+        token = fx_token
+        if index is not None and fx_index is None:
+            track = self.tracks[index]
+            if generation is None:
+                generation = track.generation if track is not None else 0
+            if track is not None and track.source_type == "deck":
+                token = track.deck.get("bank_id")
+        return self._enqueue(kind, index, (name, value, fx_index, token), generation,
+                             activity=activity, track_result=track_result)
+
     def enqueue_param_change(self, track_index, name, value, generation=None, *,
                              fx_index=None, fx_token=None):
         activity = None
         if fx_index is None and fx_token is None:
             activity = "session" if name == "loop_bars" else "decks"
-        return self._enqueue("parameter", track_index, (name, value, fx_index, fx_token),
-                             generation, activity=activity, track_result=track_index is not None)
+        return self._enqueue_control("parameter", track_index, name, value, generation,
+                                     activity=activity, track_result=track_index is not None,
+                                     fx_index=fx_index, fx_token=fx_token)
 
     def enqueue_deck_command(self, track_index, action, value=0, generation=None, *, expected_song_id=None):
         activity = ("session" if action == "loop_toggle" else
                     None if action in ("k2_nudge", "k2_nudge_end") else "decks")
-        return self._enqueue("deck", track_index, (action, (value, expected_song_id)), generation,
-                             activity=activity, track_result=action == "phase_reset")
+        return self._enqueue_control("deck", track_index, action, (value, expected_song_id),
+                                     generation, activity=activity, track_result=action == "phase_reset")
 
     def enqueue_deck_selection(self, track_index, slot, song_id, *, generation):
-        return self._enqueue("deck_select", track_index, (slot, song_id), generation,
-                             activity="playlist", track_result=True)
+        return self._enqueue_control("deck_select", track_index, "index", (slot, song_id),
+                                     generation, activity="playlist", track_result=True)
 
     def enqueue_deck_clock(self, track_index, bpm, beat, sampled_at, generation=None):
         return self._enqueue("deck_clock", track_index, (bpm, beat, sampled_at), generation)
