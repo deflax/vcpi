@@ -104,10 +104,7 @@ class Sequencer:
             return bank
 
     def clear_bank(self, bank_index):
-        self._check_index(bank_index)
-        with self._lock:
-            self._discard(bank_index)
-            self.banks[bank_index] = None
+        self._unlink_bank(bank_index, clear=True)
 
     def link(self, bank_index, track_index):
         self._check_index(bank_index)
@@ -133,11 +130,16 @@ class Sequencer:
             self.stop()
 
     def detach_bank(self, bank_index):
+        self._unlink_bank(bank_index, clear=False)
+
+    def _unlink_bank(self, bank_index, *, clear):
         self._check_index(bank_index)
         with self._lock:
             self._discard(bank_index)
             bank = self.banks[bank_index]
-            if bank is not None:
+            if clear:
+                self.banks[bank_index] = None
+            elif bank is not None:
                 bank.linked_track = None
             linked = any(b and b.linked_track is not None for b in self.banks)
         if not linked:

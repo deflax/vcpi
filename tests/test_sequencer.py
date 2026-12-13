@@ -314,6 +314,28 @@ class SequencerTimingTests(unittest.TestCase):
         self.assertEqual(len(self.ons(0)), 1)
         self.assertEqual(len(self.ons(1)), 2)
 
+    def test_clearing_last_link_joins_worker_and_releases_original_generation_once(self):
+        self.bank(0, ["C4"])
+        self.bank(1, ["E4"])
+        self.seq.set_bank(2, ["A4"])  # Unlinked patterns don't require a worker.
+        self.timeline.start()
+        self.tick()
+        self.seq.start()
+        worker = self.seq._thread
+        self.seq.clear_bank(0)
+        self.assertTrue(worker.is_alive())
+        self.assertEqual(self.offs(0), [(0, 60)])
+        self.assertEqual(self.offs(1), [])
+        self.seq._host.engine.tracks[1].generation = 99
+        self.seq.clear_bank(1)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(self.seq.snapshot()[:2], [None, None])
+        self.assertEqual(self.offs(1), [(0, 64)])
+        self.assertEqual(self.events[-1][3], 11)
+        self.assertTrue(self.timeline.running)
+        self.seq.link(2, 0)
+        self.assertTrue(self.seq._thread.is_alive())
+
     def test_generation_safe_shutdown_releases_once_even_if_worker_already_failed(self):
         self.bank(0, ["C4"])
         self.timeline.start()
