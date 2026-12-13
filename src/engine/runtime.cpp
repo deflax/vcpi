@@ -608,11 +608,15 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
         if (!track.failureReported && track.transport->shared().failureState.load(std::memory_order_acquire) == 2) {
             renderErrors.fetch_add(1, std::memory_order_relaxed);
             track.failureReported = true;
+            track.meter.reset();
             if (&track == cued) resetCue();
         }
+        // A failed source remains a mixer strip (notably for solo exclusion),
+        // but even a previously submitted block must not reach either bus.
+        if (track.failureReported) continue;
         const bool received = track.transport->consumePrevious(trackLeft.data(), trackRight.data());
         track.transport->request();
-        const bool cueThisTrack = &track == cued && track.enabled && !track.failureReported;
+        const bool cueThisTrack = &track == cued && track.enabled;
         if (track.eligible) ++eligible;
         if (!received || (!track.eligible && !cueThisTrack)) {
             track.filterInterrupted = true;

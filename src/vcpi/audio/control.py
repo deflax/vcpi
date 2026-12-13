@@ -135,8 +135,8 @@ class AudioEngine:
             # Overflow/oversized MIDI invalidates this instrument's note state,
             # not the device or other tracks. Retain its visible failure snapshot.
             worker.failure = f"track MIDI admission failed: {error}"
-            if self._native is not None:
-                self._native.attach(index, None)
+            # Keep the strip (and its solo policy) until explicit removal.
+            worker.transport.set_failure(worker.failure)
 
     def enqueue_midi(self, track_index, msg, generation=None):
         if not isinstance(track_index, int) or not 0 <= track_index < NUM_TRACKS:

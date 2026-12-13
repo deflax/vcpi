@@ -116,6 +116,22 @@ class NativeAudioTests(unittest.TestCase):
         self.assertAlmostEqual(self.engine._native.master_peak(), self.level * 1.5 * 8, places=5)
         self.assertAlmostEqual(self.engine.stats()["output_peak"], 1.0)
 
+    def test_failed_solo_source_cannot_expose_other_tracks(self):
+        self.track(0)
+        failed = self.track(1)
+        self.engine.set_track_state(1, solo=True)
+        self.engine.set_cue(1, 1, 0)
+        self.block()
+        np.testing.assert_allclose(self.block(), self.level, atol=1e-6)
+        self.engine.enqueue_midi(1, mido.Message("sysex", data=[1] * 1024))
+        np.testing.assert_array_equal(self.block(), 0)
+        self.assertIn("MIDI admission failed", failed.render_owner.failure)
+        self.engine.set_master_gain(0.5)
+        np.testing.assert_array_equal(self.engine._native.render_block((1, 2), (3, 4)), 0)
+        self.runners[0][1].barrier()
+        self.engine.set_track_state(1, solo=False)
+        np.testing.assert_allclose(self.block(), self.level * 0.5, atol=1e-6)
+
     def test_headphone_cue_bypasses_master_controls_after_track_eq(self):
         self.track(0, trim_db=6.0)
         self.track(1)
