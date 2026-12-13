@@ -96,6 +96,26 @@ class PlugdataPatchTests(unittest.TestCase):
         self.peak(runner, blocks=8)
         self.assertLess(self.peak(runner), 1e-7)
 
+    def test_note_off_beyond_vst3_event_limit_reaches_next_block(self):
+        bundle = self.plugdata_bundle()
+        directory = self.temporary_directory()
+        patch = directory / "burst.pd"
+        patch.write_text(MIDI_VOICE, encoding="utf-8")
+        plugin = NativePlugin(str(bundle), 44100, 512, "instrument")
+        plugin.load_preset(str(patch))
+        transport, runner = self.runner(plugin, directory, "burst")
+        transport.send_midi(bytes((0x90, 60, 100)))
+        self.assertGreater(self.peak(runner), 1e-5)
+        # Poly pressure occupies VST3 events but does not touch [notein].
+        for _ in range(2048):
+            transport.send_midi(bytes((0xa0, 60, 1)))
+        transport.send_midi(bytes((0x80, 60, 0)))
+        runner.barrier()
+        self.assertGreater(self.peak(runner, blocks=1), 1e-5)
+        self.assertEqual(transport.stats()["midi_pending"], 1)
+        self.peak(runner, blocks=8)
+        self.assertLess(self.peak(runner), 1e-7)
+
     def test_midi_patch_replacement_and_restore_without_source_file(self):
         bundle = self.plugdata_bundle()
         directory = self.temporary_directory()

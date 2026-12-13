@@ -160,6 +160,52 @@ class NativeTransportTests(unittest.TestCase):
         ], play=True, sync=False, sync_filter=False)
         return backend.Plugin(catalog, 44100, 64, "deck")
 
+    def test_midi_burst_reserves_only_one_plugin_block_per_render(self):
+        backend = require_native()
+        runner = backend.TrackRunner(self.peer, self.playing_tone(backend), 44100, 64)
+        self.addCleanup(runner.shutdown)
+        engine = backend.Engine(44100, 64)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, self.transport)
+        note = bytes((0x90, 60, 127))
+        release = bytes((0x80, 60, 0))
+
+        def check(consumed, pending):
+            stats = self.transport.stats()
+            self.assertEqual((stats["midi_consumed"], stats["midi_pending"]),
+                             (consumed, pending))
+
+        # A partial stopped flush and subsequent barriers share the same limit.
+        self.transport.send_midi(note)
+        runner.barrier()
+        for _ in range(MIDI_CAPACITY - 1):
+            self.transport.send_midi(release)
+        runner.barrier()
+        runner.barrier()
+        check(0, MIDI_CAPACITY)
+        with self.assertRaises(BufferError):
+            self.transport.send_midi(note)
+        runner.render_once()
+        check(2048, MIDI_CAPACITY - 2048)
+
+        # Refill the freed prefix, wrapping past the outstanding suffix. The
+        # output request and its barrier must not consume two batches at once.
+        for _ in range(2048):
+            self.transport.send_midi(note)
+        with self.assertRaises(BufferError):
+            self.transport.send_midi(release)
+        engine.render_block()
+        runner.barrier()
+        check(4096, 2048)
+        self.transport.send_midi(release)
+        runner.render_once()
+        check(6144, 1)
+        engine.render_block()
+        runner.barrier()
+        check(6145, 0)
+        runner.render_once()
+        check(6145, 0)
+
     def test_muted_filter_does_not_resume_a_discarded_tail(self):
         backend = require_native()
         plugin = self.playing_tone(backend)

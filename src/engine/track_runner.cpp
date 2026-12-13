@@ -12,6 +12,9 @@
 namespace vcpi {
 namespace {
 using Clock = std::chrono::steady_clock;
+// JUCE 8.0.6's VST3 input conversion stops after 2048 messages. Even a
+// deck can pass the transport MIDI through to a VST3 insert.
+constexpr std::uint32_t midiBlockLimit = 2048;
 bool threadCpuNanoseconds(std::uint64_t& result) noexcept {
     timespec now{};
     if (::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) != 0) return false;
@@ -64,10 +67,10 @@ TrackRunner::TrackRunner(std::shared_ptr<Transport> blocks, std::shared_ptr<Plug
     }
 #endif
     midi.ensureSize(midiStorageBytes);
-    observedMidi = transport->shared().midiRead.load(std::memory_order_acquire);
     std::uint32_t empty = 0;
     if (!transport->shared().rendererPid.compare_exchange_strong(empty, static_cast<std::uint32_t>(::getpid()), std::memory_order_acq_rel))
         throw std::invalid_argument("Transport already has a native renderer");
+    observedMidi = transport->shared().midiRead.load(std::memory_order_acquire);
     transport->shared().realtime.reset(true);
     try { thread = std::thread(&TrackRunner::run, this); }
     catch (...) {
@@ -78,9 +81,13 @@ TrackRunner::TrackRunner(std::shared_ptr<Transport> blocks, std::shared_ptr<Plug
 }
 TrackRunner::~TrackRunner() { shutdown(); }
 void TrackRunner::collectMidi(std::uint32_t end) {
-    const auto count = static_cast<std::uint32_t>(end - observedMidi);
+    const auto available = static_cast<std::uint32_t>(end - observedMidi);
     // A barrier may have observed newer MIDI than the last output request.
-    if (count > midiCapacity) return;
+    if (available > midiCapacity) return;
+    // Stopped barriers can stage part or all of the next block. Neither a
+    // second barrier nor the render request gets a fresh budget until DSP runs.
+    const auto buffered = observedMidi - transport->shared().midiRead.load(std::memory_order_relaxed);
+    const auto count = std::min(available, midiBlockLimit - buffered);
     for (std::uint32_t i = 0; i < count; ++i) {
         const auto& cell = transport->shared().midi[observedMidi % midiCapacity];
         appendMidi(midi, cell);
@@ -93,8 +100,7 @@ void TrackRunner::process() {
     instrument->process(left.data(), right.data(), midi);
     for (const auto& effect : effects) effect->process(left.data(), right.data(), midi);
     midi.clear();
-    // Keep FIFO cells reserved while a stopped barrier has buffered messages;
-    // producer admission thus bounds both buffered and unbuffered MIDI to 4096.
+    // Release only this block's prefix. The remaining FIFO cells stay reserved.
     transport->shared().midiRead.store(observedMidi, std::memory_order_release);
 }
 void TrackRunner::run() noexcept {
