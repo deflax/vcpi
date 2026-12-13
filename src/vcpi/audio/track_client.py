@@ -55,7 +55,7 @@ class TrackWorker:
         self._main_thread = threading.get_ident()
         self._wait_hook = wait_hook
         self._progress = 0
-        self._progress_time = time.monotonic()
+        self._progress_time = None
         self._latest_status = deque(maxlen=1)
         self._closed = False
         self._rpc_active = False
@@ -184,7 +184,7 @@ class TrackWorker:
             return reply
         finally:
             self._rpc_active = False
-            self._progress_time = time.monotonic()
+            self._progress_time = None
 
     def _read_status(self):
         # A readable pipe may contain only a header. Publish complete, decoded
@@ -227,12 +227,14 @@ class TrackWorker:
         self.realtime = stats["realtime"]
         if stats.get("failure"):
             self.failure = self.failure or str(stats["failure"])
-        if progress != self._progress or int(stats["sequence"]) <= int(stats["submitted"]):
+        # Startup, idle time and control RPCs aren't render stalls. Start
+        # timing only once we actually observe an unanswered block.
+        if self._rpc_active or int(stats["sequence"]) <= int(stats["submitted"]):
+            self._progress_time = None
+        elif self._progress_time is None or progress != self._progress:
             self._progress = progress
             self._progress_time = now
-        if (self.failure is None and not self._rpc_active
-                and int(stats["sequence"]) > int(stats["submitted"])
-                and now - self._progress_time > RENDER_TIMEOUT):
+        elif self.failure is None and now - self._progress_time > RENDER_TIMEOUT:
             self.failure = "track rendering stalled"
         if self.failure is not None:
             self._stop_process()

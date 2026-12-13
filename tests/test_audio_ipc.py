@@ -335,6 +335,26 @@ class PartialFrameTests(unittest.TestCase):
         engine.shutdown()
         self.assertFalse(any(t.is_alive() for t in engine._threads))
 
+    def test_stall_timer_counts_only_outstanding_render_time(self):
+        with patch("vcpi.audio.track_client._track_owner", _partial_status), \
+             patch("vcpi.audio.backend.require_native"):
+            worker = TrackWorker(44100, 64, 0, "load_deck", {"catalog": "{}"})
+        self.addCleanup(worker.shutdown)
+        stats = dict(sequence=1, submitted=0, progress=0, misses=0, realtime={})
+        worker.transport.stats.return_value = stats
+        with patch("vcpi.audio.track_client.time") as clock, \
+             patch("vcpi.audio.track_client.RENDER_TIMEOUT", 2):
+            clock.monotonic.return_value = time.monotonic() + 100
+            self.assertIsNone(worker.poll_failure())
+            stats.update(sequence=2, submitted=1, progress=1)
+            clock.monotonic.return_value += 1
+            self.assertIsNone(worker.poll_failure())
+            clock.monotonic.return_value += 1.5
+            self.assertIsNone(worker.poll_failure())
+            clock.monotonic.return_value += 1
+            self.assertEqual(worker.poll_failure(), "track rendering stalled")
+        self.assertFalse(worker._process.is_alive())
+
     def test_partial_deck_status_never_blocks_control_or_shutdown(self):
         with patch("vcpi.audio.track_client._track_owner", _partial_status), \
              patch("vcpi.audio.backend.require_native"):
