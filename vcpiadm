@@ -300,6 +300,11 @@ class Checkout:
                 self.move_checked(destination, removed, old, path)
             source = incoming if new else None
         if source:
+            if reverse and path.parts[0] not in ASSET_DIRS:
+                # The rejected build may have compiled this path. Give the
+                # restored input a fresh mtime before publishing it, just as
+                # checkout-index does on a normal switch, even if replayed.
+                os.utime(source, follow_symlinks=False)
             destination.parent.mkdir(parents=True, exist_ok=True)
             # Exclusive publication: never replace a file created since the
             # snapshot, even between removal and installation.

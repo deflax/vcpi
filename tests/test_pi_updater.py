@@ -526,8 +526,7 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertEqual((self.root / "build/CMakeCache.txt").read_text(), "image cache")
         self.assertEqual(self.builds, ["new"])
 
-    @unittest.skipUnless(shutil.which("cmake") and shutil.which("cc"), "requires CMake and C")
-    def test_cmake_reuses_objects_and_builds_correctly_after_binary_restore(self):
+    def install_native_probe(self):
         shutil.copyfile(SCRIPT.parent / "build_native.py", self.remote / "build_native.py")
         engine = self.remote / "src/engine"
         self.write(engine / "CMakeLists.txt",
@@ -540,6 +539,26 @@ class PiUpdaterTests(unittest.TestCase):
         self.install_checkout()
         self.real_build = True
         self.run_command(self.root / ".venv/bin/python", "build_native.py", cwd=self.root)
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("cc"), "requires CMake and C")
+    def test_build_after_failed_update_does_not_link_rejected_objects(self):
+        self.install_native_probe()
+        self.write(self.remote / "src/engine/main.c", '#include <stdio.h>\nint main(void) { puts("broken"); }\n')
+        broken = self.commit("broken")
+        self.git(self.remote, "checkout", "--detach", self.base)
+        next_release = self.commit("python only")
+        self.fail_build = "broken"
+
+        with self.assertRaisesRegex(RuntimeError, "native build failed"):
+            self.install.update(self.remote.as_uri(), broken)
+        self.assert_revision(self.base)
+        self.install.update(self.remote.as_uri(), next_release)
+        self.assertEqual(subprocess.check_output([self.binary], text=True).strip(), "base")
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("cc"), "requires CMake and C")
+    def test_cmake_reuses_objects_and_builds_correctly_after_binary_restore(self):
+        self.install_native_probe()
+        engine = self.remote / "src/engine"
         obj, = (self.root / "build").rglob("main.c.o")
         compiled_at = obj.stat().st_mtime_ns
         python_only = self.commit("python only")
