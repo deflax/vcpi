@@ -284,9 +284,13 @@ class XoneK2Controller:
         # Let the previous seek land instead of continually replacing it.
         if now < hold.due_at or deck.get("loading"):
             return
-        self._engine.enqueue_deck_command(hold.index, "beat_jump", hold.beats, generation=hold.generation)
+        self._jump(hold)
         hold.due_at = now + JUMP_REPEAT_INTERVALS[hold.speed]
         hold.speed = min(hold.speed + 1, len(JUMP_REPEAT_INTERVALS) - 1)
+
+    def _jump(self, hold):
+        self._engine.enqueue_deck_command(hold.index, "beat_jump", hold.beats, generation=hold.generation,
+                                          expected_song_id=hold.song_id)
 
     def _finish_cue_hold(self, focused, revision, track, now, *, released=False):
         hold = self._cue_hold
@@ -507,9 +511,10 @@ class XoneK2Controller:
             self._engine.enqueue_deck_command(index, "sync_toggle", generation=track.generation)
         elif note in JUMP_BARS:
             beats = JUMP_BARS[note] * (16 if self._use_shift() == ENCODER_SHIFT else 4)
-            self._engine.enqueue_deck_command(index, "beat_jump", beats, generation=track.generation)
-            self._jump_hold = _JumpHold(index, revision, track.generation, deck.get("track_id"),
-                                        monotonic() + JUMP_REPEAT_DELAY, note, beats)
+            jump = _JumpHold(index, revision, track.generation, deck.get("track_id"),
+                             monotonic() + JUMP_REPEAT_DELAY, note, beats)
+            self._jump(jump)
+            self._jump_hold = jump
         elif note == PHASE_RESET:
             self._engine.enqueue_deck_command(index, "phase_reset", generation=track.generation)
         else:
@@ -530,12 +535,14 @@ class XoneK2Controller:
 
     def _apply_nudge(self, hold, action):
         value = float((NUDGE_UP in self._nudges) - (NUDGE_DOWN in self._nudges))
-        self._engine.enqueue_deck_command(hold.index, action, value, generation=hold.generation)
+        self._engine.enqueue_deck_command(hold.index, action, value, generation=hold.generation,
+                                          expected_song_id=hold.song_id)
 
     def _clear_nudge(self):
         if (hold := self._nudge_target) is not None:
             self._nudge_target = None
             self._nudges.clear()
+            # A pending switch must not prevent release of an already active nudge.
             self._engine.enqueue_deck_command(hold.index, "k2_nudge_end", generation=hold.generation)
 
     def _release(self, note):
