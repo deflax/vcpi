@@ -360,17 +360,22 @@ bool Deck::prepare(Stream& stream, const Request& wanted, Track& track, bool req
     stream.grid.bpm = std::ldexp(stream.grid.bpm, wanted.song.gridOctave);
     if (requireGrid && stream.grid.bpm <= 0)
         throw std::runtime_error("Deck playlist entry is not sync-ready: no reliable beat grid");
-    const auto length = static_cast<double>(stream.length);
+    // Analysis may have taken many blocks. Start read-ahead near the live
+    // position; publication will align it exactly under render ownership.
+    const auto seconds = wanted.mode == catalogRefresh ? positionSeconds.load(std::memory_order_acquire)
+                                                       : wanted.seconds;
+    return prepareAudio(stream, stream.targetFor(seconds, wanted.song.loop));
+}
+double Deck::Stream::targetFor(double seconds, const DeckLoopState& loop) const noexcept {
     // The duration advertised to controls must round-trip to the exact end.
-    auto target = wanted.seconds >= length / stream.rate ? length
-        : std::clamp(wanted.seconds * stream.rate, 0.0, length);
-    const auto& loop = wanted.song.loop;
-    if ((loop.state == looping || loop.state == loopResizing) && stream.grid.bpm > 0) {
-        const double anchor = loop.start * stream.rate;
-        const double end = anchor + loop.activeBars * 240.0 * stream.rate / stream.grid.bpm;
-        if (end <= length && (target < anchor || (loop.state == looping && target >= end))) target = anchor;
+    const auto frames = static_cast<double>(length);
+    auto position = seconds >= frames / rate ? frames : std::clamp(seconds * rate, 0.0, frames);
+    if ((loop.state == looping || loop.state == loopResizing) && grid.bpm > 0) {
+        const double anchor = loop.start * rate;
+        const double end = anchor + loop.activeBars * 240.0 * rate / grid.bpm;
+        if (end <= frames && (position < anchor || (loop.state == looping && position >= end))) position = anchor;
     }
-    return prepareAudio(stream, target);
+    return position;
 }
 bool Deck::prepareAudio(Stream& stream, double target, bool loopReturn) {
     const auto obsolete = [&] {

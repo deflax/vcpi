@@ -786,6 +786,43 @@ class NativeDeckTests(unittest.TestCase):
         plugin.update_deck_catalog(self.catalog(paths[:1]))
         self.assertEqual(plugin.parameter("index")["range"], (1, 1))
 
+    def test_live_grid_refresh_keeps_every_rendered_block(self):
+        rate, frames = 16000, 256
+        path = self.tone("refresh", rate=rate, seconds=32)
+        plugin, runner, _ = self.deck([path], rate=rate, frames=frames, sync=False, play=True,
+                                      analyze_on_load=False)
+        catalog = json.loads(self.catalog([path]))
+        catalog["tracks"][0]["bpm_hint"] = 120
+        runner.render_once()
+        steady = runner.render_once()
+        rendered = []
+        stop = threading.Event()
+        started = threading.Event()
+
+        def render_audio():
+            # Status calls serialize with the catalog edit; render directly.
+            for _ in range(64):
+                rendered.append(runner.render_once())
+                started.set()
+                if stop.wait(0.001):
+                    break
+
+        thread = threading.Thread(target=render_audio)
+        thread.start()
+        try:
+            self.assertTrue(started.wait(2))
+            plugin.update_deck_catalog(json.dumps(catalog))
+        finally:
+            stop.set()
+            thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertGreater(len(rendered), 2)
+        self.assertAlmostEqual(plugin.deck_status()["position"], (len(rendered) + 2) * frames / rate)
+        # An integer number of tone cycles per block also exposes a restart
+        # ramp or a discontinuity between the outgoing and incoming heads.
+        for block in [*rendered, runner.render_once()]:
+            np.testing.assert_allclose(block, steady, atol=1e-6)
+
     def test_catalog_edits_while_native_rendering_preserve_running_transport(self):
         paths = [self.tone("playing", seconds=12), self.tone("extra")]
         plugin, runner, _ = self.deck(paths[:1], sync=0)

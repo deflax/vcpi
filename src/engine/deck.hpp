@@ -88,10 +88,11 @@ private:
     enum State { free, preparing, ready, held, active, retired, loopReady };
     enum LoopError { noLoopError, loopTooLong, loopReadFailed };
     enum LoopStep { loopUnchanged, loopWaiting, loopWrapped };
-    enum Mode { selection, seek, cueJump, beatJump, jogSeek, restart, recall, restore, reanalysis, gridChange };
+    enum Mode { selection, seek, cueJump, beatJump, jogSeek, restart, recall, restore, reanalysis, gridChange,
+                catalogRefresh };
     enum class GridLoad { cached, analyzeMissing, refresh };
     static bool liveSeek(Mode mode) noexcept {
-        return mode == seek || mode == cueJump || mode == beatJump || mode == jogSeek;
+        return mode == seek || mode == cueJump || mode == beatJump || mode == jogSeek || mode == catalogRefresh;
     }
     // Atomic scalars keep concurrent status snapshots race-free. Only the
     // render owner writes remembered state, at successful selection commits.
@@ -152,6 +153,7 @@ private:
         int head = 0;
         double rate = 0, target = 0;
         BeatAnalysis grid;
+        double targetFor(double seconds, const DeckLoopState& loop) const noexcept;
         bool primeHead(int index, double position, std::uint64_t ahead) noexcept;
         double beatAt(double frame) const noexcept {
             return (frame / rate - grid.offset) * grid.bpm / 60;

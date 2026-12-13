@@ -308,12 +308,10 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const
              (replacement.syncFilter &&
               (!syncFilter || !replacement.tracks[static_cast<std::size_t>(newTrack - 1)].grid ||
                streams[current].grid.bpm <= 0)));
-        if (refreshActive)
-            activeSong = {cursor / streams[current].rate, cueSeconds.load(std::memory_order_relaxed),
-                          pitchTarget.load(std::memory_order_relaxed), phaseOffset.load(std::memory_order_relaxed),
-                          syncEnabled.load(std::memory_order_relaxed), playing.load(std::memory_order_relaxed),
-                          savedLoop(), pitchBase.load(std::memory_order_relaxed),
-                          gridOctave.load(std::memory_order_relaxed)};
+        if (refreshActive) {
+            activeSong.loop = savedLoop();
+            activeSong.gridOctave = gridOctave.load(std::memory_order_relaxed);
+        }
         id = latestRequest.load(std::memory_order_relaxed) + 1;
         requested = {id, oldTrack, 0, selection};
         requestedTrack.store(oldTrack, std::memory_order_relaxed);
@@ -342,12 +340,29 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const
                 ? next.memory->load() : tracks[old->second].memory->load();
             if (replacement.syncFilter && !refreshActive && replacement.bank == bank) song.play = false;
             // A hint change refreshes analysis, not the song's performance controls.
-            const Request wanted{id, newTrack, song.position, refreshActive ? seek : selection, song};
+            const Request wanted{id, newTrack, song.position, refreshActive ? catalogRefresh : selection, song};
             prepareCatalog(streams[prepared], wanted, replacement.tracks, replacement.syncFilter, load);
             newTrack = streams[prepared].request.track;
         }
-        {
+        const bool refreshing = prepared >= 0 && streams[prepared].request.mode == catalogRefresh;
+        double refillTarget = -1;
+        for (;;) {
+            // A wrap or a long read can move the head outside the primed
+            // window. Refill only that reader, never under render ownership.
+            if (refillTarget >= 0 && !prepareAudio(streams[prepared], refillTarget))
+                throw std::runtime_error("Deck playlist preparation was cancelled");
             ControlOwnership lock(ownership);
+            if (refreshing) {
+                auto& next = streams[prepared];
+                next.request.song.loop = savedLoop();
+                const auto target = next.targetFor(cursor / streams[current].rate, next.request.song.loop);
+                const auto ahead = static_cast<std::uint64_t>(std::ceil(next.rate * maxSourceBlockSeconds)) + 1;
+                if (target != next.target && !next.primeHead(next.head, target, ahead)) {
+                    refillTarget = target;
+                    continue;
+                }
+                next.target = target;
+            }
             // Capture using the OLD catalog index before swapping vectors.
             // Nothing above mutates remembered state if preparation fails.
             if (prepared >= 0) rememberSong(phaseOffset.load(std::memory_order_relaxed));
@@ -367,7 +382,7 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const
                 // resume. Keep it only if the active entry actually survived.
                 if (remap[static_cast<std::size_t>(oldTrack - 1)] != newTrack)
                     for (auto* transport : transports) transport->discardPrevious();
-                gain = 0;
+                if (!refreshing) gain = 0;
             } else {
                 appliedTrack.store(newTrack, std::memory_order_release);
                 streams[current].request.track = newTrack;
@@ -375,6 +390,7 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const
             // The restarted worker can resume an interrupted slice build before
             // the next render. Publish its catalog index under the same guard.
             updateSliceLoop();
+            break;
         }
     } catch (...) {
         if (prepared >= 0) streams[prepared].state.store(retired, std::memory_order_release);
@@ -597,7 +613,7 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
     commitSequence.fetch_add(1, std::memory_order_acq_rel);
     if (live && mode == selection) rememberSong(phase);
     const bool replaceSlices = mode == selection || stream.gridSource != streams[current].gridSource;
-    switchStream(index, syncSpeed, live && liveSeek(mode) && gain > 0);
+    switchStream(index, syncSpeed, liveSeek(mode) && gain > 0);
     pending = -1;
     cursor = stream.target;
     snapPending = false;
@@ -625,7 +641,7 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
         k2NudgeOwned = false;
     }
     if (gridChanged) restoreLoop(previousLoop);
-    if (!live && stream.request.mode == seek) restoreLoop(stream.request.song.loop);
+    if (mode == catalogRefresh) restoreLoop(stream.request.song.loop);
     applyEnd(liveSeek(mode));
     buffering.store(false, std::memory_order_release);
     appliedTrack.store(stream.request.track, std::memory_order_release);
