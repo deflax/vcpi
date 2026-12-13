@@ -202,6 +202,35 @@ class PiUpdaterTests(unittest.TestCase):
         )
         self.assertEqual(result.strip(), "provisioned")
 
+    def test_equal_size_python_changes_and_failed_restart_do_not_reuse_bytecode(self):
+        module = Path("src/vcpi/revision.py")
+        self.write(self.remote / module, "version = 'base'\n")
+        before = self.commit("base code")
+        self.install_checkout()
+        self.write(self.remote / module, "version = 'next'\n")
+        target = self.commit("next code")
+        observed = []
+
+        def loaded_version():
+            # Model a Pi whose clock doesn't advance between checkouts.
+            os.utime(self.root / module, (1000000000, 1000000000))
+            return subprocess.check_output(
+                (self.root / ".venv/bin/python", "-I", "-c", "from vcpi.revision import version; print(version)"),
+                cwd=self.root, text=True,
+            ).strip()
+
+        def status(timeout):
+            observed.append(loaded_version())
+            if self.version() == "next code":
+                raise RuntimeError("unhealthy target")
+
+        self.assertEqual(loaded_version(), "base")
+        with patch.dict(self.script, wait_for_status=status):
+            with self.assertRaisesRegex(RuntimeError, "unhealthy target"):
+                self.install.update(self.remote.as_uri(), target)
+        self.assert_revision(before)
+        self.assertEqual(observed, ["next", "base"])
+
     def test_matching_stamps_do_not_mask_another_editable_checkout(self):
         self.install_checkout(legacy=True)
         self.editable.write_text(f"{self.remote / 'src'}\n")

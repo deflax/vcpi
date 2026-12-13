@@ -308,6 +308,18 @@ def conflict(path):
     raise RuntimeError(f"{kind} conflict: {path}; back up or rename your copy before updating")
 
 
+def invalidate_bytecode(source):
+    cache = source.parent / "__pycache__"
+    if cache.is_symlink():
+        raise RuntimeError(f"Checkout conflict: {cache} is a symlink")
+    if cache.is_dir():
+        # The venv may use a different interpreter tag than vcpiadm.
+        pattern = re.compile(re.escape(source.stem) + r"\.[^.]+(?:\.opt-\w+)?\.pyc")
+        for entry in cache.iterdir():
+            if pattern.fullmatch(entry.name):
+                entry.unlink(missing_ok=True)
+
+
 class Checkout:
     """Stage only the files being switched. Keep both endpoints until commit."""
 
@@ -446,9 +458,13 @@ class Checkout:
         destination = self.root / path
         removed = self.stage / "removed" / path
         incoming = self.stage / "incoming" / path
+        if reverse and old and not os.path.lexists(removed):
+            return  # The forward switch never moved this file.
+        # Equal-size revisions can share a timestamp down to the second.
+        # Invalidate before publishing either endpoint, even during recovery.
+        if (old if reverse else new) and path.suffix == ".py" and path.parts[0] not in ASSET_DIRS:
+            invalidate_bytecode(destination)
         if reverse:
-            if old and not os.path.lexists(removed):
-                return  # The forward switch never moved this file.
             if os.path.lexists(destination):
                 if old and matches(destination, removed):
                     return  # Already restored on a previous recovery attempt.
