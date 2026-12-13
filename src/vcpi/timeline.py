@@ -326,19 +326,21 @@ class MusicalTimeline:
                     return
             self._cache_snapshot(now, activity=transport_changed)
 
-    def tap_tempo(self) -> None:
+    def tap_tempo(self, timestamp=None) -> None:
         """Set the local tempo from repeated taps without moving the beat grid."""
         with self._lock:
             now = self._clock()
             transport_changed = self._advance(now)
             if self._source in ("auto", "internal") and self._active == "internal":
+                # Measure the taps at receipt, but change tempo at dispatch.
+                tapped = now if timestamp is None else timestamp
                 taps = self._tempo_taps
-                if taps and now - taps[-1] > 2.0:
+                if taps and tapped - taps[-1] > 2.0:
                     taps.clear()
-                if not taps or now - taps[-1] >= 0.2:
-                    taps.append(now)
+                if not taps or tapped - taps[-1] >= 0.2:
+                    taps.append(tapped)
                     if len(taps) > 1:
-                        bpm = round(60 * (len(taps) - 1) / (now - taps[0]), 1)
+                        bpm = round(60 * (len(taps) - 1) / (tapped - taps[0]), 1)
                         if bpm != self._bpm:
                             # A local tap does not publish tempo to Link.
                             self._anchor(now, bpm=bpm)

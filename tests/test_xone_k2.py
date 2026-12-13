@@ -1,6 +1,7 @@
 """Exercise the K2's red-layer wire map without MIDI or audio hardware."""
 
 import unittest
+from threading import Event
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock, call, patch
@@ -399,6 +400,48 @@ class XoneK2Tests(unittest.TestCase):
             call(1, "jog", (1, 1), generation=3), call(1, "phase_reset", generation=3),
         ])
         cue.adjust.assert_called_once_with("level", 0.04)
+
+    def test_queued_taps_shifts_and_pad_holds_use_hardware_intervals(self):
+        self.engine.tracks[0].deck.update(play=False, bpm=120)
+        events = iter([
+            ([0x9E, 15, 127], 0), ([0x8E, 15, 0], 0.1),
+            ([0x9E, 15, 127], 0.65), ([0x8E, 15, 0], 0.1),
+            ([0x9E, 31, 127], 0.1), ([0x8E, 31, 0], 0.4),
+            ([0x9E, 13, 127], 0.1), ([0x8E, 13, 0], 0.1),
+            ([0x9E, 38, 127], 0.1), ([0xBD, 20, 1], 0.4), ([0x8E, 38, 0], 0.3),
+            ([0x9E, 25, 127], 0.1), ([0x8E, 25, 0], 0.7), None,
+        ])
+        drained = Event()
+
+        def read():
+            try:
+                return next(events)
+            except StopIteration:
+                drained.set()
+
+        endpoint = Mock(get_message=read, get_port_count=lambda: 1, get_port_name=lambda _: "K2")
+        endpoint.open_port = lambda _: setattr(self.clock, "return_value", 5)
+        self.addCleanup(self.k2.close_input)
+        with (patch("vcpi.controllers.xone_k2.monotonic", self.clock),
+              patch("vcpi.midi.monotonic", self.clock), patch("vcpi.midi.HAS_RTMIDI", True),
+              patch("vcpi.midi.rtmidi", SimpleNamespace(MidiIn=lambda: endpoint))):
+            self.k2.open_input("K2")
+            self.assertTrue(drained.wait(1))
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 80)
+        self.assertEqual(self.timeline.cached_snapshot.beat, 10)
+        self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
+            call(0, "phase_reset", generation=2),
+            call(0, "cue_clear", generation=2, expected_song_id="one"),
+            call(0, "grid_cycle", generation=2, expected_song_id="one"),
+        ])
+
+    def test_poll_does_not_clear_a_backdated_cue_press_before_its_queued_release(self):
+        with patch("vcpi.controllers.xone_k2.monotonic", return_value=3.0):
+            self.k2.on_midi(([0x9E, 38, 127], 0), timestamp=1.0)
+            self.k2.poll(0.0)
+            self.k2.on_midi(([0x8E, 38, 0], 0.1), timestamp=1.1)
+        self.engine.enqueue_deck_command.assert_called_once_with(
+            0, "cue_set", generation=2, expected_song_id="one")
 
     def test_temporary_shifts_do_not_latch_or_reinterpret_rotary_release(self):
         cue = self.k2._cue = Mock()

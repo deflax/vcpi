@@ -59,7 +59,6 @@ class _DeckHold:
     revision: int
     generation: int
     song_id: str | None
-    due_at: float
 
     def matches(self, index, revision, track, deck):
         return (index == self.index and revision == self.revision and deck is not None
@@ -68,7 +67,19 @@ class _DeckHold:
 
 
 @dataclass(slots=True)
+class _PadHold(_DeckHold):
+    due_at: float
+    event_due_at: float
+
+    def expired(self, now, released):
+        # A queued release measures the physical hold. Polling, however, must
+        # not fire between a backdated press and its still-queued release.
+        return now >= (self.event_due_at if released else self.due_at)
+
+
+@dataclass(slots=True)
 class _JumpHold(_DeckHold):
+    due_at: float
     note: int
     beats: int
     speed: int = 0
@@ -89,7 +100,7 @@ class XoneK2Controller:
         self._focus = track_focus
         self._pages = screen_pages
         self._cue = cue
-        self._input = MidiInPort()
+        self._input = MidiInPort(timestamped=True)
         self._output = MidiOutPort()
         self._lock = RLock()
         self._leds = {}
@@ -97,8 +108,8 @@ class XoneK2Controller:
         self._jump_target: tuple[int, int, int] | None = None
         self._jump_flashes: dict[int, tuple[float, int]] = {}
         self._jump_hold: _JumpHold | None = None
-        self._cue_hold: _DeckHold | None = None
-        self._grid_hold: _DeckHold | None = None
+        self._cue_hold: _PadHold | None = None
+        self._grid_hold: _PadHold | None = None
         self._jog_target = None
         self._jog_elapsed = 0.0
         self._pressed = set()
@@ -306,7 +317,7 @@ class XoneK2Controller:
         if not hold.matches(focused, revision, track, deck) or self._switching_song(deck):
             self._cue_hold = None
             return
-        clear = now >= hold.due_at
+        clear = hold.expired(now, released)
         if clear or released:
             self._cue_hold = None
             action = "cue_clear" if clear else "cue_set"
@@ -321,7 +332,7 @@ class XoneK2Controller:
         if not hold.matches(focused, revision, track, deck) or self._switching_song(deck):
             self._grid_hold = None
             return
-        if now >= hold.due_at:
+        if hold.expired(now, released):
             self._grid_hold = None
             if not deck.get("play") and not deck.get("loading") and deck.get("bpm"):
                 self._engine.enqueue_deck_command(hold.index, "grid_cycle", generation=hold.generation,
@@ -356,7 +367,7 @@ class XoneK2Controller:
                 self._set_led(note, enabled)
             self._refresh_jump_leds(focused, revision, track, now)
 
-    def on_midi(self, event):
+    def on_midi(self, event, timestamp=None):
         raw, elapsed = event
         with self._lock:
             if self._jog_target is not None:
@@ -372,10 +383,10 @@ class XoneK2Controller:
                 if kind == 0x90 and value:
                     if number not in self._pressed:
                         self._pressed.add(number)
-                        self._press(number)
+                        self._press(number, timestamp)
                 else:
                     self._pressed.discard(number)
-                    self._release(number)
+                    self._release(number, timestamp)
 
     def _cc(self, cc, value):
         delta = value - 128 if value >= 64 else value
@@ -460,16 +471,16 @@ class XoneK2Controller:
             self._engine.enqueue_deck_command(index, "pitch_adjust", delta * PITCH_STEP,
                                               generation=track.generation)
 
-    def _press(self, note):
+    def _press(self, note, timestamp):
         if note == EXIT_SETUP:
-            self._timeline.tap_tempo()
+            self._timeline.tap_tempo(timestamp)
             return
         if note in (PHONES_SHIFT, ENCODER_SHIFT):
             if note == ENCODER_SHIFT and self._active_shift() == PHONES_SHIFT:
                 return
             if note == PHONES_SHIFT and ENCODER_SHIFT in self._held_shifts:
                 self._held_shifts[ENCODER_SHIFT] = None
-            self._held_shifts[note] = monotonic()
+            self._held_shifts[note] = monotonic() if timestamp is None else timestamp
             self._jog_target = None
             self.refresh_leds()
             return
@@ -501,14 +512,16 @@ class XoneK2Controller:
             self._check_nudge(index, revision, track)
             if deck.get("play") and not self._switching_song(deck):
                 if self._nudge_target is None:
-                    self._nudge_target = _DeckHold(index, revision, track.generation, deck.get("track_id"), 0)
+                    self._nudge_target = _DeckHold(index, revision, track.generation, deck.get("track_id"))
                 self._nudges.add(note)
                 self._apply_nudge(self._nudge_target, "k2_nudge_start")
         elif note in (CUE_SET, PHASE_CYCLE):
             if not deck.get("track_id"):
                 return
-            hold = _DeckHold(index, revision, track.generation,
-                             deck["track_id"], monotonic() + PAD_HOLD_DELAY)
+            now = monotonic()
+            started = now if timestamp is None else timestamp
+            hold = _PadHold(index, revision, track.generation, deck["track_id"],
+                            now + PAD_HOLD_DELAY, started + PAD_HOLD_DELAY)
             if note == CUE_SET:
                 self._cue_hold = hold
             else:
@@ -551,10 +564,11 @@ class XoneK2Controller:
             # A pending switch must not prevent release of an already active nudge.
             self._engine.enqueue_deck_command(hold.index, "k2_nudge_end", generation=hold.generation)
 
-    def _release(self, note):
+    def _release(self, note, timestamp):
         if note in self._held_shifts:
             started = self._held_shifts.pop(note)
-            if started is not None and monotonic() - started < SHIFT_TAP_TIME:
+            now = monotonic() if timestamp is None else timestamp
+            if started is not None and now - started < SHIFT_TAP_TIME:
                 self._latched_shifts.symmetric_difference_update((note,))
             self._jog_target = None
             self.refresh_leds()
@@ -563,7 +577,8 @@ class XoneK2Controller:
             if self._cue_hold is not None or self._grid_hold is not None:
                 index, revision = self._focus.snapshot()
                 finish = self._finish_cue_hold if note == CUE_SET else self._finish_grid_hold
-                finish(index, revision, self._engine.tracks[index], monotonic(), released=True)
+                now = monotonic() if timestamp is None else timestamp
+                finish(index, revision, self._engine.tracks[index], now, released=True)
             return
         if self._jump_hold is not None and self._jump_hold.note == note:
             self._jump_hold = None

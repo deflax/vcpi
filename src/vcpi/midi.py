@@ -105,11 +105,13 @@ def _clock_batch(port, first, previous, opened):
 class MidiInPort:
     """Open one hardware or virtual MIDI input port and dispatch callbacks."""
 
-    def __init__(self, *, receive_clock: bool = False, receive_sysex: bool = False):
+    def __init__(self, *, receive_clock: bool = False, receive_sysex: bool = False,
+                 timestamped: bool = False):
         self._port = None
         self._name: Optional[str] = None
         self._receive_clock = receive_clock
         self._receive_sysex = receive_sysex
+        self._timestamped = receive_clock or timestamped
         self._stop = Event()
         self._reader: Optional[Thread] = None
         self._dispatch_lock = Condition()
@@ -207,7 +209,7 @@ class MidiInPort:
                         continue
                     self._stop.wait(0.001)
                     continue
-                if self._receive_clock:
+                if self._timestamped:
                     for item, previous in _clock_batch(port, event, previous, opened):
                         if self._stop.is_set():
                             break
