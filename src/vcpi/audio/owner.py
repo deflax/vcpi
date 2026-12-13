@@ -788,9 +788,12 @@ class _OwnerRuntime:
                     fatal = (isinstance(error, (TimeoutError, BufferError))
                              or self.engine.control_error is not None
                              or self.engine.stream_error is not None)
-                    reply = _encode({"ok": False, "error": str(error),
-                                     "error_type": type(error).__name__, "fatal": fatal,
-                                     "update_serial": self.update_serial}, STATE_LIMIT)
+                    failure = {"ok": False, "error": str(error),
+                               "error_type": type(error).__name__, "fatal": fatal,
+                               "update_serial": self.update_serial}
+                    if not fatal and operation in {"start_audio", "stop_audio"}:
+                        failure["audio"] = self.audio_info()
+                    reply = _encode(failure, STATE_LIMIT)
                     self.control.send_bytes(reply)
                     if fatal:
                         # A hung native setter cannot be canceled safely. Exit

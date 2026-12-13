@@ -70,7 +70,15 @@ def _device_owner(rate, frames, health, control, inputs, updates, cancelled, out
     def start(device, master, cue):
         if device == "once" and stats.get("opened"):
             raise RuntimeError("device unavailable")
-        stats.update(opened=True, running=True)
+        stats.update(opened=True, running=True, output_channels=2, device=device)
+
+    def stop():
+        if stats["running"] and stats["device"] == "lost":
+            raise OSError("callback ownership unproven")
+        was_running = stats["running"]
+        stats.update(running=False, output_channels=0)
+        if was_running and stats["device"] == "abort":
+            raise RuntimeError("abort and close succeeded")
 
     def effect(path, *args):
         return SimpleNamespace(name=path, native=object(), amount=0.25,
@@ -86,7 +94,7 @@ def _device_owner(rate, frames, health, control, inputs, updates, cancelled, out
         device = backend.return_value.Engine.return_value
         device.stats.return_value = stats
         device.start.side_effect = start
-        device.stop.side_effect = lambda: stats.update(running=False)
+        device.stop.side_effect = stop
         device.track_peaks.return_value = [0.0] * NUM_TRACKS
         device.master_peak.return_value = 0.0
         if block == "startup":
@@ -255,6 +263,24 @@ class OwnerDispatchTests(unittest.TestCase):
         with patch("vcpi.audio.client._audio_owner", _device_owner):
             self.engine = RemoteAudioEngine()
         self.addCleanup(self.engine.shutdown)
+
+    def test_abort_and_close_recover_without_replacing_owner(self):
+        engine = self.engine
+        engine.start("abort")
+        pid = engine.owner_pid
+        with self.assertRaisesRegex(RuntimeError, "abort and close succeeded"):
+            engine.stop()
+        self.assertFalse(engine.running)
+        self.assertEqual(engine.output_channels, 0)
+        engine.start()
+        self.assertTrue(engine.running)
+        self.assertEqual(engine.owner_pid, pid)
+
+    def test_unproven_callback_ownership_remains_terminal(self):
+        self.engine.start("lost")
+        with self.assertRaises(AudioProcessError):
+            self.engine.stop()
+        self.assertIsNotNone(self.engine.failure)
 
     def test_rejected_native_capture_keeps_updates_and_later_snapshots_usable(self):
         engine = self.engine

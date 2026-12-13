@@ -554,8 +554,13 @@ class AudioEngine:
             try:
                 if self._native is not None:
                     self._native.stop()
-            except BaseException as error:
+            except require_native().OwnershipError as error:
                 self.stream_error = error
+                raise
+            except RuntimeError:
+                # Stop failed but abort and close established quiescence. Keep
+                # the diagnostic and publish the stopped stream for recovery.
+                self.refresh_health(include_peaks=True)
                 raise
             self.refresh_health(include_peaks=True)
 
