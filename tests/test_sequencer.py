@@ -41,6 +41,17 @@ class SequencerTimingTests(unittest.TestCase):
         return [(time, message.note) for time, ti, message, _ in self.events
                 if ti == track and message.type == "note_off"]
 
+    def test_octave_crossing_accidentals_round_trip_through_saved_note_names(self):
+        bank = self.seq.set_bank(0, ["Cb4", "B#4", "cb", "b#", "Cb0", "B#8"])
+        self.assertEqual(bank.notes, [59, 72, 59, 72, 11, 120])
+        saved = self.seq.snapshot()
+        self.assertEqual(saved[0]["notes"], ["B3", "C5", "B3", "C5", "B-1", "C9"])
+        self.assertEqual(self.seq.restore(saved), ())
+        self.assertEqual(self.seq.snapshot(), saved)
+        for note in ("Cb-1", "B#9"):
+            with self.subTest(note=note), self.assertRaisesRegex(ValueError, "out of range"):
+                self.seq.set_bank(0, [note])
+
     def test_linked_pattern_waits_for_next_bar_without_auto_starting_transport(self):
         self.now = 0.3
         self.bank(0, ["C4", "E4", "G4", "C5"])
