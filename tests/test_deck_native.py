@@ -299,6 +299,21 @@ class NativeDeckTests(unittest.TestCase):
         self.assertEqual((legacy.deck_status()["position"], legacy.deck_status()["cue"],
                           legacy.deck_status()["play"]), (0.75, 0.25, True))
 
+    def test_requested_seek_tracks_only_uncommitted_same_song_seeks(self):
+        plugin, runner, _ = self.deck([self.tone(), self.tone("second")], position=0.5)
+        plugin.set_parameter("seek", 1.25)
+        plugin.deck_command("seek", 2)
+        pending = plugin.deck_status()
+        self.assertEqual((pending["position"], pending["requested_seek"]), (0.5, 2))
+        settled = self.await_state(plugin, runner, lambda state: not state["loading"])
+        self.assertEqual((settled["position"], settled["requested_seek"]), (2, None))
+        plugin.deck_command("seek", 0)
+        self.assertEqual(plugin.deck_status()["requested_seek"], 0)
+        plugin.deck_command("cue_jump")
+        self.assertIsNone(plugin.deck_status()["requested_seek"])
+        plugin.set_parameter("index", 2)
+        self.assertIsNone(plugin.deck_status()["requested_seek"])
+
     def test_seek_parameter_order_normalization_and_live_duration(self):
         paths = [self.tone("short", seconds=2), self.tone("long", seconds=5)]
         plugin, runner, _ = self.deck(paths, cue=0.5)

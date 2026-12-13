@@ -60,6 +60,7 @@ py::dict deckDict(const DeckStatus& info) {
     result["index"] = info.trackSelect;
     result["requested_track_id"] = info.requestedTrackId;
     result["requested_index"] = info.requestedTrackSelect;
+    result["requested_seek"] = py::cast(info.requestedSeek);
     result["request_id"] = info.requestId;
     result["state"] = info.state;
     result["loading"] = info.loading;

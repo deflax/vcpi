@@ -1360,6 +1360,8 @@ DeckStatus Deck::status() const {
             result.requestedTrackSelect = requestedTrack.load(std::memory_order_acquire);
             result.requestId = latestRequest.load(std::memory_order_acquire);
             result.loading = result.requestId != finishedRequest.load(std::memory_order_acquire);
+            result.requestedSeek = result.loading && requested.mode == seek && requested.track == result.trackSelect
+                ? std::optional<double>{requested.seconds} : std::nullopt;
             reanalyzing = result.loading && requested.mode == reanalysis
                 ? &tracks[static_cast<std::size_t>(requested.track - 1)] : nullptr;
             const auto& waveform = tracks[static_cast<std::size_t>(result.trackSelect - 1)].waveform;

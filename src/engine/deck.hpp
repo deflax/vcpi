@@ -37,6 +37,7 @@ struct DeckSongState {
 struct DeckStatus {
     std::string bankId, trackId, trackTitle, requestedTrackId, state, error, syncError;
     int trackSelect = 1, requestedTrackSelect = 1;
+    std::optional<double> requestedSeek;
     std::string loopState, loopError;
     double loopBars = 16, activeLoopBars = 0;
     std::optional<double> loopStartSeconds;
