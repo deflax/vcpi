@@ -713,6 +713,20 @@ class TimelineTests(unittest.TestCase):
         self.clock.now += 0.5
         self.assertEqual(self.timeline.snapshot().beat, stopped + 1)
 
+    def test_queued_transport_aligns_link_at_dispatch_even_while_stopped(self):
+        self.link.enabled = True
+        self.clock.now = 2.2
+        self.timeline.midi_message([0xFA], timestamp=2)
+        self.assertAlmostEqual(self.link.timeline()[1], 0.4)
+        self.assertAlmostEqual(self.timeline.snapshot().beat, self.link.timeline()[1])
+        self.timeline.midi_message([0xFC])
+        self.clock.now = 3.3
+        self.timeline.midi_message([0xF2, 48, 0], timestamp=3)
+        self.assertFalse(self.link.playing)
+        self.assertEqual(self.timeline.snapshot().beat, 12)
+        self.assertAlmostEqual(self.link.timeline()[1], 12.6)
+        self.assertAlmostEqual(self.timeline.clock_timeline()[1], self.link.timeline()[1])
+
     def test_midi_priority_publishes_tempo_phase_and_transport_to_link(self):
         self.link.enabled = True
         self.link.num_peers = 1

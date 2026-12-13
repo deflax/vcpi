@@ -421,7 +421,10 @@ class MusicalTimeline:
             if self._active == "link":
                 self._link_offset = 0.0 if beat is not None else self._beat - self._link_sample(now)[1]
                 self._link_playing = self._running
-        self.link.publish(self._bpm, self._beat, self._running,
+        # Link forces phase at publication, not at a queued Start/SPP's
+        # hardware timestamp. Deck phase advances even while stopped.
+        phase = self._phase_position(self._clock()) if beat is not None else self._beat
+        self.link.publish(self._bpm, phase, self._running,
                           phase=beat is not None, transport=True)
         self._cache_snapshot(now, activity=True)
 
