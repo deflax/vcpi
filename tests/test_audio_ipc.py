@@ -458,6 +458,18 @@ class PartialFrameTests(unittest.TestCase):
             self.assertIsNone(worker.poll_failure())
             clock.monotonic.return_value += 1
             self.assertEqual(worker.poll_failure(), "track rendering stalled")
+        worker.transport.set_failure.assert_called_once_with(worker.failure)
+        self.assertFalse(worker._process.is_alive())
+
+    def test_broken_status_channel_silences_strip_before_reaping(self):
+        with patch("vcpi.audio.track_client._track_owner", _partial_status), \
+             patch("vcpi.audio.backend.require_native"):
+            worker = TrackWorker(44100, 64, 0, "load_deck", {"catalog": "{}"})
+        self.addCleanup(worker.shutdown)
+        worker.transport.set_failure.side_effect = lambda error: self.assertTrue(worker._process.is_alive())
+        worker._latest_status.append(EOFError("lost deck status"))
+        self.assertIsNone(worker.poll_deck_status())
+        worker.transport.set_failure.assert_called_once_with(worker.failure)
         self.assertFalse(worker._process.is_alive())
 
     def test_partial_deck_status_never_blocks_control_or_shutdown(self):

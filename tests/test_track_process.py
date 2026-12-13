@@ -771,9 +771,15 @@ class SpawnedTrackTests(unittest.TestCase):
 
     def test_dead_child_does_not_escape_into_audio_callback(self):
         worker = self.worker()
+        self.assertGreater(float(self.settled_audio(worker).max()), 0)
+        sequence = worker.transport.stats()["sequence"]
+        self.await_render(worker, sequence)
         worker._process.terminate()
         worker._process.join(2)
         self.assertIsNotNone(worker.poll_failure())
+        np.testing.assert_array_equal(self.render(worker), 0)
+        self.assertEqual(worker.test_engine.eligible_tracks, 0)
+        self.assertEqual(worker.transport.stats()["sequence"], sequence)
         with self.assertRaises(TrackProcessError):
             worker.request("sync_state")
 
@@ -849,6 +855,7 @@ class SpawnedTrackTests(unittest.TestCase):
             with self.assertRaises(TrackProcessError):
                 worker.request("sync_state")
         self.assertIsNotNone(worker.failure)
+        self.assertEqual(worker.transport.stats()["failure"], worker.failure)
         self.assertFalse(worker._process.is_alive())
 
 

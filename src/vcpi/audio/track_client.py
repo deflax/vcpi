@@ -258,6 +258,11 @@ class TrackWorker:
         return self.failure
 
     def _stop_process(self):
+        if self.failure is not None and not self._closed:
+            # Silence even a ready previous block before waiting for cleanup.
+            # Keep the strip attached for solo; the transport keeps the first
+            # failure (including a native render or MIDI admission failure).
+            self.transport.set_failure(self.failure)
         process = self._process
         if process.pid is None:
             return
