@@ -30,18 +30,82 @@ vcpi_patch_vst3(implementation
 # Use the same bound as MidiEventList::toEventList, not the transport FIFO size.
 string(REGEX MATCH "enum \\{ maxNumEvents = ([0-9]+) \\};" limit "${header}")
 if(NOT limit)
-    message(FATAL_ERROR "JUCE VST3 event limit changed; review input event preallocation")
+    message(FATAL_ERROR "JUCE VST3 event limit changed; review event preallocation")
 endif()
 set(capacity "${CMAKE_MATCH_1}")
+set(plugin_header "${CMAKE_CURRENT_LIST_DIR}/plugin.hpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${plugin_header}")
+file(READ "${plugin_header}" plugin_declarations)
+if(NOT plugin_declarations MATCHES "constexpr std::size_t midiMaxBytes = ([0-9]+);")
+    message(FATAL_ERROR "Cannot determine vcpi MIDI message size")
+endif()
+set(max_bytes "${CMAKE_MATCH_1}")
+
+# Both lists retain storage across clearQuick(). An output SysEx may point
+# into the input buffer that JUCE clears and reuses immediately after process.
+# Give each output event a bounded slot so even a passthrough is safe.
 string(REPLACE "    MidiEventList() = default;"
-    "    MidiEventList() = default;\n    explicit MidiEventList (int capacity) { events.ensureStorageAllocated (capacity); }"
+    "    explicit MidiEventList (bool output = false)
+    {
+        events.ensureStorageAllocated (${capacity});
+        if (output)
+            outputData.malloc (${capacity} * ${max_bytes});
+    }"
     patched_header "${header}")
-string(REPLACE "midiInputs  = addVSTComSmartPtrOwner (new MidiEventList);"
-    "midiInputs  = addVSTComSmartPtrOwner (new MidiEventList (${capacity}));"
+string(REPLACE "midiOutputs = addVSTComSmartPtrOwner (new MidiEventList);"
+    "midiOutputs = addVSTComSmartPtrOwner (new MidiEventList (true));"
     patched_host "${implementation}")
 if(patched_header STREQUAL header OR patched_host STREQUAL implementation)
-    message(FATAL_ERROR "JUCE VST3 host changed; review input event preallocation")
+    message(FATAL_ERROR "JUCE VST3 host changed; review event preallocation")
 endif()
+vcpi_patch_vst3(patched_header
+    "    Array<Steinberg::Vst::Event, CriticalSection> events;"
+    "    HeapBlock<uint8, true> outputData;
+    Array<Steinberg::Vst::Event, CriticalSection> events;")
+vcpi_patch_vst3(patched_header "        events.add (e);"
+    "        if (events.size() >= ${capacity})
+            return Steinberg::kResultFalse;
+
+        if (outputData.getData() != nullptr && e.type == Steinberg::Vst::Event::kDataEvent)
+        {
+            const auto& d = e.data;
+            if (d.type != Steinberg::Vst::DataEvent::kMidiSysEx || d.bytes == nullptr
+                || d.size < 2 || d.size > ${max_bytes} || d.bytes[0] != 0xf0 || d.bytes[d.size - 1] != 0xf7)
+                return Steinberg::kResultFalse;
+
+            auto* slot = outputData.getData() + events.size() * ${max_bytes};
+            std::memcpy (slot, d.bytes, d.size);
+            auto stored = e;
+            stored.data.bytes = slot;
+            events.add (stored);
+        }
+        else
+            events.add (e);")
+
+# Only SysEx can exceed three bytes. Borrow the input for the duration of
+# process(), and write validated output bytes straight to the reserved buffer.
+# Both metadata.getMessage() and createSysExMessage() can allocate.
+vcpi_patch_vst3(patched_header "        const auto msg = metadata.getMessage();"
+    [=[        if (metadata.numBytes > 3)
+        {
+            if (metadata.data[0] == 0xf0)
+            {
+                Steinberg::Vst::Event e{};
+                e.type = Steinberg::Vst::Event::kDataEvent;
+                e.sampleOffset = metadata.samplePosition;
+                e.data.type = Steinberg::Vst::DataEvent::kMidiSysEx;
+                e.data.bytes = metadata.data;
+                e.data.size = (uint32) metadata.numBytes;
+                result.addEvent (e);
+            }
+            return;
+        }
+
+        const auto msg = metadata.getMessage();]=])
+vcpi_patch_vst3(patched_header "            if (const auto message = toMidiMessage (e))"
+    [=[            if (e.type == Steinberg::Vst::Event::kDataEvent)
+                result.addEvent (e.data.bytes, (int) e.data.size, e.sampleOffset);
+            else if (const auto message = toMidiMessage (e))]=])
 file(CONFIGURE OUTPUT "${overlay}/${common}" CONTENT "${patched_header}" @ONLY)
 file(CONFIGURE OUTPUT "${overlay}/${host}" CONTENT "${patched_host}" @ONLY)
 

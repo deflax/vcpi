@@ -236,5 +236,38 @@ class NativeParameterRestorationTests(unittest.TestCase):
         transport.send_midi(bytes((0x90, 60, 100)))
         self.assertGreater(max(float(np.abs(runner.render_once()).max()) for _ in range(8)), 1e-5)
 
+    def test_long_sysex_reaches_the_instrument_in_full(self):
+        bundle = self.native_bundle("plugdata.vst3", "PLUGDATA_VST3_PATH")
+        plugin = NativePlugin(str(bundle), 44100, 512, "instrument")
+        directory = tempfile.TemporaryDirectory(prefix="vcpi-sysex-")
+        self.addCleanup(directory.cleanup)
+        patch = Path(directory.name) / "sysex.pd"
+        # Only the last data byte of the complete message opens the audio gate.
+        patch.write_text("""#N canvas 0 0 450 300 12;
+#X obj 20 20 sysexin;
+#X obj 20 60 sel 77;
+#X msg 20 100 0.1;
+#X obj 180 100 osc~ 440;
+#X obj 180 140 *~ 0;
+#X obj 180 180 dac~;
+#X connect 0 0 1 0;
+#X connect 1 0 2 0;
+#X connect 2 0 4 1;
+#X connect 3 0 4 0;
+#X connect 4 0 5 0;
+#X connect 4 0 5 1;
+""", encoding="utf-8")
+        plugin.load_preset(str(patch))
+        backend = require_native()
+        transport = backend.Transport(str(Path(directory.name) / "sysex.mmap"), 512, True)
+        runner = backend.TrackRunner(transport, plugin.native, 44100, 512)
+        self.addCleanup(runner.shutdown)
+        runner.barrier()
+        self.assertLess(float(np.abs(runner.render_once()).max()), 1e-7)
+        transport.send_midi(b"\xf0\x7d" + bytes(1020) + b"\x4d\xf7")
+        peak = max(float(np.abs(runner.render_once()).max()) for _ in range(8))
+        self.assertGreater(peak, 1e-5)
+
+
 if __name__ == "__main__":
     unittest.main()
