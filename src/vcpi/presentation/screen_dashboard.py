@@ -18,9 +18,9 @@ from vcpi.presentation.logo import logo_colour
 from vcpi.presentation.screen_session import SessionColumn, SessionState
 from vcpi.presentation.screen_signal_check import SignalCheckState
 from vcpi.presentation.screen_state import (
-    BAR_BEATS, DECK_PROGRESS_STEPS, MIXER_PEAK_LABEL_MIN_DB, PLAYLIST_ALREADY_LOADED,
+    BAR_BEATS, DECK_PROGRESS_STEPS, MIXER_PEAK_LABEL_MIN_DB, PLAYLIST_ALREADY_LOADED, SAMPLE_ERRORS,
     DashboardState, DecksState, MixerState, MixerStrip, PlaylistState, ResourceUsage,
-    ScreenSample, ScreenState, TrackState,
+    ScreenSample, ScreenSampler, ScreenState, TrackState,
 )
 from vcpi.presentation.screen_svg import SvgTile, svg_wordmark
 
@@ -957,8 +957,25 @@ class SvgDashboard(_Dashboard[SvgTile]):
             return None
         (_, _, image), = self.updates(state, previous.state if previous is not None else None, now=now,
                                      full_frame=True, resources=resources)
+        svg = image.to_svg(self._fonts[13])
         self._previous = ScreenSample(state, resources)
-        return image.to_svg(self._fonts[13])
+        return svg
+
+
+def svg_renderer(sampler: ScreenSampler) -> Callable[[float], tuple[bytes | None, bytes | None]]:
+    compact = SvgDashboard()
+    wide = SvgDashboard(wide=True)
+
+    def frames(now: float) -> tuple[bytes | None, bytes | None]:
+        state, resources = sampler.sample(now)
+        try:
+            return compact.frame(state, now, resources=resources), wide.frame(state, now, resources=resources)
+        except SAMPLE_ERRORS + (OSError,):
+            # Neither layout will be published, even if the first one rendered.
+            compact._previous = wide._previous = None
+            raise
+
+    return frames
 
 
 def rgb565(image: Image.Image) -> memoryview:

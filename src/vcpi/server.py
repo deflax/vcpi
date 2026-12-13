@@ -464,20 +464,12 @@ class VcpiServer:
 
 def run_server(host: VcpiCore, sock_path: str | None = None, *, autosave_interval: int):
     """Convenience entry point used by ``main.py``."""
-    from vcpi.presentation.screen_dashboard import SvgDashboard
+    from vcpi.presentation.screen_dashboard import svg_renderer
     from vcpi.presentation.screen_state import ScreenSampler
     from vcpi.presentation.screen_web import WebDisplay
 
     path = Path(sock_path) if sock_path else DEFAULT_SOCK_PATH
-    sampler = ScreenSampler(host)
-    compact = SvgDashboard()
-    wide = SvgDashboard(wide=True)
-
-    def frames(now: float) -> tuple[bytes | None, bytes | None]:
-        state, resources = sampler.sample(now)
-        return compact.frame(state, now, resources=resources), wide.frame(state, now, resources=resources)
-
-    display = WebDisplay(frames)
+    display = WebDisplay(svg_renderer(ScreenSampler(host)))
     server = VcpiServer(host, path, web_display=display, autosave_interval=autosave_interval)
 
     def _shutdown(signum, frame):

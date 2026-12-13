@@ -21,6 +21,10 @@ from vcpi.timeline import MusicalTimeline, TimelineSnapshot
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
 
+# A sampled value can be missing, out of range, or rejected by the renderer.
+# Transport errors must still reach the USB reconnect loop.
+SAMPLE_ERRORS = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError, RuntimeError)
+
 BAR_BEATS = int(MusicalTimeline.BAR)
 DECK_PROGRESS_STEPS = 512
 PLAYLIST_ALREADY_LOADED = "SELECT / LOADED!"

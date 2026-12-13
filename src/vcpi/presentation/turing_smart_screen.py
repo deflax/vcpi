@@ -148,25 +148,34 @@ def _usb_writer() -> Iterator[_ScreenConnection | None]:
 def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event,
                     check_connected: Callable[[], None] | None = None) -> None:
     from vcpi.presentation.screen_dashboard import Dashboard, rgb565
-    from vcpi.presentation.screen_state import ScreenSampler
+    from vcpi.presentation.screen_state import SAMPLE_ERRORS, ScreenSampler
 
     dashboard = Dashboard((_WIDTH, _HEIGHT))
     sampler = ScreenSampler(host)
     previous = None
+    failed = False
     while not stopping.is_set():
         if check_connected is not None:
             check_connected()
         now = time.monotonic()
-        sample = sampler.sample(now)
-        if sample != previous or dashboard.animating:
-            for x, y, image in dashboard.updates(
-                sample.state, previous.state if previous is not None else None, now=now,
-                resources=sample.resources, previous_resources=previous.resources if previous is not None else None,
-            ):
-                if stopping.is_set():
-                    return
-                _send_bitmap(write, x, y, image.width, image.height, rgb565(image))
-            previous = sample
+        try:
+            sample = sampler.sample(now)
+            if sample != previous or dashboard.animating:
+                for x, y, image in dashboard.updates(
+                    sample.state, previous.state if previous is not None else None, now=now,
+                    resources=sample.resources, previous_resources=previous.resources if previous is not None else None,
+                ):
+                    if stopping.is_set():
+                        return
+                    _send_bitmap(write, x, y, image.width, image.height, rgb565(image))
+                previous = sample
+            failed = False
+        except SAMPLE_ERRORS:
+            # A partial update may have reached the panel. Repaint in full next time.
+            previous = None
+            if not failed:
+                logger.exception("Turing dashboard sample failed")
+            failed = True
         next_poll = now + 0.25
         stopping.wait(max(0.0, next_poll - time.monotonic()))
 

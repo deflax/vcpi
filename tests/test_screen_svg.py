@@ -6,7 +6,7 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from vcpi.models import ScreenPages, TrackFocus
-from vcpi.presentation.screen_dashboard import SvgDashboard
+from vcpi.presentation.screen_dashboard import SvgDashboard, svg_renderer
 from vcpi.presentation.screen_session import SessionColumn, SessionState
 from vcpi.presentation.screen_signal_check import SignalCheckState
 from vcpi.presentation.screen_state import (
@@ -80,6 +80,16 @@ class ScreenSvgTests(unittest.TestCase):
                     self.assertNotIn(previous_heading, labels)
                     previous_heading = next(label for label in expected_text if label.startswith(f"{i + 1}/7"))
                     self.assertIsNone(dashboard.frame(state, now=i + 0.25, resources=usage))
+
+    def test_failed_wide_render_does_not_consume_the_compact_update(self):
+        state = TrackState(1, "Bass", "PURE DATA", "2")
+        render = svg_renderer(SimpleNamespace(sample=lambda now: (state, ResourceUsage())))
+        with patch("vcpi.presentation.screen_dashboard.SvgTile.to_svg",
+                   side_effect=[b"compact", ValueError("wide frame failed")]):
+            with self.assertRaises(ValueError):
+                render(0)
+        for frame in render(0.25):
+            self.assertIn("Bass", _svg_text(_parse_frame(frame)))
 
     def test_resource_only_changes_refresh_a_stationary_page_at_the_threshold(self):
         pages = ScreenPages()

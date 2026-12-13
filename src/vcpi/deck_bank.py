@@ -57,6 +57,13 @@ def _open_nonblocking(path: str, flags: int) -> int:
     return os.open(path, flags | os.O_NONBLOCK)
 
 
+def _tag_text(value: str | None) -> str:
+    # Reject oversized tags before splitting or encoding the full metadata.
+    if not value or len(value) > TEXT_LIMIT or len(value.encode("utf-8")) > TEXT_LIMIT:
+        return ""
+    return " ".join(value.split())
+
+
 def read_song_labels(entries: list[dict]) -> dict[str, str]:
     """Read display labels once per load, without changing catalog titles."""
     from tinytag import TinyTag, TinyTagException
@@ -71,11 +78,14 @@ def read_song_labels(entries: list[dict]) -> dict[str, str]:
                 tags = TinyTag.get(file_obj=source, duration=False)
         except (OSError, TinyTagException):
             continue
-        artist = " ".join((tags.artist or "").split())
-        title = " ".join((tags.title or "").split())
+        artist = _tag_text(tags.artist)
+        title = _tag_text(tags.title)
         if artist:
-            labels[entry["id"]] = f"{artist} - {title or ' '.join(entry['title'].split())}"
-        elif title:
+            label = f"{artist} - {title or ' '.join(entry['title'].split())}"
+            if len(label.encode("utf-8")) <= TEXT_LIMIT:
+                labels[entry["id"]] = label
+                continue
+        if title:
             labels[entry["id"]] = title
     return labels
 

@@ -11,6 +11,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Event, Lock, Thread
 from uuid import uuid4
 
+from vcpi.presentation.screen_state import SAMPLE_ERRORS
+
 logger = logging.getLogger(__name__)
 
 _INTERVAL = 0.25
@@ -231,10 +233,18 @@ class WebDisplay:
             return None
 
     def _sample(self) -> None:
-        try:
-            while not self._stopping.is_set():
-                now = time.monotonic()
+        failed = False
+        while not self._stopping.is_set():
+            now = time.monotonic()
+            try:
                 updates = self._render(now)
+            except SAMPLE_ERRORS + (OSError,):
+                # Keep the last good frames only until their normal expiry.
+                if not failed:
+                    logger.exception("LAN dashboard sample failed")
+                failed = True
+            else:
+                failed = False
                 with self._lock:
                     for layout, svg in enumerate(updates):
                         if svg is None:
@@ -244,11 +254,7 @@ class WebDisplay:
                             self._revision += 1
                             self._frames[layout] = (f'"{self._epoch}-{self._revision}"', svg)
                     self._sampled = now  # Unchanged is also a successful sample.
-                self._stopping.wait(max(0.0, now + _INTERVAL - time.monotonic()))
-        except Exception:
-            with self._lock:
-                self._sampled = float("-inf")
-            logger.exception("LAN dashboard sampler stopped")
+            self._stopping.wait(max(0.0, now + _INTERVAL - time.monotonic()))
 
     def start(self) -> None:
         if self._server is not None:

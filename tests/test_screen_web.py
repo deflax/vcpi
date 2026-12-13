@@ -134,6 +134,26 @@ class WebDisplayTests(unittest.TestCase):
         self.assertNotEqual(headers["ETag"], old_tag)
         self.assertEqual(body, _SECOND)
 
+    def test_failed_samples_expire_then_recover_without_restarting_http(self):
+        broken, recovered = Event(), Event()
+
+        def render(now):
+            if recovered.is_set():
+                return _SECOND, _FIRST
+            if broken.is_set():
+                raise ValueError("unrenderable sample")
+            return _FIRST, _SECOND
+
+        with patch.object(screen_web, "_STALE_AFTER", 0.3), self.assertLogs(screen_web.logger):
+            display = self.start(render)
+            _, headers, _ = self.await_status(display, 200)
+            broken.set()
+            self.await_status(display, 503)
+            recovered.set()
+            _, _, body = self.await_status(display, 200, tag=headers["ETag"])
+            self.assertEqual(body, _SECOND)
+            self.assertEqual(request(display, "/screen-wide.svg")[2], _FIRST)
+
     def test_stalled_sampling_expires_but_an_idle_dashboard_stays_fresh(self):
         # The picture must survive more than its freshness window as long as
         # the sampler still checks it. Then pause sampling without closing HTTP.

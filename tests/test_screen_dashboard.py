@@ -19,7 +19,7 @@ from vcpi.audio.cue import CueStatus
 from vcpi.audio.routes import AudioRoute
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.controllers.xone_k2 import XoneK2Controller
-from vcpi.deck_bank import read_song_labels
+from vcpi.deck_bank import TEXT_LIMIT, read_song_labels
 from vcpi.link import LinkSync
 from vcpi.models import InstrumentTrack, ScreenPages, SourceControl, TrackFocus
 from vcpi.presentation.screen_dashboard import Dashboard, SvgDashboard, rgb565
@@ -523,6 +523,9 @@ class ScreenDashboardTests(unittest.TestCase):
                 ("both", chunk(b"IART", b"The  Artist\0") + chunk(b"INAM", b"The Song\0")),
                 ("title", chunk(b"INAM", b"Live Cut\0")),
                 ("artist", chunk(b"IART", b"The Band\0")),
+                ("long-artist", chunk(b"IART", b"A" * (TEXT_LIMIT + 1)) + chunk(b"INAM", b"Cut\0")),
+                ("long-title", chunk(b"INAM", b"T" * (TEXT_LIMIT + 1))),
+                ("long-pair", chunk(b"IART", b"A" * TEXT_LIMIT) + chunk(b"INAM", b"Song\0")),
                 ("untagged", b""),
             ):
                 path = root / f"{name}.wav"
@@ -538,6 +541,9 @@ class ScreenDashboardTests(unittest.TestCase):
                 "untagged": "untagged-file", "unreadable": "unreadable-file",
             }
             entries = [{"id": name, "path": str(root / f"{name}.wav")} for name in expected]
+            tagged = [{"id": name, "path": str(root / f"{name}.wav"), "title": name}
+                      for name in ("long-artist", "long-title", "long-pair")]
+            self.assertEqual(read_song_labels(tagged), {"long-artist": "Cut", "long-pair": "Song"})
             for entry in entries:
                 entry["title"] = f'{entry["id"]}-file'
             labels = read_song_labels(entries)

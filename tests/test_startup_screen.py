@@ -218,6 +218,30 @@ class StartupScreenTests(unittest.TestCase):
             (0, full), (1, cpu), (2, mem), (2.25, full), (3, cpu), (3, mem), (4, cpu), (4, mem), (6, cpu), (6, mem),
         ])
 
+    def test_bad_dashboard_sample_forces_a_complete_redraw_on_recovery(self):
+        stopping = Event()
+        track = SimpleNamespace(name="Deck", source_type="deck", deck={"track_title": "Track"})
+        host = _deck_host(track)
+        # Only the middle sample exceeds Pillow's measurement budget.
+        titles = iter(("X" * 101, "Track", None))
+        transfers = []
+
+        def wait(_):
+            if (title := next(titles)) is None:
+                stopping.set()
+            else:
+                track.deck["track_title"] = title
+
+        def write(data):
+            if len(data) == 6:
+                transfers.append(int.from_bytes(data[:5], "big"))
+            return len(data)
+
+        with patch.object(stopping, "wait", wait), patch("PIL.ImageFont.MAX_STRING_LENGTH", 100), \
+                self.assertLogs("vcpi.presentation.turing_smart_screen"):
+            _show_dashboard(write, host, stopping)
+        self.assertEqual(transfers, [(479 << 10) | 319] * 2)
+
     def test_stationary_deck_sends_marquee_bitmaps_at_panel_poll_rate(self):
         stopping = Event()
         now = 0.0
