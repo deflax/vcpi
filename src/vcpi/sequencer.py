@@ -251,6 +251,10 @@ class Sequencer:
                     next_beat = min(next_beat, playback.launch)
                     continue
                 step = math.floor((beat + 1e-9) / quantum)
+                # Small Link corrections can cross a step boundary without a
+                # revision change. Only the revision handling above may rewind.
+                if playback.last_step is not None and step < playback.last_step:
+                    step = playback.last_step
                 if not audio_running:
                     playback.last_step = step
                     continue

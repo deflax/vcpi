@@ -117,6 +117,21 @@ class SequencerTimingTests(unittest.TestCase):
         self.tick(2.5)
         self.assertEqual(self.ons(), [(0, 60), (2.5, 64)])
 
+    def test_small_backward_link_correction_keeps_the_current_gate_and_cursor(self):
+        self.bank(0, ["C4", "E4", "G4", "C5"])
+        self.follow_peer(origin=0)
+        self.tick(2)
+        self.tick(2.5)  # Beat five.
+        self.timeline.link.timeline = lambda: (120, self.now * 2 - 0.2, self.now)
+        self.tick(2.51)  # Back to beat 4.82, within Link's correction tolerance.
+        self.tick(2.6)
+        self.assertEqual(self.ons(), [(2, 60), (2.5, 64)])
+        self.assertEqual(self.offs(), [(2.5, 60)])
+        self.tick(3.06)
+        self.assertEqual(self.offs(), [(2.5, 60), (3.06, 64)])
+        self.tick(3.1)
+        self.assertEqual(self.ons()[-1], (3.1, 67))
+
     def test_backward_source_jump_keeps_active_bank_playing_and_pending_bank_gated(self):
         self.now = 49.5
         self.bank(0, ["C4", "E4", "G4", "C5"])
