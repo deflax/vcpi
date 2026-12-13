@@ -492,17 +492,19 @@ class BeatStepProController:
             self._pending.remember((index, track.generation, "trim_db"), observed, trim)
 
     def _rotary(self, rotary, value):
+        mode = self.profile.rotary_modes[rotary]
+        delta = self._delta(mode, value) if mode != "absolute" else None
+        if delta == 0:
+            return
         index = self._focused_index()
         track = self._track(index)
         if track is None:
             return
-        mode = self.profile.rotary_modes[rotary]
-        delta = self._delta(mode, value) if mode != "absolute" else None
-        if rotary == SELECT:
-            if delta is None:
-                delta = self._absolute_delta(index, track, rotary, value)
+        if delta is None and (rotary == SELECT or (rotary == FINE and track.source_type == "deck")):
+            delta = self._absolute_delta(index, track, rotary, value)
             if not delta:
                 return
+        if rotary == SELECT:
             if track.source_type == "deck":
                 deck = track.deck
                 songs = playlist_by_bpm(deck, selectable_only=True)
@@ -558,7 +560,7 @@ class BeatStepProController:
             observed = track.deck.get("loop_bars", 16)
             if delta is None:
                 self._set(index, track, "loop_bars", deck_loop_bars_from_cc(value), observed)
-            elif delta:
+            else:
                 current = self._current(index, track, "loop_bars", observed)
                 step = DECK_LOOP_SIZES.index(current)
                 target = DECK_LOOP_SIZES[max(0, min(len(DECK_LOOP_SIZES) - 1, step + delta))]
@@ -577,13 +579,9 @@ class BeatStepProController:
                         else (song, position))
             key = index, track.generation, "seek"
             duration = float(deck.get("duration", 0))
-            if rotary == COARSE and delta is None:
+            if delta is None:
                 target = duration * value / 127.0
             else:
-                if delta is None:
-                    delta = self._absolute_delta(index, track, rotary, value)
-                    if delta is None:
-                        return
                 current = self._pending.current(key, observed, position)
                 step = self.profile.fine_seek_seconds if rotary == FINE else self.profile.coarse_seek_seconds
                 target = max(0.0, min(duration, current + delta * step))

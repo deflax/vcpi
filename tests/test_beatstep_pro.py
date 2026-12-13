@@ -681,6 +681,24 @@ class BeatStepProTests(unittest.TestCase):
                 self.assertEqual([command[2] for command in self.engine.commands],
                                  [17, 12, 12.1])
 
+    def test_neutral_relative_messages_leave_pending_load_and_pitch_untouched(self):
+        self.engine.tracks[0].deck.update(loading=True, requested_track_id="1")
+        for mode, neutral in (("offset", 64), ("twos_complement", 0),
+                              ("sign_magnitude", 0), ("sign_magnitude", 64)):
+            with self.subTest(mode=mode, neutral=neutral):
+                self.configure(rotary_modes=(mode,) * 16)
+                for rotary in range(8):
+                    self.rotary(rotary, neutral)
+                self.assertEqual(self.engine.commands, [])
+
+    def test_stationary_absolute_fine_encoder_does_not_replace_song_load_with_seek(self):
+        self.rotary(5, 64)
+        self.engine.tracks[0].deck.update(loading=True, requested_track_id="1")
+        self.rotary(5, 64)
+        self.assertEqual(self.engine.commands, [])
+        self.rotary(5, 65)
+        self.assertEqual(self.engine.commands, [(0, "seek", 12.1, None, 7)])
+
     def test_seek_detents_follow_accepted_target_until_playback_commits(self):
         self.configure(rotary_modes=("offset",) * 16)
         deck = self.engine.tracks[0].deck
