@@ -182,6 +182,17 @@ class NativeOutputRoutingTests(unittest.TestCase):
         np.testing.assert_array_equal(engine.render_block(*routes), 0)
         self.assertEqual(transport.stats()["misses"], misses)
 
+    def test_cue_period_must_fit_one_graph_block(self):
+        engine = self.native.Engine(192000, 4)
+        self.addCleanup(engine.shutdown)
+        # One 44.1 kHz frame spans more than four graph frames. At 48 kHz
+        # a single device frame fits exactly and is a valid callback period.
+        with self.assertRaisesRegex(ValueError, "Unsupported sample rate"):
+            engine.render_block(None, (1, 2), output_rate=44100)
+        block = engine.render_block(None, (1, 2), output_rate=48000)
+        self.assertEqual(block.shape, (1, 2))
+        self.assertAlmostEqual(engine.stats()["block_period_ms"], 1000 / 48000)
+
     def test_cue_only_resamples_finished_mix_without_reclocking_tracks(self):
         transport, runner = self.track(0)
         engine = self.native.Engine(self.rate, self.frames)

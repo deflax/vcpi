@@ -36,8 +36,8 @@ std::optional<OutputFormat> selectOutputFormat(double graphRate, int frames, boo
             if (rate == graphRate) continue;
             // Round down: two graph requests in one callback would give
             // isolated renderers no time to answer the first one.
-            const OutputFormat alternate{rate, std::max(1UL, static_cast<unsigned long>(frames * rate / graphRate))};
-            if (accept(alternate)) return alternate;
+            const OutputFormat alternate{rate, static_cast<unsigned long>(frames * rate / graphRate)};
+            if (alternate.period != 0 && accept(alternate)) return alternate;
         }
     }
     return std::nullopt;
@@ -100,6 +100,9 @@ OutputFormat openOutput(PaStream** stream, PaStreamParameters& output, int minim
     const auto* info = Pa_GetStreamInfo(*stream);
     if (!info) throw std::runtime_error("Output stream has no sample rate");
     validateOutputRate(info->sampleRate, graphRate, frames, cueOnly);
+    // The device's actual rate may differ from the one requested above.
+    if (format->period * graphRate > frames * info->sampleRate)
+        throw std::invalid_argument("Output period exceeds one graph block");
     format->rate = info->sampleRate;
     return *format;
 }
