@@ -131,17 +131,19 @@ class XoneK2Controller:
 
     def close_input(self):
         # Joining the reader while holding the callback lock would deadlock.
-        self._input.close()
-        with self._lock:
-            self._pressed.clear()
-            self._timeline.reset_tap_tempo()
-            self._faders.clear()
-            self._jog_target = None
-            self.clear_deck_holds()
-            if self._latched_shifts or self._held_shifts:
-                self._latched_shifts.clear()
-                self._held_shifts.clear()
-                self.refresh_leds()
+        try:
+            self._input.close()
+        finally:
+            with self._lock:
+                self._pressed.clear()
+                self._timeline.reset_tap_tempo()
+                self._faders.clear()
+                self._jog_target = None
+                self.clear_deck_holds()
+                if self._latched_shifts or self._held_shifts:
+                    self._latched_shifts.clear()
+                    self._held_shifts.clear()
+                    self.refresh_leds()
 
     def close_output(self):
         with self._lock:

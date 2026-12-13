@@ -278,10 +278,12 @@ class BeatStepProController:
         return self._port.open_input_port(port_name, self.on_midi)
 
     def close(self):
-        self._port.close()
-        self.clear_deck_holds()
-        self._held_page_pads.clear()
-        self._timeline.disconnect_midi()
+        try:
+            self._port.close()
+        finally:
+            self.clear_deck_holds()
+            self._held_page_pads.clear()
+            self._timeline.disconnect_midi()
 
     def clear_deck_holds(self, track_index=None, channel=None):
         """Release held controls AND sequence notes before source replacement.

@@ -343,6 +343,25 @@ class BeatStepProTests(unittest.TestCase):
             "type": "control_change", "time": 0, "channel": 0, "control": 64, "value": 0})
         self.assertEqual(self.engine.midi[-1][2], 9)
 
+    def test_failed_input_close_releases_holds_and_clock(self):
+        self.load_sequence_sources()
+        for _ in range(110):
+            self.now += 1 / 48
+            self.send(0xF8)
+        self.assertEqual(self.timeline.active_source, "beatstep")
+        self.send(0x90, 60, 100)
+        self.send(0xB0, 64, 127)
+        self.pad(4)
+        self.pad(8)
+        with patch.object(self.controller._port, "close", side_effect=OSError("unplugged")):
+            with self.assertRaisesRegex(OSError, "unplugged"):
+                self.controller.close()
+        self.assertEqual(self.timeline.active_source, "internal")
+        self.assertEqual([(i, msg.bytes(), gen) for i, msg, gen in self.engine.midi[2:]], [
+            (4, [0x80, 60, 64], 9), (4, [0xB0, 64, 0], 9)])
+        self.assertEqual(self.engine.commands[2:], [
+            (0, "nudge", 0, None, 7), (0, "slice_release", 1, None, 7)])
+
     def test_lifecycle_hook_releases_only_selected_track_notes(self):
         self.load_sequence_sources()
         self.send(0x90, 60, 100)

@@ -207,6 +207,25 @@ class XoneK2Tests(unittest.TestCase):
                 self.midi(0x8E, 30, 127)
                 commands.assert_called_once_with(0, "beat_jump", 4, generation=2)
 
+    def test_failed_input_close_cancels_repeats_nudges_and_tap_tempo(self):
+        self.engine.tracks[0].deck["play"] = True
+        with patch("vcpi.controllers.xone_k2.monotonic", self.clock):
+            self.tap(15)
+            self.midi(0x9E, 26, 127)
+            self.midi(0x9E, 30, 127)
+            with patch.object(self.k2._input, "close", side_effect=OSError("unplugged")):
+                with self.assertRaisesRegex(OSError, "unplugged"):
+                    self.k2.close_input()
+            self.clock.return_value = 0.6
+            self.k2.poll(0.0)
+            self.tap(15)
+        self.assertEqual(self.timeline.cached_snapshot.bpm, 120)
+        self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
+            call(0, "k2_nudge_start", 1.0, generation=2),
+            call(0, "beat_jump", 4, generation=2),
+            call(0, "k2_nudge_end", generation=2),
+        ])
+
     def test_cue_tap_sets_on_release_and_hold_clears_once_without_led_output(self):
         commands = self.engine.enqueue_deck_command
         with patch("vcpi.controllers.xone_k2.monotonic", return_value=0.0) as clock:
