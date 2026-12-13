@@ -435,7 +435,8 @@ class EpochUpdateTests(unittest.TestCase):
                 arrived.set()
                 engine._apply_updates(1, 1, [("master_gain", 0.25), ("deck_jump", 0, 1, 4)])
             engine._apply_updates(1, 2, [("master_gain", 0.75), ("deck_jump", 0, 1, 8)])
-            engine._apply_updates(0, 3, [("master_gain", 0.5), ("deck_jump", 0, 0, -4)])
+            engine._apply_updates(0, 3, [("master_gain", 0.5), ("deck_jump", 0, 0, -4),
+                                         ("deck_jump", 0, 1, -8)])
 
         reader = threading.Thread(target=deliver)
         reader.start()
@@ -444,11 +445,14 @@ class EpochUpdateTests(unittest.TestCase):
             with engine.state_lock:
                 self.assertEqual(engine._received_update, 0)
                 self.assertEqual(engine.master_gain, 1.0)
-            engine._apply_state({**_state(), "epoch": 1})
+            state = {**_state(), "epoch": 1}
+            state["tracks"][0] = dict(name="Deck", path="", plugin=PluginSnapshot(1),
+                                      source_type="deck", generation=1)
+            engine._apply_state(state)
             reader.join(1)
             self.assertFalse(reader.is_alive())
             self.assertEqual(engine._received_update, 3)
-            self.assertEqual(jumps, [(4, 0.25), (8, 0.75)])
+            self.assertEqual(jumps, [(4, 0.25), (8, 0.75), (-8, 0.75)])
             self.assertEqual(engine.master_gain, 0.75)
         finally:
             with engine.state_lock:

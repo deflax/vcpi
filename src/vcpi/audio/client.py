@@ -285,10 +285,6 @@ class RemoteAudioEngine:
                         if track is not None and track.generation == generation:
                             apply_deck_status(track, status)
                             changed_tracks.add(index)
-                    elif kind == "deck_jump" and notify_jump is not None:
-                        if jumps is None:
-                            jumps = []
-                        jumps.append(update)
                     elif kind == "track":
                         _, index, fields = update
                         track = self.tracks[index]
