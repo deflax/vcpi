@@ -71,6 +71,10 @@ def git_paths(root, *args):
     return [Path(os.fsdecode(path)) for path in git(root, *args).split(b"\0") if path]
 
 
+def git_dir(root):
+    return Path(os.fsdecode(git(root, "rev-parse", "--absolute-git-dir").rstrip(b"\n")))
+
+
 def head(root):
     return git(root, "rev-parse", "HEAD").decode("ascii").strip()
 
@@ -194,7 +198,7 @@ class Checkout:
 
     def __init__(self, root, backup):
         self.root = root
-        self.gitdir = Path(os.fsdecode(git(root, "rev-parse", "--absolute-git-dir").rstrip(b"\n")))
+        self.gitdir = git_dir(root)
         # A legacy ~/vcpi symlink may put the worktree on a different
         # filesystem from the backups. Keep atomic renames and links local.
         self.stage = self.gitdir / f"vcpi-{backup.name}"
@@ -572,7 +576,15 @@ class Deployment:
 
     def recover(self, root, *, stop=True):
         state = self.pending.read_text().strip()
-        if state != "preparing":
+        staged = re.fullmatch(r"preparing (vcpi-snapshot-[a-zA-Z0-9_-]+)", state)
+        if staged:
+            # Creation and cleanup can both be interrupted. Only remove the
+            # directory named by this transaction, never other Git work.
+            stage = git_dir(root) / staged[1]
+            if stage.exists():
+                shutil.rmtree(stage)
+            sync_directory(stage.parent)
+        elif state != "preparing":
             # A complete, synced snapshot precedes this marker. Recovery is
             # itself replayable: never replace the snapshot while it is pending.
             if stop:
@@ -590,7 +602,7 @@ class Deployment:
             raise
         self.pending.unlink()
         sync_directory(self.store)
-        if state != "preparing":
+        if not staged and state != "preparing":
             shutil.rmtree(checkout_state.stage)
 
     def recover_pending(self, root):
@@ -623,12 +635,12 @@ class Deployment:
             service("stop")
             backup = self.save(root, current)
             checkout_state = Checkout(root, backup)
+            if os.path.lexists(checkout_state.stage):
+                raise FileExistsError(checkout_state.stage)
+            # Persist the unique name before even creating the staging tree.
+            self.mark_pending(f"preparing {checkout_state.stage.name}")
             checkout_state.stage.mkdir(mode=0o700)
-            try:
-                checkout_state.prepare(current, target, backup, restore)
-            except BaseException:
-                shutil.rmtree(checkout_state.stage)
-                raise
+            checkout_state.prepare(current, target, backup, restore)
             # Persist the Git state, assets, session and native binary before
             # authorizing any changes to the checkout or runtime.
             os.sync()

@@ -26,6 +26,12 @@ script, home, target, action = sys.argv[1:]
 ns = runpy.run_path(script)["main"].__globals__
 deployment = ns["Deployment"](Path(home))
 run = ns["run"]
+prepare = ns["Checkout"].prepare
+def stage_files(self, *args):
+    prepare(self, *args)
+    if action == "prepare":
+        os._exit(77)
+ns["Checkout"].prepare = stage_files
 replace = ns["Checkout"].replace
 def switch_file(self, path, old, new, reverse):
     replace(self, path, old, new, reverse)
@@ -217,6 +223,25 @@ class PiUpdaterTests(unittest.TestCase):
             (sys.executable, "-c", CRASH_DRIVER, str(SCRIPT), str(self.home), target, action),
             capture_output=True, text=True,
         )
+
+    def test_interrupted_preparation_reclaims_only_its_staged_files(self):
+        self.install_checkout()
+        other = self.root / ".git/vcpi-snapshot-other/files"
+        self.write(other, "unrelated")
+        target = self.commit("target")
+        failed = self.interrupt(target, "prepare")
+        self.assertEqual(failed.returncode, 77, failed.stderr)
+        self.assertFalse(self.install.can_start())
+        stage, = (self.root / ".git").glob("vcpi-snapshot-*/incoming/src/vcpi/version")
+        self.assertEqual(stage.read_text(), "target")
+        with patch.dict(self.script, wait_for_status=lambda timeout: self.fail("no status")):
+            with self.assertRaisesRegex(AssertionError, "no status"):
+                self.install.rollback()
+        self.assertFalse(stage.parents[3].exists())
+        self.install.rollback()
+        self.assertTrue(self.install.can_start())
+        self.assertEqual(other.read_text(), "unrelated")
+        self.assertEqual(self.version(), "base")
 
     def test_interrupted_checkout_replays_mixed_tree_and_own_git_locks(self):
         self.install_checkout()
