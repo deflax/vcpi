@@ -18,9 +18,11 @@ struct StereoChannels {
         return {pair[0] - 1, pair[1] - 1};
     }
 };
+enum class OutputRole { master, cueClock, cueReader };
 struct OutputRouting {
     StereoChannels master{0, 1}, cue{};
     bool cueOnly() const noexcept { return !master.active() && cue.active(); }
+    OutputRole role() const noexcept { return cueOnly() ? OutputRole::cueClock : OutputRole::master; }
     int minimumWidth() const noexcept { return 1 + std::max({1, master.left, master.right, cue.left, cue.right}); }
     static OutputRouting from(std::optional<ChannelPair> master, std::optional<ChannelPair> cue) {
         OutputRouting routing{master ? StereoChannels::from(*master) : StereoChannels{},
@@ -50,7 +52,7 @@ struct OutputFormat {
 // PortAudio must be initialized by the caller in its own process.
 int namedOutput(const std::string& name, const std::string& backend);
 OutputFormat openOutput(PaStream** stream, PaStreamParameters& output, int minimumWidth,
-                        double graphRate, int frames, bool cueOnly, PaStreamCallback* callback, void* context);
+                        double graphRate, int frames, OutputRole role, PaStreamCallback* callback, void* context);
 
 inline float cueSample(float focused, float focusGain, float master, float masterGain) noexcept {
     const float mixed = (std::isfinite(focused) ? focused * focusGain : 0.0f) + master * masterGain;

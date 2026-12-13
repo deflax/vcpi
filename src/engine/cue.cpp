@@ -193,7 +193,7 @@ void CueOutput::start(int /*deviceIndex*/, const std::string& expectedName, Chan
         PaStreamParameters output{};
         output.device = namedOutput(expectedName, backend);
         const auto format = openOutput(&stream, output, std::max(pair[0], pair[1]), masterRate, frames,
-                                       true, &CueOutput::callback, this);
+                                       OutputRole::cueReader, &CueOutput::callback, this);
         sampleRate = format.rate;
         blockPeriodMs = format.period * 1000.0 / sampleRate;
         ratio = masterRate / sampleRate;

@@ -232,7 +232,7 @@ class NativeOutputRoutingTests(unittest.TestCase):
         np.testing.assert_array_equal(engine.render_block(*routes), 0)
         self.assertEqual(transport.stats()["misses"], misses)
 
-    def test_cue_period_must_fit_one_graph_block(self):
+    def test_only_graph_driving_cue_period_must_fit_one_graph_block(self):
         engine = self.native.Engine(192000, 4)
         self.addCleanup(engine.shutdown)
         # One 44.1 kHz frame spans more than four graph frames. At 48 kHz
@@ -242,6 +242,24 @@ class NativeOutputRoutingTests(unittest.TestCase):
         block = engine.render_block(None, (1, 2), output_rate=48000)
         self.assertEqual(block.shape, (1, 2))
         self.assertAlmostEqual(engine.stats()["block_period_ms"], 1000 / 48000)
+
+        # A separate 44.1 kHz reader needs more than a graph block even
+        # for one output frame, but does not request work from the graph.
+        phones = self.native.CueBuffer(str(self.root / "phones.mmap"), 4, True)
+        engine.stop()
+        engine.attach_cue(phones)
+        transport = self.native.Transport(str(self.root / "small.mmap"), 4, True)
+        plugin = self.native.Plugin(self.catalog, 192000, 4, "deck")
+        runner = self.native.TrackRunner(transport, plugin, 192000, 4)
+        self.addCleanup(runner.shutdown)
+        engine.attach(0, transport)
+        engine.set_cue(0, 1, 0)
+        for _ in range(32):
+            engine.render_block()
+            runner.barrier()
+        frame = phones.read_block(1, ratio=192000 / 44100)
+        self.assertGreater(frame[0, 0], 0)
+        self.assertLess(frame[0, 1], 0)
 
     def test_cue_only_resamples_finished_mix_without_reclocking_tracks(self):
         transport, runner = self.track(0)

@@ -20,23 +20,29 @@ void checkPa(PaError error, const char* operation) {
 float finiteOrZero(float sample) noexcept {
     return std::isfinite(sample) ? sample : 0.0f;
 }
-void validateOutputRate(double rate, double graphRate, int frames, bool cueOnly) {
+void validateOutputRate(double rate, double graphRate, int frames, OutputRole role) {
     validateAudio(rate, frames);
-    if (!cueOnly && rate != graphRate)
+    if (role == OutputRole::master && rate != graphRate)
         throw std::invalid_argument("Master output requires the graph sample rate");
 }
+constexpr unsigned long cuePeriod(double graphRate, int frames, double rate, OutputRole role) {
+    // Only the graph clock must leave time between successive render requests.
+    // An independent ring reader can consume multiple graph blocks per frame.
+    const auto period = static_cast<unsigned long>(frames * rate / graphRate);
+    return role == OutputRole::cueReader ? std::max(1UL, period) : period;
+}
+static_assert(cuePeriod(192000, 4, 44100, OutputRole::cueClock) == 0);
+static_assert(cuePeriod(192000, 4, 44100, OutputRole::cueReader) == 1);
 // Both cue sinks negotiate the same rates. Offline rendering supplies the
 // device's accepted rate instead of opening a PortAudio stream.
 template<typename Accept>
-std::optional<OutputFormat> selectOutputFormat(double graphRate, int frames, bool cueOnly, Accept accept) {
+std::optional<OutputFormat> selectOutputFormat(double graphRate, int frames, OutputRole role, Accept accept) {
     const OutputFormat native{graphRate, static_cast<unsigned long>(frames)};
     if (accept(native)) return native;
-    if (cueOnly) {
+    if (role != OutputRole::master) {
         for (const double rate : {48000.0, 44100.0}) {
             if (rate == graphRate) continue;
-            // Round down: two graph requests in one callback would give
-            // isolated renderers no time to answer the first one.
-            const OutputFormat alternate{rate, static_cast<unsigned long>(frames * rate / graphRate)};
+            const OutputFormat alternate{rate, cuePeriod(graphRate, frames, rate, role)};
             if (alternate.period != 0 && accept(alternate)) return alternate;
         }
     }
@@ -70,7 +76,7 @@ int namedOutput(const std::string& name, const std::string& backend) {
     return match;
 }
 OutputFormat openOutput(PaStream** stream, PaStreamParameters& output, int minimumWidth,
-                        double graphRate, int frames, bool cueOnly, PaStreamCallback* callback, void* context) {
+                        double graphRate, int frames, OutputRole role, PaStreamCallback* callback, void* context) {
     const auto* device = Pa_GetDeviceInfo(output.device);
     if (!device || minimumWidth > device->maxOutputChannels)
         throw std::invalid_argument("Selected output channels are unavailable on this device");
@@ -79,7 +85,7 @@ OutputFormat openOutput(PaStream** stream, PaStreamParameters& output, int minim
     // Some devices require the full interface width. Prefer the narrowest
     // supported format that includes every requested channel.
     PaError last = paInvalidChannelCount;
-    auto format = selectOutputFormat(graphRate, frames, cueOnly, [&](OutputFormat candidate) {
+    auto format = selectOutputFormat(graphRate, frames, role, [&](OutputFormat candidate) {
         for (int count = minimumWidth; count <= device->maxOutputChannels; ++count) {
             output.channelCount = count;
             last = Pa_IsFormatSupported(nullptr, &output, candidate.rate);
@@ -95,13 +101,13 @@ OutputFormat openOutput(PaStream** stream, PaStreamParameters& output, int minim
         return false;
     });
     if (!format)
-        throw std::runtime_error(std::string(cueOnly ? "No compatible cue output format: " : "Open output stream: ")
+        throw std::runtime_error(std::string(role == OutputRole::master ? "Open output stream: " : "No compatible cue output format: ")
                                  + Pa_GetErrorText(last));
     const auto* info = Pa_GetStreamInfo(*stream);
     if (!info) throw std::runtime_error("Output stream has no sample rate");
-    validateOutputRate(info->sampleRate, graphRate, frames, cueOnly);
+    validateOutputRate(info->sampleRate, graphRate, frames, role);
     // The device's actual rate may differ from the one requested above.
-    if (format->period * graphRate > frames * info->sampleRate)
+    if (role != OutputRole::cueReader && format->period * graphRate > frames * info->sampleRate)
         throw std::invalid_argument("Output period exceeds one graph block");
     format->rate = info->sampleRate;
     return *format;
@@ -460,7 +466,7 @@ void Engine::start(int deviceIndex, const std::string& deviceName, const std::st
     output.device = selected;
     try {
         prepareOutput(openOutput(&stream, output, routes.minimumWidth(), sampleRate, frames,
-                                 routes.cueOnly(), &Engine::callback, this));
+                                 routes.role(), &Engine::callback, this));
     } catch (...) {
         if (stream) stopUnlocked();
         throw;
@@ -786,8 +792,8 @@ std::vector<float> Engine::renderBlock(OutputRouting routes, std::optional<doubl
     checkOperational();
     if (running.load(std::memory_order_acquire)) throw std::runtime_error("Offline rendering requires stopped output");
     const auto rate = outputRate.value_or(sampleRate);
-    validateOutputRate(rate, sampleRate, frames, routes.cueOnly());
-    const auto format = selectOutputFormat(sampleRate, frames, routes.cueOnly(),
+    validateOutputRate(rate, sampleRate, frames, routes.role());
+    const auto format = selectOutputFormat(sampleRate, frames, routes.role(),
                                            [rate](OutputFormat candidate) { return candidate.rate == rate; });
     if (!format) throw std::invalid_argument("Unsupported sample rate for selected output routes");
     if (rate != outputFormat.rate) prepareOutput(*format);
