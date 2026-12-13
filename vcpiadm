@@ -2,6 +2,8 @@
 """Update a provisioned Raspberry Pi in place by Git tag or commit."""
 
 import argparse
+from contextlib import contextmanager
+import ctypes
 import errno
 import fcntl
 import filecmp
@@ -35,6 +37,51 @@ SERVICE_GUARD = "/usr/bin/python3 -I /usr/local/bin/vcpiadm --can-start"
 
 def run(*args, cwd=None):
     subprocess.run(args, cwd=cwd, check=True)
+
+
+def _supervise(args, cwd, mask):
+    # Keep a copy of the transaction's open lock descriptions outside both
+    # vcpiadm and the installer. pip/build scripts close inherited descriptors
+    # when spawning tools, and may exit before those tools finish writing.
+    code = 1
+    try:
+        os.setsid()
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        if sys.platform == "linux":
+            # Adopt orphaned grandchildren, including on older releases
+            # whose build scripts know nothing about updater locks.
+            prctl = ctypes.CDLL(None, use_errno=True).prctl
+            PR_SET_CHILD_SUBREAPER = 36
+            if prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+                raise OSError(ctypes.get_errno(), "Cannot supervise installer")
+        code = subprocess.call(args, cwd=cwd)
+        while True:
+            try:
+                _, status = os.wait()
+            except ChildProcessError:
+                break
+            code = code or os.waitstatus_to_exitcode(status)
+    except OSError as exc:
+        code = 1
+        print(f"vcpiadm: {exc}", file=sys.stderr, flush=True)
+    finally:
+        os._exit(code if code >= 0 else 128 - code)
+
+
+def run_installer(*args, cwd):
+    # A handled interrupt must not start in-process rollback while the
+    # installer is still writing, either.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+    try:
+        pid = os.fork()
+        if pid == 0:
+            _supervise(args, cwd, mask)
+        _, status = os.waitpid(pid, 0)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+    code = os.waitstatus_to_exitcode(status)
+    if code:
+        raise subprocess.CalledProcessError(code, args)
 
 
 def service(action):
@@ -139,7 +186,7 @@ def sync_python(root):
     for _, saved in inputs:
         saved.unlink(missing_ok=True)
     sync_directory(venv)
-    run(venv / "bin/python", "-m", "pip", "install", "-e", ".", cwd=root)
+    run_installer(venv / "bin/python", "-m", "pip", "install", "-e", ".", cwd=root)
     for source, saved in inputs:
         shutil.copyfile(source, saved)
 
@@ -402,10 +449,10 @@ def save_fetch_base(root, backup):
 
 
 def configure_fetch(root, build, base, *, offline):
-    run("cmake", "-S", root / "src/engine", "-B", build,
-        "-DCMAKE_BUILD_TYPE=Release", f"-DPython_EXECUTABLE={root / '.venv/bin/python'}",
-        f"-DFETCHCONTENT_BASE_DIR:PATH={base}",
-        f"-DFETCHCONTENT_FULLY_DISCONNECTED:BOOL={'ON' if offline else 'OFF'}", cwd=root)
+    run_installer("cmake", "-S", root / "src/engine", "-B", build,
+                  "-DCMAKE_BUILD_TYPE=Release", f"-DPython_EXECUTABLE={root / '.venv/bin/python'}",
+                  f"-DFETCHCONTENT_BASE_DIR:PATH={base}",
+                  f"-DFETCHCONTENT_FULLY_DISCONNECTED:BOOL={'ON' if offline else 'OFF'}", cwd=root)
 
 
 def prepare_native_cache(root, backup, *, restoring=False, departing=None, current=None):
@@ -439,7 +486,7 @@ def sync_native(root, backup, *, departing=None, current=None):
     saved = list((backup / "native").glob(NATIVE_GLOB)) if backup else []
     if not saved:
         prepare_native_cache(root, backup, departing=departing, current=current)
-        run(root / ".venv/bin/python", "build_native.py", cwd=root)
+        run_installer(root / ".venv/bin/python", "build_native.py", cwd=root)
         return
     for binary in package.glob(NATIVE_GLOB):
         binary.unlink()
@@ -503,6 +550,16 @@ class Deployment:
         self.session = home / ".config/vcpi/session.json"
         self.previous = self.store / "previous"
         self.pending = self.store / "pending"
+
+    @contextmanager
+    def transaction(self):
+        self.store.mkdir(mode=0o700, exist_ok=True)
+        with (self.store / "lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError("Another vcpi update is already running") from None
+            yield self.live.resolve()
 
     def can_start(self):
         if not self.pending.exists():
@@ -670,20 +727,21 @@ class Deployment:
         print(f"vcpi now runs at {target}" + (" (restored saved files)" if restore else ""))
 
     def update(self, repo, revision):
-        root = self.live.resolve()
-        self.recover_pending(root)
-        if not (root / ".venv/bin/python").is_file():
-            raise RuntimeError(f"No provisioned vcpi installation at {self.live}")
-        target = (resolve_revision(root, repo, revision) if (root / ".git").exists()
-                  else import_image(root, repo, revision))
-        self.switch(root, target)
+        with self.transaction() as root:
+            self.recover_pending(root)
+            if not (root / ".venv/bin/python").is_file():
+                raise RuntimeError(f"No provisioned vcpi installation at {self.live}")
+            target = (resolve_revision(root, repo, revision) if (root / ".git").exists()
+                      else import_image(root, repo, revision))
+            self.switch(root, target)
 
     def rollback(self):
-        if self.recover_pending(self.live.resolve()):
-            return
-        if not self.previous.is_file():
-            raise RuntimeError("No previous revision is available for rollback")
-        self.switch(self.live.resolve(), self.previous.read_text().strip())
+        with self.transaction() as root:
+            if self.recover_pending(root):
+                return
+            if not self.previous.is_file():
+                raise RuntimeError("No previous revision is available for rollback")
+            self.switch(root, self.previous.read_text().strip())
 
 
 def main():
@@ -710,16 +768,10 @@ def main():
     signal.signal(signal.SIGTERM, interrupt)
     deployment = Deployment(Path("/home/pi"), args.startup_timeout)
     try:
-        deployment.store.mkdir(mode=0o700, exist_ok=True)
-        with (deployment.store / "lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise RuntimeError("Another vcpi update is already running") from None
-            if args.rollback:
-                deployment.rollback()
-            else:
-                deployment.update(args.repo, args.revision)
+        if args.rollback:
+            deployment.rollback()
+        else:
+            deployment.update(args.repo, args.revision)
     except (OSError, RuntimeError, subprocess.CalledProcessError, KeyboardInterrupt) as exc:
         print(f"vcpiadm: {exc or 'interrupted'}", file=sys.stderr)
         return 1

@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Any
 import unittest
 from unittest.mock import patch
@@ -59,6 +60,8 @@ def command(*args, cwd=None):
     else:
         run(*args, cwd=cwd)
 ns.update(run=command, service=lambda action: None, wait_for_status=status, ensure_service_guard=lambda **kw: None)
+if action != "installer":
+    ns["run_installer"] = command
 if action == "recover":
     deployment.rollback()
 else:
@@ -98,7 +101,7 @@ class PiUpdaterTests(unittest.TestCase):
         self.installs = []
         self.fail_build = None
         self.real_build = False
-        services = patch.dict(self.script, run=self.run_command, service=self.service,
+        services = patch.dict(self.script, run=self.run_command, run_installer=self.run_command, service=self.service,
                               wait_for_status=lambda timeout: None, ensure_service_guard=lambda **kw: None)
         services.start()
         self.addCleanup(services.stop)
@@ -223,6 +226,53 @@ class PiUpdaterTests(unittest.TestCase):
             (sys.executable, "-c", CRASH_DRIVER, str(SCRIPT), str(self.home), target, action),
             capture_output=True, text=True,
         )
+
+    def interrupt_installer(self, name):
+        self.install_checkout()
+        writer = """\
+from pathlib import Path
+import sys
+Path("writing").touch()
+sys.stdin.readline()
+Path("src/vcpi/_vcpi_native_probe.so").write_text("late write")
+"""
+        if name == "pip.py":
+            self.write(self.remote / "requirements.txt", "target-deps\n")
+        elif sys.platform == "linux":
+            # The build wrapper exits, but a compiler with no inherited
+            # updater descriptors is still writing to the installation.
+            writer = f"import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', {writer!r}])"
+        self.write(self.remote / name, writer)
+        target = self.commit("target")
+        updater = subprocess.Popen(
+            (sys.executable, "-c", CRASH_DRIVER, str(SCRIPT), str(self.home), target, "installer"),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        try:
+            deadline = time.monotonic() + 5
+            while not (self.root / "writing").exists():
+                self.assertIsNone(updater.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            updater.kill()
+            updater.wait(timeout=5)
+            with self.assertRaisesRegex(RuntimeError, "Another vcpi update"):
+                self.install.rollback()
+            self.assert_revision(target)
+        finally:
+            if updater.poll() is None:
+                updater.kill()
+            updater.communicate(input="finish\n", timeout=5)
+        self.assertEqual(self.binary.read_text(), "late write")
+        self.install.rollback()
+        self.assert_revision(self.base)
+        self.assertEqual(self.binary.read_text(), "base")
+
+    def test_pip_excludes_recovery_after_updater_is_killed(self):
+        self.interrupt_installer("pip.py")
+
+    def test_native_writer_excludes_recovery_after_updater_is_killed(self):
+        self.interrupt_installer("build_native.py")
 
     def test_interrupted_preparation_reclaims_only_its_staged_files(self):
         self.install_checkout()
