@@ -172,15 +172,15 @@ class TrackWorker:
         if reply.get("deck") is not None:
             apply_deck_status(self.track, reply["deck"])
 
-    def request(self, operation, *, wait_hook=None, admit_effect=None, **arguments):
+    def request(self, operation, *, wait_hook=None, admit_plugin=None, **arguments):
         self._assert_main()
         if self._closed or self.failure is not None:
             raise TrackProcessError(self.failure or "track process is shut down")
         if self._rpc_active:
             raise RuntimeError("track requests cannot be nested")
         message = {"operation": operation, "arguments": arguments}
-        if admit_effect is not None:
-            message["operation"] = "stage_effect"
+        if admit_plugin is not None:
+            message["stage_plugin"] = True
         data = (encode_native_message(message, CONTROL_LIMIT)
                 if operation == "load_plugin_state" else
                 encode_deck_message(message, CONTROL_LIMIT)
@@ -190,19 +190,25 @@ class TrackWorker:
         try:
             reply = self._exchange(data, timeout,
                                    self._wait_hook if wait_hook is None else wait_hook)
-            if "proposed_effect" in reply:
-                proposal = reply["proposed_effect"]
+            if "proposed_plugin" in reply:
+                proposal = reply["proposed_plugin"]
                 commit = False
                 try:
-                    admit_effect(proposal)
+                    admit_plugin(proposal)
                     commit = True
                 finally:
-                    # Even a rejected proposal needs an ACK so the worker
-                    # releases it and the channel stays in sync. No updates
-                    # can overtake the exact snapshot just admitted.
-                    reply = self._exchange(_encode(commit, CONTROL_LIMIT), PARAMETER_TIMEOUT, None)
-                self._accept(reply)
-                self.track.effects.append(proposal)
+                    # Rejection must finish rollback before the next request.
+                    # No updates can overtake the exact snapshot just admitted.
+                    rollback = not commit and operation == "load_plugin_state"
+                    reply = self._exchange(_encode(commit, CONTROL_LIMIT),
+                                           timeout if rollback else PARAMETER_TIMEOUT, None)
+                    self._accept(reply)
+                if operation == "load_effect":
+                    self.track.effects.append(proposal)
+                elif (fx_index := arguments.get("fx_index")) is None:
+                    self.track.plugin = proposal
+                else:
+                    self.track.effects[fx_index] = proposal
                 return reply
             self._accept(reply)
             return reply

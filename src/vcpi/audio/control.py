@@ -444,8 +444,8 @@ class AudioEngine:
         self._submit_control(
             "deck_clock", (track_index, bpm, beat, sampled_at, generation), False)
 
-    def load_plugin_state(self, track_index, state, fx_index=None):
-        """Restore an opaque chunk on its native control owner."""
+    def load_plugin_state(self, track_index, state, fx_index=None, *, admit=None):
+        """Restore a chunk, retaining a local rollback point until metadata admission."""
         from vcpi.state_transport import validate_native_state
 
         validate_native_state(state)
@@ -470,7 +470,17 @@ class AudioEngine:
             plugin = track.plugin
         if self.runner is not None:
             self.runner.barrier()
+        previous = plugin.get_state() if admit is not None else None
         plugin.load_saved_state(state)
+        if admit is not None:
+            accepted = False
+            try:
+                accepted = admit(plugin)
+            finally:
+                if not accepted:
+                    plugin.load_saved_state(previous)
+                    if hasattr(plugin, "_refresh_metadata"):
+                        plugin._refresh_metadata()
 
     def set_track_state(self, track_index, **fields):
         return self._submit_control("track", (track_index, fields), True)

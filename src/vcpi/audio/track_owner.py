@@ -117,19 +117,26 @@ def _watch_parent(lifeline, transport_path, stopping):
             watched.remove(lifeline)
 
 
-def _stage_effect(owner, index, arguments, control):
-    # Keep the candidate on the call stack until the parent admits the
-    # combined snapshot. Rejection or disconnection releases it here.
-    def admit(plugin):
-        proposal = _capture_native_plugin(plugin, {}, {})
-        try:
-            data = _encode({"proposed_effect": proposal}, STATE_LIMIT)
-        except TrackProcessError as error:
-            raise ValueError(f"effect metadata exceeds {STATE_LIMIT} bytes") from error
-        send_frame(control, data, STATE_LIMIT)
-        return receive_frame(control, CONTROL_LIMIT) is True
+def _stage_plugin(owner, index, operation, arguments, control):
+    # Keep a new insert or the pre-restore native chunk local until the
+    # output owner admits the combined metadata.
+    values, readers = {}, {}
 
-    owner.load_effect(track_index=index, admit=admit, **arguments)
+    def admit(plugin):
+        proposal = _capture_native_plugin(plugin, values, readers)
+        try:
+            data = _encode({"proposed_plugin": proposal}, STATE_LIMIT)
+        except TrackProcessError as error:
+            raise ValueError(f"plugin metadata exceeds {STATE_LIMIT} bytes") from error
+        send_frame(control, data, STATE_LIMIT)
+        if receive_frame(control, CONTROL_LIMIT) is not True:
+            return False
+        owner.engine.parameter_values.update(values)
+        owner.engine.parameter_readers.update(readers)
+        return True
+
+    load = owner.engine.load_plugin_state if operation == "load_plugin_state" else owner.load_effect
+    load(track_index=index, admit=admit, **arguments)
     return {"ok": True}
 
 
@@ -329,8 +336,8 @@ def _serve_track(sample_rate, frames, index, operation, arguments,
                 owner.engine.runner.barrier()
                 runner = owner.engine.runner
                 try:
-                    if operation == "stage_effect":
-                        reply = _stage_effect(owner, index, request["arguments"], control)
+                    if request.get("stage_plugin"):
+                        reply = _stage_plugin(owner, index, operation, request["arguments"], control)
                     else:
                         reply = _execute(owner, index, operation, request["arguments"])
                 finally:

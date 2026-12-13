@@ -641,33 +641,49 @@ class _OwnerRuntime:
         self.epoch = state["epoch"]
         return reply
 
-    def _load_insert(self, track_index, **arguments):
+    def _load_track_plugin(self, operation, track_index, **arguments):
         worker = self._track_worker(track_index)
         reply = None
 
-        def admit(effect):
+        def admit(plugin):
             nonlocal reply
             self.engine.apply_pending_controls()
             self.send_updates()
             state = self.snapshot()
-            state["tracks"][track_index]["effects"].append(effect)
-            reply = self._admit_state(state)
+            track = state["tracks"][track_index]
+            if operation == "load_effect":
+                track["effects"].append(plugin)
+            elif (fx_index := arguments.get("fx_index")) is None:
+                track["plugin"] = plugin
+            else:
+                track["effects"][fx_index] = plugin
+            reply = self._admit_state(state, plugin if operation == "load_plugin_state" else None)
 
-        worker.request("load_effect", wait_hook=self.service_wait, admit_effect=admit, **arguments)
+        worker.request(operation, wait_hook=self.service_wait, admit_plugin=admit, **arguments)
         self.epoch += 1
         return reply
 
-    def _load_master_effect(self, arguments):
+    def _load_master_plugin(self, operation, arguments):
         state = self.snapshot(inspect_master=True)
+        values, readers = {}, {}
 
         def admit(effect):
             # Do not publish the new list to the cache until native commit.
-            state["master_effects"] = [*self.master_snapshots, capture_plugin(effect, {}, {})]
+            plugin = capture_plugin(effect, values, readers)
+            state["master_effects"] = self.master_snapshots.copy()
+            if operation == "load_effect":
+                state["master_effects"].append(plugin)
+            else:
+                state["master_effects"][arguments["fx_index"]] = plugin
             # Restart can change the device metadata or add an error.
-            self._admit_state(state, reserve=CONTROL_LIMIT)
+            result = plugin if operation == "load_plugin_state" else None
+            self._admit_state(state, result, reserve=CONTROL_LIMIT)
             return True
 
-        self.owner.load_effect(admit=admit, **arguments)
+        load = self.engine.load_plugin_state if operation == "load_plugin_state" else self.owner.load_effect
+        load(admit=admit, **arguments)
+        self.engine.parameter_values.update(values)
+        self.engine.parameter_readers.update(readers)
         self.master_snapshots = state["master_effects"]
         return state
 
@@ -680,12 +696,10 @@ class _OwnerRuntime:
             with self.engine.edit_effects():
                 self.engine.apply_pending_controls()
                 self.send_updates()
-                if operation == "load_effect":
-                    state = self._load_master_effect(arguments)
+                if operation in {"load_effect", "load_plugin_state"}:
+                    state = self._load_master_plugin(operation, arguments)
                 else:
-                    if operation == "load_plugin_state":
-                        self.engine.load_plugin_state(**arguments)
-                    elif not capture:
+                    if not capture:
                         getattr(self.owner, operation)(**arguments)
                     state = self.snapshot(inspect_master=True, capture_native_state=capture)
         except Exception as error:
@@ -781,8 +795,8 @@ class _OwnerRuntime:
             self.refresh_generations()
             retired.render_owner.shutdown()
             return self.state_reply()
-        if operation == "load_effect" and arguments.get("track_index") is not None:
-            return self._load_insert(**arguments)
+        if operation in {"load_effect", "load_plugin_state"} and arguments.get("track_index") is not None:
+            return self._load_track_plugin(operation, **arguments)
         if operation == "remove_effect" and arguments.get("track_index") is not None:
             index = arguments["track_index"]
             forwarded = {key: value for key, value in arguments.items() if key != "track_index"}
@@ -790,13 +804,6 @@ class _OwnerRuntime:
             return self.state_reply()
         if operation in {"update_deck_catalog", "sort_deck"}:
             return self._edit_catalog(operation, **arguments)
-        if operation == "load_plugin_state":
-            index = arguments.get("track_index")
-            if index is not None:
-                forwarded = {key: value for key, value in arguments.items()
-                             if key != "track_index"}
-                result = self.track_request(index, operation, **forwarded)
-                return self.state_reply(result)
         if operation == "sync_state":
             if self.engine.running:
                 self.engine.flush_controls()

@@ -22,7 +22,7 @@ from vcpi.audio.control import AudioEngine
 from vcpi.audio.owner import _OwnerRuntime, _audio_owner
 from vcpi.audio.protocol import AudioProcessError, owner_timeout
 from vcpi.audio.track_client import TrackWorker
-from vcpi.audio.track_owner import _execute
+from vcpi.audio.track_owner import _execute, _track_owner
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.benchmark import snapshot_issues
 from vcpi.host import VcpiCore
@@ -66,6 +66,26 @@ def _partial_status(rate, frames, index, operation, arguments, path, control, li
             break
 
 
+def _variable_plugin(path, *args):
+    plugin = SimpleNamespace(name=path, native=object(), parameters={})
+
+    def restore(state):
+        plugin.descriptive_name = "x" * 100000 if state == b"grown" else state.decode()
+        plugin.get_state = lambda: state
+
+    plugin.load_saved_state = restore
+    restore(b"original")
+    return plugin
+
+
+def _variable_track_owner(*args):
+    with patch("vcpi.audio.control.require_native"), \
+         patch("vcpi.audio.backend.require_native"), \
+         patch("vcpi.audio.plugin_host.PluginHost._resolve_cardinal_path", return_value="variable"), \
+         patch("vcpi.audio.plugin_host.NativePlugin", side_effect=_variable_plugin):
+        _track_owner(*args)
+
+
 def _device_owner(rate, frames, health, control, inputs, updates, cancelled, output, block=None):
     """Run the real dispatcher and host with only driver and plugin boundaries replaced."""
     stats = {"running": False, "realtime": {}}
@@ -88,18 +108,27 @@ def _device_owner(rate, frames, health, control, inputs, updates, cancelled, out
             raise RuntimeError("abort and close succeeded")
 
     def effect(path, *args):
+        if path == "variable":
+            return _variable_plugin(path)
+        if path == "padding":
+            return SimpleNamespace(name=path, native=object(), descriptive_name="y" * 40000,
+                                   parameters={}, get_state=lambda: b"padding")
         return SimpleNamespace(name=path, native=object(), amount=0.25,
                                descriptive_name="x" * 140000 if path == "huge" else path,
                                parameters={"amount": ParameterSnapshot()},
                                get_state=lambda: b"x" * (8192 if path == "large" else 1))
 
     with patch("vcpi.audio.control.require_native") as backend, \
+         patch("vcpi.audio.backend.require_native") as tracks, \
+         patch("vcpi.audio.track_client._track_owner", _variable_track_owner), \
          patch("vcpi.audio.backend.discover_devices", return_value=[]) as discover, \
          patch("vcpi.audio.plugin_host.NativePlugin", side_effect=effect), \
          patch("vcpi.state_transport.NATIVE_MESSAGE_LIMIT", 4096), \
          patch("vcpi.audio.owner.STATE_LIMIT", 128 * 1024), \
          patch("vcpi.audio.owner.INPUT_BARRIER_TIMEOUT", 0.1):
         backend.return_value.OwnershipError = OSError
+        tracks.return_value.Transport.return_value.stats.return_value = dict(
+            progress=0, misses=0, realtime={}, sequence=0, submitted=0, midi_consumed=0, midi_sent=0)
         device = backend.return_value.Engine.return_value
         device.stats.return_value = stats
         device.start.side_effect = start
@@ -569,6 +598,32 @@ class OwnerDispatchTests(unittest.TestCase):
         engine.request("load_effect", path="small")
         self.assertEqual([fx.name for fx in engine.master_effects], ["original", "small"])
         self.assertEqual(engine.master_effects[0].token, token)
+
+    def test_oversized_restore_rolls_back_native_state_and_preserves_owner(self):
+        engine = self.engine
+        engine.request("restore_patch", track_index=0, path="variable", source_type="vcv")
+        engine.request("load_effect", path="variable", track_index=0)
+        engine.request("load_effect", path="variable")
+        engine.request("load_effect", path="padding")
+        engine.start()
+        targets = [(0, None, engine.tracks[0].plugin), (0, 0, engine.tracks[0].effects[0]),
+                   (None, 0, engine.master_effects[0])]
+        for index, fx_index, plugin in targets:
+            with self.subTest(index=index, fx_index=fx_index):
+                epoch = engine._epoch
+                with self.assertRaisesRegex(ValueError, "combined audio state exceeds"):
+                    engine.load_plugin_state(index, b"grown", fx_index)
+                self.assertEqual(engine._epoch, epoch)
+                self.assertTrue(engine.running)
+                self.assertEqual(engine._plugin(index, fx_index).descriptive_name, "original")
+
+        engine.request("remove_effect", track_index=None, effect_index=1)
+        chunks = engine.sync_state()
+        for index, fx_index, plugin in targets:
+            self.assertEqual(chunks[plugin.token], b"original")
+            restored = engine.load_plugin_state(index, b"accepted", fx_index)
+            self.assertEqual(restored.descriptive_name, "accepted")
+            self.assertEqual(engine._plugin(index, fx_index).descriptive_name, "accepted")
 
     def test_checkpoint_bytes_are_not_published_or_retained_after_save_failure(self):
         engine = self.engine
