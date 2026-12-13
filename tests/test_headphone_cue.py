@@ -286,6 +286,29 @@ class HeadphoneCueTests(unittest.TestCase):
                         self.assertIsNone(skipped.outputs.cue.snapshot().route)
                         skipped_engine.enqueue_cue.assert_not_called()
 
+    def test_conflicting_output_override_checkpoints_and_restores_the_set(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            path.write_text(json.dumps({
+                'version': 4,
+                'focus': 6,
+                'connections': {'audio_output': saved_route('Pi DAC')},
+                'headphone_cue': {'device': saved_route('Xone K2'), 'armed': True},
+            }))
+
+            with self.assertLogs('vcpi.main', level='WARNING'):
+                overridden = self.boot(path, MasterOwner(), '--output', 'Xone K2')
+            self.assertEqual(overridden.outputs.master_name, 'Xone K2')
+            self.assertIsNone(overridden.outputs.cue.snapshot().route)
+            overridden.shutdown()
+
+            with self.assertLogs('vcpi.sessions.persistence', level='WARNING'):
+                restored = self.boot(path, MasterOwner())
+            self.assertEqual(restored.track_focus.snapshot()[0], 5)
+            self.assertEqual(restored.outputs.master_name, 'Xone K2')
+            self.assertIsNone(restored.outputs.cue.snapshot().route)
+            self.assertEqual(restored.outputs.cue.snapshot().preferred_route, AudioRoute('Xone K2', 'ALSA'))
+
     def test_unavailable_saved_cue_leaves_master_running_and_keeps_selection(self):
         self.host.outputs.start_cue('Xone K2')
         with tempfile.TemporaryDirectory() as directory:

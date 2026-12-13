@@ -32,8 +32,6 @@ class RestoreApplyError(RuntimeError):
 def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> RestoreResult:
     """Replace the live set; track/device failures remain visible to the caller."""
     master = host.outputs.master_route if plan.keep_master else plan.master
-    if master and plan.cue and master.conflicts(plan.cue):
-        raise ValueError("headphone_cue.device channels overlap connections.audio_output")
 
     was_running = host.engine.running
     previous_master = host.outputs.preferred_master_route
