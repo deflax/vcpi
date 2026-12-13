@@ -312,7 +312,8 @@ class OutputRouting:
                     cue = None  # Keep the saved cue pending without reopening master this pass.
             else:
                 apply(master, None, "audio master")
-        if cue is not None and cue != cue_state.route:
+        # A surviving secondary still needs a primary to clock the graph.
+        if cue is not None and (cue != cue_state.route or self._primary is None):
             apply(self.master_route, cue, "audio cue")
         if errors and cue_state.preferred_route and self.cue.snapshot().route is None:
             state = self.cue.snapshot()

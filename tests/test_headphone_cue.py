@@ -548,6 +548,24 @@ class HeadphoneCueTests(unittest.TestCase):
         self.assertEqual(outputs.cue.snapshot().preferred_route, AudioRoute(new, 'ALSA', (4, 3)))
         self.assertTrue(outputs.cue.snapshot().armed)
 
+    def test_missing_master_promotes_surviving_secondary_then_rejoins_it(self):
+        outputs = self.host.outputs
+        outputs.start_cue('Xone K2', (4, 3))
+        self.engine.running = False
+        master = self.engine.audio_devices.pop(0)
+        with patch.object(cue, '_probe_devices', return_value=self.engine.audio_devices):
+            outputs.retry_pending()
+            self.assertTrue(self.engine.running)
+            self.assertEqual(self.engine.audio_output_name, 'Xone K2')
+            self.assertEqual(self.engine.pairs, (None, (4, 3)))
+            self.assertIsNone(outputs.cue._worker)
+            self.assertTrue(outputs.cue.snapshot().armed)
+            self.engine.audio_devices.append(master)
+            outputs.retry_pending()
+        self.assertEqual(outputs.master_name, 'Pi DAC')
+        self.assertIsNotNone(outputs.cue._worker)
+        self.assertEqual(outputs.cue.snapshot().route, AudioRoute('Xone K2', 'ALSA', (4, 3)))
+
     def test_failed_primary_recovery_does_not_reopen_a_running_secondary_cue(self):
         outputs = self.host.outputs
         outputs.start_cue('Xone K2')
