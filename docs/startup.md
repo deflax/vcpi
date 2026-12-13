@@ -166,7 +166,7 @@ a Turing/TURZX 3.5-inch Rev A screen (`1a86:5722`, `USB35INCHIPSV2`). The logo
 and dashboard are rotated 180° from standard landscape. If the
 screen is absent or disconnects, the daemon looks for it once a second and
 redraws the dashboard when it returns. No flag or separate driver setup is needed.
-On Linux, unplugging is detected even when the dashboard is idle, and the daemon
+Unplugging is detected even when the dashboard is idle. On Linux, the daemon
 user needs read/write access to the panel's `/dev/ttyACM*` device (usually through
 the `dialout` group or a udev rule). Only one program should drive the screen at
 a time.

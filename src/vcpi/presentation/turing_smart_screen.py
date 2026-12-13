@@ -140,7 +140,19 @@ def _usb_writer() -> Iterator[_ScreenConnection | None]:
     try:
         # Claim the CDC data interface without detaching Apple's serial driver.
         usb.util.claim_interface(device, 1)
-        yield _ScreenConnection(lambda data: device.write(0x03, data, timeout=2000))
+        next_check = float("-inf")
+
+        def check_connected() -> None:
+            nonlocal next_check
+            now = time.monotonic()
+            if now >= next_check:
+                # Standard device GET_STATUS: detect unplugging without sending
+                # a display command or touching the panel's current frame.
+                device.ctrl_transfer(0x80, 0, 0, 0, 2, timeout=500)
+                next_check = now + 1
+
+        yield _ScreenConnection(lambda data: device.write(0x03, data, timeout=2000),
+                                check_connected)
     finally:
         usb.util.dispose_resources(device)
 

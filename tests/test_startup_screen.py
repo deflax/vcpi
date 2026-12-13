@@ -8,7 +8,7 @@ import unittest
 from contextlib import contextmanager
 from threading import Event, Thread
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from vcpi.audio.cue import CueStatus
 from vcpi.models import ScreenPages, TrackFocus
@@ -19,6 +19,7 @@ from vcpi.presentation.turing_smart_screen import (
     _send_logo,
     _serial_writer,
     _show_dashboard,
+    _usb_writer,
 )
 
 
@@ -173,6 +174,35 @@ class StartupScreenTests(unittest.TestCase):
                     self.assertRaisesRegex(OSError, "serial port disconnected"):
                 with _serial_writer() as screen:
                     _show_dashboard(len, _deck_host(), stopping, screen.check_connected)
+
+    def test_idle_usb_dashboard_detects_unplug_without_another_frame(self):
+        now = 0.0
+        stopping = Event()
+        device = Mock()
+        device.write.side_effect = lambda _, data, **kwargs: len(data)
+
+        def get_status(*args, **kwargs):
+            if now >= 1:
+                raise OSError(errno.ENODEV, "USB screen disconnected")
+            return bytes(2)
+
+        def wait(interval):
+            nonlocal now
+            now += interval
+            self.assertLessEqual(now, 1, "idle USB dashboard missed the disconnect")
+            return False
+
+        device.ctrl_transfer.side_effect = get_status
+        usb = SimpleNamespace(core=SimpleNamespace(find=lambda **kwargs: device), util=Mock())
+        modules = {"usb": usb, "usb.core": usb.core, "usb.util": usb.util,
+                   "libusb_package": SimpleNamespace(get_libusb1_backend=object)}
+        clock = SimpleNamespace(monotonic=lambda: now, sleep=lambda _: None)
+        with (patch.dict(sys.modules, modules),
+              patch("vcpi.presentation.turing_smart_screen.time", clock),
+              patch.object(stopping, "wait", wait),
+              self.assertRaisesRegex(OSError, "USB screen disconnected")):
+            with _usb_writer() as screen:
+                _show_dashboard(screen.write, _deck_host(), stopping, screen.check_connected)
 
     def test_pages_update_cpu_and_memory_independently_and_recover_after_read_failures(self):
         stopping = Event()
