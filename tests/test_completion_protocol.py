@@ -185,6 +185,42 @@ class ClientSubmissionTests(unittest.TestCase):
         self.assertEqual(self.errors.getvalue().count("embedded newlines"), 3)
         self.assertIn("Still aligned", self.output.getvalue())
 
+    def test_piped_command_requires_a_complete_reply(self):
+        self.prepare_client("done\n\x00\nunfinished\n")
+        with patch("sys.stdin", io.StringIO("status\nsave\nshutdown\n")), \
+                self.assertRaises(SystemExit) as failure:
+            connect()
+        self.assertEqual(failure.exception.code, 1)
+        self.assertIn("closed the connection", self.errors.getvalue())
+        self.assertEqual(self.writer.write.call_args_list, [call("status\n"), call("save\n")])
+
+    def test_broken_pipe_fails_without_reading_more_commands(self):
+        self.prepare_client("")
+        self.writer.flush.side_effect = BrokenPipeError("broken pipe")
+        with patch("sys.stdin", io.StringIO("status\nshutdown\n")), \
+                self.assertRaises(SystemExit) as failure:
+            connect()
+        self.assertEqual(failure.exception.code, 1)
+        self.assertIn("broken pipe", self.errors.getvalue())
+        self.writer.write.assert_called_once_with("status\n")
+
+    def test_interactive_show_disconnect_is_fatal(self):
+        self.prepare_client("")
+        self.prompt("show", "shutdown")
+        with self.assertRaises(SystemExit) as failure:
+            connect()
+        self.assertEqual(failure.exception.code, 1)
+        self.writer.write.assert_called_once_with("\x02\n")
+
+    def test_acknowledged_disconnect_ends_the_command_stream_successfully(self):
+        for command in ("quit", "exit", "shutdown", "EOF"):
+            with self.subTest(command=command), patch("sys.stdin", io.StringIO(f"{command}\nstatus\n")):
+                self.prepare_client("Goodbye\n\x00\n")
+                connect()
+                self.assertIn("Goodbye", self.output.getvalue())
+                self.assertEqual(self.errors.getvalue(), "")
+                self.writer.write.assert_called_once_with(command + "\n")
+
 
 class CompletionReplyBoundaryTests(unittest.TestCase):
     def test_invalid_replies_are_silent_fully_consumed_and_never_commands(self):

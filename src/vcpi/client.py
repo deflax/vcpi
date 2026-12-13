@@ -103,25 +103,24 @@ def connect(sock_path: str | Path | None = None):
                         snapshot = _fetch_flow_snapshot(rfile, wfile)
                         display_flow(console, snapshot, view)
                         continue
-                except (OSError, ValueError) as error:
+                except ValueError as error:
                     console.print(f"Error: {error}", markup=False, style="bold red")
                     continue
 
-            try:
-                wfile.write(line + "\n")
-                wfile.flush()
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                # Server already closed the socket.
-                break
+            wfile.write(line + "\n")
+            wfile.flush()
 
             if not _read_response(rfile, console, line):
-                # Server closed the connection (e.g. after quit)
-                break
+                raise ConnectionError("daemon closed the connection before completing its response")
 
-            if line.strip().lower() in {"quit", "exit", "shutdown"}:
+            if len(command) == 1 and (command[0].lower() in {"quit", "exit", "shutdown"}
+                                      or command[0] == "EOF"):
                 # Explicit disconnect command completed.
                 break
 
+    except OSError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)
     except KeyboardInterrupt:
         print()
     finally:
