@@ -675,6 +675,9 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
     if (!masterEffects.empty()) {
         PluginOwnership ownership;
         if (!ownership.tryAcquire(nullptr, masterEffects)) {
+            // Contention drops this entire block just like a DSP exception.
+            renderErrors.fetch_add(1, std::memory_order_relaxed);
+            masterMeter.reset();
             std::fill(left.begin(), left.end(), 0.0f);
             std::fill(right.begin(), right.end(), 0.0f);
         } else {
