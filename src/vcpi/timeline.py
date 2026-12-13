@@ -30,6 +30,7 @@ class TimelineSnapshot:
     active_source: str
     status: str
     reset_revision: int
+    stop_revision: int
     link_peers: int | None  # None when Link is disabled.
 
 
@@ -57,6 +58,7 @@ class MusicalTimeline:
         self._running = True
         self._revision = 0
         self._reset_revision = 0
+        self._stop_revision = 0
         self._confirmed = True
         self._source = "auto"
         self._active = "internal"
@@ -155,6 +157,11 @@ class MusicalTimeline:
     def _defer_acquisition(self, source, beat):
         self._pending = (source, (math.floor(beat / self.BAR) + 1) * self.BAR)
 
+    def _set_running(self, running):
+        if self._running and not running:
+            self._stop_revision += 1
+        self._running = running
+
     def _advance(self, now):
         if self.link.enabled and not self._link_was_enabled and self._active == "beatstep":
             self._publish_phase = self._publish_transport = True
@@ -201,7 +208,7 @@ class MusicalTimeline:
                                  and playing != self._link_playing)
             if transport_changed:
                 self._anchor(now)
-                self._running = playing
+                self._set_running(playing)
                 if playing:
                     self._link_offset = self._beat - beat
             self._link_playing = playing
@@ -226,7 +233,8 @@ class MusicalTimeline:
             status += f"; acquiring {self._pending[0]} at bar"
         return TimelineSnapshot(self._bpm, self._position(now), now, self._running,
                                 self._revision, self._confirmed, self._source,
-                                self._active, status, self._reset_revision, self._link_peers)
+                                self._active, status, self._reset_revision,
+                                self._stop_revision, self._link_peers)
 
     def _cache_snapshot(self, now, *, activity=False):
         previous = self._cached
@@ -360,7 +368,7 @@ class MusicalTimeline:
         if midi and self._active == "link":
             self._active = "internal"
         if running is not None:
-            self._running = running
+            self._set_running(running)
         if beat is not None:
             if self._pending is not None:
                 self._defer_acquisition(self._pending[0], beat)
@@ -401,6 +409,12 @@ class MusicalTimeline:
         """Declare the current instant to be beat one, without starting playback."""
         with self._lock:
             self._transport(beat=0.0)
+
+    def mmc_play(self, timestamp=None):
+        """MMC has no position. Resume only if a paired Start/Continue hasn't already done so."""
+        with self._lock:
+            if not self._running:
+                self.midi_message([0xFB], timestamp)
 
     def midi_message(self, raw, timestamp=None):
         if not raw:

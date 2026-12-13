@@ -230,6 +230,30 @@ class SequencerTimingTests(unittest.TestCase):
         self.tick(10.4)
         self.assertEqual(self.ons()[-1], (10.4, 64))
 
+    def test_stop_and_continue_between_polls_release_once_without_replaying(self):
+        self.bank(0, ["C4", "E4", "G4", "C5"])
+        self.timeline.start()
+        self.tick()
+        stale = self.timeline.snapshot()
+        self.now = 0.003
+        self.timeline.midi_message([0xFC])
+        self.timeline.midi_message([0xFB])
+        self.tick(0.01)
+        self.tick(0.02)
+        self.assertEqual(self.offs(), [(0.01, 60)])
+        self.assertEqual(self.ons(), [(0, 60)])
+        self.tick(0.5)
+        self.seq._tick(stale, deps.mido)
+        self.tick(0.51)
+        self.assertEqual(self.ons(), [(0, 60), (0.5, 64)])
+        self.assertEqual(self.offs(), [(0.01, 60)])
+        self.timeline.stop()
+        self.timeline.resume()
+        self.tick(0.52)
+        self.assertEqual(self.offs(), [(0.01, 60), (0.52, 64)])
+        self.tick(1)
+        self.assertEqual(self.ons(), [(0, 60), (0.5, 64), (1, 67)])
+
     def test_continue_on_an_unplayed_boundary_does_not_drop_the_step(self):
         self.bank(0, ["C4", "E4", "G4", "C5"])
         self.timeline.start()

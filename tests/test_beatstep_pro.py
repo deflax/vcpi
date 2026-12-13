@@ -186,6 +186,28 @@ class BeatStepProTests(unittest.TestCase):
         self.assertAlmostEqual(self.timeline.snapshot().beat, stopped.beat)
         self.assertEqual(self.engine.commands, [])
 
+    def test_mmc_play_after_local_stop_resumes_but_paired_play_is_redundant(self):
+        activity = self.timeline.on_clock_activity = Mock()
+        self.send(0xFA)
+        self.send(0xF0, 0x7F, 0x7F, 0x06, 0x02, 0xF7)
+        activity.assert_called_once_with()
+        self.now += .75
+        for command in (0x02, 0x03):
+            self.timeline.stop()
+            self.now += 1
+            self.send(0xF0, 0x7F, 0x7F, 0x06, command, 0xF7)
+            self.assertTrue(self.timeline.running)
+            self.assertAlmostEqual(self.timeline.snapshot().beat, 1.5)
+
+    def test_ignored_start_does_not_suppress_mmc_play_after_authority_change(self):
+        self.timeline.select_source("internal")
+        self.timeline.stop()
+        self.send(0xFA)
+        self.assertFalse(self.timeline.running)
+        self.timeline.select_source("auto")
+        self.send(0xF0, 0x7F, 0x7F, 0x06, 0x02, 0xF7)
+        self.assertTrue(self.timeline.running)
+
     def test_realtime_transport_leaves_decks_alone(self):
         self.send(0xFC)
         self.assertFalse(self.timeline.running)

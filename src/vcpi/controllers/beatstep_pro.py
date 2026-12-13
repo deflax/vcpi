@@ -137,7 +137,6 @@ class BeatStepProController:
         self._pending = EncoderRequests()
         self._last_rotary = {}  # (index, generation, rotary) -> absolute value
         self._trim_pickup = None  # (track index, generation, last CC, engaged)
-        self._last_transport = None
 
     @property
     def input_port_name(self):
@@ -282,7 +281,6 @@ class BeatStepProController:
         self._port.close()
         self.clear_deck_holds()
         self._held_page_pads.clear()
-        self._last_transport = None
         self._timeline.disconnect_midi()
 
     def clear_deck_holds(self, track_index=None, channel=None):
@@ -332,15 +330,13 @@ class BeatStepProController:
                     and raw[3] == 0x06 and raw[5] == 0xF7):
                 command = raw[4]
                 if command in (0x01, 0x09):  # Stop / Pause
-                    self._transport([0xFC], timestamp)
+                    self._timeline.midi_message([0xFC], timestamp)
                 elif command in (0x02, 0x03):  # Play / Deferred Play
-                    # MMC Play contains no position. Never fabricate bar zero.
-                    if self._last_transport not in (0xFA, 0xFB):
-                        self._transport([0xFB], timestamp)
+                    self._timeline.mmc_play(timestamp)
             return
         if raw[0] in (0xFA, 0xFB, 0xFC):
             logger.debug("MIDI transport raw=%s", raw)
-            self._transport(raw, timestamp)
+            self._timeline.midi_message(raw, timestamp)
             return
         if raw[0] in (0xF8, 0xF2):
             if raw[0] == 0xF2:
@@ -368,13 +364,6 @@ class BeatStepProController:
                 self._control(message)
             else:
                 self._sequence(message)
-
-    def _transport(self, raw, timestamp):
-        # Real MIDI Start is an explicit restart, even if Start was the last
-        # transport message. Only the redundant MMC Play is filtered above.
-        with self._lock:
-            self._last_transport = raw[0]
-            self._timeline.midi_message(raw, timestamp)
 
     def _sequence(self, message):
         index = self._routes.get(message.channel)

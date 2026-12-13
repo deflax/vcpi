@@ -216,6 +216,31 @@ class TimelineTests(unittest.TestCase):
         self.assertTrue(self.timeline.running)
         self.assertGreater(self.timeline.revision, revision)
 
+    def test_stop_edges_survive_continue_and_authority_changes(self):
+        initial = self.timeline.snapshot()
+        self.timeline.stop()
+        self.timeline.stop()
+        self.timeline.resume()
+        self.assertEqual(self.timeline.snapshot().stop_revision, initial.stop_revision + 1)
+        self.timeline.midi_message([0xFC])
+        self.timeline.midi_message([0xFB])
+        self.assertEqual(self.timeline.snapshot().stop_revision, initial.stop_revision + 2)
+
+        self.link.enabled = True
+        self.timeline.select_source("link")
+        self.clock.now = 2
+        self.assertEqual(self.timeline.active_source, "link")
+        self.timeline.midi_message([0xFC])  # Not authoritative.
+        self.assertEqual(self.timeline.snapshot().stop_revision, initial.stop_revision + 2)
+        self.link.playing = False
+        self.assertFalse(self.timeline.running)
+        self.link.playing = True
+        resumed = self.timeline.snapshot()
+        self.assertTrue(resumed.running)
+        self.assertEqual(resumed.stop_revision, initial.stop_revision + 3)
+        self.assertEqual(resumed.reset_revision, initial.reset_revision)
+        self.assertAlmostEqual(resumed.beat, 4)
+
     def test_deck_clock_continues_through_stop_tempo_change_and_continue(self):
         self.clock.now = 1
         self.timeline.stop()

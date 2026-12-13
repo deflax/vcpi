@@ -80,6 +80,7 @@ class Sequencer:
         self._stop_event = threading.Event()
         self._lock = threading.RLock()
         self._playback: dict[int, _Playback] = {}
+        self._stop_revision = 0
 
     @staticmethod
     def _check_index(index):
@@ -205,16 +206,18 @@ class Sequencer:
         with self._lock:
             # A bank can be linked after the worker samples the timeline.
             # Never interpret an older sample as a new transport reset.
-            if any(sample.revision < playback.revision
-                   or sample.reset_revision < playback.reset_revision
-                   for playback in self._playback.values()):
+            if sample.stop_revision < self._stop_revision or any(
+                sample.revision < playback.revision or sample.reset_revision < playback.reset_revision
+                for playback in self._playback.values()
+            ):
                 return self.POLL_SECONDS
             beat = sample.beat
             bar = self._host.timeline.BAR
             audio_running = self._host.engine.running
-            if not sample.running or not audio_running:
-                # Output stop retains plugin state. Close live gates once,
-                # but never queue new ones for the next stream start.
+            if not sample.running or not audio_running or sample.stop_revision != self._stop_revision:
+                # Stop can be followed by Continue between polls. Close the
+                # old gates before scheduling, without rewinding played steps.
+                self._stop_revision = sample.stop_revision
                 self._silence()
             next_beat = math.inf
             for index, bank in enumerate(self.banks):
