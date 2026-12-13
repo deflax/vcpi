@@ -117,62 +117,61 @@ if __name__ == "__main__":
         python.unlink()
         python.write_text("""#!/bin/sh
 if [ "$3" = run ]; then
-    python3 -I "$HOME/try-update.py" || exit 1
+    python3 -I "$HOME/try-update.py" blocked before-import || exit 1
 fi
 exec "$(dirname "$0")/python-real" "$@"
 """)
         python.chmod(0o755)
         (work / "try-update.py").write_text(f"""\
 from pathlib import Path
-import os, runpy
+import os, runpy, sys
 install = runpy.run_path({str(ROOT / 'vcpiadm')!r})["Deployment"](Path.home())
-try:
-    with install.transaction():
-        raise SystemExit("update overtook launcher")
-except RuntimeError as error:
-    if "manual launcher" not in str(error):
-        raise
-    print("handoff protected")
-if "INTERRUPT" in os.environ:
-    install.pending.touch()
+
+def try_update(expected, phase):
+    try:
+        with install.transaction():
+            outcome = "allowed"
+    except RuntimeError as error:
+        if "manual launcher" not in str(error):
+            raise
+        outcome = "blocked"
+    if outcome != expected:
+        raise SystemExit(f"{{phase}}: update {{outcome}}, expected {{expected}}")
+    print(phase)
+
+if __name__ == "__main__":
+    try_update(*sys.argv[1:])
+    if "INTERRUPT" in os.environ:
+        install.pending.touch()
 """)
         (package / "__main__.py").write_text("""\
-import fcntl, sys
+import runpy, sys
 from pathlib import Path
-root = Path.home() / "vcpi"
-for path in (root / "build/.vcpi-native.lock", root / ".venv/.vcpi-bootstrap.lock"):
-    if path.exists():
-        with path.open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-with (Path.home() / ".vcpi-updates/lock").open("a") as lock:
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        print("imports protected")
+probe = runpy.run_path(str(Path.home() / "try-update.py"))
+probe["try_update"]("blocked", "imported")
 if sys.argv[1] == "cli":
     from vcpi.main import main
     main()
 """)
         (package / "client.py").write_text("""\
-import fcntl
+import runpy
 from pathlib import Path
 def connect(path):
-    with (Path.home() / ".vcpi-updates/lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        print("client released")
+    probe = runpy.run_path(str(Path.home() / "try-update.py"))
+    probe["try_update"]("allowed", "connected")
 """)
         for launcher in ("vcpi", "vcpid"):
             with self.subTest(launcher=launcher):
                 result = subprocess.run([root / launcher], env=env, capture_output=True, text=True, timeout=5)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                expected = ["handoff protected", "imports protected"]
+                expected = ["before-import", "imported"]
                 if launcher == "vcpi":
-                    expected.append("client released")
+                    expected.append("connected")
                 self.assertEqual(result.stdout.splitlines(), expected)
                 result = subprocess.run([root / launcher], env={**env, "INTERRUPT": "1"},
                                         capture_output=True, text=True, timeout=5)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(result.stdout.splitlines(), ["handoff protected"])
+                self.assertEqual(result.stdout.splitlines(), ["before-import"])
                 self.assertIn("vcpiadm --rollback", result.stderr)
                 (work / ".vcpi-updates/pending").unlink()
 
@@ -263,12 +262,16 @@ with (root / "builds").open("a") as log:
             "first begin", "first end", "second begin", "second end",
         ])
 
-    def test_killed_build_wrapper_keeps_checkout_locked_until_compiler_exits(self):
-        work, _, env = self._launcher_env()
+    def test_failed_writer_keeps_its_lock_until_descendants_finish(self):
+        for action, kill_launcher in (("build", False), ("pip", False), ("pip", True)):
+            with self.subTest(action=action, kill_launcher=kill_launcher):
+                self._assert_writer_keeps_lock(action, kill_launcher)
+
+    def _assert_writer_keeps_lock(self, action, kill_launcher):
+        work, site, env = self._launcher_env()
         root = work / "checkout"
-        package = self._checkout(root)
-        (package / "__init__.py").touch()
-        # Like a compiler launched via CMake, this process owns no lock fd.
+        (self._checkout(root) / "__init__.py").touch()
+        # Installer and compiler descendants don't inherit the lock fd.
         compiler = """\
 from pathlib import Path
 import sys
@@ -276,13 +279,22 @@ Path("writing").touch()
 sys.stdin.readline()
 Path("finished").touch()
 """
-        (root / "build_native.py").write_text(f"""\
-import os, signal, subprocess, sys
-subprocess.Popen([sys.executable, "-c", {compiler!r}], cwd={str(root)!r})
-os.kill(os.getpid(), signal.SIGKILL)
-""")
+        wrapper = f"""\
+if __name__ == "__main__":
+    import os, signal, subprocess, sys
+    subprocess.Popen([sys.executable, "-c", {compiler!r}], cwd={str(root)!r})
+    os.kill(os.getpid(), signal.SIGKILL)
+"""
+        if action == "build":
+            (root / "build_native.py").write_text(wrapper)
+            executable = root / "vcpid"
+            lock_path = root / "build/.vcpi-native.lock"
+        else:
+            (site / "pip.py").write_text(wrapper)
+            executable = root / "vcpi"
+            lock_path = Path(env["VENV_DIR"]) / ".vcpi-bootstrap.lock"
         launcher = subprocess.Popen(
-            [root / "vcpid"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [executable], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True,
         )
         try:
@@ -291,17 +303,22 @@ os.kill(os.getpid(), signal.SIGKILL)
                 self.assertIsNone(launcher.poll())
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.01)
-            with self.assertRaises(subprocess.TimeoutExpired):
-                launcher.wait(timeout=0.25)
-            with (root / "build/.vcpi-native.lock").open("a") as lock:
+            if kill_launcher:
+                launcher.kill()
+                launcher.wait(timeout=5)
+            else:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    launcher.wait(timeout=0.25)
+            with lock_path.open("a") as lock:
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         finally:
             output, _ = launcher.communicate(input="finish\n", timeout=5)
         self.assertNotEqual(launcher.returncode, 0, output)
         self.assertTrue((root / "finished").is_file())
-        with (root / "build/.vcpi-native.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if not kill_launcher:
+            with lock_path.open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_client_waits_for_daemon_bootstrap_of_incomplete_venv(self):
         root = Path(enter_context(self, tempfile.TemporaryDirectory()))

@@ -22,11 +22,7 @@ def _matches_checkout(root: Path) -> bool:
     return spec is not None and spec.origin is not None and Path(spec.origin).resolve() == expected
 
 
-def _prepare(root: Path, venv: Path, lock_fd: int):
-    def install(command):
-        # A terminated launcher must not let another writer overtake pip.
-        subprocess.run(command, check=True, pass_fds=(lock_fd,))
-
+def _prepare(root: Path, venv: Path):
     python = venv / "bin" / "python"
     isolated = [python, "-I"]
     check_checkout = [*isolated, __file__, "check"]
@@ -39,16 +35,16 @@ def _prepare(root: Path, venv: Path, lock_fd: int):
 
     pip_install = [*isolated, "-m", "pip", "install"]
     if needs_venv:
-        install([sys.executable, "-I", "-m", "venv", venv])
-        install([*pip_install, "--upgrade", "pip"])
+        _run_writer([sys.executable, "-I", "-m", "venv", venv])
+        _run_writer([*pip_install, "--upgrade", "pip"])
     elif subprocess.run([*isolated, "-c", "import pip"], capture_output=True).returncode:
         # An interrupted first launcher may have created Python but not pip.
-        install([*isolated, "-m", "ensurepip", "--upgrade"])
-        install([*pip_install, "--upgrade", "pip"])
+        _run_writer([*isolated, "-m", "ensurepip", "--upgrade"])
+        _run_writer([*pip_install, "--upgrade", "pip"])
 
     for _, stamp in stamps:
         stamp.unlink(missing_ok=True)
-    install([*pip_install, "-e", root])
+    _run_writer([*pip_install, "-e", root])
     if subprocess.run(check_checkout).returncode:
         sys.exit(f"After installation, {python} still cannot find vcpi in {root / 'src'}")
     for source, stamp in stamps:
@@ -63,19 +59,17 @@ def _lock(path: Path, mode=fcntl.LOCK_EX):
         yield lock.fileno()
 
 
-def _build(root: Path, venv: Path, lock_fd: int):
-    # A killed build_native.py can leave CMake or a compiler writing after
-    # closing all inherited descriptors. Keep our lock until they finish.
-    if sys.platform == "linux":
-        prctl = ctypes.CDLL(None, use_errno=True).prctl
-        PR_SET_CHILD_SUBREAPER = 36
-        if prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
-            raise OSError(ctypes.get_errno(), "Cannot supervise native build")
-
-    command = [venv / "bin/python", "-I", root / "build_native.py"]
-    env = {**os.environ, "VCPI_NATIVE_LOCK_FD": str(lock_fd)}
-    with subprocess.Popen(command, pass_fds=(lock_fd,), env=env, start_new_session=True) as build:
-        code = build.wait()
+def _supervise_writer(command, options):
+    code = 1
+    try:
+        os.setsid()
+        if sys.platform == "linux":
+            prctl = ctypes.CDLL(None, use_errno=True).prctl
+            PR_SET_CHILD_SUBREAPER = 36
+            if prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+                raise OSError(ctypes.get_errno(), "Cannot supervise installer or native build")
+        with subprocess.Popen(command, start_new_session=True, **options) as writer:
+            code = writer.wait()
         if sys.platform == "linux":
             while True:
                 try:
@@ -83,19 +77,29 @@ def _build(root: Path, venv: Path, lock_fd: int):
                 except ChildProcessError:
                     break
                 code = code or os.waitstatus_to_exitcode(status)
-            # The supervisor now execs the daemon; don't make it responsible
-            # for reaping unrelated descendants of plugins or audio owners.
-            if prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:
-                raise OSError(ctypes.get_errno(), "Cannot end native build supervision")
         else:
-            # macOS has no subreaper. Wait for the isolated build group,
-            # including any compilers reparented to launchd.
+            # macOS has no subreaper. Wait for the isolated process group.
             while True:
                 try:
-                    os.killpg(build.pid, 0)
+                    os.killpg(writer.pid, 0)
                 except ProcessLookupError:
                     break
                 time.sleep(0.05)
+    except OSError as error:
+        code = 1
+        print(f"vcpi bootstrap: {error}", file=sys.stderr, flush=True)
+    finally:
+        os._exit(code if code >= 0 else 1)
+
+
+def _run_writer(command, **options):
+    # Keep the open lock descriptions in a separate process. The launcher
+    # or a wrapper can die while descendants without those fds still write.
+    pid = os.fork()
+    if pid == 0:
+        _supervise_writer(command, options)
+    _, status = os.waitpid(pid, 0)
+    code = os.waitstatus_to_exitcode(status)
     if code:
         raise subprocess.CalledProcessError(code, command)
 
@@ -156,10 +160,11 @@ def main():
             if lease_fd is not None:
                 _check_pending()
             with native as build_fd:
-                with _lock(venv / ".vcpi-bootstrap.lock") as bootstrap_fd:
-                    _prepare(root, venv, bootstrap_fd)
+                with _lock(venv / ".vcpi-bootstrap.lock"):
+                    _prepare(root, venv)
                 if build_fd is not None:
-                    _build(root, venv, build_fd)
+                    _run_writer([venv / "bin/python", "-I", root / "build_native.py"],
+                                pass_fds=(build_fd,), env={**os.environ, "VCPI_NATIVE_LOCK_FD": str(build_fd)})
             python = venv / "bin/python"
             descriptor = "-"
             if lease_fd is not None:
