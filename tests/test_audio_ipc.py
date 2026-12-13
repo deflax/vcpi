@@ -65,6 +65,11 @@ def _device_owner(rate, frames, health, control, inputs, updates, cancelled, out
         control.send(block)
         threading.Event().wait(30)
 
+    def start(device, master, cue):
+        if device == "once" and stats.get("opened"):
+            raise RuntimeError("device unavailable")
+        stats.update(opened=True, running=True)
+
     def effect(path, *args):
         return SimpleNamespace(name=path, native=object(), amount=0.25,
                                parameters={"amount": ParameterSnapshot()},
@@ -78,6 +83,7 @@ def _device_owner(rate, frames, health, control, inputs, updates, cancelled, out
         backend.return_value.OwnershipError = OSError
         device = backend.return_value.Engine.return_value
         device.stats.return_value = stats
+        device.start.side_effect = start
         device.stop.side_effect = lambda: stats.update(running=False)
         device.track_peaks.return_value = [0.0] * NUM_TRACKS
         device.master_peak.return_value = 0.0
@@ -179,6 +185,19 @@ class OwnerDispatchTests(unittest.TestCase):
                 gate.set()
         self.assertEqual(engine.request("diagnose")["output"]["master_gain"], 0.25)
         self.assertEqual(engine.set_master_gain(0.75), 0.75)
+
+    def test_reopen_failure_publishes_surviving_master_slot_before_error(self):
+        engine = self.engine
+        for path in ("first", "second"):
+            engine.request("load_effect", path=path)
+        survivor = engine.master_effects[1].token
+        engine.start("once")
+        with self.assertRaisesRegex(RuntimeError, "applied.*device unavailable"):
+            engine.request("remove_effect", track_index=None, effect_index=0)
+        self.assertFalse(engine.running)
+        self.assertEqual([fx.token for fx in engine.master_effects], [survivor])
+        engine.set_parameter(None, "amount", 0.75, fx_index=0)
+        self.assertEqual(engine.master_effects[0].values["amount"], 0.75)
 
 
 @unittest.skipUnless(os.name == "posix", "injects a partial POSIX pipe frame")

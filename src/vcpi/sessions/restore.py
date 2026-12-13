@@ -130,10 +130,7 @@ def _restore_tracks(host: VcpiCore, tracks, errors: list[str]):
 
             for fx_data in track_data.get("effects", []):
                 try:
-                    host.load_effect(fx_data["path"], idx, fx_data.get("name"))
-                    track = host.engine.tracks[idx]
-                    _restore_plugin_state(
-                        host, idx, fx_data, len(track.effects) - 1)
+                    _restore_effect(host, idx, fx_data)
                 except Exception as e:
                     errors.append(f"track {idx + 1} fx '{fx_data.get('path')}': {e}")
 
@@ -150,11 +147,21 @@ def _restore_master_effects(host: VcpiCore, effects, errors: list[str]):
         host.remove_effect(None, effect_index)
     for fx_data in effects:
         try:
-            host.load_effect(fx_data["path"], None, fx_data.get("name"))
-            _restore_plugin_state(
-                host, None, fx_data, len(host.engine.master_effects) - 1)
+            _restore_effect(host, None, fx_data)
         except Exception as e:
             errors.append(f"master fx '{fx_data.get('path')}': {e}")
+
+
+def _restore_effect(host: VcpiCore, track_index: int | None, entry: dict):
+    host.load_effect(entry["path"], track_index, entry.get("name"))
+    effects = (host.engine.master_effects if track_index is None
+               else host.engine.tracks[track_index].effects)
+    slot = len(effects) - 1
+    try:
+        _restore_plugin_state(host, track_index, entry, slot)
+    except Exception:
+        host.remove_effect(track_index, slot)
+        raise
 
 
 def _restore_routing(host: VcpiCore, routing: dict[int, int]):

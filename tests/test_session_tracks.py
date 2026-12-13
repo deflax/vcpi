@@ -16,7 +16,7 @@ from vcpi.host import VcpiCore
 from vcpi.models import InstrumentTrack, NUM_TRACKS, TrackFocus
 from vcpi.audio.plugin_host import PluginHost
 from vcpi.sessions.persistence import restore
-from vcpi.sessions.restore import _restore_tracks
+from vcpi.sessions.restore import _restore_master_effects, _restore_tracks
 from vcpi.sessions.snapshot import snapshot
 
 
@@ -93,6 +93,39 @@ class TrackSessionTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         restore(host, path)
                     self.assertEqual(host.mock_calls, [])
+
+    def test_rejected_effect_chunks_leave_only_restored_effects_in_each_chain(self):
+        track = InstrumentTrack("Source", "source.vst3", None, source_type="pd")
+        host = Mock()
+        host.engine.tracks = [track]
+        host.engine.master_effects = ["old.vst3"]
+        host.engine.set_track_state.return_value = track
+
+        def chain(index):
+            return host.engine.master_effects if index is None else host.engine.tracks[index].effects
+
+        def load_effect(path, index, _name):
+            chain(index).append(path)
+
+        def restore_state(_index, chunk, *, fx_index):
+            if fx_index is not None and chunk == b"bad":
+                raise ValueError("effect rejected native state")
+
+        host.load_effect.side_effect = load_effect
+        host.remove_effect.side_effect = lambda index, slot: chain(index).pop(slot)
+        host.engine.load_plugin_state.side_effect = restore_state
+        effects = [{"path": "bad.vst3", "native_state": "YmFk"},
+                   {"path": "good.vst3", "native_state": "Z29vZA=="}]
+        errors = []
+        _restore_tracks(host, [{
+            "kind": "pd", "path": "source.vst3", "native_state": "c291cmNl", "effects": effects,
+        }], errors)
+        _restore_master_effects(host, effects, errors)
+
+        self.assertEqual(track.effects, ["good.vst3"])
+        self.assertEqual(host.engine.master_effects, ["good.vst3"])
+        self.assertEqual(len(errors), 2)
+        self.assertTrue(all("bad.vst3" in error for error in errors))
 
     def test_patch_eq_survives_session_snapshot_and_restore(self):
         host = Mock()

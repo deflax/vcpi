@@ -16,9 +16,10 @@ To keep using named saves from an older checkout, move the JSON files from
 its `sessions/` directory into `~/.config/vcpi/sessions/`.
 
 Loading a session replaces the tracks, MIDI channel routes, sequences, and
-master-effects chain. A reported track or effect restore error leaves the
-automatic checkpoint unchanged; you can still save the recovered set under
-a different name.
+master-effects chain. The previous sequencer stops before tracks are replaced,
+and effects whose saved settings cannot be restored are left out. A reported
+track or effect restore error leaves the automatic checkpoint unchanged; you
+can still save the recovered set under a different name.
 
 Bare `save` requires a previously loaded named session; otherwise supply a name.
 The automatic session defaults to `~/.config/vcpi/session.json` (overridden by

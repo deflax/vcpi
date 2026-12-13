@@ -416,7 +416,7 @@ class _OwnerRuntime:
             self.master_snapshots = state["master_effects"]
         return state
 
-    def state_reply(self, result=None, *, state=None, capture_native_state=False):
+    def state_reply(self, result=None, *, state=None, capture_native_state=False, error=None):
         self.send_updates()
         if state is None:
             state = self.snapshot(capture_native_state=capture_native_state)
@@ -425,8 +425,11 @@ class _OwnerRuntime:
             # stream can have a different hardware width or PortAudio index.
             state.update(self.audio_info())
         state["epoch"] = self.epoch + 1
-        reply = {"ok": True, "result": result, "state": state,
+        reply = {"ok": error is None, "result": result, "state": state,
                  "update_serial": self.update_serial}
+        if error is not None:
+            reply.update(error_type=type(error).__name__,
+                         error=f"Master effect change applied; audio restart failed: {error}")
         data = (encode_native_message(reply, STATE_LIMIT) if capture_native_state
                 else _encode(reply, STATE_LIMIT))
         # Updates must never reference a snapshot rejected by the encoder.
@@ -587,13 +590,6 @@ class _OwnerRuntime:
                              if key != "track_index"}
                 result = self.track_request(index, operation, **forwarded)
                 return self.state_reply(result)
-            with self.engine.edit_effects():
-                self.engine.apply_pending_controls()
-                self.send_updates()
-                self.engine.load_plugin_state(**arguments)
-                state = self.snapshot(inspect_master=True)
-                result = state["master_effects"][arguments["fx_index"]]
-            return self.state_reply(result, state=state)
         if operation == "sync_state":
             if self.engine.running:
                 self.engine.flush_controls()
@@ -609,16 +605,29 @@ class _OwnerRuntime:
                     self.track_request(index, "sync_state")
             if not self.engine.master_effects:
                 return self.state_reply(capture_native_state=True)
-        if operation in LIFECYCLE_OPERATIONS or operation == "sync_state":
+        if operation in {"load_effect", "remove_effect", "load_plugin_state", "sync_state"}:
             # Only native master-bus inspection/chain edits still need the
             # entire device stopped. Track native work lives in its own child.
-            with self.engine.edit_effects():
-                self.engine.apply_pending_controls()
-                self.send_updates()
-                if operation != "sync_state":
-                    getattr(self.owner, operation)(**arguments)
-                state = self.snapshot(inspect_master=True, capture_native_state=operation == "sync_state")
-            return self.state_reply(state=state, capture_native_state=operation == "sync_state")
+            capture = operation == "sync_state"
+            state = result = None
+            try:
+                with self.engine.edit_effects():
+                    self.engine.apply_pending_controls()
+                    self.send_updates()
+                    if operation == "load_plugin_state":
+                        self.engine.load_plugin_state(**arguments)
+                    elif not capture:
+                        getattr(self.owner, operation)(**arguments)
+                    state = self.snapshot(inspect_master=True, capture_native_state=capture)
+            except Exception as error:
+                if state is None or capture or self.engine.stream_error is not None:
+                    raise
+                # The edit committed and only reopening the device failed.
+                # The client installs this chain before surfacing the error.
+                return self.state_reply(state=state, error=error)
+            if operation == "load_plugin_state":
+                result = state["master_effects"][arguments["fx_index"]]
+            return self.state_reply(result, state=state, capture_native_state=capture)
         if operation == "start_audio":
             self.engine.stop()
             self.engine.apply_pending_controls()
