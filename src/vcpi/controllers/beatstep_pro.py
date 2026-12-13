@@ -510,7 +510,9 @@ class BeatStepProController:
                 deck = track.deck
                 songs = playlist_by_bpm(deck, selectable_only=True)
                 if songs:
-                    observed = deck["track_id"]
+                    # A successful receipt can precede the render commit.
+                    requested = deck.get("requested_track_id") if deck.get("loading") else None
+                    observed = requested or deck["track_id"]
                     current = self._current(index, track, "index", observed)
                     # If the current slot isn't selectable, start at the BPM
                     # end the encoder is turning away from.
@@ -568,9 +570,16 @@ class BeatStepProController:
                 elif track.worker_failure is None:
                     self._screen_pages.activity("session", index)
         elif rotary in (COARSE, FINE):
-            observed = float(track.deck.get("position", 0))
-            current = self._current(index, track, "seek", observed)
-            duration = float(track.deck.get("duration", 0))
+            deck = track.deck
+            song = deck["track_id"]
+            pending = deck.get("requested_seek")
+            position = float(deck.get("position", 0)) if pending is None else pending
+            # While a seek is still in the input queue, ordinary playback
+            # advances the playhead without changing the native request ID.
+            observed = ((song, "playing", deck["request_id"]) if pending is None and deck.get("play")
+                        else (song, position))
+            key = index, track.generation, "seek"
+            duration = float(deck.get("duration", 0))
             if rotary == COARSE and delta is None:
                 target = duration * value / 127.0
             else:
@@ -578,9 +587,11 @@ class BeatStepProController:
                     delta = self._absolute_delta(index, track, rotary, value)
                     if delta is None:
                         return
+                current = self._pending.current(key, observed, position)
                 step = self.profile.fine_seek_seconds if rotary == FINE else self.profile.coarse_seek_seconds
                 target = max(0.0, min(duration, current + delta * step))
-            self._set(index, track, "seek", target, observed)
+            receipt = self._engine.enqueue_param_change(index, "seek", target, generation=track.generation)
+            self._pending.remember(key, observed, target, echo=(song, target), receipt=receipt)
 
     def _parameter(self, index, track, rotary, value, delta):
         binding = self._binding(index, track, rotary)

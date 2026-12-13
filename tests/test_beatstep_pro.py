@@ -681,6 +681,60 @@ class BeatStepProTests(unittest.TestCase):
                 self.assertEqual([command[2] for command in self.engine.commands],
                                  [17, 12, 12.1])
 
+    def test_seek_detents_follow_accepted_target_until_playback_commits(self):
+        self.configure(rotary_modes=("offset",) * 16)
+        deck = self.engine.tracks[0].deck
+        deck.update(play=True, request_id=5)
+        first = SimpleNamespace(applied=None)
+        second = SimpleNamespace(applied=None)
+        with patch.object(self.engine, "enqueue_param_change", side_effect=[first, second]) as send:
+            self.rotary(4, 65)  # 12 -> 17
+            deck["position"] = 12.2
+            self.rotary(5, 65)  # Playhead advanced before either receipt.
+            self.assertAlmostEqual(send.call_args.args[2], 17.1)
+        first.applied = second.applied = True
+        deck.update(loading=True, position=12.4, request_id=7, requested_seek=17.1)
+        with patch.object(self.engine, "enqueue_param_change", return_value=SimpleNamespace(applied=True)) as send:
+            self.rotary(5, 65)
+            self.assertAlmostEqual(send.call_args.args[2], 17.2)
+        deck.update(loading=False, position=17.5, request_id=8, requested_seek=None)
+        self.rotary(5, 65)
+        self.assertAlmostEqual(self.engine.commands[-1][2], 17.6)
+
+    def test_seek_rebases_on_superseding_seek_rejection_and_song_change(self):
+        self.configure(rotary_modes=("offset",) * 16)
+        deck = self.engine.tracks[0].deck
+        with patch.object(self.engine, "enqueue_param_change", return_value=SimpleNamespace(applied=True)):
+            self.rotary(4, 65)
+        deck.update(loading=True, requested_seek=0.0)  # Another control sought to the start.
+        with patch.object(self.engine, "enqueue_param_change", return_value=SimpleNamespace(applied=False)) as send:
+            self.rotary(5, 65)
+            self.assertAlmostEqual(send.call_args.args[2], 0.1)
+        self.rotary(4, 65)
+        deck.update(loading=False, requested_seek=None, track_id="1", position=0.0)
+        self.rotary(5, 65)
+        self.assertEqual(self.engine.commands, [(0, "seek", 5, None, 7), (0, "seek", 0.1, None, 7)])
+
+    def test_song_detents_advance_or_cancel_an_accepted_load(self):
+        self.configure(rotary_modes=("offset",) * 16)
+        deck = self.engine.tracks[0].deck
+        for delta, slot in ((1, 3), (-1, 1)):
+            with self.subTest(delta=delta):
+                deck.update(loading=False, requested_track_id="0")
+                with patch.object(self.engine, "enqueue_deck_selection", return_value=SimpleNamespace(applied=True)):
+                    self.rotary(7, 65)
+                deck.update(loading=True, requested_track_id="1")
+                self.rotary(7, 64 + delta)
+                self.assertEqual(self.engine.commands[-1], (0, "index", slot, None, 7))
+
+    def test_failed_song_load_rebases_on_the_still_playing_song(self):
+        self.configure(rotary_modes=("offset",) * 16)
+        with patch.object(self.engine, "enqueue_deck_selection", return_value=SimpleNamespace(applied=True)):
+            self.rotary(7, 65)
+        self.engine.tracks[0].deck.update(loading=False, requested_track_id="1")
+        self.rotary(7, 65)
+        self.assertEqual(self.engine.commands, [(0, "index", 2, None, 7)])
+
     def test_song_steps_are_immediate_accumulate_and_clamp(self):
         self.send(0xBF, 75, 10)
         self.assertEqual(self.engine.commands, [])
