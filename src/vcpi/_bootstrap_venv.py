@@ -121,6 +121,14 @@ def main():
     try:
         with native as build_fd:
             with _lock(venv / ".vcpi-bootstrap.lock") as bootstrap_fd:
+                # The updater may have died after publishing new package
+                # inputs but before saving the old environment. Its locks
+                # are gone; only the journal survives until recovery.
+                home = Path.home()
+                live = home / "vcpi"
+                if ((home / ".vcpi-updates/pending").exists()
+                        and (live.resolve() == root or (live / ".venv").resolve() == venv)):
+                    sys.exit("Interrupted vcpi update; run vcpiadm --rollback before launching")
                 _prepare(root, venv, bootstrap_fd)
             if build_fd is not None:
                 _build(root, venv, build_fd)

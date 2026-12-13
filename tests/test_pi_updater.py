@@ -43,6 +43,8 @@ def switch_file(self, path, old, new, reverse):
     if action == "recover" and reverse and path == Path("patches/voice.pd"):
         os._exit(75)
 ns["Checkout"].replace = switch_file
+if action == "before-sync":
+    ns["sync_python"] = lambda root, stage: os._exit(78)
 def status(timeout):
     assert deployment.pending.exists() and deployment.can_start()
     if action == "readiness":
@@ -426,6 +428,34 @@ Path(sys.prefix, "installed").write_text("target")
         self.assertEqual(self.binary.read_text(), "target")
         self.assertEqual(self.install.previous.read_text().strip(), working)
 
+
+    def test_interrupted_publish_blocks_launchers_until_environment_recovery(self):
+        for path in ("vcpi", "vcpid", "src/vcpi/_bootstrap_venv.py"):
+            shutil.copy2(SCRIPT.parent / path, self.remote / path)
+        self.base = self.commit("provisioned")
+        self.install_checkout(legacy=True)
+        self.write(self.remote / "requirements.txt", "target-deps\n")
+        target = self.commit("target")
+        dependency = self.site / "dependency.py"
+        dependency.write_text("working")
+        self.write(self.site / "pip.py", f"open({str(dependency)!r}, 'w').write('replaced')\n")
+        failed = self.interrupt(target, "before-sync")
+        self.assertEqual(failed.returncode, 78, failed.stderr)
+        self.assert_revision(target)
+
+        venv = self.install.live / ".venv"
+        for launcher in ("vcpi", "vcpid"):
+            result = subprocess.run(
+                [self.install.live / launcher], capture_output=True, text=True, timeout=5,
+                env={**os.environ, "HOME": str(self.home), "VENV_DIR": str(venv)},
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("vcpiadm --rollback", result.stderr)
+            self.assertEqual((venv / ".vcpi-requirements.txt").read_text(), "base-deps\n")
+        self.install.rollback()
+        self.assert_revision(self.base)
+        self.assertEqual(dependency.read_text(), "working")
+        self.assertTrue(self.install.can_start())
 
     def test_client_waits_for_failed_checkout_and_dependency_recovery(self):
         bootstrap = Path("src/vcpi/_bootstrap_venv.py")

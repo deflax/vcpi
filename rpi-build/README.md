@@ -324,9 +324,10 @@ probe. Override the deadline for both deployment and recovery with, for example,
 `vcpiadm --startup-timeout 1800 <tag-or-commit>` (1–3600 seconds).
 A failed build or restart attempts to restore the previous revision and its
 files automatically. After a power loss, the service stays stopped while an
-update is pending, even if power failed during the startup check. SSH in and
-rerun the same update: `vcpiadm` first restores the last running installation
-before trying the target again.
+update is pending, even if power failed during the startup check. The `vcpi`
+and `vcpid` launchers also refuse to prepare the installation while recovery
+is pending. SSH in and rerun the same update: `vcpiadm` first restores the last
+running installation before trying the target again.
 Use `--rollback` instead to recover without retrying. An interrupted or failed
 switch does not replace the previous rollback pointer. The `status` check
 confirms the daemon is serving

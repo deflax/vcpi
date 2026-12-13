@@ -82,6 +82,27 @@ if __name__ == "__main__":
             shutil.copy2(ROOT / name, root)
         return package
 
+    def test_pending_installation_protects_shared_environment_but_not_other_checkouts(self):
+        work, site, env = self._launcher_env()
+        env["HOME"] = str(work)
+        (work / ".vcpi-updates").mkdir()
+        (work / ".vcpi-updates/pending").write_text("preparing\n")
+        live = work / "vcpi"
+        live.mkdir()
+        (live / ".venv").symlink_to(env["VENV_DIR"])
+        package = self._checkout(work / "other")
+        (package / "__init__.py").touch()
+        (package / "__main__.py").write_text('print("client")\n')
+        result = subprocess.run([work / "other/vcpi"], env=env, capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("vcpiadm --rollback", result.stderr)
+        self.assertFalse((site / "vcpi.pth").exists())
+
+        (live / ".venv").unlink()
+        result = subprocess.run([work / "other/vcpi"], env=env, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "client")
+
     def test_editable_install_switched_during_build_does_not_redirect_daemon_or_worker(self):
         work, _, env = self._launcher_env()
         daemon = self._checkout(work / "daemon")
