@@ -17,6 +17,7 @@
 #include <unordered_map>
 
 namespace vcpi {
+class Transport;
 static_assert(std::atomic<double>::is_always_lock_free && std::atomic<std::uint64_t>::is_always_lock_free,
               "Deck rendering requires lock-free scalar snapshots");
 enum LoopState { loopOff, loopArmed, looping, loopResizing, loopExiting };
@@ -75,7 +76,7 @@ public:
     std::optional<bool> command(const std::string& action, double value = 0, double seekScale = 1,
                                 const std::optional<std::string>& expectedSongId = std::nullopt);
     void setClock(double bpm, double beat, double sampledAtSeconds);
-    void updateCatalog(const std::string& catalog, Ownership& ownership);
+    void updateCatalog(const std::string& catalog, Ownership& ownership, const std::vector<Transport*>& transports);
     void reorder(const std::vector<int>& slots);
     int trackCount() const noexcept { return static_cast<int>(tracks.size()); }
     const std::string& bankId() const noexcept { return bank; }

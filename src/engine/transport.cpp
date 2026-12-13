@@ -196,7 +196,14 @@ void Transport::recordTiming(std::uint64_t state, std::uint64_t requestedNs,
     timing.count.fetch_add(1, std::memory_order_relaxed);
     timing.publication.fetch_add(1, std::memory_order_release);
 }
+void Transport::discardPrevious() noexcept {
+    // Called with render ownership, which spans both DSP and submit(). Do
+    // not invalidate an outstanding request that will render the new source.
+    header->discardedSequence.store(header->submitted.load(std::memory_order_relaxed), std::memory_order_release);
+}
 bool Transport::consumePrevious(float* left, float* right) noexcept {
+    if (expectedSequence == header->discardedSequence.load(std::memory_order_acquire))
+        expectedSequence = 0;
     bool found = false;
     for (std::size_t i = 0; i < handoffCells; ++i) {
         auto& cell = header->audio[i];

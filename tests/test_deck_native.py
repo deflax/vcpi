@@ -658,6 +658,39 @@ class NativeDeckTests(unittest.TestCase):
         plugin.update_deck_catalog(json.dumps(replacement))
         self.assertEqual(plugin.deck_status()["song_states"], {"track-1": self.default_song})
 
+    def test_stopped_catalog_replacement_discards_only_the_previous_source_handoff(self):
+        first, second = self.tone(), self.tone("second", frequency=500)
+        plugin, runner, _ = self.deck([first], play=True, sync=False)
+        # Map the output side separately, as it is in the spawned owner.
+        output = self.backend.Transport(str(self.root / "deck-1.mmap"), 512, False)
+        engine = self.backend.Engine(48000, 512)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, output)
+        engine.set_cue(0, 1, 0)
+
+        def block():
+            audio = engine.render_block((1, 2), (3, 4))
+            runner.barrier()
+            return audio
+
+        block()
+        engine.stop()
+        resumed = block()
+        self.assertGreater(np.max(np.abs(resumed[:, 0])), 0.1)
+        np.testing.assert_array_equal(resumed[:, :2], resumed[:, 2:])
+        engine.stop()
+        plugin.update_deck_catalog(self.catalog([first, second]))
+        self.assertGreater(np.max(np.abs(block())), 0.1)
+        engine.stop()
+        plugin.update_deck_catalog(self.catalog([second], ids=[2]))
+        self.assertFalse(plugin.deck_status()["play"])
+        np.testing.assert_array_equal(block(), 0)
+        np.testing.assert_array_equal(block(), 0)
+        self.assertEqual(output.stats()["misses"], 0)
+        plugin.set_parameter("play", True)
+        block()
+        self.assertGreater(np.max(np.abs(block())), 0.1)
+
     def test_new_bank_selects_initial_track_and_failed_replacement_keeps_old_memory(self):
         paths = [self.tone("bank-first"), self.tone("bank-second")]
         plugin, _, _ = self.deck(paths, initial_track=2, position=0.8, cue=0.3,

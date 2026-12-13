@@ -1,4 +1,5 @@
 #include "deck.hpp"
+#include "transport.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -256,7 +257,7 @@ void Deck::reorder(const std::vector<int>& slots) {
         slotToTrack[nextTrackToSlot[track] - 1] = track + 1;
     trackToSlot.swap(nextTrackToSlot);
 }
-void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
+void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const std::vector<Transport*>& transports) {
     // Plugin serializes all control readers/writers, but audio keeps consuming
     // the active ring during parsing, cancellation, joining and preparation.
     auto replacement = parseCatalog(juce::JSON::parse(juce::String::fromUTF8(catalog.c_str())));
@@ -362,6 +363,10 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
             if (prepared >= 0) {
                 auto phase = phaseOffset.load(std::memory_order_relaxed);
                 commit(prepared, phase, false);
+                // Output can be stopped with the last old block still due on
+                // resume. Keep it only if the active entry actually survived.
+                if (remap[static_cast<std::size_t>(oldTrack - 1)] != newTrack)
+                    for (auto* transport : transports) transport->discardPrevious();
                 gain = 0;
             } else {
                 appliedTrack.store(newTrack, std::memory_order_release);

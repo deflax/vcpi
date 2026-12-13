@@ -73,8 +73,11 @@ TrackRunner::TrackRunner(std::shared_ptr<Transport> blocks, std::shared_ptr<Plug
         throw std::invalid_argument("Transport already has a native renderer");
     observedMidi = transport->shared().midiRead.load(std::memory_order_acquire);
     transport->shared().realtime.reset(true);
-    try { thread = std::thread(&TrackRunner::run, this); }
-    catch (...) {
+    try {
+        instrument->attachDeckTransport(*transport);
+        thread = std::thread(&TrackRunner::run, this);
+    } catch (...) {
+        instrument->detachDeckTransport(*transport);
         transport->shared().realtime.reset();
         transport->shared().rendererPid.store(0, std::memory_order_release);
         throw;
@@ -230,6 +233,7 @@ void TrackRunner::shutdown() {
     stopping.store(true, std::memory_order_release);
     transport->notify();
     thread.join();
+    instrument->detachDeckTransport(*transport);
     transport->shared().rendererPid.store(0, std::memory_order_release);
 }
 } // namespace vcpi

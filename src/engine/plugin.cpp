@@ -574,10 +574,20 @@ void Plugin::setDeckClock(double bpm, double beat, double sampledAtSeconds) {
     ControlOwnership lock(ownership);
     deck->setClock(bpm, beat, sampledAtSeconds);
 }
+void Plugin::attachDeckTransport(Transport& transport) {
+    if (!deck) return;
+    std::lock_guard<std::mutex> lock(deckMutex);
+    deckTransports.push_back(&transport);
+}
+void Plugin::detachDeckTransport(Transport& transport) {
+    if (!deck) return;
+    std::lock_guard<std::mutex> lock(deckMutex);
+    deckTransports.erase(std::remove(deckTransports.begin(), deckTransports.end(), &transport), deckTransports.end());
+}
 void Plugin::updateDeckCatalog(const std::string& catalog) {
     if (!deck) throw std::invalid_argument("Source is not a deck");
     std::lock_guard<std::mutex> lock(deckMutex);
-    deck->updateCatalog(catalog, ownership);
+    deck->updateCatalog(catalog, ownership, deckTransports);
     description.path = deck->bankPath();
     description.name = deck->bankId();
     description.descriptiveName = description.name;

@@ -15,7 +15,7 @@
 #include <string>
 
 namespace vcpi {
-constexpr std::uint32_t transportVersion = 9;
+constexpr std::uint32_t transportVersion = 10;
 enum class WakeupMode : std::uint32_t { notify, poll };
 namespace detail {
 static_assert(sizeof(float) == sizeof(std::uint32_t) && std::numeric_limits<float>::is_iec559,
@@ -79,6 +79,7 @@ struct alignas(64) SharedHeader {
     std::uint64_t mappingBytes = 0;
     const WakeupMode wakeupMode;
     alignas(64) std::atomic<std::uint64_t> sequence{0};
+    std::atomic<std::uint64_t> discardedSequence{0};
     alignas(64) std::atomic<std::uint64_t> submitted{0};
     alignas(64) std::atomic<std::uint64_t> progress{0};
     alignas(64) std::atomic<std::uint64_t> misses{0};
@@ -126,6 +127,7 @@ public:
     const SharedHeader& shared() const noexcept { return *header; }
     // On a miss, leave the scratch buffers untouched.
     bool consumePrevious(float* left, float* right) noexcept;
+    void discardPrevious() noexcept;
     void request() noexcept;
     void notify() noexcept;
     void waitForWork();

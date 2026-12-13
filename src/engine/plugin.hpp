@@ -46,6 +46,8 @@ public:
                                     const std::optional<std::string>& expectedSongId = std::nullopt);
     void setDeckClock(double bpm, double beat, double sampledAtSeconds);
     void updateDeckCatalog(const std::string& catalog);
+    void attachDeckTransport(Transport& transport);
+    void detachDeckTransport(Transport& transport);
     void reorderDeck(const std::vector<int>& slots);
     bool compatible(double rate, int size) const noexcept { return sampleRate == rate && frames == size; }
     bool tryAcquire() noexcept { return ownership.tryAcquire(); }
@@ -73,6 +75,7 @@ private:
     Ownership ownership;
     // Control-only serialization; never acquired by the audio callback.
     mutable std::mutex deckMutex;
+    std::vector<Transport*> deckTransports; // Owned by registered runners; protected by deckMutex.
     const double sampleRate;
     const int frames;
     bool effect = false;
