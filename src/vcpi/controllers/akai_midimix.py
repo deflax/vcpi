@@ -136,7 +136,7 @@ class MidiMixController:
         self._led_lock = RLock()
         self._sent_leds: dict[int, bool] = {}
         # Optimism is controller-local; engine snapshots only contain applied state.
-        self._optimistic_state: dict[int, tuple[int, dict[str, bool]]] = {}
+        self._optimistic_state = {}  # (index, field) -> (generation, enabled, receipt)
         self._track_focus.add_listener(self._refresh_focus_leds)
 
     def control_bindings(self) -> list[ControlBinding]:
@@ -231,31 +231,31 @@ class MidiMixController:
         if self._on_bank_change is not None:
             self._on_bank_change()
 
+    def _toggle_value(self, index, track, field):
+        key = index, field
+        optimistic = self._optimistic_state.get(key)
+        if optimistic is not None:
+            generation, enabled, receipt = optimistic
+            if track is not None and generation == track.generation and receipt.applied is None:
+                return enabled
+            del self._optimistic_state[key]
+        return bool(track and getattr(track, field))
+
     def _set_track_leds(self, track_index: int):
         with self._led_lock:
             strip = track_index - self._bank_offset
             if not 0 <= strip < STRIPS_PER_BANK:
                 return
             track = self._engine.tracks[track_index]
-            mute_on = bool(track and track.muted)
-            solo_on = bool(track and track.solo)
-            optimistic = self._optimistic_state.get(track_index)
-            if track is not None and optimistic is not None:
-                generation, fields = optimistic
-                if generation == track.generation:
-                    mute_on = fields.get("muted", mute_on)
-                    solo_on = fields.get("solo", solo_on)
-            self._send_led_note(MUTE_NOTES[strip], mute_on)
-            self._send_led_note(SOLO_NOTES[strip], solo_on)
+            self._send_led_note(MUTE_NOTES[strip], self._toggle_value(track_index, track, "muted"))
+            self._send_led_note(SOLO_NOTES[strip], self._toggle_value(track_index, track, "solo"))
 
     def refresh_leds(self, track_indices: Optional[list[int]] = None):
         """Reconcile immediate LED feedback with actual applied track state."""
         with self._led_lock:
             if track_indices is None:
-                self._optimistic_state.clear()
                 track_indices = range(self._bank_offset, self._bank_offset + STRIPS_PER_BANK)
             for index in track_indices:
-                self._optimistic_state.pop(index, None)
                 self._set_track_leds(index)
 
     def on_midi(self, event, data=None):
@@ -343,18 +343,9 @@ class MidiMixController:
             track = self._engine.tracks[idx]
             if track is None:
                 logger.debug("%s toggle ignored (track %d empty)", field, idx + 1)
-                self._optimistic_state.pop(idx, None)
                 self._set_track_leds(idx)
                 return
-            optimistic = self._optimistic_state.get(idx)
-            fields = (
-                dict(optimistic[1])
-                if optimistic is not None and optimistic[0] == track.generation
-                else {}
-            )
-            applied = track.muted if field == "muted" else track.solo
-            enabled = not fields.get(field, applied)
-            self._engine.enqueue_track_change(idx, generation=track.generation, **{field: enabled})
-            fields[field] = enabled
-            self._optimistic_state[idx] = (track.generation, fields)
+            enabled = not self._toggle_value(idx, track, field)
+            receipt = self._engine.enqueue_track_change(idx, generation=track.generation, **{field: enabled})
+            self._optimistic_state[idx, field] = track.generation, enabled, receipt
             self._set_track_leds(idx)

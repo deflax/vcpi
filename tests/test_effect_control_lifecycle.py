@@ -13,6 +13,7 @@ from vcpi.audio.control import AudioEngine
 from vcpi.audio.owner import _OwnerRuntime
 from vcpi.audio.protocol import INPUT_BARRIER_TIMEOUT, TRACK_PEAKS_OFFSET, UPDATE_LIMIT
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot, TrackSnapshot, capture_plugin
+from vcpi.controllers.akai_midimix import MidiMixController, MUTE_NOTES
 from vcpi.controllers.beatstep_pro import BeatStepProController
 from vcpi.deps import HAS_MIDO
 from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
@@ -90,6 +91,8 @@ class EffectControlLifecycleTests(unittest.TestCase):
         self.client._input_lock = threading.Lock()
         self.client._events = queue.Queue(maxsize=64)
         self.client._last_input = 0
+        self.client._state_condition = threading.Condition()
+        self.client._state_listeners = []
         self.client.tracks = [None] * 8
         self.refresh_client()
         self.controller = BeatStepProController(
@@ -104,6 +107,7 @@ class EffectControlLifecycleTests(unittest.TestCase):
                 QueueConnection(self.client._events), QueueConnection(),
                 SimpleNamespace(value=False))
         self.runtime.generations[0] = 7
+        self.client._epoch = self.runtime.epoch
         self.runtime._last_track_health = 10.0
 
     @staticmethod
@@ -132,8 +136,6 @@ class EffectControlLifecycleTests(unittest.TestCase):
             self.client._apply_updates(epoch, serial, updates)
 
     def test_rejected_detent_survives_a_newer_snapshot_of_the_same_track(self):
-        self.client._state_condition = threading.Condition()
-        self.client._epoch = self.runtime.epoch
         self.controller.profile = replace(self.controller.profile, rotary_modes=("offset",) * 16)
         self.rotary(8, 65)
         with patch.object(self.worker, "request", side_effect=ValueError("rejected")):
@@ -145,6 +147,34 @@ class EffectControlLifecycleTests(unittest.TestCase):
         self.rotary(8, 65)
         self.apply_inputs()
         self.assertAlmostEqual(self.first.amount, 0.25 + 1 / 127)
+
+    def test_midimix_earlier_echo_never_overrides_newer_toggle(self):
+        mixer = MidiMixController(self.client, TrackFocus())
+        self.addCleanup(mixer.close)
+        self.client.add_state_listener(mixer.refresh_leds)
+
+        def press():
+            mixer.on_midi(([0x90, MUTE_NOTES[0], 127], 0.0))
+
+        def apply_mixer():
+            self.runtime.await_inputs(self.client._last_input)
+
+        press()  # On; delay its echo until after the second press.
+        apply_mixer()
+        press()  # Off, equal to the stale cache.
+        mixer.refresh_leds([0])
+        self.deliver_updates()
+        self.assertTrue(self.client.tracks[0].muted)
+        press()  # On again, not a second Off based on the late echo.
+        apply_mixer()
+        self.deliver_updates()
+        self.assertTrue(self.output.tracks[0].muted)
+        self.output.set_track_state(0, muted=False)  # External edit after coalescing.
+        self.runtime.send_updates()
+        self.deliver_updates()
+        press()
+        apply_mixer()
+        self.assertTrue(self.output.tracks[0].muted)
 
     def test_cue_burst_keeps_watchdog_callback_counter_fresh(self):
         self.output.health_buffer = [0.0] * 9

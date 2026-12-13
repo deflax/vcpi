@@ -12,7 +12,7 @@ from rich.console import Console
 
 from vcpi.audio.control import AudioEngine
 from vcpi.audio.cue import HeadphoneCue
-from vcpi.controllers.akai_midimix import KNOB_CCS, MUTE_NOTES, MidiMixController
+from vcpi.controllers.akai_midimix import KNOB_CCS, MUTE_NOTES, SOLO_NOTES, MidiMixController
 from vcpi.controllers.held_midi import HeldNudges
 from vcpi.controllers.midi_input import MidiInputController
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot, apply_deck_status
@@ -259,6 +259,7 @@ class RecordingDeckEngine:
 
     def enqueue_track_change(self, index, **fields):
         self.commands.append((index, "track", fields))
+        return SimpleNamespace(applied=None)
 
     def enqueue_master_gain(self, gain):
         self.commands.append(("master", gain))
@@ -447,6 +448,35 @@ class DeckMidiTests(unittest.TestCase):
         controller.on_midi(([0x80, MUTE_NOTES[0], 0], 0.0))
         self.assertEqual(len(self.engine.commands), count)
         self.assertFalse(any(command[1] == "nudge" for command in self.engine.commands))
+
+    def test_midimix_unrelated_updates_preserve_pending_mute_and_solo_independently(self):
+        controller = MidiMixController(self.engine, TrackFocus())
+        self.addCleanup(controller.close)
+        port = controller._out_port = Mock(is_open=True)
+        controller.open_output("LEDs")
+        for note in (MUTE_NOTES[0], SOLO_NOTES[0]):
+            controller.on_midi(([0x90, note, 127], 0.0))
+        port.send.reset_mock()
+        self.engine.tracks[0].gain = 0.5
+        controller.refresh_leds([0])
+        controller.refresh_leds()
+        port.send.assert_not_called()
+        self.engine.tracks[0].muted = True
+        controller.refresh_leds([0])
+        for note in (SOLO_NOTES[0], MUTE_NOTES[0]):
+            controller.on_midi(([0x90, note, 127], 0.0))
+        self.assertEqual(self.engine.commands, [
+            (0, "track", {"generation": 7, "muted": True}),
+            (0, "track", {"generation": 7, "solo": True}),
+            (0, "track", {"generation": 7, "solo": False}),
+            (0, "track", {"generation": 7, "muted": False}),
+        ])
+        self.assertEqual([call.args[0] for call in port.send.call_args_list],
+                         [[0x90, 2, 0], [0x90, 1, 0]])
+        self.engine.tracks[0] = deck_track(9)
+        self.engine.tracks[0].muted = True
+        controller.on_midi(([0x90, MUTE_NOTES[0], 127], 0.0))
+        self.assertEqual(self.engine.commands[-1], (0, "track", {"generation": 9, "muted": False}))
 
     def test_midimix_factory_solo_chord_and_rec_arm_focus_with_led_feedback(self):
         focus = TrackFocus()

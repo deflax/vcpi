@@ -61,6 +61,7 @@ class _OwnerRuntime:
         self.update_serial = 0
         self.devices = discover_devices()
         self.pending_parameters = deque()
+        self._pending_toggles = []
         self._pending_parameter_logs = {}
         self._pending_deck_logs = {}
         self.master_snapshots = []
@@ -118,6 +119,8 @@ class _OwnerRuntime:
                 (sequence, index, generation, None, payload, "deck_clock", None, None))
         elif kind == "track":
             self.engine.enqueue_track_change(index, **payload)
+            if "muted" in payload or "solo" in payload:
+                self._pending_toggles.append(("toggle_result", index, generation, sequence, True))
         elif kind == "master_gain":
             self.engine.enqueue_master_gain(payload)
         elif kind == "cue":
@@ -163,6 +166,11 @@ class _OwnerRuntime:
         if self.engine.control_error is not None:
             raise RuntimeError(f"audio control failed: {self.engine.control_error}")
         pending = self.engine._applied_updates
+        # Adjacent mixer writes coalesce. Acknowledge each press only after
+        # the applied mixer state, including presses that cancel one another.
+        if self._pending_toggles and not self.engine.pending_control_count:
+            pending.extend(self._pending_toggles)
+            self._pending_toggles.clear()
         while pending:
             batch = [pending.popleft() for _ in range(min(64, len(pending)))]
             batches = deque([batch])

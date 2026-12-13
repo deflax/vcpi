@@ -278,7 +278,7 @@ class RemoteAudioEngine:
                     return
             for update in updates:
                 kind = update[0]
-                if kind == "control_result":
+                if kind in ("control_result", "toggle_result"):
                     # A newer snapshot subsumes state, not the outcome of an
                     # individual input. Sequences are unique for this owner.
                     _, index, generation, sequence, applied = update
@@ -286,6 +286,8 @@ class RemoteAudioEngine:
                     if receipt is not None:
                         track = self.tracks[index]
                         receipt.applied = applied and track is not None and track.generation == generation
+                        if kind == "toggle_result":
+                            changed_tracks.add(index)
                 elif kind == "deck_jump" and notify_jump is not None:
                     # Superseding state does not supersede feedback for the same deck.
                     _, index, generation, _ = update
@@ -474,8 +476,9 @@ class RemoteAudioEngine:
         self._enqueue("cue", None, (index, gain, mix))
 
     def enqueue_track_change(self, track_index, generation=None, **fields):
-        self._enqueue("track", track_index, fields, generation,
-                      activity=None if _MIXER_FIELDS.isdisjoint(fields) else "mixer")
+        return self._enqueue("track", track_index, fields, generation,
+                             activity=None if _MIXER_FIELDS.isdisjoint(fields) else "mixer",
+                             track_result="muted" in fields or "solo" in fields)
 
     def enqueue_master_gain(self, value):
         self._enqueue("master_gain", None, value, activity="mixer")
