@@ -210,11 +210,7 @@ bool Transport::consumePrevious(float* left, float* right) noexcept {
         // A completed old block is discarded, never replayed on later callbacks.
         cell.state.store(0, std::memory_order_release);
     }
-    if (!found) {
-        std::fill_n(left, frames, 0.0f);
-        std::fill_n(right, frames, 0.0f);
-        if (expectedSequence != 0) header->misses.fetch_add(1, std::memory_order_relaxed);
-    }
+    if (!found && expectedSequence != 0) header->misses.fetch_add(1, std::memory_order_relaxed);
     return found;
 }
 void Transport::request() noexcept {

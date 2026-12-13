@@ -89,6 +89,41 @@ class NativeOutputRoutingTests(unittest.TestCase):
         self.assertAlmostEqual(engine.stats()["output_peak"], physical_peak)
         np.testing.assert_array_equal(remote[:, [0, 2, 4]], 0)
 
+    def test_missing_block_silences_master_and_cue_and_interrupts_eq_history(self):
+        transport, runner = self.track(0)
+        engine = self.native.Engine(self.rate, self.frames)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, transport, eq=(6, 0, 0))
+        engine.set_cue(0, 1, 0)
+        routes = ((1, 2), (3, 4))
+        for _ in range(16):
+            engine.render_block(*routes)
+            runner.barrier()
+        runner.shutdown()  # One submitted block remains, then a deterministic gap.
+        last = engine.render_block(*routes)
+        self.assertGreater(float(last[:, 0].min()), 0.4)
+        np.testing.assert_array_equal(last[:, :2], last[:, 2:])
+        before = transport.stats()
+        np.testing.assert_array_equal(engine.render_block(*routes), 0)
+        after = transport.stats()
+        self.assertEqual(after["misses"], before["misses"] + 1)
+        self.assertEqual(after["sequence"], before["sequence"] + 1)
+        self.assertEqual(engine.stats()["eligible_tracks"], 1)
+        self.assertGreater(engine.track_peaks()[0], 0.4)
+        for _ in range(self.rate // (2 * self.frames) + 1):
+            engine.render_block(*routes)
+        self.assertEqual(engine.track_peaks()[0], 0)
+
+        # A real, silent block after the gap must not revive the old EQ tail.
+        paused = self.native.Plugin(self.catalog, self.rate, self.frames, "deck")
+        paused.set_parameter("play", False)
+        successor = self.native.TrackRunner(transport, paused, self.rate, self.frames)
+        self.addCleanup(successor.shutdown)
+        successor.barrier()
+        misses = transport.stats()["misses"]
+        np.testing.assert_array_equal(engine.render_block(*routes), 0)
+        self.assertEqual(transport.stats()["misses"], misses)
+
     def test_cue_only_resamples_finished_mix_without_reclocking_tracks(self):
         transport, runner = self.track(0)
         engine = self.native.Engine(self.rate, self.frames)

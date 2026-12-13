@@ -123,6 +123,7 @@ public:
     const std::string& filePath() const noexcept { return path; }
     SharedHeader& shared() noexcept { return *header; }
     const SharedHeader& shared() const noexcept { return *header; }
+    // On a miss, leave the scratch buffers untouched.
     bool consumePrevious(float* left, float* right) noexcept;
     void request() noexcept;
     void notify() noexcept;

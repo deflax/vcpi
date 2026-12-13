@@ -610,11 +610,18 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
             track.failureReported = true;
             if (&track == cued) resetCue();
         }
-        track.transport->consumePrevious(trackLeft.data(), trackRight.data());
+        const bool received = track.transport->consumePrevious(trackLeft.data(), trackRight.data());
         track.transport->request();
         const bool cueThisTrack = &track == cued && track.enabled && !track.failureReported;
-        if (!track.eligible && !cueThisTrack) {
+        if (track.eligible) ++eligible;
+        if (!received || (!track.eligible && !cueThisTrack)) {
             track.filterInterrupted = true;
+            if (track.eligible) {
+                // A miss advances the meter's silence window, but feeding
+                // zeros through the recursive EQ would emit its previous tail.
+                track.meter.accumulate(frames, peakBucketFrames, [](int, int, float peak) { return peak; });
+                track.meter.publish();
+            }
             continue;
         }
         if (track.filterInterrupted) {
@@ -645,7 +652,6 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
             }
         }
         if (!track.eligible) continue;
-        ++eligible;
         track.meter.accumulate(frames, peakBucketFrames, [&](int first, int end, float peak) {
             for (int frame = first; frame < end; ++frame) {
                 const auto l = trackLeft[frame] * track.gain, r = trackRight[frame] * track.gain;
