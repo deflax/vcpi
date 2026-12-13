@@ -15,7 +15,7 @@ from collections import deque
 from vcpi.audio_state import apply_deck_status, capture_plugin, capture_state
 from vcpi.deck_bank import encode_deck_message, encode_deck_update, validate_catalog
 from vcpi.logging_setup import configure_logging, set_log_level
-from vcpi.models import NUM_TRACKS
+from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS
 from vcpi.native_output import native_output
 from vcpi.state_transport import (
     encode_native_message, receive_frame, send_frame, validate_native_message,
@@ -735,6 +735,7 @@ class _OwnerRuntime:
             index = arguments["track_index"]
             if not isinstance(index, int) or not 0 <= index < NUM_TRACKS:
                 raise ValueError("invalid track index")
+            preserve_mixer = operation == "load_deck" and arguments.pop("preserve_mixer", False)
             staged = TrackWorker(
                 self.engine.sample_rate, self.engine.buffer_size, index,
                 operation, arguments, wait_hook=self.service_wait)
@@ -752,6 +753,10 @@ class _OwnerRuntime:
                 # song maps, the result, generation, epoch and update serial).
                 self.engine.apply_pending_controls()
                 self.send_updates()
+                if preserve_mixer:
+                    previous = self.engine.tracks[index]
+                    for field in ("gain", "trim_db", "enabled", "muted", "solo", *MIXER_EQ_BANDS):
+                        setattr(staged.track, field, getattr(previous, field))
                 state = self.snapshot(replacement=(index, staged.track))
                 reply = self._admit_state(state, staged.result)
                 retired = self.engine.publish_track(index, staged.track)

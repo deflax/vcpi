@@ -341,6 +341,25 @@ class OwnerRuntimeTests(unittest.TestCase):
         for plugin in (track.plugin, track.effects[0], runtime.master_snapshots[0]):
             self.assertIsNone(plugin.native_state)
 
+    def test_deck_recovery_preserves_mixer_at_native_attachment(self):
+        runtime = self.runtime
+        previous = InstrumentTrack("failed", "", PluginSnapshot(1), source_type="deck",
+                                   gain=0.25, trim_db=6, muted=True, solo=True, enabled=False,
+                                   eq_low=1, eq_mid=-2, eq_high=3)
+        previous.render_owner = SimpleNamespace(shutdown=lambda: None)
+        runtime.engine.tracks[0] = previous
+        staged = SimpleNamespace(
+            pid=123, result=None, transport=SimpleNamespace(stats=lambda: {"realtime": {}}),
+            track=InstrumentTrack("recovered", "", PluginSnapshot(2), source_type="deck"))
+        with patch("vcpi.audio.track_client.TrackWorker", return_value=staged):
+            reply = pickle.loads(runtime.execute("load_deck", {"track_index": 0, "preserve_mixer": True}))
+        slot, transport, gain, mute, solo, eq, enabled = self.device.attach.call_args.args
+        self.assertAlmostEqual(gain, 0.25 * 10 ** 0.3)
+        self.assertEqual((slot, transport, mute, solo, eq, enabled),
+                         (0, staged.transport, True, True, (1, -2, 3), False))
+        record = reply["state"]["tracks"][0]
+        self.assertEqual((record["gain"], record["solo"], record["muted"]), (0.25, True, True))
+
     def test_oversized_aggregate_rejects_only_the_staged_worker(self):
         runtime = self.runtime
         retired = []

@@ -179,13 +179,8 @@ class VcpiCore:
         else:
             if name is None:
                 name = previous_deck.name if previous_deck is not None else f"Deck {track_index + 1}"
-            self.engine.request("load_deck", track_index=track_index, catalog=catalog, name=name)
-            if previous_deck is not None:
-                self.engine.set_track_state(
-                    track_index, gain=previous_deck.gain, trim_db=previous_deck.trim_db,
-                    enabled=previous_deck.enabled, muted=previous_deck.muted, solo=previous_deck.solo,
-                    eq_low=previous_deck.eq_low, eq_mid=previous_deck.eq_mid, eq_high=previous_deck.eq_high,
-                )
+            self.engine.request("load_deck", track_index=track_index, catalog=catalog,
+                                name=name, preserve_mixer=previous_deck is not None)
         return self._loaded_track(track_index)
 
     def restore_deck(self, track_index: int, deck: dict,
