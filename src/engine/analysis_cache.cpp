@@ -167,8 +167,9 @@ bool validAnalysis(const BeatAnalysis& analysis) {
         !std::isfinite(analysis.confidence)) return false;
     if (analysis.bpm == 0)
         return analysis.offset == 0 && analysis.confidence == 0;
-    return analysis.bpm >= 20 && analysis.bpm <= 400 && analysis.offset >= 0 &&
-           analysis.offset < 60 / analysis.bpm && analysis.confidence > 0 && analysis.confidence <= 1;
+    return analysis.bpm >= minimumGridBpm && analysis.bpm <= maximumGridBpm &&
+           analysis.offset >= 0 && analysis.offset < 60 / analysis.bpm &&
+           analysis.confidence >= minimumGridConfidence && analysis.confidence <= 1;
 }
 
 bool sameIdentity(const juce::var& saved, const std::string& identity) {

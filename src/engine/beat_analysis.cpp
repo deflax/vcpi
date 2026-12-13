@@ -60,7 +60,8 @@ struct Diagnostics {
         if (coverage >= 0) message << " coverage=" << coverage;
         if (rms >= 0) message << " rms_error_ms=" << rms * 1000;
         if (confidence >= 0) message << " confidence=" << confidence;
-        message << " required_confidence=0.65 tolerance_ms=25 minimum_beats=16";
+        message << " required_confidence=" << std::setprecision(2) << minimumGridConfidence
+                << " tolerance_ms=25 minimum_beats=16";
         std::fprintf(stderr, "%s\n", message.str().c_str());
     }
 };
@@ -120,6 +121,10 @@ void logRegion(const Region& region, std::size_t index, double period, double of
     std::fprintf(stderr, "%s\n", message.str().c_str());
 }
 
+bool validGridPeriod(double period) {
+    return period >= 60 / maximumGridBpm && period <= 60 / minimumGridBpm;
+}
+
 // Fit consecutive, acoustically supported tracker beats, not an arbitrary grid
 // through all the tracker's predictions (which also exist for white noise).
 void appendRegions(const std::vector<Point>& points, std::vector<Region>& regions, Diagnostics& diagnostic) {
@@ -133,7 +138,7 @@ void appendRegions(const std::vector<Point>& points, std::vector<Region>& region
         }
         if (end != begin + minimumBeats) { ++diagnostic.gaps; ++begin; continue; }
         double period = fit.period(), offset = fit.offset();
-        bool stable = period >= 60.0 / 200 && period <= 60.0 / 60;
+        bool stable = validGridPeriod(period);
         for (auto i = begin; stable && i < end; ++i)
             stable = std::abs(points[i].time - points[begin].time - offset -
                               (points[i].beat - points[begin].beat) * period) <= tolerance;
@@ -338,7 +343,7 @@ BeatAnalysis fitGrid(const std::vector<double>& novelty, const std::atomic<bool>
     if (matched < minimumBeats) { diagnostic.reason = "insufficient-matched-beats"; return {}; }
     if (matched < total * 0.6) { diagnostic.reason = "coverage-below-0.60"; return {}; }
     if (!std::isfinite(period)) { diagnostic.reason = "invalid-period"; return {}; }
-    if (period < 60.0 / 200 || period > 60.0 / 60) {
+    if (!validGridPeriod(period)) {
         diagnostic.reason = "tempo-outside-60-200";
         return {};
     }
@@ -346,14 +351,14 @@ BeatAnalysis fitGrid(const std::vector<double>& novelty, const std::atomic<bool>
     const double regularity = std::max(0.0, 1.0 - std::sqrt(squaredError / matched) / tolerance);
     const double confidence = coverage * regularity;
     diagnostic.confidence = confidence;
-    if (confidence < 0.65) { diagnostic.reason = "confidence-below-0.65"; return {}; }
+    if (confidence < minimumGridConfidence) { diagnostic.reason = "confidence-below-0.65"; return {}; }
     if (bpmHint) {
         // Keep the acoustically fitted tempo, choosing only its octave. The
         // prior guides QM too, but never substitutes the requested BPM for a fit.
         double selected = period;
         double distance = std::abs(std::log2((60 / period) / *bpmHint));
         for (const double candidate : {period * 0.5, period * 2}) {
-            if (candidate < 60.0 / 200 || candidate > 60.0 / 60) continue;
+            if (!validGridPeriod(candidate)) continue;
             const double nextDistance = std::abs(std::log2((60 / candidate) / *bpmHint));
             if (nextDistance < distance) {
                 selected = candidate;

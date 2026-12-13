@@ -451,6 +451,15 @@ print(json.dumps({key: status[key] for key in ("state", "bpm", "beat_offset", "b
         self.assert_grid(self.subprocess_status(), seeded)
         self.assertEqual(json.loads(entry.read_text()), seeded)
 
+    def test_cache_accepts_the_analyzers_inclusive_grid_limits(self):
+        self.load()
+        entry, data = self.entry()
+        for bpm in (60, 200):
+            with self.subTest(bpm=bpm):
+                data.update(bpm=bpm, offset=0.125, confidence=0.65)
+                entry.write_text(json.dumps(data))
+                self.assert_grid(self.load(), data)
+
     def test_canonical_alias_reuses_same_song_entry(self):
         self.load()
         entry, data = self.entry()
@@ -539,6 +548,7 @@ print(json.dumps({key: status[key] for key in ("state", "bpm", "beat_offset", "b
         invalid = ["{truncated", "[]", "null", "x" * 17000]
         for key, value in (("schema", True), ("schema", 99), ("bpm", "137.25"),
                            ("bpm", True), ("bpm", -1), ("bpm", 401), ("bpm", float("nan")),
+                           ("bpm", 59.99), ("bpm", 200.01), ("confidence", 0.649),
                            ("offset", -0.1), ("offset", 100), ("offset", float("inf")),
                            ("confidence", "0.9"), ("confidence", -1), ("confidence", 2)):
             altered = copy.deepcopy(data)
