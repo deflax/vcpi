@@ -443,6 +443,39 @@ class HeadphoneCueTests(unittest.TestCase):
         self.assertEqual(self.engine.pairs, ((1, 2), (4, 3)))
         self.assertEqual(outputs.cue.snapshot().route, saved)
 
+    def test_rejected_master_upgrade_keeps_live_cue_without_reopening_or_retrying(self):
+        outputs = self.host.outputs
+        outputs.stop_master()
+        outputs.start_cue('Pi DAC', (4, 3))
+        master = AudioRoute('Pi DAC', 'ALSA')
+        before = outputs.cue.snapshot()
+        request = self.engine.request
+
+        def alternate_rate(operation, **kwargs):
+            if operation == 'set_output_channels' and kwargs['master_channels']:
+                raise ValueError('Master output requires the graph sample rate')
+            request(operation, **kwargs)
+
+        with patch.object(cue, '_probe_devices', return_value=self.engine.audio_devices), \
+                patch.object(self.engine, 'request', side_effect=alternate_rate) as attempts:
+            self.assertIn('graph sample rate', '; '.join(outputs.resume(master_override=master)))
+            outputs.retry_pending()
+            outputs.retry_pending()
+            attempts.assert_called_once_with('set_output_channels', master_channels=(1, 2),
+                                             cue_channels=(4, 3))
+            self.assertTrue(self.engine.running)
+            self.assertEqual(self.engine.pairs, (None, (4, 3)))
+            self.assertEqual(outputs.cue.snapshot(), before)
+            self.assertIsNone(outputs.master_route)
+            self.assertEqual(outputs.master_preference, master)
+
+        # An explicit upgrade still uses the open stream when the format allows it.
+        self.engine.requests.clear()
+        outputs.start_master('Pi DAC')
+        self.assertEqual(self.engine.requests, ['set_output_channels'])
+        self.assertEqual(self.engine.pairs, ((1, 2), (4, 3)))
+        self.assertEqual(outputs.master_route, master)
+
     def test_stopped_shared_pairs_wait_for_unique_alsa_identity_and_reopen_together(self):
         old, new = 'USB (hw:1,0)', 'USB (hw:3,0)'
         outputs = self.host.outputs

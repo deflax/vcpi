@@ -129,17 +129,24 @@ class OutputRouting:
             self.cue.stop(forget=False)
 
         if target != self._primary or (target is not None and not self.engine.running):
-            previous, self._primary = self._primary, None
-            self.master_route = None
             if target is None:
+                self.master_route = self._primary = None
                 self.engine.request("stop_audio")
             else:
                 pairs = dict(master_channels=master_pair, cue_channels=cue_pair)
                 width = max(*(master_pair or (1, 2)), *(cue_pair or (1, 2)))
-                if (previous and previous[0] == primary and self.engine.running
+                if (self._primary and self._primary[0] == primary and self.engine.running
                         and width <= self.engine.output_channels):
-                    self.engine.request("set_output_channels", **pairs)
+                    # In-place validation leaves the old stream and pairs intact.
+                    # A cue-only stream may be running at a non-graph rate.
+                    try:
+                        self.engine.request("set_output_channels", **pairs)
+                    except ValueError:
+                        if master and shared and self.master_route is None:
+                            self._rejected_shared = self._shared_format(master, cue, self.devices("output"))
+                        raise
                 else:
+                    self.master_route = self._primary = None
                     try:
                         self.engine.request("start_audio", output_device=primary, **pairs)
                     except (ValueError, RuntimeError, OSError):
@@ -277,10 +284,13 @@ class OutputRouting:
         if self._rejected_shared is not None:
             if not master or not cue or self._shared_format(master, cue, catalog) != self._rejected_shared:
                 self._rejected_shared = None
-            elif (automatic and master == current_master and self.engine.running
-                  and max(cue.channels) > self.engine.output_channels):
-                # Another failed wider open would stop the working master before rollback.
-                return errors
+            elif automatic and self.engine.running:
+                if master == current_master and max(cue.channels) > self.engine.output_channels:
+                    # Another failed wider open would interrupt the working master.
+                    return errors
+                if current_master is None and cue == cue_state.route:
+                    # Changing pairs cannot change the live cue's sample rate.
+                    return errors
 
         def apply(master, cue, label):
             try:
