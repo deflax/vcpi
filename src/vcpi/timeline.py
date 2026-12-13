@@ -74,7 +74,9 @@ class MusicalTimeline:
         # Stop saves the transport cursor, not the incoming 24 PPQN phase.
         self._midi_stopped_beat: float | None = None
         self._midi_confirmed = False
-        self._first_pulse = True
+        # A local anchor advances until the first tick. A MIDI position
+        # identifies the first tick itself. None means count from the last tick.
+        self._next_pulse: str | None = "local"
         self._stable = False
         self._link_playing = None
         self._link_offset = 0.0
@@ -418,7 +420,7 @@ class MusicalTimeline:
             self._midi_stopped_beat = None if self._running else self._beat
             if beat is not None:
                 self._midi_confirmed = True
-            self._first_pulse = True
+            self._next_pulse = "local" if self._running else "position"
             self._midi_time = now
             if self._active == "link":
                 self._link_offset = 0.0 if beat is not None else self._beat - self._link_sample(now)[1]
@@ -476,13 +478,13 @@ class MusicalTimeline:
                         # A gap can also precede the first handover. Preserve a
                         # fresh position awaiting its first tick, or the stopped
                         # cursor independently of the freewheeling pulse phase.
-                        if not self._first_pulse:
+                        if self._next_pulse is None:
                             if self._midi_stopped_beat is not None:
                                 self._midi_beat = self._phase_position(now)
+                                self._next_pulse = "position"
                             else:
                                 self._midi_confirmed = False
-                                self._midi_beat = self._position(now)
-                        self._first_pulse = True
+                                self._next_pulse = "local"
                     self._intervals.append(interval)
                     if len(self._intervals) >= self.CLOCK_MINIMUM:
                         median = statistics.median(self._intervals)
@@ -501,10 +503,10 @@ class MusicalTimeline:
                                 self._midi_bpm += delta * interval / (smoothing + interval)
                             else:
                                 self._midi_bpm = measured
-                elif not self._midi_confirmed:
-                    self._midi_beat = self._position(now)
                 phase_time = now
-                if not self._first_pulse:
+                if self._next_pulse == "local":
+                    self._midi_beat = self._position(now)
+                elif self._next_pulse is None:
                     self._midi_beat += 1 / 24
                     if was_stable and self._stable:
                         # Predict this tick from the last filtered arrival.
@@ -514,7 +516,7 @@ class MusicalTimeline:
                         predicted = self._midi_time + period
                         weight = period / (self.CLOCK_PHASE_SMOOTH_SECONDS + period)
                         phase_time = predicted + (now - predicted) * weight
-                self._first_pulse = False
+                self._next_pulse = None
                 self._last_pulse = now
                 self._midi_time = phase_time
                 self.snapshot()
@@ -526,14 +528,14 @@ class MusicalTimeline:
                 if self._midi_stopped_beat is not None:
                     self._midi_stopped_beat = self._midi_beat
                 self._midi_confirmed = True
-                self._first_pulse = True
+                self._next_pulse = "position"
                 if authority:
                     self._transport(beat=self._midi_beat, midi=True, timestamp=now)
             elif status == 0xFA:
                 self._midi_beat = 0.0
                 self._midi_stopped_beat = None
                 self._midi_confirmed = True
-                self._first_pulse = True
+                self._next_pulse = "position"
                 if authority:
                     self._transport(running=True, beat=0.0, midi=True, timestamp=now)
             elif status == 0xFC:
@@ -550,7 +552,7 @@ class MusicalTimeline:
                 if self._midi_stopped_beat is not None or (authority and not self._running):
                     self._midi_beat = self._position(now) if authority else self._midi_stopped_beat
                     self._midi_stopped_beat = None
-                    self._first_pulse = True
+                    self._next_pulse = "position"
                 if authority:
                     self._transport(running=True, midi=True, timestamp=now)
             self._midi_time = now
@@ -562,5 +564,5 @@ class MusicalTimeline:
             self._intervals.clear()
             self._last_pulse = None
             self._midi_confirmed = False
-            self._first_pulse = True
+            self._next_pulse = "local"
             self.snapshot()

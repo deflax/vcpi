@@ -367,6 +367,38 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(self.timeline.timeline()[1], 0)
         self.assertTrue(self.timeline.position_confirmed)
 
+    def test_delayed_first_tick_keeps_a_running_manual_downbeat(self):
+        for action in ("start", "align"):
+            with self.subTest(action=action):
+                clock = Clock()
+                timeline = MusicalTimeline(PeerLink(clock), clock=clock)
+                clock.now = 1.5
+                getattr(timeline, action)()
+                anchor = timeline.snapshot()
+                clock.now += 3.25
+                for _ in range(100):
+                    clock.now += 1 / 48
+                    timeline.midi_message([0xF8])
+                sample = timeline.snapshot()
+                self.assertEqual(sample.active_source, "beatstep")
+                self.assertTrue(sample.position_confirmed)
+                self.assertEqual(sample.revision, anchor.revision)
+                self.assertAlmostEqual(sample.beat, (clock.now - anchor.time) * 2)
+                self.assertAlmostEqual(timeline.clock_timeline()[1], sample.beat)
+
+    def test_explicit_midi_position_overrides_manual_downbeat_at_first_tick(self):
+        for message, beat in (([0xFA], 0), ([0xF2, 48, 0], 12)):
+            with self.subTest(message=message):
+                self.timeline.align()
+                self.clock.now += 1
+                self.timeline.midi_message(message)
+                self.clock.now += 1
+                self.pulse(100)
+                sample = self.timeline.snapshot()
+                self.assertEqual(sample.active_source, "beatstep")
+                self.assertTrue(sample.position_confirmed)
+                self.assertAlmostEqual(sample.beat, beat + 99 / 24)
+
     def test_pending_link_acquisition_rebases_on_transport_rewind(self):
         self.link.enabled = True
         self.link.num_peers = 1
