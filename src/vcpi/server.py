@@ -192,18 +192,18 @@ class VcpiServer:
                     continue
                 output, shutdown = self._run_command(req.line, req.client_id)
                 req.result_box[:] = [output, shutdown]
-                if shutdown:
-                    # Acknowledge before any slow save/teardown. Don't make
-                    # daemon shutdown depend on a client still reading.
-                    req.result.set()
-                    if req.reply_sent is not None:
-                        req.reply_sent.wait(timeout=0.25)
-                    self.shutdown()
-                    return
             except Exception as exc:
                 req.result_box[:] = [f"Error: {exc}\n", False]
+                continue
             finally:
                 req.result.set()
+            if shutdown:
+                # Let the reader flush the acknowledgement before a slow save.
+                # Teardown failures belong to the daemon, not the command reply.
+                if req.reply_sent is not None:
+                    req.reply_sent.wait(timeout=0.25)
+                self.shutdown()
+                return
 
     def _close_listener(self):
         with self._shutdown_lock:
@@ -253,6 +253,7 @@ class VcpiServer:
             self.host.shutdown(save=self._serving_started)
         except Exception:
             logger.exception("host shutdown failed")
+            raise
         finally:
             if self._socket_identity is not None:
                 try:

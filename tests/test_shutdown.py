@@ -1,6 +1,7 @@
 """Shutdown ownership and pending-note regressions without audio hardware."""
 
 import json
+import signal
 import socket
 import tempfile
 import threading
@@ -20,7 +21,7 @@ from vcpi.models import InstrumentTrack
 from vcpi.host import VcpiCore
 from vcpi.main import _boot_host
 from vcpi.midi import MidiInPort
-from vcpi.server import VcpiServer
+from vcpi.server import VcpiServer, _CommandRequest, run_server
 from vcpi.presentation.screen_web import WebDisplay
 
 
@@ -280,6 +281,44 @@ class HostShutdownTests(unittest.TestCase):
                 host.shutdown()
             self.assertIs(raised.exception, failure)
             self.assertEqual(path.read_bytes(), original)
+            self._assert_closed(host)
+
+    def test_shutdown_command_acknowledges_then_propagates_final_save_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session.json"
+            host = self._host(path)
+            host.engine.snapshot_error = RuntimeError("final snapshot failed")
+            server = VcpiServer(host, path.with_suffix(".sock"))
+            request = _CommandRequest("shutdown", "client", threading.Event(), [None, False])
+            server._cmd_queue.put(request)
+            with (patch.object(socket.socket, "accept", side_effect=[socket.timeout, OSError]),
+                  self.assertLogs("vcpi.server", level="ERROR"),
+                  self.assertRaisesRegex(RuntimeError, "final snapshot failed")):
+                server.start()
+            self.assertTrue(request.result.is_set())
+            self.assertIn("Shutting down vcpi", request.result_box[0])
+            self.assertTrue(request.result_box[1])
+            self.assertFalse(server.sock_path.exists())
+            self._assert_closed(host)
+
+    def test_signal_shutdown_propagates_final_save_failure_instead_of_clean_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session.json"
+            host = self._host(path)
+            host.engine.snapshot_error = RuntimeError("final snapshot failed")
+            sock_path = path.with_suffix(".sock")
+            handlers = {}
+
+            def terminate(_listener):
+                handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+            with (patch("vcpi.server.signal.signal", side_effect=handlers.__setitem__),
+                  patch.object(socket.socket, "accept", terminate),
+                  patch("vcpi.presentation.screen_web.WebDisplay"),
+                  self.assertLogs("vcpi.server", level="ERROR"),
+                  self.assertRaisesRegex(RuntimeError, "final snapshot failed")):
+                run_server(host, str(sock_path), autosave_interval=0)
+            self.assertFalse(sock_path.exists())
             self._assert_closed(host)
 
     def test_audio_save_error_is_not_ignored_without_terminal_owner_failure(self):
