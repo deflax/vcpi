@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -666,6 +667,7 @@ class Deployment:
         self.session = home / ".config/vcpi/session.json"
         self.previous = self.store / "previous"
         self.pending = self.store / "pending"
+        self.cleanup = self.store / "cleanup"
 
     @contextmanager
     def transaction(self):
@@ -710,41 +712,72 @@ class Deployment:
             wait_for_status(self.startup_timeout)
             os.sync()
 
-    def mark_pending(self, state):
-        tmp = self.pending.with_suffix(".tmp")
+    def record(self, journal, state):
+        tmp = journal.with_suffix(".tmp")
         with tmp.open("w") as stream:
             stream.write(state + "\n")
             stream.flush()
             os.fsync(stream.fileno())
-        tmp.replace(self.pending)
+        tmp.replace(journal)
+        sync_directory(self.store)
+
+    def clean_transaction(self, root):
+        if not self.cleanup.exists():
+            return
+        # Never sweep by prefix: both the Git directory and the backup store
+        # can contain unrelated snapshots. Only reclaim our recorded names.
+        owner = re.fullmatch(
+            r"([a-f0-9]{40,64}) (snapshot-[\w-]+)(?: (snapshot-[\w-]+))?",
+            self.cleanup.read_text().strip(),
+        )
+        if not owner:
+            raise RuntimeError(f"Invalid cleanup journal: {self.cleanup}")
+        directory = self.backups / owner[1]
+        backup = directory / owner[2]
+        stage = Checkout(root, backup).stage
+        if stage.exists():
+            shutil.rmtree(stage)
+        sync_directory(stage.parent)
+        if directory.exists():
+            # Before publication discard the incomplete copy; afterwards
+            # retain it and reclaim only the snapshot it replaced.
+            latest = directory / "latest"
+            if latest.is_symlink() and latest.readlink() == Path(backup.name):
+                obsolete = directory / owner[3] if owner[3] else None
+            else:
+                obsolete = backup
+            if obsolete and obsolete.exists():
+                shutil.rmtree(obsolete)
+            sync_directory(directory)
+        self.cleanup.unlink()
         sync_directory(self.store)
 
     def save(self, root, commit):
         directory = self.backups / commit
         directory.mkdir(parents=True, exist_ok=True)
         latest = directory / "latest"
-        old = latest.resolve(strict=True) if latest.is_symlink() else None
-        backup = Path(tempfile.mkdtemp(prefix="snapshot-", dir=directory))
-        try:
-            save_assets(root, backup, self.session)
-            save_fetch_base(root, backup)
-            binaries = (root / "src/vcpi").glob(NATIVE_GLOB)
-            for binary in binaries:
-                native = backup / "native"
-                native.mkdir(exist_ok=True)
-                shutil.copy2(binary, native / binary.name)
-            # Keep the commit reachable even after FETCH_HEAD changes or Git runs GC.
-            run("git", "update-ref", f"refs/vcpi/deployed/{commit}", commit, cwd=root)
-            link = backup / ".latest"
-            link.symlink_to(backup.name)
-            link.replace(latest)
-        except BaseException:
-            if latest.resolve() != backup:
-                shutil.rmtree(backup)
-            raise
-        if old is not None:
-            shutil.rmtree(old)
-        return backup
+        old = latest.readlink() if latest.is_symlink() else None
+        if old and not re.fullmatch(r"snapshot-[\w-]+", str(old)):
+            raise RuntimeError(f"Unexpected snapshot link: {latest}")
+        backup = directory / f"snapshot-{secrets.token_hex(16)}"
+        checkout_state = Checkout(root, backup)
+        for path in (backup, checkout_state.stage):
+            if os.path.lexists(path):
+                raise FileExistsError(path)
+        # Keep ownership independent of pending, which is consumed atomically
+        # on commit. Even a crash in the first copy must leave a cleanup plan.
+        self.record(self.cleanup, f"{commit} {backup.name}" + (f" {old}" if old else ""))
+        backup.mkdir(mode=0o700)
+        save_assets(root, backup, self.session)
+        save_fetch_base(root, backup)
+        for binary in (root / "src/vcpi").glob(NATIVE_GLOB):
+            native = backup / "native"
+            native.mkdir(exist_ok=True)
+            shutil.copy2(binary, native / binary.name)
+        # Keep the commit reachable even after FETCH_HEAD changes or Git runs GC.
+        run("git", "update-ref", f"refs/vcpi/deployed/{commit}", commit, cwd=root)
+        (backup / ".latest").symlink_to(backup.name)
+        return backup, checkout_state
 
     def restore_session(self, backup):
         # Match the daemon's atomic save: the link is configuration, not data.
@@ -762,20 +795,24 @@ class Deployment:
     def recover(self, root, *, stop=True):
         state = self.pending.read_text().strip()
         staged = re.fullmatch(r"preparing (vcpi-snapshot-[a-zA-Z0-9_-]+)", state)
-        if staged:
-            # Creation and cleanup can both be interrupted. Only remove the
-            # directory named by this transaction, never other Git work.
+        if state == "preparing":
+            self.clean_transaction(root)
+        elif staged:
+            # A preparation interrupted under an older updater.
             stage = git_dir(root) / staged[1]
             if stage.exists():
                 shutil.rmtree(stage)
             sync_directory(stage.parent)
-        elif state != "preparing":
+        else:
             # A complete, synced snapshot precedes this marker. Recovery is
             # itself replayable: never replace the snapshot while it is pending.
             if stop:
                 service("stop")
             backup = (self.backups / state / "latest").resolve(strict=True)
             checkout_state = Checkout(root, backup)
+            if not self.cleanup.exists():
+                # Upgrade a pending journal written before cleanup tracking.
+                self.record(self.cleanup, f"{state} {backup.name}")
             restore_python(root, checkout_state.stage)
             invalidate_future_outputs(root, time.time_ns())
             checkout_state.install(reverse=True)
@@ -788,11 +825,11 @@ class Deployment:
             raise
         self.pending.unlink()
         sync_directory(self.store)
-        if not staged and state != "preparing":
-            shutil.rmtree(checkout_state.stage)
+        self.clean_transaction(root)
 
     def recover_pending(self, root):
         if not self.pending.exists():
+            self.clean_transaction(root)
             return False
         print("Restoring the installation from an interrupted update.", file=sys.stderr)
         run("sudo", "-v")
@@ -815,16 +852,11 @@ class Deployment:
         restore = latest.resolve(strict=True) if latest.is_symlink() else None
         run("sudo", "-v")
         ensure_service_guard()
-        self.mark_pending("preparing")
+        self.record(self.pending, "preparing")
         starting = False
         try:
             service("stop")
-            backup = self.save(root, current)
-            checkout_state = Checkout(root, backup)
-            if os.path.lexists(checkout_state.stage):
-                raise FileExistsError(checkout_state.stage)
-            # Persist the unique name before even creating the staging tree.
-            self.mark_pending(f"preparing {checkout_state.stage.name}")
+            backup, checkout_state = self.save(root, current)
             checkout_state.stage.mkdir(mode=0o700)
             # checkout-index timestamps the staged inputs, not the later
             # hard links published by install().
@@ -833,7 +865,9 @@ class Deployment:
             # Persist the Git state, assets, session and native binary before
             # authorizing any changes to the checkout or runtime.
             os.sync()
-            self.mark_pending(current)
+            (backup / ".latest").replace(backup.parent / "latest")
+            sync_directory(backup.parent)
+            self.record(self.pending, current)
             invalidate_future_outputs(root, cutoff)
             checkout_state.install()
             sync_python(root, checkout_state.stage)
@@ -856,7 +890,7 @@ class Deployment:
         # leaves either a recoverable switch or a complete, verified deployment.
         self.pending.replace(self.previous)
         sync_directory(self.store)
-        shutil.rmtree(checkout_state.stage)
+        self.clean_transaction(root)
         print(f"vcpi now runs at {target}" + (" (restored saved files)" if restore else ""))
 
     def update(self, repo, revision):

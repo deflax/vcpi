@@ -30,6 +30,20 @@ script, home, target, action = sys.argv[1:]
 ns = runpy.run_path(script)["main"].__globals__
 deployment = ns["Deployment"](Path(home))
 run = ns["run"]
+if action == "backup":
+    copy = ns["shutil"].copy2
+    def interrupt_copy(source, destination, **kwargs):
+        copy(source, destination, **kwargs)
+        if deployment.backups in Path(destination).parents:
+            os._exit(79)
+    ns["shutil"].copy2 = interrupt_copy
+if action == "committed":
+    remove = ns["shutil"].rmtree
+    def interrupt_cleanup(path, *args, **kwargs):
+        if Path(path).name.startswith("vcpi-snapshot-") and not deployment.pending.exists():
+            os._exit(80)
+        return remove(path, *args, **kwargs)
+    ns["shutil"].rmtree = interrupt_cleanup
 prepare = ns["Checkout"].prepare
 def stage_files(self, *args):
     prepare(self, *args)
@@ -345,6 +359,50 @@ Path("src/vcpi/_vcpi_native_probe.so").write_text("late write")
 
     def test_native_writer_excludes_recovery_after_updater_is_killed(self):
         self.interrupt_installer("build_native.py")
+
+    def test_interrupted_backup_reclaims_only_the_unpublished_copy(self):
+        self.install_checkout()
+        target = self.commit("target")
+        self.install.update(self.remote.as_uri(), target)
+        self.install.rollback()
+        directory = self.install.backups / self.base
+        latest = (directory / "latest").resolve(strict=True)
+        other = directory / "snapshot-other"
+        self.write(other / "files", "unrelated")
+        self.write(self.root / "samples/local.wav", "recording")
+        failed = self.interrupt(target, "backup")
+        self.assertEqual(failed.returncode, 79, failed.stderr)
+        partial, = directory.glob("snapshot-*/assets/samples/local.wav")
+        self.assertEqual(partial.read_text(), "recording")
+        self.install.rollback()
+        self.assertEqual(set(directory.glob("snapshot-*")), {latest, other})
+        self.assertEqual((directory / "latest").resolve(strict=True), latest)
+        self.assertEqual((other / "files").read_text(), "unrelated")
+        self.assertEqual((self.root / "samples/local.wav").read_text(), "recording")
+        self.assertTrue(self.install.can_start())
+
+    def test_interrupted_committed_cleanup_reclaims_stage_without_reverting(self):
+        self.install_checkout()
+        self.write(self.remote / "requirements.txt", "target-deps\n")
+        self.write(self.site / "pip.py",
+                   "import pathlib, sys; pathlib.Path(sys.prefix, 'installed').write_text('target')")
+        installed = self.root / ".venv/installed"
+        installed.write_text("base")
+        other = self.root / ".git/vcpi-snapshot-other/files"
+        self.write(other, "unrelated")
+        target = self.commit("target")
+        failed = self.interrupt(target, "committed")
+        self.assertEqual(failed.returncode, 80, failed.stderr)
+        self.assertTrue(self.install.can_start())
+        parked, = (self.root / ".git").glob("vcpi-snapshot-*/venv/installed")
+        self.assertEqual(parked.read_text(), "base")
+        self.install.update(self.remote.as_uri(), target)
+        self.assertFalse(parked.parents[1].exists())
+        self.assert_revision(target)
+        self.assertEqual(self.actions, [])
+        self.assertEqual(installed.read_text(), "target")
+        self.assertEqual(other.read_text(), "unrelated")
+        self.assertEqual(self.install.previous.read_text().strip(), self.base)
 
     def test_interrupted_preparation_reclaims_only_its_staged_files(self):
         self.install_checkout()
