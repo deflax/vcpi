@@ -415,6 +415,26 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertFalse(drums.exists())
         self.assertFalse(self.session.exists())
 
+    def test_rollback_restores_linked_session_target_or_its_absence(self):
+        self.install_checkout()
+        destination = self.home / "sets/active.json"
+        self.session.unlink()
+        self.session.symlink_to("../../sets/active.json")
+        target = self.commit("next")
+
+        self.install.update(self.remote.as_uri(), target)
+        self.write(destination, "next session")
+        self.install.rollback()
+        self.assertTrue(self.session.is_symlink())
+        self.assertFalse(destination.exists())
+
+        self.write(destination, "base session")
+        self.install.rollback()
+        self.assertEqual(destination.read_text(), "next session")
+        self.install.rollback()
+        self.assertEqual(self.session.readlink(), Path("../../sets/active.json"))
+        self.assertEqual(destination.read_text(), "base session")
+
     def test_switch_leaves_new_ignored_assets_outside_the_snapshot_alone(self):
         self.install_checkout()
         release = self.commit("next")

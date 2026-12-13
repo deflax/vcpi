@@ -558,15 +558,17 @@ class Deployment:
         return backup
 
     def restore_session(self, backup):
+        # Match the daemon's atomic save: the link is configuration, not data.
+        destination = self.session.resolve()
         saved = backup / self.session.name
         if saved.exists():
-            self.session.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=self.session.parent) as tmp:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
                 copy = Path(tmp) / self.session.name
                 shutil.copy2(saved, copy)
-                copy.replace(self.session)
+                copy.replace(destination)
         else:
-            self.session.unlink(missing_ok=True)
+            destination.unlink(missing_ok=True)
 
     def recover(self, root, *, stop=True):
         state = self.pending.read_text().strip()
