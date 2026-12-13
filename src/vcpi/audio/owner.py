@@ -631,6 +631,8 @@ class _OwnerRuntime:
         self._admit_state(state, len(deck["tracks"]), reserve=reserve)
 
         result = worker.request(operation, wait_hook=self._service_inputs, **arguments).get("result")
+        if operation == "update_deck_catalog":
+            self.engine.benchmark_revision += 1
         record.update(name=track.name, plugin=track.plugin, deck=track.deck)
         reply = self._encode_state_reply(state, result)
         self.epoch = state["epoch"]

@@ -1,5 +1,6 @@
 """Exercise incomplete IPC frames without native plugins or audio hardware."""
 
+import json
 import multiprocessing as mp
 import os
 from multiprocessing.connection import wait as wait_connections
@@ -11,7 +12,7 @@ import threading
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.control import AudioEngine
@@ -359,6 +360,33 @@ class OwnerRuntimeTests(unittest.TestCase):
                          (0, staged.transport, True, True, (1, -2, 3), False))
         record = reply["state"]["tracks"][0]
         self.assertEqual((record["gain"], record["solo"], record["muted"]), (0.25, True, True))
+
+    def test_benchmark_rejects_successful_in_place_playlist_replacement(self):
+        runtime = self.runtime
+        entry = {"id": "song", "title": "Song", "path": "/song.wav"}
+        track = InstrumentTrack("Deck", "", PluginSnapshot(1), source_type="deck",
+                                deck={"tracks": [entry], "bank_id": "old", "bank_path": "old"})
+        track.render_owner = SimpleNamespace(transport=SimpleNamespace(stats=dict),
+                                             transport_path="", pid=1, failure=None)
+        runtime.engine.tracks[0] = track
+        before = runtime.benchmark()
+        arguments = dict(track_index=0, catalog=json.dumps(
+            {"id": "new", "bank_path": "new", "tracks": [entry]}))
+
+        def replace_catalog(*args, **kwargs):
+            track.deck.update(bank_id="new", bank_path="new")
+            return {"result": 1}
+
+        request = Mock(side_effect=ValueError("not ready"))
+        track.render_owner.request = request
+        with self.assertRaisesRegex(ValueError, "not ready"):
+            runtime.execute("update_deck_catalog", arguments)
+        self.assertEqual(runtime.benchmark()["config"], before["config"])
+        request.side_effect = replace_catalog
+        runtime.execute("update_deck_catalog", arguments)
+        after = runtime.benchmark()
+        self.assertEqual(before["tracks"], after["tracks"])
+        self.assertIn("audio configuration/lifecycle changed", snapshot_issues(before, after))
 
     def test_oversized_aggregate_rejects_only_the_staged_worker(self):
         runtime = self.runtime
