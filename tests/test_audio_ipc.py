@@ -175,6 +175,25 @@ class OwnerRuntimeTests(unittest.TestCase):
         with patch("vcpi.audio.backend.discover_devices", return_value=[]):
             self.runtime = _OwnerRuntime(owner, None, inputs, updates, SimpleNamespace(value=0))
 
+    def test_native_parameter_readback_does_not_publish_adapter_metadata(self):
+        from vcpi.audio.plugin_host import NativePlugin
+
+        with patch("vcpi.audio.plugin_host.require_native") as backend:
+            native = backend.return_value.Plugin.return_value
+            native.metadata.return_value = {"name": "Instrument"}
+            native.parameters.return_value = {"name": {}}
+            values = {}
+            native.set_parameter.side_effect = lambda key, value: values.update({key: round(value, 1)})
+            native.get_parameter.side_effect = values.__getitem__
+            native.parameter.side_effect = lambda key: dict(raw_value=values[key], string_value="40%")
+            plugin = NativePlugin(__file__, 44100, 512, "effect")
+        engine = self.runtime.engine
+        engine.master_effects = [plugin]
+        self.assertEqual(engine.set_parameter(None, "name", 0.41, fx_index=0), 0.4)
+        self.runtime.send_updates()
+        self.assertEqual(self.receiver.recv()[3], [("parameter", None, 0, "name", 0.4, 0.4, "40%")])
+        self.assertEqual(plugin.name, "Instrument")
+
     def test_checkpoint_chunks_do_not_stay_in_owner_caches(self):
         runtime = self.runtime
         self.device.stats.return_value["running"] = False

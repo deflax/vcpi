@@ -268,17 +268,20 @@ class AudioEngine:
     def _apply_parameter(self, index, fx_index, plugin, name, value):
         nudge_release = (name == "nudge" and value == 0 and fx_index is None
                          and self.tracks[index].source_type == "deck" and plugin.nudge != 0)
-        setattr(plugin, name, value)
+        if hasattr(plugin, "parameter_descriptor"):
+            plugin.native.set_parameter(name, value)
+        else:
+            setattr(plugin, name, value)
         return self._publish_parameter(index, fx_index, plugin, name, nudge_release)
 
     def _publish_parameter(self, index, fx_index, plugin, name, nudge_release=False):
-        actual = plain_value(getattr(plugin, name))
+        # Native parameter keys can coincide with adapter metadata or methods.
+        native = hasattr(plugin, "parameter_descriptor")
+        actual = plain_value(plugin.native.get_parameter(name) if native else getattr(plugin, name))
         self.parameter_values.setdefault(id(plugin), {})[name] = actual
         raw = display = None
         try:
-            descriptor = (plugin.parameter_descriptor(name)
-                          if hasattr(plugin, "parameter_descriptor")
-                          else plugin.parameters[name])
+            descriptor = plugin.parameter_descriptor(name) if native else plugin.parameters[name]
             raw, display = descriptor.raw_value, descriptor.string_value
         finally:
             self._applied_updates.append(("parameter", index, fx_index, name, actual, raw, display))
