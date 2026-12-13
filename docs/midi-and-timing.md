@@ -89,9 +89,11 @@ the [controller views](cli.md#visualization-commands). Run
 
 The dedicated controller is automatically discovered after startup when exactly
 one matching input is present. `--beatstep-input` or `midi beatstep <port>`
-selects a specific input. Saved targets reconnect by name after replug, not by
-hardware index. `midi beatstep stop` releases held notes/nudges and disables
-reconnection until explicitly opened.
+selects a specific input. If the startup input is unavailable, vcpi waits for
+the exact name, even across session saves and restarts. After a successful
+connection, it can follow a unique ALSA client number change on replug.
+`midi beatstep stop` releases held notes/nudges and disables reconnection
+until explicitly opened.
 Do not open the same port as generic MIDI input.
 
 The profile in `src/vcpi/controllers/beatstep_pro.py` matches a captured

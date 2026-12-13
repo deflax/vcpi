@@ -113,6 +113,12 @@ def parse_session(data, skip_settings=()) -> RestorePlan:
         port = connections.get(field)
         if option not in skip_settings and port is not None and not isinstance(port, str):
             raise ValueError(f"connections.{field} must be a port name or null")
+    if "beatstep_input" not in skip_settings:
+        exact = connections.get("beatstep_in_exact", False)
+        if type(exact) is not bool:
+            raise ValueError("connections.beatstep_in_exact must be a boolean")
+        if exact and not (connections.get("beatstep_in") or "").strip():
+            raise ValueError("connections.beatstep_in_exact requires a nonempty BeatStep port name")
 
     cue = _object(data.get("headphone_cue", {}), "headphone_cue")
     cue_level = _number(cue.get("level", DEFAULT_CUE_STATUS.level), "headphone_cue.level", 1)

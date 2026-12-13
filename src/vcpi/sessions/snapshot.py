@@ -106,6 +106,8 @@ def _snapshot_cached(host: VcpiCore, sequences, bpm: float) -> dict:
         "xonek2_in": host.midi.preferred_xonek2_ports["input"],
         "xonek2_out": host.midi.preferred_xonek2_ports["output"],
     }
+    if connections["beatstep_in"] and host.midi.beatstep_input_exact:
+        connections["beatstep_in_exact"] = True
 
     cue = host.outputs.cue.snapshot()
     return {

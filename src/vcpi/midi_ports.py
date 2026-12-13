@@ -27,6 +27,7 @@ class MidiPorts:
         self.preferred_inputs: list[str] = []
         self.preferred_midimix_ports: dict[str, str | None] = {"input": None, "output": None}
         self.preferred_beatstep_input: str | None = None
+        self.beatstep_input_exact = False
         self.preferred_xonek2_ports: dict[str, str | None] = {"input": None, "output": None}
         self._auto_beatstep = False
         self._lock = threading.RLock()
@@ -114,6 +115,7 @@ class MidiPorts:
                 if current is not None and current != target:
                     self.beatstep.close()
                 self.preferred_beatstep_input = target
+                self.beatstep_input_exact = current != target and connections.get("beatstep_in_exact", False)
 
             if "midi_inputs" in connections and "midi_input" not in skip_settings:
                 return self.select_inputs(connections["midi_inputs"])
@@ -257,10 +259,16 @@ class MidiPorts:
                 if name not in ports:
                     close()
 
+    def defer_beatstep(self, port: str):
+        """Retry an explicit startup selector without treating it as a known device."""
+        with self._lock:
+            self.preferred_beatstep_input = port
+            self.beatstep_input_exact = True
+
     def open_beatstep(self, port: str, *, restoring=False):
         """Open the dedicated controller using one unambiguous endpoint name."""
         with self._lock:
-            self._connect_beatstep(self._midi_name(port, "input", restoring))
+            self._connect_beatstep(self._midi_name(port, "input", restoring and not self.beatstep_input_exact))
 
     def _connect_beatstep(self, name):
         if name in self.input_names:
@@ -270,11 +278,13 @@ class MidiPorts:
         if self.beatstep.input_port_name != name:
             self.beatstep.open_input(name)
         self.preferred_beatstep_input = name
+        self.beatstep_input_exact = False
         logger.info("[BeatStep Pro] Opened: %s", name)
 
     def close_beatstep(self):
         with self._lock:
             self.preferred_beatstep_input = ""
+            self.beatstep_input_exact = False
             self.beatstep.close()
 
     def enable_discovery(self):
@@ -308,7 +318,7 @@ class MidiPorts:
             self.beatstep.close()
         if target:
             try:
-                name = ports[resolve_midi_index(ports, target, "input", restoring=True)]
+                name = ports[resolve_midi_index(ports, target, "input", restoring=not self.beatstep_input_exact)]
             except ValueError:
                 return
         else:

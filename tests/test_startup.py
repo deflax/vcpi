@@ -883,6 +883,38 @@ class StartupTests(unittest.TestCase):
             host.midi.discover_beatstep()
             self.assertIsNone(host.midi.beatstep.input_port_name)
 
+    def test_explicit_beatstep_requires_exact_name_until_first_successful_open(self):
+        target = "Stage BeatStep Pro 20:0"
+        other = "Stage BeatStep Pro 31:0"
+        with patch.object(MidiHardware, "names", (other,)):
+            with self.assertLogs("vcpi.main", "WARNING"):
+                host = self.boot("--no-restore", "--beatstep-input", target)
+            host.midi.discover_beatstep()
+            self.assertEqual(MidiHardware.opened, [])
+            host.shutdown()
+            with self.assertLogs("vcpi.sessions.persistence", "WARNING"):
+                restored = self.boot()
+            restored.midi.discover_beatstep()
+            self.assertEqual(MidiHardware.opened, [])
+
+        with patch.object(MidiHardware, "names", (other, target)):
+            restored.midi.discover_beatstep()
+            self.assertEqual(restored.midi.beatstep.input_port_name, target)
+            restored.shutdown()
+        # A confirmed selection may follow a unique ALSA client renumbering.
+        with patch.object(MidiHardware, "names", (other,)):
+            restarted = self.boot()
+            self.assertEqual(restarted.midi.beatstep.input_port_name, other)
+
+    def test_invalid_beatstep_selector_metadata_rejected_before_connection_changes(self):
+        host = self.boot("--no-restore", "--beatstep-input", "Live Keyboard")
+        for target, exact in (("Saved Keyboard", 1), ("", True), (None, True)):
+            with self.subTest(target=target, exact=exact):
+                self.session(connections={"beatstep_in": target, "beatstep_in_exact": exact})
+                with self.assertRaisesRegex(ValueError, "beatstep_in_exact"):
+                    host.restore_session(start_audio=False)
+                self.assertEqual(host.midi.beatstep.input_port_name, "Live Keyboard")
+
     def test_deferred_named_controller_selection_resolves_after_device_arrives(self):
         target = "Stage BeatStep Pro"
         with self.assertLogs("vcpi.main", level="WARNING"):

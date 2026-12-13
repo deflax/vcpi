@@ -158,7 +158,7 @@ def _boot_host(args) -> "VcpiCore":
             try:
                 host.midi.open_beatstep(args.beatstep_input)
             except Exception as e:
-                host.midi.preferred_beatstep_input = args.beatstep_input
+                host.midi.defer_beatstep(args.beatstep_input)
                 logger.warning("BeatStep Pro startup failed: %s", e)
         host.midi.enable_discovery()
         # Startup controls and restored focus must not replace the first Overview.
