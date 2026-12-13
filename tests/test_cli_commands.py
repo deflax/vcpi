@@ -335,6 +335,14 @@ class CLICommandTests(unittest.TestCase):
                 _, text = self.execute(f"help {command}")
                 self.assertIn("No help for", text)
 
+    def test_empty_deck_path_never_loads_the_working_directory(self):
+        self.host.load_deck = Mock()
+        for suffix in ("", " --no-sync-filter", " --bpm-hint 120 --name Bass"):
+            with self.subTest(suffix=suffix):
+                _, text = self.execute('track 1 deck ""' + suffix)
+                self.assertIn("Error:", text)
+                self.host.load_deck.assert_not_called()
+
     def test_track_and_master_effects_resolve_multiword_plugin_names(self):
         self.host.load_effect = Mock()
         with tempfile.TemporaryDirectory() as directory:

@@ -176,7 +176,7 @@ def deck(ctx, track_num, parts, text):
         else:
             path_end = next((i for i, token in enumerate(tokens) if token.startswith("--")),
                             len(tokens))
-            if path_end == 0:
+            if path_end == 0 or not tokens[0]:
                 raise ValueError("expected an audio file or directory before deck options")
             if path_end > 1:
                 tokens = [" ".join(tokens[:path_end]), *tokens[path_end:]]
