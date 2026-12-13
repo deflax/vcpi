@@ -251,12 +251,12 @@ void Engine::updateEligibility() noexcept {
         track.eligible = eligible;
     }
 }
-void Engine::setSharedSignals(std::uint64_t* signals) {
+void Engine::setSharedSignals(std::shared_ptr<std::uint64_t> signals) {
     std::lock_guard<std::mutex> control(controls);
     checkOperational();
     if (sharedSignals || stream) throw std::runtime_error("Bind output signals once before startup");
     static_assert(__atomic_always_lock_free(sizeof(std::uint64_t), nullptr));
-    sharedSignals = signals;
+    sharedSignals = std::move(signals);
 }
 void Engine::submitControl(const Command& command) {
     checkOperational();
@@ -282,7 +282,7 @@ void Engine::submitControl(const Command& command) {
 void Engine::applyControls() noexcept {
     // Disarm has priority over the input FIFO and control RPCs. The fence
     // also invalidates commands still in transit, but not a later reopening.
-    const auto firstCue = sharedSignals ? __atomic_load_n(sharedSignals + 1, __ATOMIC_RELAXED) : 0;
+    const auto firstCue = sharedSignals ? __atomic_load_n(sharedSignals.get() + 1, __ATOMIC_RELAXED) : 0;
     if (cueIndex >= 0 && cueSequence < firstCue) {
         resetCue();
         cueIndex = -1;
@@ -430,7 +430,7 @@ void Engine::setCue(int index, double gain, double mix, std::uint64_t sequence) 
     if (!(mix >= 0.0 && mix <= 1.0))
         throw std::invalid_argument("Cue mix must be between 0 and 1");
     std::lock_guard<std::mutex> control(controls);
-    if (sharedSignals && sequence < __atomic_load_n(sharedSignals + 1, __ATOMIC_RELAXED)) return;
+    if (sharedSignals && sequence < __atomic_load_n(sharedSignals.get() + 1, __ATOMIC_RELAXED)) return;
     Command command{CommandType::CueRoute};
     command.index = index;
     command.gain = static_cast<float>(gain);
@@ -771,7 +771,7 @@ void Engine::recordTiming(std::uint64_t elapsed) noexcept {
     const auto count = callbackCount.fetch_add(1, std::memory_order_relaxed) + 1;
     // The control thread may be blocked in a checkpoint transfer even with
     // the graph running. Publish directly to the supervisor's shared word.
-    if (sharedSignals) __atomic_store_n(sharedSignals, count, __ATOMIC_RELAXED);
+    if (sharedSignals) __atomic_store_n(sharedSignals.get(), count, __ATOMIC_RELAXED);
     lastCallbackNs.store(elapsed, std::memory_order_relaxed);
     const auto peak = peakCallbackNs.load(std::memory_order_relaxed);
     if (elapsed > peak) peakCallbackNs.store(elapsed, std::memory_order_relaxed);

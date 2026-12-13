@@ -54,6 +54,22 @@ class NativeOutputRoutingTests(unittest.TestCase):
             engine.render_block()
             self.assertEqual(signals[0], expected)
 
+    def test_signal_export_is_pinned_until_engine_teardown(self):
+        engine = self.native.Engine(self.rate, self.frames)
+        storage = bytearray(16)
+        signals = memoryview(storage).cast("Q")
+        engine.set_shared_signals(signals)
+        with self.assertRaises(BufferError):
+            signals.release()
+        replacement = memoryview(bytearray(16)).cast("Q")
+        with self.assertRaises(RuntimeError):
+            engine.set_shared_signals(replacement)
+        replacement.release()
+        engine.render_block()
+        self.assertEqual(signals[0], 1)
+        del engine
+        signals.release()
+
     def test_priority_disarm_rejects_delayed_cue_commands_but_not_replacement(self):
         transport, runner = self.track(0)
         engine = self.native.Engine(self.rate, self.frames)

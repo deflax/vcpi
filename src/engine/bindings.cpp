@@ -333,7 +333,7 @@ PYBIND11_MODULE(_vcpi_native, module) {
             result["channels"] = info.channels;
             return result;
         });
-    py::class_<Engine, std::shared_ptr<Engine>>(module, "Engine")
+    py::class_<Engine>(module, "Engine")
         .def(py::init<double, int>(), py::arg("sample_rate"), py::arg("frames"), py::call_guard<py::gil_scoped_release>())
         .def("set_shared_signals", [](Engine& engine, py::buffer signals) {
             auto view = signals.request(true);
@@ -342,6 +342,9 @@ PYBIND11_MODULE(_vcpi_native, module) {
                 view.strides[0] != sizeof(std::uint64_t) ||
                 reinterpret_cast<std::uintptr_t>(view.ptr) % alignof(std::uint64_t))
                 throw std::invalid_argument("Expected aligned shared output signal storage");
+            // Pin the export, not just the exporter. Keep a local owner until
+            // the GIL is restored even if the native bind rejects this buffer.
+            auto owner = std::make_shared<py::buffer_info>(std::move(view));
             py::gil_scoped_release release;
             engine.setSharedSignals({owner, static_cast<std::uint64_t*>(owner->ptr)});
         })
