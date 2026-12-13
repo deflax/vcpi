@@ -1,5 +1,6 @@
 """Screen-follow activity at the CLI/MIDI audio control boundary."""
 
+import pickle
 import queue
 import threading
 import unittest
@@ -7,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from vcpi.audio.client import RemoteAudioEngine
+from vcpi.audio.cue import HeadphoneCue
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot, TrackSnapshot
 
@@ -42,6 +44,25 @@ class AudioControlActivityTests(unittest.TestCase):
         track.enabled = True
         track.muted = True
         self.assertTrue(self.engine.any_solo())
+
+    def test_saturated_integrated_cue_disarms_without_waiting_for_a_barrier(self):
+        engine = self.engine
+        engine._signals = [0, 0]
+        engine._events = queue.Queue(maxsize=2)
+        cue = HeadphoneCue(engine, SimpleNamespace(snapshot=lambda: (0,)))
+        cue.open("shared", integrated=True, armed=True)
+        cue.set_mix(0.5)
+        cue.arm(False)
+        self.assertIn("queue full", cue.snapshot().error)
+        self.assertIsNone(cue.snapshot().route)
+        for _ in range(2):
+            stale = pickle.loads(engine._events.get_nowait())
+            self.assertLess(stale[0], engine._signals[1])
+        cue.open("new", integrated=True, armed=True)
+        replacement = pickle.loads(engine._events.get_nowait())
+        self.assertGreaterEqual(replacement[0], engine._signals[1])
+        self.assertTrue(cue.snapshot().armed)
+        self.assertIsNone(engine.failure)
 
     def test_successful_audio_mixer_and_deck_requests(self):
         engine = self.engine

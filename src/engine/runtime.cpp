@@ -276,6 +276,13 @@ void Engine::submitControl(const Command& command) {
     reconcileRetained();
 }
 void Engine::applyControls() noexcept {
+    // Disarm has priority over the input FIFO and control RPCs. The fence
+    // also invalidates commands still in transit, but not a later reopening.
+    const auto firstCue = sharedSignals ? __atomic_load_n(sharedSignals + 1, __ATOMIC_RELAXED) : 0;
+    if (cueIndex >= 0 && cueSequence < firstCue) {
+        resetCue();
+        cueIndex = -1;
+    }
     auto read = commandRead.load(std::memory_order_relaxed);
     const auto write = commandWrite.load(std::memory_order_acquire);
     for (std::size_t processed = 0; read != write && processed < commandCapacity; ++processed, ++read) {
@@ -322,6 +329,8 @@ void Engine::applyControls() noexcept {
                 cueIndex = -1;
                 break;
             case CommandType::CueRoute:
+                if (command.cueSequence < firstCue) break;
+                cueSequence = command.cueSequence;
                 if ((cueIndex != command.index &&
                      (cueIndex < 0 || command.index < 0 || cueMix < 1.0f || command.cueMix < 1.0f)) ||
                     (cueGain != 0.0f && command.gain == 0.0f)) resetCue();
@@ -410,17 +419,19 @@ void Engine::attachCue(std::shared_ptr<CueBuffer> buffer) {
     submitControl(command);
     retainedCue = std::move(pendingCue);
 }
-void Engine::setCue(int index, double gain, double mix) {
+void Engine::setCue(int index, double gain, double mix, std::uint64_t sequence) {
     if (index != -1) validateTrack(index);
     if (!(gain >= 0.0 && gain <= 1.0))
         throw std::invalid_argument("Cue level must be between 0 and 1");
     if (!(mix >= 0.0 && mix <= 1.0))
         throw std::invalid_argument("Cue mix must be between 0 and 1");
     std::lock_guard<std::mutex> control(controls);
+    if (sharedSignals && sequence < __atomic_load_n(sharedSignals + 1, __ATOMIC_RELAXED)) return;
     Command command{CommandType::CueRoute};
     command.index = index;
     command.gain = static_cast<float>(gain);
     command.cueMix = static_cast<float>(mix);
+    command.cueSequence = sequence;
     submitControl(command);
 }
 void Engine::barrier() {

@@ -332,7 +332,7 @@ PYBIND11_MODULE(_vcpi_native, module) {
         .def(py::init<double, int>(), py::arg("sample_rate"), py::arg("frames"), py::call_guard<py::gil_scoped_release>())
         .def("set_shared_signals", [](Engine& engine, py::buffer signals) {
             auto view = signals.request(true);
-            if (view.ndim != 1 || view.shape[0] != 1 || view.itemsize != sizeof(std::uint64_t) ||
+            if (view.ndim != 1 || view.shape[0] != 2 || view.itemsize != sizeof(std::uint64_t) ||
                 (view.format != "<Q" && view.format != "Q") ||
                 view.strides[0] != sizeof(std::uint64_t) ||
                 reinterpret_cast<std::uintptr_t>(view.ptr) % alignof(std::uint64_t))
@@ -349,7 +349,7 @@ PYBIND11_MODULE(_vcpi_native, module) {
         .def("set_master_effects", &Engine::setMasterEffects, py::arg("effects"), py::call_guard<py::gil_scoped_release>())
         .def("attach_cue", &Engine::attachCue, py::arg("buffer"), py::call_guard<py::gil_scoped_release>())
         .def("set_cue", &Engine::setCue, py::arg("index"), py::arg("gain"), py::arg("mix"),
-             py::call_guard<py::gil_scoped_release>())
+             py::arg("sequence") = 0, py::call_guard<py::gil_scoped_release>())
         .def("start", [](Engine& engine, const py::object& device,
                          std::optional<ChannelPair> master, std::optional<ChannelPair> cue) {
             int index = -1;

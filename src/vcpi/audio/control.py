@@ -519,8 +519,8 @@ class AudioEngine:
                   require_native().CueBuffer(path, self.buffer_size, True))
         self._native.attach_cue(buffer)
 
-    def set_cue(self, index, gain, mix):
-        self._native.set_cue(index, gain, mix)
+    def set_cue(self, index, gain, mix, *, sequence=0):
+        self._native.set_cue(index, gain, mix, sequence)
 
     def set_output_channels(self, master_channels, cue_channels):
         self._native.set_output_channels(master_channels, cue_channels)

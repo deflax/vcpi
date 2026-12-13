@@ -121,9 +121,7 @@ class _OwnerRuntime:
         elif kind == "master_gain":
             self.engine.enqueue_master_gain(payload)
         elif kind == "cue":
-            self.engine.set_cue(*payload)
-            # Each update waits for the callback. Publish its progress before
-            # handling another input; a batch can exceed the watchdog window.
+            self.engine.set_cue(*payload, sequence=sequence)
             self.engine.refresh_health()
         else:
             raise ValueError(f"unknown audio input kind: {kind}")
@@ -691,8 +689,6 @@ class _OwnerRuntime:
             result = None
         elif operation == "set_output_channels":
             result = self.engine.set_output_channels(**arguments)
-        elif operation == "silence_cue":
-            result = self.engine.set_cue(-1, 0, 0)
         elif operation == "attach_cue":
             result = self.engine.attach_cue(**arguments)
         elif operation == "set_parameter":

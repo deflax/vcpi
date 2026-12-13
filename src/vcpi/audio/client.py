@@ -76,7 +76,8 @@ class RemoteAudioEngine:
         self._threads = []
         context = mp.get_context("spawn")
         self._health = context.RawArray("d", TRACK_PEAKS_OFFSET + NUM_TRACKS)
-        self._signals = context.RawArray("Q", 1)
+        # Native callback progress and the first still-valid cue input sequence.
+        self._signals = context.RawArray("Q", 2)
         self._cancelled = context.RawValue("b", 0)
         self._health[8] = buffer_size / sample_rate * 1000
         self._control, child_control = context.Pipe(duplex=True)
@@ -456,6 +457,11 @@ class RemoteAudioEngine:
 
     def enqueue_deck_clock(self, track_index, bpm, beat, sampled_at, generation=None):
         return self._enqueue("deck_clock", track_index, (bpm, beat, sampled_at), generation)
+
+    def disarm_cue(self):
+        """Invalidate live and queued monitoring without waiting for owner IPC."""
+        with self._input_lock:
+            self._signals[1] = self._last_input + 1
 
     def enqueue_cue(self, index: int, gain: float, mix: float):
         """Follow a track (or -1 for silence) without waiting on the output owner."""

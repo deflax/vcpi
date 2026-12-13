@@ -77,7 +77,7 @@ public:
     void setMixer(const std::array<MixerSettings, trackCount>& mixing, double masterGain);
     void setMasterEffects(const std::vector<std::shared_ptr<Plugin>>& effects);
     void attachCue(std::shared_ptr<CueBuffer> buffer);
-    void setCue(int index, double gain, double mix);
+    void setCue(int index, double gain, double mix, std::uint64_t sequence);
     void start(int deviceIndex, const std::string& deviceName, const std::string& backend, OutputRouting routes);
     void setOutputChannels(OutputRouting routes);
     void stop();
@@ -123,6 +123,7 @@ private:
         Eq attachEq{};
         CueBuffer* cue = nullptr;
         float cueMix = 0.0f;
+        std::uint64_t cueSequence = 0;
         OutputRouting routes{};
     };
     struct PeakWindow {
@@ -185,6 +186,7 @@ private:
     std::shared_ptr<CueBuffer> retainedCue, pendingCue;
     CueBuffer* cueBuffer = nullptr;
     int cueIndex = -1;
+    std::uint64_t cueSequence = 0;
     float cueGain = 0.0f, cueMix = 0.0f;
     std::vector<float> cueScratch;
     PeakWindow masterMeter;

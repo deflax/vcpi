@@ -94,6 +94,7 @@ class MasterOwner:
         self.add_state_listener = Mock()
         self.remove_state_listener = Mock()
         self.enqueue_cue = Mock()
+        self.disarm_cue = Mock()
         self.buffer = None
         self.cue_detached = threading.Event()
         self.requests = []
@@ -139,8 +140,6 @@ class MasterOwner:
             self.running = False
             self.output_channels = 0
             self.pairs = None, None
-        elif operation == 'silence_cue':
-            return
         else:
             raise AssertionError(operation)
 

@@ -42,11 +42,37 @@ class NativeOutputRoutingTests(unittest.TestCase):
     def test_render_progress_does_not_require_a_python_health_refresh(self):
         engine = self.native.Engine(self.rate, self.frames)
         self.addCleanup(engine.shutdown)
-        signals = mp.RawArray("Q", 1)
+        signals = mp.RawArray("Q", 2)
         engine.set_shared_signals(signals)
         for expected in range(1, 4):
             engine.render_block()
             self.assertEqual(signals[0], expected)
+
+    def test_priority_disarm_rejects_delayed_cue_commands_but_not_replacement(self):
+        transport, runner = self.track(0)
+        engine = self.native.Engine(self.rate, self.frames)
+        self.addCleanup(engine.shutdown)
+        signals = mp.RawArray("Q", 2)
+        engine.set_shared_signals(signals)
+        engine.attach(0, transport)
+
+        def listen():
+            audio = engine.render_block(None, (1, 2), output_rate=48000)
+            runner.barrier()
+            return audio
+
+        engine.set_cue(0, 1, 0, 1)
+        for _ in range(16):
+            previous = listen()
+        self.assertGreater(float(previous[:, 0].min()), 0.1)
+        signals[1] = 4
+        np.testing.assert_array_equal(listen(), 0)
+        engine.set_cue(0, 1, 0, 2)
+        np.testing.assert_array_equal(listen(), 0)
+        engine.set_cue(0, 1, 0, 4)
+        listen()
+        engine.set_cue(-1, 0, 0, 3)
+        self.assertGreater(float(listen()[:, 0].min()), 0.1)
 
     def test_sparse_reversed_outputs_and_cue_only_clock(self):
         transport, runner = self.track(0)

@@ -295,8 +295,8 @@ class HeadphoneCue:
                     self._engine.attach_cue(None)
                 except RuntimeError:
                     logger.warning('[Cue] Could not detach from output owner', exc_info=True)
-        elif state.route is not None and self._engine.running:
-            self._engine.request('silence_cue')
+        elif state.route is not None:
+            self._engine.disarm_cue()
 
     def stop(self, *, forget=True):
         """Retire the route; an explicit stop also clears its saved preference."""
@@ -309,29 +309,18 @@ class HeadphoneCue:
             self._engine.enqueue_cue(index, state.level, state.mix)
         except (BufferError, RuntimeError) as error:
             # A missed disarm/focus must never leave the old track audible.
-            # Signal EOF; the watchdog does the blocking cleanup.
+            # Revoke the live route under the state lock, before any reopen.
             failed = replace(state, route=None, armed=False, error=str(error))
             self._state = failed
             if self._worker is not None:
                 self._worker.stop.close()
             else:
-                threading.Thread(target=self._silence_failed, args=(failed,),
-                                 name='vcpi-cue-disarm', daemon=True).start()
+                self._engine.disarm_cue()
+                if self._on_integrated_failure is not None:
+                    threading.Thread(target=self._on_integrated_failure, args=(failed,),
+                                     name='vcpi-cue-retire', daemon=True).start()
             return
         self._state = state
-
-    def _silence_failed(self, failed):
-        # A focus listener cannot block on owner IPC. Serialize the fallback
-        # disarm with openings so it can never mute a subsequent replacement.
-        with self._lifecycle:
-            if self._state is not failed:
-                return
-            try:
-                self._engine.request('silence_cue')
-            except RuntimeError:
-                logger.warning('[Cue] Could not silence failed output', exc_info=True)
-        if self._on_integrated_failure is not None:
-            self._on_integrated_failure(failed)
 
     def arm(self, enabled: bool):
         with self._state_lock:
