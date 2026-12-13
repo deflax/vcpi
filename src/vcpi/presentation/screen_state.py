@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from itertools import islice
 from math import floor, isfinite, log10
 from typing import TYPE_CHECKING, Literal, NamedTuple
@@ -281,24 +282,29 @@ def decks_state(host: VcpiCore) -> DecksState:
 
 
 def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
-    track = host.engine.tracks[index]
-    if track is None or track.source_type != "deck":
-        return PlaylistState(None)
-    deck = track.deck
+    engine = host.engine
+    with getattr(engine, "state_lock", nullcontext()):
+        track = engine.tracks[index]
+        if track is None or track.source_type != "deck":
+            return PlaylistState(None)
+        # Updates replace deck fields in place. Sort outside the publication lock.
+        deck = track.deck.copy()
     current = deck.get("track_id")
     pending = deck.get("requested_track_id") if deck.get("loading") else None
     browsed = host.midi.xonek2.browsed_song_id(index, track)
     songs = playlist_by_bpm(deck, selectable_only=True)
-    target = pending or browsed or current
-    position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == target), None)
-    if position is None and pending:
-        # A direct index request can load an unanalyzed song the controller skips.
-        # Unknown tempos sort last; keep the exception local to this display.
-        for slot, entry in enumerate(deck.get("tracks", ()), 1):
-            if entry["id"] == pending:
-                position = len(songs)
-                songs.append((slot, entry, None))
-                break
+    position = None
+    if pending:
+        position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == pending), None)
+        if position is None:
+            # Direct requests can load unanalyzed songs the controller skips.
+            for slot, entry in enumerate(deck.get("tracks", ()), 1):
+                if entry["id"] == pending:
+                    position = len(songs)
+                    songs.append((slot, entry, None))
+                    break
+    if browsed and browsed != pending:
+        position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == browsed), position)
     if position is None:
         position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == current), 0)
     start = position // _PLAYLIST_ROWS * _PLAYLIST_ROWS

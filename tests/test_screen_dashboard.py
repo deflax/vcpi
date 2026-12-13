@@ -3,6 +3,7 @@
 import struct
 import unittest
 import wave
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -635,6 +636,55 @@ class ScreenDashboardTests(unittest.TestCase):
         self.assertIsNone(pinned.number)
         focus.select(1)
         self.assertEqual(screen_state(host), applied)
+
+    def test_playlist_follows_staged_selection_across_pages_while_loading(self):
+        songs = [{"id": str(i), "title": f"Song {i}"} for i in range(1, 10)]
+        deck = {"tracks": songs, "song_bpms": {str(i): 100 + i for i in range(1, 10)},
+                "track_id": "8", "index": 8, "loading": True, "requested_track_id": "7"}
+        track = InstrumentTrack("Deck", "", None, source_type="deck", deck=deck)
+        pages, focus = ScreenPages(), TrackFocus()
+        pages.select("playlist")
+        engine = SimpleNamespace(tracks=[track])
+        controller = XoneK2Controller(engine, MusicalTimeline(LinkSync()), focus, pages)
+        host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus, engine=engine,
+                                               midi=SimpleNamespace(xonek2=controller)))
+
+        controller.on_midi(([0xBE, 21, 1], 0))  # Stage the still-loaded song.
+        staged = screen_state(host)
+        assert isinstance(staged, PlaylistState)
+        self.assertEqual([(row.slot, row.status) for row in staged.rows], [(8, "SELECT / LOADED!"), (9, "")])
+        frame = SvgDashboard().frame(staged, now=0)
+        assert frame is not None
+        self.assertIn(b">SELECT / LOADED!</text>", frame)
+        controller.on_midi(([0xBE, 21, 1], 0))
+        selected = screen_state(host)
+        assert isinstance(selected, PlaylistState)
+        self.assertEqual([(row.slot, row.status) for row in selected.rows], [(8, "LOADED"), (9, "SELECT")])
+
+        deck["requested_track_id"] = "8"
+        deck.update(track_id="1", index=1)
+        nearby = screen_state(host)
+        assert isinstance(nearby, PlaylistState)
+        self.assertEqual([(row.slot, row.status) for row in nearby.rows], [(8, "LOADING"), (9, "SELECT")])
+
+    def test_playlist_header_and_rows_share_one_applied_snapshot(self):
+        deck = {"tracks": [{"id": "a", "title": "First"}, {"id": "b", "title": "Second"}],
+                "track_id": "a", "index": 1, "sync_filter": False}
+        track = InstrumentTrack("Deck", "", None, source_type="deck", deck=deck)
+        pages, focus = ScreenPages(), TrackFocus()
+        pages.select("playlist")
+        # Publish a song change at the first opportunity after the snapshot.
+        lock = ExitStack()
+        lock.callback(deck.update, track_id="b", index=2)
+        engine = SimpleNamespace(tracks=[track], state_lock=lock)
+        controller = XoneK2Controller(engine, MusicalTimeline(LinkSync()), focus, pages)
+        host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus, engine=engine,
+                                               midi=SimpleNamespace(xonek2=controller)))
+        for expected in (1, 2):
+            state = screen_state(host)
+            assert isinstance(state, PlaylistState)
+            self.assertEqual(state.loaded, expected)
+            self.assertEqual([row.slot for row in state.rows if row.status == "LOADED"], [expected])
 
     def test_track_focus_shows_the_target_and_updates_with_the_applied_control_value(self):
         pages = ScreenPages()
