@@ -37,7 +37,7 @@ def _capture_native_plugin(plugin, values, readers, *, capture_native_state=Fals
     return snapshot
 
 
-def _track_state(owner, index, *, capture_native_state=False):
+def _track_state(owner, index, *, capture_native_state=False, catalog_only=False):
     track = owner.engine.tracks[index]
     values, readers = {}, {}
     if track.source_type == "deck":
@@ -48,9 +48,6 @@ def _track_state(owner, index, *, capture_native_state=False):
         "path": track.path,
         "plugin": _capture_native_plugin(track.plugin, values, readers,
                                          capture_native_state=capture_native_state),
-        "effects": [_capture_native_plugin(effect, values, readers,
-                                           capture_native_state=capture_native_state)
-                    for effect in track.effects],
         "midi_channels": set(track.midi_channels),
         "gain": float(track.gain),
         "muted": bool(track.muted),
@@ -62,6 +59,13 @@ def _track_state(owner, index, *, capture_native_state=False):
         "deck": dict(track.deck),
         "generation": track.generation,
     }
+    # Catalog edits leave every insert attached and its cached metadata
+    # unchanged. Do not recapture unrelated, variable-size plugin state.
+    if catalog_only:
+        return state
+    state["effects"] = [_capture_native_plugin(effect, values, readers,
+                                                capture_native_state=capture_native_state)
+                        for effect in track.effects]
     owner.engine.parameter_values = values
     owner.engine.parameter_readers = readers
     return state
@@ -177,7 +181,8 @@ def _execute(owner, index, operation, arguments):
         reply["deck"]["status_time"] = time.monotonic()
     if operation not in {"set_parameter", "set_parameters", "deck_command", "set_deck_clock"}:
         reply["state"] = _track_state(
-            owner, index, capture_native_state=operation == "sync_state")
+            owner, index, capture_native_state=operation == "sync_state",
+            catalog_only=operation in {"update_deck_catalog", "sort_deck"})
         if operation == "load_plugin_state":
             fx_index = arguments.get("fx_index")
             reply["result"] = (reply["state"]["plugin"] if fx_index is None

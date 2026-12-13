@@ -2,6 +2,7 @@
 
 import multiprocessing as mp
 import os
+import pickle
 import signal
 import struct
 import tempfile
@@ -15,6 +16,7 @@ from functools import partial, wraps
 from multiprocessing.connection import wait as wait_connections
 from multiprocessing.reduction import DupFd
 from unittest.mock import patch
+from types import SimpleNamespace
 
 import mido
 import numpy as np
@@ -22,6 +24,7 @@ import numpy as np
 from vcpi.audio_state import PluginSnapshot
 from vcpi.audio.backend import require_native
 from vcpi.audio.control import AudioEngine
+from vcpi.audio.owner import _OwnerRuntime
 from vcpi.audio.track_client import TrackWorker
 from vcpi.audio.track_protocol import MIDI_CAPACITY, TrackProcessError
 from vcpi.audio.track_owner import _track_owner, _watch_parent
@@ -666,6 +669,42 @@ class SpawnedTrackTests(unittest.TestCase):
         first = worker.request("sync_state")
         second = worker.request("sync_state")
         self.assertEqual(second["state"]["plugin"].token, first["state"]["plugin"].token)
+
+    def test_in_place_catalog_overflow_keeps_the_live_renderer_and_old_playlist(self):
+        worker = self.worker()
+        engine = worker.test_engine
+        engine.set_track_state(2, gain=0.375, solo=True, eq_low=-2)
+        self.settled_audio(worker)
+        before = worker.request("sync_state")["state"]
+        inputs, sender = mp.Pipe(False)
+        reader, updates = mp.Pipe(False)
+        for connection in (inputs, sender, reader, updates):
+            self.addCleanup(connection.close)
+        with patch("vcpi.audio.backend.discover_devices", return_value=[]):
+            runtime = _OwnerRuntime(SimpleNamespace(engine=engine, audio_output_name=None),
+                                    None, inputs, updates, SimpleNamespace(value=False))
+        runtime.refresh_generations()
+        runtime.master_snapshots = [PluginSnapshot(42, descriptive_name="x" * 150000)]
+        entries = [{"id": str(i), "path": str(self.sample), "title": f"{i}" + "Y" * 900}
+                   for i in range(150)]
+        catalog = make_catalog("new", entries, sync_filter=False)
+        with patch("vcpi.audio.owner.STATE_LIMIT", 256 * 1024):
+            with self.assertRaisesRegex(ValueError, "combined audio state exceeds"):
+                runtime.execute("update_deck_catalog", dict(track_index=2, catalog=catalog, name="new"))
+            self.assertEqual(runtime.epoch, 0)
+            after = worker.request("sync_state")["state"]
+            for key in ("position", "play", "bank_id", "tracks", "request_id"):
+                self.assertEqual(after["deck"][key], before["deck"][key])
+            self.assertEqual(after["plugin"].token, before["plugin"].token)
+            self.assertEqual(worker.track.name, "remote")
+            self.assertGreater(float(self.render(worker).max()), 0)
+            small = make_catalog("new", entries[:1], sync_filter=False)
+            reply = pickle.loads(runtime.execute("update_deck_catalog",
+                                                 dict(track_index=2, catalog=small, name="new")))
+        updated = reply["state"]["tracks"][2]
+        self.assertEqual(updated["deck"]["bank_id"], "new")
+        self.assertEqual(updated["plugin"].token, before["plugin"].token)
+        self.assertEqual((updated["gain"], updated["solo"], updated["eq_low"]), (0.375, True, -2))
 
     def test_snapshot_refresh_preserves_parent_mixer_state(self):
         worker = self.worker()

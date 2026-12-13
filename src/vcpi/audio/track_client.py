@@ -143,7 +143,8 @@ class TrackWorker:
             else:
                 # Gain, routing, generation and mute/solo are mixer-owned.
                 self.track.plugin = state["plugin"]
-                self.track.effects = state["effects"]
+                if "effects" in state:
+                    self.track.effects = state["effects"]
                 self.track.name = state["name"]
                 self.track.deck = state.get("deck", {})
         if reply.get("deck") is not None:

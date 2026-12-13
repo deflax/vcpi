@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import multiprocessing as mp
 import os
@@ -12,7 +13,7 @@ import time
 from collections import deque
 
 from vcpi.audio_state import apply_deck_status, capture_state
-from vcpi.deck_bank import encode_deck_message, encode_deck_update
+from vcpi.deck_bank import encode_deck_message, encode_deck_update, validate_catalog
 from vcpi.logging_setup import configure_logging, set_log_level
 from vcpi.models import NUM_TRACKS
 from vcpi.native_output import native_output
@@ -224,16 +225,19 @@ class _OwnerRuntime:
         return track.render_owner
 
     def service_wait(self):
+        self._service_inputs()
+        self.send_updates()
+        self.publish_track_health()
+
+    def _service_inputs(self):
         """Keep MIDI and mixer controls moving while another track initializes."""
         self.check_cancelled()
         self.engine.apply_pending_controls()
         self.engine.refresh_health()
-        self.send_updates()
         for _ in self._input_batch():
             if self.pending() >= INPUT_CAPACITY or not self.inputs.poll():
                 break
             self.receive_input()
-        self.publish_track_health()
 
     def check_cancelled(self):
         if self.cancelled.value:
@@ -565,6 +569,48 @@ class _OwnerRuntime:
         }
         return snapshot
 
+    def _edit_catalog(self, operation, track_index, **arguments):
+        worker = self._track_worker(track_index)
+        track = self.engine.tracks[track_index]
+        if track.source_type != "deck":
+            raise ValueError(f"track {track_index + 1} is not a deck")
+        # Freeze the unrelated state before asking the existing live deck to
+        # commit. Mixer and MIDI inputs continue during preparation, but their
+        # deltas (and fresh health) publish after this snapshot, on its epoch.
+        self.send_updates()
+        state = self.snapshot()
+        record = state["tracks"][track_index]
+        if operation == "update_deck_catalog":
+            bank = json.loads(validate_catalog(arguments["catalog"]))
+            record["deck"] = {"tracks": bank["tracks"], "bank_id": bank["id"],
+                              "bank_path": bank["bank_path"]}
+            if arguments.get("name") is not None:
+                record["name"] = arguments["name"]
+        else:
+            record["deck"] = {key: track.deck[key] for key in ("tracks", "bank_id", "bank_path")}
+
+        # The catalog alone omits both native maps. Reserve a separate UTF-8
+        # ID in each, and a full song (all scalar keys, optional cue/loop,
+        # loop fields, BPM and pickle framing) even for unplayed entries.
+        # Ordinary status including waveform and descriptors is independently
+        # bounded by CONTROL_LIMIT. Plugin metadata repeats the bank ID in
+        # name, descriptive name and identifier.
+        deck = record["deck"]
+        reserve = CONTROL_LIMIT + 3 * len(deck["bank_id"].encode())
+        reserve += sum(384 + 2 * len(entry["id"].encode()) for entry in deck["tracks"])
+        try:
+            size = len(self._encode_state_reply(state, len(deck["tracks"])))
+            if size + reserve > STATE_LIMIT:
+                raise BufferError
+        except BufferError as error:
+            raise ValueError(f"combined audio state exceeds {STATE_LIMIT} bytes") from error
+
+        result = worker.request(operation, wait_hook=self._service_inputs, **arguments).get("result")
+        record.update(name=track.name, plugin=track.plugin, deck=track.deck)
+        reply = self._encode_state_reply(state, result)
+        self.epoch = state["epoch"]
+        return reply
+
     def _master_request(self, operation, arguments):
         # Only native master-bus inspection/chain edits still need the
         # entire device stopped. Track native work lives in its own child.
@@ -649,10 +695,7 @@ class _OwnerRuntime:
             self.track_request(index, operation, **forwarded)
             return self.state_reply()
         if operation in {"update_deck_catalog", "sort_deck"}:
-            index = arguments["track_index"]
-            forwarded = {key: value for key, value in arguments.items() if key != "track_index"}
-            result = self.track_request(index, operation, **forwarded)
-            return self.state_reply(result)
+            return self._edit_catalog(operation, **arguments)
         if operation == "load_plugin_state":
             index = arguments.get("track_index")
             if index is not None:
