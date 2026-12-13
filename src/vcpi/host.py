@@ -327,7 +327,6 @@ class VcpiCore:
             if track is None:
                 return
             generation = track.generation
-            self.engine.enqueue_midi(track_index, on, generation=generation)
 
             def finish_note():
                 with self._note_lock:
@@ -342,8 +341,16 @@ class VcpiCore:
 
             timer = threading.Timer(duration, finish_note)
             timer.daemon = True
-            self._note_timers[timer] = (track_index, off, generation)
+            # The callback needs this lock, so it cannot deliver an early
+            # note-off before the note-on has been queued.
             timer.start()
+            self._note_timers[timer] = (track_index, off, generation)
+            try:
+                self.engine.enqueue_midi(track_index, on, generation=generation)
+            except BaseException:
+                del self._note_timers[timer]
+                timer.cancel()
+                raise
 
     # -- audio / link --------------------------------------------------------
 

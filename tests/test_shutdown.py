@@ -9,7 +9,7 @@ import unittest
 import weakref
 from types import SimpleNamespace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from vcpi import deps
 from vcpi.audio.client import RemoteAudioEngine
@@ -88,6 +88,20 @@ class HostShutdownTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "timer range"):
                 host.send_note(0, 60, duration=2 * threading.TIMEOUT_MAX)
         timer.assert_not_called()
+
+    @unittest.skipUnless(deps.HAS_MIDO, "requires MIDI messages")
+    def test_failed_timer_start_never_queues_note_on(self):
+        host = VcpiCore.__new__(VcpiCore)
+        host._note_lock = threading.Lock()
+        host._note_timers = {}
+        host._shutdown = False
+        host.engine = Mock(tracks=[SimpleNamespace(generation=1)])
+        with patch("vcpi.host.threading.Timer") as timer:
+            timer.return_value.start.side_effect = RuntimeError("thread unavailable")
+            with self.assertRaisesRegex(RuntimeError, "thread unavailable"):
+                host.send_note(0, 60)
+            host._cancel_note_timers()
+        host.engine.enqueue_midi.assert_not_called()
 
     def _activate_resources(self, host):
         self.addCleanup(host.shutdown, save=False)
