@@ -29,6 +29,28 @@ cache_image() {
   fi
 }
 
+# Keep the verified archive and loop backing file private to this build, on
+# the output filesystem so publication is a single rename.
+stage_image() {
+  WORK_DIR=$(mktemp -d -- "$(dirname -- "$OUTPUT_IMAGE")/.vcpi-image.XXXXXXXX") || return 1
+  WORK_IMAGE="$WORK_DIR/src.img"
+  # xz carries the archive's permissions over to the image containing credentials.
+  (umask 077; cache_image "$CACHE_DIR" "$IMAGE_URL" "$REFRESH_CACHE" "$IMAGE_SHA256" "$WORK_IMAGE.xz") || return 1
+  xz -T 0 -d -- "$WORK_IMAGE.xz"
+}
+
+discard_image() {
+  if [[ -n $WORK_DIR ]]; then
+    rm -f -- "$WORK_IMAGE.xz" "$WORK_IMAGE"
+    rmdir -- "$WORK_DIR"
+  fi
+}
+
+publish_image() {
+  mv -fT -- "$WORK_IMAGE" "$OUTPUT_IMAGE" || return 1
+  echo "Offline-ready image: $OUTPUT_IMAGE"
+}
+
 wifi_profile() {
   local ssid psk hidden=""
   ssid=$(sed -n 's/^[[:space:]]*ssid="\(.*\)".*/\1/p' "$1")
@@ -70,6 +92,7 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO_DIR=$(dirname "$SCRIPT_DIR")
+WORK_DIR=""
 MOUNT_DIR=""
 LOOP_DEV=""
 BOOT_MOUNT=""
@@ -110,13 +133,12 @@ cleanup() {
   if [ -n "$MOUNT_DIR" ] && mountpoint -q "$MOUNT_DIR"; then umount "$MOUNT_DIR"; fi
   if [ -n "$LOOP_DEV" ]; then losetup -d "$LOOP_DEV"; fi
   if [ -n "$MOUNT_DIR" ]; then rmdir "$MOUNT_DIR"; fi
+  discard_image
 }
 trap cleanup EXIT
 
 USERCONF_PATH="${USERCONF_PATH:-$SCRIPT_DIR/userconf.txt}"
 WPA_CONF_PATH="${WPA_CONF_PATH:-$SCRIPT_DIR/wpa_supplicant.conf}"
-WORK_IMAGE="$SCRIPT_DIR/src.img"
-WORK_IMAGE_XZ="$SCRIPT_DIR/src.img.xz"
 OUTPUT_IMAGE="${OUTPUT_IMAGE:-$SCRIPT_DIR/vcpi.img}"
 # Space for Debian packages, Python wheels and the JUCE build, retained as free
 # space in the final filesystem. The Pi can expand further on first boot.
@@ -159,13 +181,7 @@ fi
 IMAGE_URL="$1"
 IMAGE_SHA256="$2"
 CACHE_DIR="${IMAGE_CACHE_DIR:-$SCRIPT_DIR/.image-cache}"
-rm -f "$WORK_IMAGE" "$WORK_IMAGE_XZ"
-# xz carries the archive's permissions over to the image containing credentials.
-if ! (umask 077; cache_image "$CACHE_DIR" "$IMAGE_URL" "$REFRESH_CACHE" "$IMAGE_SHA256" "$WORK_IMAGE_XZ"); then
-  rm -f -- "$WORK_IMAGE_XZ"
-  exit 1
-fi
-xz -T 0 -d "$WORK_IMAGE_XZ"
+stage_image
 truncate -s "+${IMAGE_EXTRA_GIB}G" "$WORK_IMAGE"
 # Raspberry Pi OS has a FAT boot partition followed by the ext4 root partition.
 printf ',+\n' | sfdisk --no-reread --no-tell-kernel -N 2 "$WORK_IMAGE"
@@ -262,6 +278,4 @@ LOOP_DEV=""
 rmdir "$MOUNT_DIR"
 MOUNT_DIR=""
 BOOT_MOUNT=""
-trap - EXIT
-mv -f "$WORK_IMAGE" "$OUTPUT_IMAGE"
-echo "Offline-ready image: $OUTPUT_IMAGE"
+publish_image

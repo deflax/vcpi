@@ -2,6 +2,7 @@
 
 import configparser
 import hashlib
+import lzma
 from pathlib import Path
 import shutil
 import subprocess
@@ -87,6 +88,52 @@ class PiImageCacheTests(unittest.TestCase):
             self.cache(url, b"trusted")
         self.assertIn("SHA-256 mismatch", error.exception.stderr)
         self.assertEqual(self.cache(url, b"trusted", refresh=True), b"trusted")
+
+    @unittest.skipUnless(shutil.which("xz"), "requires xz")
+    def test_overlapping_builds_publish_only_their_own_images_and_clean_up(self):
+        output = self.root / "output dir"
+        output.mkdir()
+        other = self.root / "other.img.xz"
+        self.archive.write_bytes(lzma.compress(b"first"))
+        other.write_bytes(lzma.compress(b"second"))
+        first = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        second = hashlib.sha256(other.read_bytes()).hexdigest()
+        # Nest a second build and a failed refresh while the first backing
+        # file is live. No mounts, root permissions or scheduling assumptions.
+        script = '''\
+set -euo pipefail
+source "$1"
+CACHE_DIR="$2/cache"
+REFRESH_CACHE=1
+OUTPUT_IMAGE="$3/first.img"
+IMAGE_URL=$4
+IMAGE_SHA256=$5
+trap discard_image EXIT
+stage_image
+(
+  trap discard_image EXIT
+  OUTPUT_IMAGE="$3/second.img"
+  IMAGE_URL=$6
+  IMAGE_SHA256=$7
+  stage_image
+  publish_image
+)
+if (
+  trap discard_image EXIT
+  OUTPUT_IMAGE="$3/second.img"
+  IMAGE_URL=$6
+  stage_image
+); then exit 1; fi
+publish_image
+'''
+        subprocess.run(
+            ("bash", "-c", script, "bash", BUILDER, self.root, output,
+             self.archive.as_uri(), first, other.as_uri(), second),
+            check=True, capture_output=True, text=True,
+        )
+        self.assertEqual((output / "first.img").read_bytes(), b"first")
+        self.assertEqual((output / "second.img").read_bytes(), b"second")
+        self.assertEqual({path.name for path in output.iterdir()}, {"first.img", "second.img"})
 
 
 @unittest.skipUnless(shutil.which("bash"), "requires bash")

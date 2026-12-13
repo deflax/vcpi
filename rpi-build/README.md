@@ -80,6 +80,11 @@ Output image path:
 rpi-build/vcpi.img
 ```
 
+Set `OUTPUT_IMAGE` to choose another destination. Each build stages its private
+working files in the destination directory and replaces the output only after
+the image is unmounted and detached. Use distinct output paths to keep the
+results of parallel builds.
+
 The local secrets/config files (`userconf.txt`, `wpa_supplicant.conf`) are kept
 inside `rpi-build/` and are gitignored.
 
