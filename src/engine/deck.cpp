@@ -539,13 +539,15 @@ void Deck::rememberSong(double phase) noexcept {
 void Deck::commit(int index, double& phase, bool live) noexcept {
     commitSequence.fetch_add(1, std::memory_order_acq_rel);
     auto& stream = streams[index];
-    if (live && stream.request.mode == selection) rememberSong(phase);
-    const bool gridChanged = stream.request.mode == reanalysis || stream.request.mode == gridChange;
+    auto& outgoing = streams[current];
+    const auto mode = stream.request.mode;
+    if (live && mode == selection) rememberSong(phase);
+    // A cached seek can supersede reanalysis after it erased the old grid.
+    const bool gridChanged = mode == reanalysis || mode == gridChange ||
+        (live && mode != selection && stream.grid.bpm != outgoing.grid.bpm);
     const auto previousLoop = gridChanged ? savedLoop() : DeckLoopState{};
     retireSeekTail();
     fadeRemaining = 0;
-    auto& outgoing = streams[current];
-    const auto mode = stream.request.mode;
     if (live && liveSeek(mode) && gain > 0) {
         seekTailRatio = outgoing.rate / outputRate * syncSpeed;
         const auto available = outgoing.written.load(std::memory_order_acquire) - outgoing.read[outgoing.head];

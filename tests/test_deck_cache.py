@@ -41,12 +41,12 @@ class NativeDeckCacheTests(unittest.TestCase):
             output.writeframes(audio.astype("<i2").tobytes())
         return path
 
-    def catalog(self, song, bpm_hint=None):
+    def catalog(self, song, bpm_hint=None, **initial):
         entry = {"id": "song", "path": str(song), "title": song.stem}
         if bpm_hint is not None:
             entry["bpm_hint"] = bpm_hint
         return json.dumps({"version": 1, "id": "cache-test", "bank_path": "session:cache-test",
-                           "sync_filter": False, "tracks": [entry]})
+                           "sync_filter": False, "tracks": [entry], **initial})
 
     def load(self, song=None, bpm_hint=None):
         plugin = self.backend.Plugin(self.catalog(song or self.song, bpm_hint), 48000, 512, "deck")
@@ -118,8 +118,8 @@ print(json.dumps({key: status[key] for key in ("state", "bpm", "beat_offset", "b
         self.assertEqual(self.entries(), [entry])
         self.assertEqual(entry.read_bytes(), ready)
 
-    def live_deck(self):
-        plugin = self.backend.Plugin(self.catalog(self.song), 48000, 512, "deck")
+    def live_deck(self, **initial):
+        plugin = self.backend.Plugin(self.catalog(self.song, **initial), 48000, 512, "deck")
         transport = self.backend.Transport(str(self.root / "reanalyze.mmap"), 512, True)
         runner = self.backend.TrackRunner(transport, plugin, 48000, 512)
         self.addCleanup(runner.shutdown)
@@ -380,6 +380,33 @@ print(json.dumps({key: status[key] for key in ("state", "bpm", "beat_offset", "b
         self.assertAlmostEqual(after["position"], 0.25)
         self.assertEqual(after["song_bpms"], {"song": 0})
         self.assertEqual((after["bpm"], after["beat_offset"], after["beat_confidence"]), (0, 0, 0))
+
+    def test_seek_superseding_reanalysis_releases_short_loop_and_wraps_at_eof(self):
+        self.load()
+        entry, data = self.entry()
+        self.seed_valid_grid(entry, data)
+        plugin, runner, _ = self.live_deck(position=0.9, loop_state="looping", loop_start=0.9,
+                                           loop_bars=1/32, active_loop_bars=1/32)
+        self.assertEqual(plugin.deck_status()["loop_state"], "looping")
+        # Wait for erasure without rendering: even a completed analysis must
+        # not commit its replacement stream before the seek supersedes it.
+        with entry.open() as old:
+            plugin.deck_command("reanalyze")
+            deadline = time.monotonic() + 5
+            while os.fstat(old.fileno()).st_nlink:
+                self.assertLess(time.monotonic(), deadline, plugin.deck_status())
+                time.sleep(0.001)
+        plugin.deck_command("seek", 0.92)
+        after = self.await_status(plugin, runner, lambda state: not state["loading"])
+        self.assertAlmostEqual(after["position"], 0.92)
+        self.assertEqual(after["bpm"], 0)
+        self.assertIsNone(after["loop_start"])
+        self.assertEqual(after["active_loop_bars"], 0)
+        plugin.set_parameter("play", True)
+        for _ in range(10):
+            audio = runner.render_once()
+        self.assertEqual(plugin.deck_status()["song_wraps"], 1)
+        self.assertGreater(np.max(np.abs(audio)), 0.1)
 
     def test_reanalyze_reports_cache_removal_failure_without_losing_selected_song(self):
         self.load()
