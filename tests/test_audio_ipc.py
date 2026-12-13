@@ -110,7 +110,7 @@ def _own_blocked_output(connection, stage):
     inputs, writer = context.Pipe(False)
     reader, updates = context.Pipe(False)
     process = context.Process(target=_device_owner,
-                              args=(44100, 64, None, child_control, inputs, updates,
+                              args=(44100, 64, (None, context.RawArray("Q", 1)), child_control, inputs, updates,
                                     SimpleNamespace(value=False), None, stage))
     process.start()
     child_control.close()
@@ -158,6 +158,31 @@ class OwnerLifetimeTests(unittest.TestCase):
                         parent.kill()
                         parent.join(2)
                     connection.close()
+
+
+class WatchdogTests(unittest.TestCase):
+    def test_native_progress_survives_frozen_dispatcher_health_then_stall_is_terminal(self):
+        engine = RemoteAudioEngine.__new__(RemoteAudioEngine)
+        engine._health = [1.0] + [0.0] * 8
+        engine._signals = mp.RawArray("Q", 1)
+        engine._closing = False
+        failures = []
+        engine._fail = lambda message, **kwargs: failures.append((message, engine._signals[0]))
+        engine._process = SimpleNamespace(sentinel=1, join=lambda: None, exitcode=1)
+        ticks = iter([1, 2, 3, 4, 4, 4])
+
+        def wait(*args, **kwargs):
+            if failures:
+                return True
+            engine._signals[0] = next(ticks)
+            return False
+
+        with patch("vcpi.audio.client.wait_connections", wait), \
+             patch("vcpi.audio.client.time") as clock:
+            clock.monotonic.side_effect = range(7)
+            engine._watch_owner()
+        self.assertIn("callback stopped", failures[0][0])
+        self.assertEqual(failures[0][1], 4)
 
 
 class OwnerRuntimeTests(unittest.TestCase):

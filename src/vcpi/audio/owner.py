@@ -841,7 +841,8 @@ def _run_audio_owner(sample_rate, buffer_size, health, control, inputs, updates,
         from .plugin_host import PluginHost
 
         owner = PluginHost(sample_rate=sample_rate, buffer_size=buffer_size)
-        owner.engine.health_buffer = health
+        owner.engine.health_buffer, signals = health
+        owner.engine._native.set_shared_signals(signals)
         owner.engine.isolated_tracks = True
         owner.engine.refresh_health()
         runtime = _OwnerRuntime(owner, control, inputs, updates, cancelled)

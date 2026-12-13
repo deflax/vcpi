@@ -1,4 +1,5 @@
 """Exercise the device callback's routing and finished cue mix without hardware."""
+import multiprocessing as mp
 import struct
 import tempfile
 import unittest
@@ -37,6 +38,15 @@ class NativeOutputRoutingTests(unittest.TestCase):
         runner = self.native.TrackRunner(transport, plugin, self.rate, self.frames)
         self.addCleanup(runner.shutdown)
         return transport, runner
+
+    def test_render_progress_does_not_require_a_python_health_refresh(self):
+        engine = self.native.Engine(self.rate, self.frames)
+        self.addCleanup(engine.shutdown)
+        signals = mp.RawArray("Q", 1)
+        engine.set_shared_signals(signals)
+        for expected in range(1, 4):
+            engine.render_block()
+            self.assertEqual(signals[0], expected)
 
     def test_sparse_reversed_outputs_and_cue_only_clock(self):
         transport, runner = self.track(0)

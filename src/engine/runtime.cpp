@@ -248,6 +248,13 @@ void Engine::updateEligibility() noexcept {
         track.eligible = eligible;
     }
 }
+void Engine::setSharedSignals(std::uint64_t* signals) {
+    std::lock_guard<std::mutex> control(controls);
+    checkOperational();
+    if (sharedSignals || stream) throw std::runtime_error("Bind output signals once before startup");
+    static_assert(__atomic_always_lock_free(sizeof(std::uint64_t), nullptr));
+    sharedSignals = signals;
+}
 void Engine::submitControl(const Command& command) {
     checkOperational();
     const auto write = commandWrite.load(std::memory_order_relaxed);
@@ -744,7 +751,10 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
     return outputPeak;
 }
 void Engine::recordTiming(std::uint64_t elapsed) noexcept {
-    callbackCount.fetch_add(1, std::memory_order_relaxed);
+    const auto count = callbackCount.fetch_add(1, std::memory_order_relaxed) + 1;
+    // The control thread may be blocked in a checkpoint transfer even with
+    // the graph running. Publish directly to the supervisor's shared word.
+    if (sharedSignals) __atomic_store_n(sharedSignals, count, __ATOMIC_RELAXED);
     lastCallbackNs.store(elapsed, std::memory_order_relaxed);
     const auto peak = peakCallbackNs.load(std::memory_order_relaxed);
     if (elapsed > peak) peakCallbackNs.store(elapsed, std::memory_order_relaxed);

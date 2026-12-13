@@ -330,6 +330,16 @@ PYBIND11_MODULE(_vcpi_native, module) {
         });
     py::class_<Engine, std::shared_ptr<Engine>>(module, "Engine")
         .def(py::init<double, int>(), py::arg("sample_rate"), py::arg("frames"), py::call_guard<py::gil_scoped_release>())
+        .def("set_shared_signals", [](Engine& engine, py::buffer signals) {
+            auto view = signals.request(true);
+            if (view.ndim != 1 || view.shape[0] != 1 || view.itemsize != sizeof(std::uint64_t) ||
+                (view.format != "<Q" && view.format != "Q") ||
+                view.strides[0] != sizeof(std::uint64_t) ||
+                reinterpret_cast<std::uintptr_t>(view.ptr) % alignof(std::uint64_t))
+                throw std::invalid_argument("Expected aligned shared output signal storage");
+            py::gil_scoped_release release;
+            engine.setSharedSignals(static_cast<std::uint64_t*>(view.ptr));
+        }, py::keep_alive<1, 2>())
         .def("attach", &Engine::attach, py::arg("index"), py::arg("transport"), py::arg("gain") = 1.0,
              py::arg("muted") = false, py::arg("solo") = false, py::arg("eq") = Engine::EqGains{},
              py::arg("enabled") = true, py::call_guard<py::gil_scoped_release>())

@@ -69,6 +69,7 @@ public:
     using MixerSettings = std::tuple<double, bool, bool, EqGains, bool>;
     Engine(double sampleRate, int frames);
     ~Engine();
+    void setSharedSignals(std::uint64_t* signals);
     void attach(int index, std::shared_ptr<Transport> transport, double gain, bool muted, bool solo,
                 const EqGains& eq, bool enabled);
     void setTrack(int index, double gain, bool muted, bool solo);
@@ -198,6 +199,8 @@ private:
     std::vector<float> cueBlock;
     double cuePosition = 0;
     std::atomic<bool> running{false};
+    // Fixed shared storage retained by the binding until engine teardown.
+    std::uint64_t* sharedSignals = nullptr;
     RealtimeRecord realtime;
     std::uint64_t realtimeStart = 0;
     enum class Failure : std::uint32_t { None, Timeout, Ownership };

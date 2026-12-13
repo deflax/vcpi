@@ -68,6 +68,7 @@ class RemoteAudioEngine:
         self._threads = []
         context = mp.get_context("spawn")
         self._health = context.RawArray("d", TRACK_PEAKS_OFFSET + NUM_TRACKS)
+        self._signals = context.RawArray("Q", 1)
         self._cancelled = context.RawValue("b", 0)
         self._health[8] = buffer_size / sample_rate * 1000
         self._control, child_control = context.Pipe(duplex=True)
@@ -77,7 +78,7 @@ class RemoteAudioEngine:
         self._updates, child_updates = context.Pipe(duplex=False)
         self._process = context.Process(
             target=_audio_owner,
-            args=(sample_rate, buffer_size, self._health, child_control, child_inputs,
+            args=(sample_rate, buffer_size, (self._health, self._signals), child_control, child_inputs,
                   child_updates, self._cancelled, output_destination()),
             name="vcpi-audio-owner", daemon=False,
         )
@@ -334,11 +335,11 @@ class RemoteAudioEngine:
                 self._fail(f"audio input channel closed: {error}", terminate=True)
 
     def _watch_owner(self):
-        count = self.callback_count
+        count = self._signals[0]
         checked = progressed = time.monotonic()
         while not wait_connections([self._process.sentinel], timeout=0.25):
             now = time.monotonic()
-            current = self.callback_count
+            current = self._signals[0]
             limit = max(CALLBACK_STALL_TIMEOUT, self.block_period_ms * 8 / 1000)
             if (self._closing or not self._health[0] or current != count
                     or now - checked > limit):
