@@ -151,7 +151,10 @@ class AudioEngine:
                 self._send_midi(track_index, msg)
             else:
                 if len(self._midi_queue) >= self._control_capacity:
-                    raise BufferError("audio MIDI queue is full")
+                    # Hand off the oldest event in order. Even while stopped,
+                    # the per-track transport is bounded and isolates overflow
+                    # to that instrument, just as when starting the stream.
+                    self._send_midi(*self._midi_queue.popleft())
                 self._midi_queue.append((track_index, msg))
         return True
 

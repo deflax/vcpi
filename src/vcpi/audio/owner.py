@@ -74,7 +74,9 @@ class _OwnerRuntime:
         self.mido = mido
 
     def pending(self):
-        return (self.engine.pending_control_count + len(self.engine._midi_queue)
+        # Stopped MIDI has its own bounded FIFO. Counting it here would
+        # prevent receiving the inputs ordered before a restart or removal.
+        return (self.engine.pending_control_count
                 + len(self.engine._applied_updates) + len(self.pending_parameters))
 
     def receive_input(self):
@@ -144,8 +146,6 @@ class _OwnerRuntime:
             if self.received_input >= sequence:
                 continue
             if self.pending() >= INPUT_CAPACITY:
-                if not self.engine.running and not self.pending_parameters:
-                    raise RuntimeError("audio input backlog is full while audio is stopped")
                 time.sleep(0.001)
             elif self.inputs.poll(0.01):
                 for _ in range(64):

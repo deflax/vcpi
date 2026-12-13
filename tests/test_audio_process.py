@@ -18,13 +18,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import mido
 import numpy as np
 
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.control import AudioEngine
 from vcpi.audio.cue import CueStatus
 from vcpi.audio.owner import _OwnerRuntime
-from vcpi.audio.protocol import AudioProcessError, TRACK_PEAKS_OFFSET
+from vcpi.audio.protocol import AudioProcessError, INPUT_CAPACITY, TRACK_PEAKS_OFFSET
 from vcpi.audio.routes import AudioRoute
 from vcpi.audio.backend import require_native
 from vcpi.commands.cli import HostCLI
@@ -511,6 +512,22 @@ class AudioProcessTests(unittest.TestCase):
                     delta=44100 / len(signal))
             finally:
                 runner.shutdown()
+
+    def test_full_stopped_midi_queue_does_not_block_removal(self):
+        self.load_track(0, "retiring")
+        engine = self.host.engine
+        message = mido.Message("note_on", note=60)
+        # Drain the client ingress queue between bursts so only the stopped
+        # owner's FIFO reaches capacity.
+        for _ in range(2):
+            for _ in range(INPUT_CAPACITY // 2):
+                engine.enqueue_midi(0, message)
+            engine.request("diagnose")
+        engine.enqueue_midi(0, mido.Message("note_off", note=60))
+        engine.enqueue_master_gain(0.375)
+        engine.request("remove_instrument", track_index=0)
+        self.assertIsNone(engine.tracks[0])
+        self.assertEqual(engine.request("diagnose")["output"]["master_gain"], 0.375)
 
     def test_retired_instance_inputs_cannot_change_replacement_state(self):
         host = self.host
