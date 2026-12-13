@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from vcpi.commands.context import CommandContext
 from vcpi.commands.devices import midi
+from vcpi.deps import HAS_MIDO
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
 from vcpi.midi_ports import MidiPorts
@@ -17,6 +18,7 @@ class MidiIdentityTests(unittest.TestCase):
         self.names = []
         self.opened = []
         names, opened = self.names, self.opened
+        self.handles = handles = {}
 
         class MidiIn:
             def get_port_count(self):
@@ -27,6 +29,7 @@ class MidiIdentityTests(unittest.TestCase):
 
             def open_port(self, index):
                 opened.append(names[index])
+                handles[names[index]] = self
 
             def get_message(self):
                 return None
@@ -35,11 +38,13 @@ class MidiIdentityTests(unittest.TestCase):
                 pass
 
             def delete(self):
-                pass
+                self.deleted = True
 
         self.enterContext(patch('vcpi.midi.HAS_RTMIDI', True))
         self.enterContext(patch('vcpi.midi.rtmidi', SimpleNamespace(MidiIn=MidiIn)))
-        self.host = SimpleNamespace(midi=MidiPorts(None, MusicalTimeline(LinkSync()), TrackFocus(), ScreenPages(), None))
+        self.engine = SimpleNamespace()
+        self.host = SimpleNamespace(midi=MidiPorts(
+            self.engine, MusicalTimeline(LinkSync()), TrackFocus(), ScreenPages(), None))
         self.addCleanup(self.host.midi.close)
 
     def command(self, args):
@@ -58,6 +63,63 @@ class MidiIdentityTests(unittest.TestCase):
         self.assertEqual(self.host.midi.input_names, ['stop'])
         self.command('generic stop stop')
         self.assertFalse(self.host.midi.inputs)
+
+    @unittest.skipUnless(HAS_MIDO, "mido required for raw MIDI dispatch")
+    def test_generic_unplug_releases_holds_and_keeps_selection_for_reopen(self):
+        messages, nudges = [], []
+        self.engine.tracks = [SimpleNamespace(source_type="pd", generation=7),
+                              SimpleNamespace(source_type="deck", generation=8)]
+        self.engine.channel_map = {0: 0, 1: 1}
+        self.engine.enqueue_midi = lambda i, msg, generation: messages.append((i, msg.bytes(), generation))
+        self.engine.enqueue_param_change = lambda i, key, value, generation: nudges.append((i, key, value, generation))
+        self.names[:] = ["Keys", "Pads"]
+        ports = self.host.midi
+        keys = ports.open_input("Keys")
+        pads = ports.open_input("Pads")
+        for raw in ([0x90, 60, 127], [0xB0, 64, 127], [0x91, 64, 127]):
+            keys.on_midi((raw, 0.0))
+        pads.on_midi(([0x90, 61, 127], 0.0))
+
+        self.names.remove("Keys")
+        with patch("vcpi.midi_ports.list_midi_input_ports", side_effect=OSError("backend busy")):
+            ports.check_generic_inputs()
+        self.assertEqual(ports.input_names, ["Keys", "Pads"])
+        self.assertEqual(nudges, [(1, "nudge", 1.0, 8)])
+        self.assertEqual(messages, [(0, [0x90, 60, 127], 7), (0, [0xB0, 64, 127], 7),
+                                    (0, [0x90, 61, 127], 7)])
+
+        ports.check_generic_inputs()
+        self.assertIsNone(keys.port_name)
+        self.assertEqual(ports.input_names, ["Pads"])
+        self.assertEqual(ports.preferred_inputs, ["Keys", "Pads"])
+        self.assertEqual(messages[3:], [(0, [0x80, 60, 64], 7), (0, [0xB0, 64, 0], 7)])
+        self.assertEqual(nudges[1:], [(1, "nudge", 0.0, 8)])
+
+        self.names.append("Keys")
+        self.assertIn("Opened: Keys", self.command("generic Keys"))
+        self.assertEqual(ports.input_names, ["Pads", "Keys"])
+        self.assertEqual(ports.preferred_inputs, ["Keys", "Pads"])
+
+    @unittest.skipUnless(HAS_MIDO, "mido required for raw MIDI dispatch")
+    def test_native_close_failure_still_releases_all_disconnected_inputs(self):
+        messages = []
+        self.engine.tracks = [SimpleNamespace(source_type="pd", generation=7)]
+        self.engine.channel_map = {0: 0}
+        self.engine.enqueue_midi = lambda i, msg, generation: messages.append(msg.bytes())
+        self.names[:] = ["Keys", "Pads"]
+        ports = self.host.midi
+        for name, note in zip(self.names, (60, 61)):
+            ports.open_input(name).on_midi(([0x90, note, 127], 0.0))
+        self.names.clear()
+        with patch.object(self.handles["Keys"], "close_port", side_effect=OSError("unplugged")):
+            with self.assertRaisesRegex(OSError, "unplugged"):
+                ports.check_generic_inputs()
+        self.assertCountEqual(messages[2:], [[0x80, 60, 64], [0x80, 61, 64]])
+        self.assertFalse(ports.inputs)
+        self.assertTrue(all(handle.deleted for handle in self.handles.values()))
+        self.assertEqual(ports.preferred_inputs, ["Keys", "Pads"])
+        ports.close_input("Keys")
+        self.assertEqual(ports.preferred_inputs, ["Pads"])
 
     def test_rejects_duplicate_partial_and_glob_names_without_opening_a_port(self):
         self.names[:] = ['Studio Keys', 'Studio Keys', 'Drums']

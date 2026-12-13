@@ -41,6 +41,7 @@ class MidiPorts:
     def _monitor_ports(self):
         while not self._stop.wait(_DISCOVERY_INTERVAL):
             try:
+                self.check_generic_inputs()
                 self.discover_beatstep()
                 self.check_xonek2_ports()
             except Exception:
@@ -66,7 +67,7 @@ class MidiPorts:
         if self._monitor is not None and self._monitor.ident is not None:
             self._monitor.join()
         # Close every reader/output even if one of the hardware drivers fails.
-        with ExitStack() as stack:
+        with ExitStack() as stack, self._lock:
             stack.callback(self.xonek2.close_output)
             stack.callback(self.xonek2.close_input)
             stack.callback(self.beatstep.close)
@@ -78,7 +79,8 @@ class MidiPorts:
     @property
     def input_names(self) -> list[str]:
         """Port names of all open MIDI inputs."""
-        return [c.port_name for c in self.inputs if c.port_name]
+        with self._lock:
+            return [c.port_name for c in self.inputs if c.port_name]
 
     @staticmethod
     def _midi_name(port, direction, restoring=False):
@@ -99,6 +101,8 @@ class MidiPorts:
     def open_input(self, port: str, *, restoring=False) -> MidiInputController:
         """Add one uniquely named hardware input to the generic MIDI map."""
         with self._lock:
+            if self._stop.is_set():
+                raise RuntimeError("MIDI ports are shutting down")
             names = list_midi_input_ports()
             name = names[resolve_midi_index(names, port, "input", restoring=restoring)]
             for ctrl in self.inputs:
@@ -152,6 +156,23 @@ class MidiPorts:
                     break
             self.preferred_inputs.pop(index)
             logger.info("[MIDI IN] Closed: %s", name)
+
+    def check_generic_inputs(self):
+        """Retire vanished readers without forgetting the saved selection."""
+        with self._lock:
+            if not self.inputs:
+                return
+            try:
+                ports = list_midi_input_ports()
+            except Exception:
+                return  # A failed enumeration is not evidence of disconnection.
+            # Serialize removal and release with reopen and reroute. Readers
+            # take their own callback lock, never this ownership lock.
+            with ExitStack() as stack:
+                for index in reversed(range(len(self.inputs))):
+                    name = self.inputs[index].port_name
+                    if name is not None and name not in ports:
+                        stack.callback(self.inputs.pop(index).close)
 
     def open_mixer(self, direction, port: str, *, restoring=False):
         with self._lock:

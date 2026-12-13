@@ -56,8 +56,12 @@ class MidiInputController:
         return name
 
     def close(self):
-        self._port.close()
-        self.clear_deck_holds()
+        # Join the reader before taking its callback lock. An unplugged
+        # device can fail native close even though its holds still need release.
+        try:
+            self._port.close()
+        finally:
+            self.clear_deck_holds()
 
     @contextmanager
     def route_change(self, channel):
