@@ -183,6 +183,7 @@ private:
     bool prepareLoop();
     void prepareCatalog(Stream& stream, Request request, std::vector<Track>& entries, bool filter, GridLoad load);
     bool fill(Stream& stream);
+    int reclaimStream(Stream& stream) noexcept;
     bool feedStreams();
     bool scanWaveform(WaveformScan& scan);
     std::unique_ptr<juce::AudioFormatReader> openReader(const Track& track);

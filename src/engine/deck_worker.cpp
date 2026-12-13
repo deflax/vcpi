@@ -106,11 +106,23 @@ void Deck::logLoopTrace() noexcept {
                  trace.peakPhaseError, 1000 * trace.peakPhaseFrame / outputRate,
                  trace.minSpeed, trace.maxSpeed, trace.peakClockStepError);
 }
+int Deck::reclaimStream(Stream& stream) noexcept {
+    auto state = stream.state.load(std::memory_order_acquire);
+    if (state == ready && cancelled(stream.request.id) &&
+        stream.state.compare_exchange_strong(state, retired, std::memory_order_acq_rel))
+        state = retired;
+    // Analysis and slice checkpoints also feed the rings between wraps.
+    // A preparing reader may still belong to the analysis task itself.
+    if (state != retired) return state;
+    stream.reader.reset();
+    stream.state.store(free, std::memory_order_release);
+    return free;
+}
 bool Deck::feedStreams() {
     logLoopTrace();
     bool didWork = false;
     for (auto& stream : streams) {
-        const auto state = stream.state.load(std::memory_order_acquire);
+        const auto state = reclaimStream(stream);
         if (state != active && state != ready && state != held) continue;
         try { didWork = fill(stream) || didWork; }
         catch (const std::exception& error) {
@@ -514,18 +526,6 @@ void Deck::work() noexcept {
     WaveformScan waveform;
     while (!stopping.load(std::memory_order_acquire)) {
         bool didWork = false;
-        for (auto& stream : streams) {
-            auto state = stream.state.load(std::memory_order_acquire);
-            if (state == ready && cancelled(stream.request.id)) {
-                int expected = ready;
-                if (stream.state.compare_exchange_strong(expected, preparing, std::memory_order_acq_rel)) state = preparing;
-                else state = expected;
-            }
-            if (state == retired || state == preparing) {
-                stream.reader.reset();
-                stream.state.store(free, std::memory_order_release);
-            }
-        }
         const auto newest = latestRequest.load(std::memory_order_acquire);
         if (newest != handled) {
             waveform = {};
@@ -533,7 +533,7 @@ void Deck::work() noexcept {
             { std::lock_guard<std::mutex> lock(controlMutex); wanted = requested; }
             if (wanted.id == finishedRequest.load(std::memory_order_acquire)) handled = wanted.id;
             else for (auto& stream : streams) {
-                if (stream.state.load(std::memory_order_acquire) != free) continue;
+                if (reclaimStream(stream) != free) continue;
                 stream.state.store(preparing, std::memory_order_release);
                 auto& track = tracks[static_cast<std::size_t>(wanted.track - 1)];
                 const auto load = wanted.mode == reanalysis ? GridLoad::refresh

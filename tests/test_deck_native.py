@@ -1060,6 +1060,25 @@ class NativeDeckTests(unittest.TestCase):
         self.assertTrue(failed["play"])
         self.assertEqual(failed["song_bpms"]["track-2"], 0)
 
+    def test_background_analysis_keeps_repeated_loop_returns_ready(self):
+        song = self.tone("loop", rate=16000, seconds=20, bpm=120)
+        other = self.sparse_wav("background.wav", 48000, 20000)
+        # Half a beat uses a fresh return reader at every seam, not a local
+        # phase snap. Start paused so all wraps occur during the same analysis.
+        plugin, runner, _ = self.deck([song, other], rate=16000, sync=False, position=0.1,
+                                      loop_state="looping", loop_start=0.1,
+                                      loop_bars=1/8, active_loop_bars=1/8)
+        self.await_state(plugin, runner, lambda s: s["analyzing_track_id"] == "track-2")
+        plugin.set_parameter("play", True)
+        status = self.await_state(plugin, runner, lambda s: s["armed_loop_wraps"] >= 4
+                                  or s["analyzing_track_id"] != "track-2")
+        self.assertEqual(status["analyzing_track_id"], "track-2")
+        self.assertEqual(status["armed_loop_wraps"], 4)
+        self.assertFalse(status["buffering"])
+        self.assertEqual(status["loop_error"], "")
+        # A wrap on frame zero still renders a full block plus fractional overshoot.
+        self.assertAlmostEqual(status["position"], 0.1, delta=(512 + 1) / 16000)
+
     def test_background_analysis_feeds_playback_and_yields_to_selection_and_catalog(self):
         paths = [self.tone("playing", seconds=20),
                  self.sparse_wav("background.wav", 48000, 20000),
