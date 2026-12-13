@@ -271,7 +271,9 @@ def check_parents(root, path):
         raise RuntimeError(f"Checkout conflict: {path} (parent is a symlink)")
 
 
-def save_assets(root, backup):
+def save_assets(root, backup, session):
+    destination = session.resolve()
+    automatic = backup / session.name
     tracked, untracked = asset_changes(root)
     paths = tracked + untracked
     for path in paths:
@@ -281,9 +283,14 @@ def save_assets(root, backup):
             saved = backup / "assets" / path
             saved.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, saved, follow_symlinks=False)
+            if source == destination:
+                # Both views must refer to the same snapshot of the session.
+                os.link(saved, automatic)
         elif source.exists():
             raise RuntimeError(f"Cannot preserve non-file asset: {path}")
     (backup / "assets.json").write_text(json.dumps(list(map(str, paths))))
+    if not automatic.exists() and destination.exists():
+        shutil.copy2(destination, automatic)
 
 
 def saved_assets(backup):
@@ -349,7 +356,7 @@ class Checkout:
             )
         return {path: files / path for path in stock} | assets
 
-    def prepare(self, current, target, backup, restore):
+    def prepare(self, current, target, backup, restore, session):
         changed = set(git_paths(self.root, "diff", "--no-renames", "--name-only", "-z", current, target))
         departing = saved_assets(backup)
         returning = saved_assets(restore) if restore else {}
@@ -380,6 +387,12 @@ class Checkout:
                         conflict(path)
                 elif not matches(live, old):
                     conflict(path)
+            if restore and path.parts[0] in ASSET_DIRS and self.root / path == session:
+                # The automatic session is mutable even during startup. Only
+                # restore_session owns it, not the inode-checked asset switch.
+                if path in after_dirs or (new and new.is_symlink()) or any(after.get(p) for p in path.parents):
+                    conflict(path)
+                continue
             if new:
                 # Keep the original as an immutable reference. The hard link
                 # published in the worktree can be edited before recovery.
@@ -713,10 +726,8 @@ class Deployment:
         old = latest.resolve(strict=True) if latest.is_symlink() else None
         backup = Path(tempfile.mkdtemp(prefix="snapshot-", dir=directory))
         try:
-            save_assets(root, backup)
+            save_assets(root, backup, self.session)
             save_fetch_base(root, backup)
-            if self.session.exists():
-                shutil.copy2(self.session, backup / self.session.name)
             binaries = (root / "src/vcpi").glob(NATIVE_GLOB)
             for binary in binaries:
                 native = backup / "native"
@@ -818,7 +829,7 @@ class Deployment:
             # checkout-index timestamps the staged inputs, not the later
             # hard links published by install().
             cutoff = time.time_ns()
-            checkout_state.prepare(current, target, backup, restore)
+            checkout_state.prepare(current, target, backup, restore, self.session.resolve())
             # Persist the Git state, assets, session and native binary before
             # authorizing any changes to the checkout or runtime.
             os.sync()

@@ -710,6 +710,36 @@ script.chmod(0o755)
         self.assertEqual(self.session.readlink(), Path("../../sets/active.json"))
         self.assertEqual(destination.read_text(), "base session")
 
+    def test_failed_return_recovers_automatic_session_in_legacy_assets(self):
+        self.install_checkout(legacy=True)
+        destination = self.root / "sessions/active.json"
+        self.session.unlink()
+        self.session.symlink_to("../../vcpi/sessions/active.json")
+        self.write(destination, "base session")
+        target = self.commit("next")
+        self.install.update(self.remote.as_uri(), target)
+        destination.write_text("next session")
+
+        def status(timeout):
+            if self.version() == "base":
+                self.assertEqual(self.session.read_text(), "base session")
+                # The daemon can also atomically save during a failed start.
+                temporary = destination.with_suffix(".tmp")
+                temporary.write_text("failed attempt")
+                temporary.replace(destination)
+                raise RuntimeError("no response")
+
+        with patch.dict(self.script, wait_for_status=status):
+            with self.assertRaisesRegex(RuntimeError, "^no response$"):
+                self.install.rollback()
+        self.assert_revision(target)
+        self.assertTrue(self.install.can_start())
+        self.assertEqual(self.session.readlink(), Path("../../vcpi/sessions/active.json"))
+        self.assertEqual(destination.read_text(), "next session")
+        self.install.rollback()
+        self.assert_revision(self.base)
+        self.assertEqual(destination.read_text(), "base session")
+
     def test_switch_leaves_new_ignored_assets_outside_the_snapshot_alone(self):
         self.install_checkout()
         release = self.commit("next")
