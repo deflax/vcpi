@@ -23,6 +23,7 @@ class OutputRouting:
         # An exact startup selector becomes a backend-qualified route on resolution.
         self.master_preference: AudioRoute | str | None = None
         self._primary = None  # (backend-qualified endpoint, master pair, integrated cue pair)
+        self._rejected_shared = None
         self._audio_catalog = None
         self._audio_probe_lock = threading.Lock()
         self._outputs_paused = False
@@ -96,7 +97,7 @@ class OutputRouting:
                 return
             master = self.master_route if self.engine.running else None
             cue = self.cue.snapshot().route
-            errors = self._restore_available_outputs(catalog)
+            errors = self._restore_available_outputs(catalog, automatic=True)
             for role, old, active in (
                 ("master", master, self.master_route),
                 ("cue", cue, self.cue.snapshot().route),
@@ -106,6 +107,12 @@ class OutputRouting:
                                 role, active.name, active.hostapi_name, *active.channels)
             if errors:
                 logger.debug("[Audio] Output retry: %s", "; ".join(errors))
+
+    def _shared_format(self, master, cue, catalog):
+        # PortAudio indices can change when unrelated devices come and go.
+        capacity = next((d["max_output_channels"] for d in catalog
+                         if d["name"] == master.name and d["hostapi_name"] == master.hostapi_name), None)
+        return master, cue, capacity, self.engine.sample_rate, self.engine.buffer_size
 
     def _apply_outputs(self, master, cue, armed):
         """Move at most the sinks that actually need a different configuration."""
@@ -133,7 +140,14 @@ class OutputRouting:
                         and width <= self.engine.output_channels):
                     self.engine.request("set_output_channels", **pairs)
                 else:
-                    self.engine.request("start_audio", output_device=primary, **pairs)
+                    try:
+                        self.engine.request("start_audio", output_device=primary, **pairs)
+                    except (ValueError, RuntimeError, OSError):
+                        if master and shared and width > max(master_pair):
+                            self._rejected_shared = self._shared_format(master, cue, self.devices("output"))
+                        raise
+                if shared:
+                    self._rejected_shared = None
                 self._primary = target
                 self.master_route = master
 
@@ -222,7 +236,7 @@ class OutputRouting:
                 return []
             return self._restore_available_outputs(self.devices("output"))
 
-    def _restore_available_outputs(self, catalog):
+    def _restore_available_outputs(self, catalog, *, automatic=False):
         errors = []
         current_master = master = self.master_route
         cue_state = self.cue.snapshot()
@@ -249,6 +263,14 @@ class OutputRouting:
             errors.append("audio cue: master and cue channels overlap on this output")
             cue = None
 
+        if self._rejected_shared is not None:
+            if not master or not cue or self._shared_format(master, cue, catalog) != self._rejected_shared:
+                self._rejected_shared = None
+            elif (automatic and master == current_master and self.engine.running
+                  and max(cue.channels) > self.engine.output_channels):
+                # Another failed wider open would stop the working master before rollback.
+                return errors
+
         def apply(master, cue, label):
             try:
                 self._set_outputs(master, cue, armed=armed)
@@ -265,7 +287,7 @@ class OutputRouting:
                 if cue_state.route:
                     return errors  # Rollback kept the existing cue; don't take it down to retry.
                 if apply(master, None, "audio master"):
-                    cue = None  # Retry adding the missing shared cue on the next scan.
+                    cue = None  # Keep the saved cue pending without reopening master this pass.
             else:
                 apply(master, None, "audio master")
         if cue is not None and (cue != cue_state.route or

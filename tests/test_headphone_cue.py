@@ -404,6 +404,45 @@ class HeadphoneCueTests(unittest.TestCase):
             self.assertTrue(engine.running)
             engine.enqueue_cue.assert_called_once_with(-1, 0.35, 0.75)
 
+    def test_rejected_shared_width_does_not_keep_interrupting_master(self):
+        outputs = self.host.outputs
+        outputs.pause()
+        saved = AudioRoute('Pi DAC', 'ALSA', (4, 3))
+        outputs.cue.restore_settings(level=0.25, mix=0.5, route=saved, armed=False)
+        request = self.engine.request
+
+        def reject_wide(operation, **kwargs):
+            if operation == 'start_audio' and kwargs['cue_channels']:
+                self.engine.running = False  # The owner stops before opening the new format.
+                raise RuntimeError('unsupported stream width')
+            request(operation, **kwargs)
+
+        with patch.object(cue, '_probe_devices', return_value=self.engine.audio_devices), \
+                patch.object(self.engine, 'request', side_effect=reject_wide) as attempts:
+            self.assertIn('unsupported stream width', '; '.join(outputs.resume()))
+            self.assertEqual(outputs.master_name, 'Pi DAC')
+            self.assertEqual(self.engine.pairs, ((1, 2), None))
+            attempts.reset_mock()
+            self.engine.audio_devices[1]['index'] = 22
+            outputs.retry_pending()
+            outputs.retry_pending()
+            attempts.assert_not_called()
+            self.assertEqual(outputs.cue.snapshot().preferred_route, saved)
+            self.assertIn('unsupported stream width', outputs.cue.snapshot().error)
+
+            # A capability change warrants one more attempt, not a retry loop.
+            self.engine.audio_devices[0]['max_output_channels'] = 6
+            outputs.retry_pending()
+            self.assertEqual(attempts.call_count, 2)  # Wider open and master rollback.
+            self.assertEqual(outputs.master_name, 'Pi DAC')
+            attempts.reset_mock()
+            outputs.retry_pending()
+            attempts.assert_not_called()
+
+        outputs.start_cue('Pi DAC', (4, 3))
+        self.assertEqual(self.engine.pairs, ((1, 2), (4, 3)))
+        self.assertEqual(outputs.cue.snapshot().route, saved)
+
     def test_renumbered_alsa_master_restores_and_late_cue_recovers_without_restarting_it(self):
         dac = 'RPi DAC Pro: Raspberry Pi DAC Pro HiFi pcm512x-hifi-0 (hw:0,0)'
         phones = 'XONE:K2: USB Audio (hw:2,0)'
