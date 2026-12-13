@@ -65,6 +65,7 @@ class TrackWorker:
         with ExitStack() as setup:
             descriptor, self.transport_path = tempfile.mkstemp(prefix="vcpi-track-", suffix=".mmap")
             self.transport = None
+            self._transport_linked = True
             setup.callback(self._release_transport)
             os.close(descriptor)
             self.transport = require_native().Transport(self.transport_path, buffer_size, True)
@@ -103,6 +104,10 @@ class TrackWorker:
                 self._status_thread.start()
             reply = self._exchange(initial_data, STARTUP_TIMEOUT, wait_hook)
             self._accept(reply)
+            # Startup acknowledges that the child mapped the file. Neither
+            # owner needs its name again, even if a worker fails mid-session.
+            os.unlink(self.transport_path)
+            self._transport_linked = False
             self.result = reply.get("result")
         except BaseException:
             child_control.close()
@@ -319,7 +324,8 @@ class TrackWorker:
         if hasattr(self.transport, "close"):
             self.transport.close()
         self.transport = None
-        try:
-            os.unlink(self.transport_path)
-        except FileNotFoundError:
-            pass
+        if self._transport_linked:
+            try:
+                os.unlink(self.transport_path)
+            except FileNotFoundError:
+                pass

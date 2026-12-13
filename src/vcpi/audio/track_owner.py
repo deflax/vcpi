@@ -87,7 +87,17 @@ def _normalized_result(operation, result):
     return None
 
 
-def _watch_parent(lifeline, transport_path, stopping):
+def _unlink_orphan(path, original):
+    # A running worker's mapping is anonymous. Its former filename could
+    # now refer to an unrelated file; only clean up our own failed startup.
+    try:
+        if os.path.samestat(original, os.stat(path)):
+            os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
+def _watch_parent(lifeline, transport_path, original, stopping):
     parent = mp.parent_process()
     watched = [lifeline]
     if parent is not None:
@@ -101,19 +111,12 @@ def _watch_parent(lifeline, transport_path, stopping):
             ready = watched
         if stopping.is_set():
             return
-        if parent is not None and parent.sentinel in ready:
+        if ready and (parent is None or parent.sentinel in ready):
             try:
-                os.unlink(transport_path)
-            except FileNotFoundError:
-                pass
-            os._exit(1)
-        if lifeline in ready:
-            if parent is None:
-                try:
-                    os.unlink(transport_path)
-                except FileNotFoundError:
-                    pass
+                _unlink_orphan(transport_path, original)
+            finally:
                 os._exit(1)
+        if lifeline in ready:
             watched.remove(lifeline)
 
 
@@ -238,7 +241,7 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
     configure_logging()
     stopping = threading.Event()
     parent_watch = threading.Thread(
-        target=_watch_parent, args=(lifeline, transport_path, stopping),
+        target=_watch_parent, args=(lifeline, transport_path, os.stat(transport_path), stopping),
         name="vcpi-track-parent", daemon=True)
     parent_watch.start()
     try:

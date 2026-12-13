@@ -133,7 +133,7 @@ def _own_track_for_orphan_test(connection, catalog, teardown):
 def _watch_lifeline_for_cleanup_test(connection, lifeline, shared):
     stopping = threading.Event()
     watcher = threading.Thread(target=_watch_parent,
-                               args=(lifeline, shared, stopping), daemon=True)
+                               args=(lifeline, shared, os.stat(shared), stopping), daemon=True)
     watcher.start()
     try:
         connection.send("watching")
@@ -477,6 +477,7 @@ class SpawnedTrackTests(unittest.TestCase):
     @_both_wakeup_modes
     def test_persistent_native_owner_and_one_block_deck_audio(self):
         worker = self.worker()
+        self.assertFalse(Path(worker.transport_path).exists())
         self.assertNotEqual(worker.pid, os.getpid())
         self.assertFalse(worker._process.daemon)
         self.assertIsInstance(worker.track.plugin, PluginSnapshot)
@@ -497,8 +498,13 @@ class SpawnedTrackTests(unittest.TestCase):
         self.assertEqual(worker.pid, pid)
         self.assertIsInstance(reply["state"]["plugin"], PluginSnapshot)
         worker.test_engine.clear_track(2)
+        # The retired transport name may already belong to another file.
+        replacement = Path(worker.transport_path)
+        replacement.touch(exist_ok=False)
+        self.addCleanup(replacement.unlink, missing_ok=True)
         worker.shutdown()
         worker.shutdown()
+        self.assertTrue(replacement.exists())
         self.assertFalse(worker._process.is_alive())
         self.assertFalse(worker._io_thread.is_alive())
         self.assertEqual(worker._process.exitcode, 0)
