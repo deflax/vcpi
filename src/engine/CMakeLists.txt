@@ -63,6 +63,11 @@ set(PA_BUILD_STATIC ON CACHE BOOL "" FORCE)
 set(PA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(PA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(PA_USE_JACK OFF CACHE BOOL "" FORCE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # PortAudio otherwise caches a missing backend as an optional feature.
+    find_package(ALSA REQUIRED)
+    set(PA_USE_ALSA ON CACHE BOOL "Enable support for ALSA" FORCE)
+endif()
 FetchContent_MakeAvailable(pybind11 portaudio juce qm_dsp)
 
 add_library(vcpi_qm_dsp STATIC
