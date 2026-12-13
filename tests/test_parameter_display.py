@@ -323,6 +323,17 @@ class ParameterDisplayTests(unittest.TestCase):
         self.assertIn("Source controls:", text)
         self.assertIn("Mixer:", text)
 
+    def test_rich_response_quotes_external_controls_before_adding_styles(self):
+        rendered = io.StringIO()
+        console = Console(file=rendered, width=140, force_terminal=True, color_system="standard", no_color=False)
+        display_response(console, "get 1", ["  Synth\x1b = on  (choices off, on, Test\x07)"])
+        display_response(console, "status", ["+----+", "| Device\x08 : Café\x9b |", "+----+"])
+        display_response(console, "set", ["Error: failed\r[bold]"])
+        text = rendered.getvalue()
+        for literal in (r"Synth\x1b", r"Test\x07", r"Device\x08", r"Café\x9b", r"failed\r[bold]"):
+            self.assertIn(literal, text)
+        self.assertIn("\x1b[32mon\x1b[0m", text)
+
     def test_interactive_switch_colors_match_across_command_output(self):
         self.instrument.parameters.update(
             enabled=ParameterSnapshot(kind="bool"),

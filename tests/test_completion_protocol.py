@@ -187,6 +187,18 @@ class ClientSubmissionTests(unittest.TestCase):
         self.assertEqual(self.errors.getvalue().count("embedded newlines"), 3)
         self.assertIn("Still aligned", self.output.getvalue())
 
+    def test_plain_client_quotes_external_controls_but_keeps_response_lines(self):
+        self.prepare_client("  Café [bold]\x1b\x07\n  File\rname\x9b\n\x00\n")
+        with patch("sys.stdin", io.StringIO("status\n")):
+            connect()
+        self.assertIn("  Café [bold]\\x1b\\x07\n  File\\rname\\x9b\n", self.output.getvalue())
+
+    def test_show_error_quotes_unstructured_daemon_text(self):
+        self.prepare_client("Bad\x1b metadata\x08\n\x00\n")
+        self.prompt("show")
+        connect()
+        self.assertIn(r"Bad\x1b metadata\x08", self.output.getvalue())
+
     def test_piped_command_requires_a_complete_reply(self):
         self.prepare_client("done\n\x00\nunfinished\n")
         with patch("sys.stdin", io.StringIO("status\nsave\nshutdown\n")), \
@@ -260,6 +272,12 @@ class CompletionReplyBoundaryTests(unittest.TestCase):
                 self.assertEqual(stdout.getvalue(), "")
                 self.assertEqual(writer.getvalue(), '\x01"sta"\n')
                 self.assertEqual(_read_response_lines(reader), ["normal command result"])
+
+    def test_controls_cannot_be_displayed_or_inserted_as_completions(self):
+        frame = json.dumps({"start_position": 0, "matches": ["Safe", "Bad\x1b", "Bad\x9b"]})
+        completer = CommandCompleter(io.StringIO(frame + "\n\x00\n"), io.StringIO())
+        suggestions = list(completer.get_completions(Document(""), CompleteEvent()))
+        self.assertEqual([item.text for item in suggestions], ["Safe "])
 
     def test_closed_or_unframed_stream_yields_no_suggestions(self):
         for text in ("", '{"start_position": 0, "matches": []}\n'):

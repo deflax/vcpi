@@ -1,9 +1,22 @@
-"""Literal Rich text for switches and numeric values."""
+"""Literal terminal fields and Rich styling for switches and numeric values."""
 
 from math import isfinite
 import re
 
 from rich.text import Text
+
+
+# C0, DEL, C1, Unicode line and direction controls, and lone surrogates.
+_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")
+
+
+def _escape_control(match: re.Match[str]) -> str:
+    return repr(match[0])[1:-1]
+
+
+def terminal_literal(value: str) -> str:
+    """Make control characters visible before adding layout or terminal styles."""
+    return _CONTROLS.sub(_escape_control, value)
 
 
 _SWITCH_COLOURS = {

@@ -9,7 +9,7 @@ from rich.text import Text
 
 from vcpi.models import NUM_TRACKS
 from vcpi.presentation.show_request import select_flow_sections
-from vcpi.presentation.terminal_text import range_bar, switch_text
+from vcpi.presentation.terminal_text import range_bar, switch_text, terminal_literal
 
 
 def _section_id(view: str) -> str:
@@ -25,7 +25,7 @@ _STATE_COLOURS = {
 
 
 def _section_table(section: dict, width: int) -> Table:
-    columns = section["columns"]
+    columns = [terminal_literal(column) for column in section["columns"]]
     # Stack genuinely narrow tables instead of squeezing every column to letters.
     stacked = width < len(columns) * 10
     overview = section["id"] == "overview"
@@ -37,7 +37,7 @@ def _section_table(section: dict, width: int) -> Table:
     gain_width = (bar_width + len("gain [] ") + max(map(len, gains.values()))
                   if compact and gain_column != -1 else 1)
     table = Table(
-        title=Text(section["title"]),
+        title=Text(terminal_literal(section["title"])),
         box=None if compact else box.SIMPLE, border_style="cyan",
         padding=(0, 0 if stacked else 1), expand=True,
     )
@@ -49,6 +49,7 @@ def _section_table(section: dict, width: int) -> Table:
         return None
 
     def cell_text(row: int, column: int, cell: str) -> Text:
+        cell = terminal_literal(cell)
         style = _STATE_COLOURS.get(cell_state(row, column), "")
         if column == 0:
             text = Text(cell, style=style)
@@ -58,7 +59,7 @@ def _section_table(section: dict, width: int) -> Table:
             if rows[row][0] != "Master" and cell != "-":
                 text.append_text(switch_text(cell, style=style))
                 text.append("\n")
-            text.append(f"gain {bar} {gain}")
+            text.append(f"gain {bar} {terminal_literal(gain)}")
         else:
             text = switch_text(cell, style=style)
         if compact:
@@ -95,9 +96,9 @@ def _section_table(section: dict, width: int) -> Table:
 def display_flow(console: Console, snapshot: dict, view: str = "overview") -> None:
     """Render an inspection view or all standard sections from a snapshot."""
     sections = select_flow_sections(snapshot, None if view == "all" else _section_id(view))
-    console.print(Text(snapshot["title"], style="bold cyan"))
+    console.print(Text(terminal_literal(snapshot["title"]), style="bold cyan"))
     for section in sections:
         if section.get("description"):
-            console.print(Text(section["description"], style="dim"))
+            console.print(Text(terminal_literal(section["description"]), style="dim"))
         console.print(_section_table(section, console.width))
 

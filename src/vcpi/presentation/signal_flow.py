@@ -20,6 +20,7 @@ from vcpi.presentation.health import deck_selection_failed, first_solo, output_h
 from vcpi.presentation.plugin_info import plugin_metadata_rows
 from vcpi.presentation.show_request import select_flow_sections
 from vcpi.presentation.status import format_audio_route
+from vcpi.presentation.terminal_text import terminal_literal
 from vcpi.sequencer import NUM_SEQ_BANKS, midi_to_note_name
 
 
@@ -493,14 +494,13 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
 def render_flow_snapshot(snapshot: dict, section_id: str | None = None) -> str:
     """Render standard sections or one explicit view as bounded-width plain text."""
     sections = select_flow_sections(snapshot, section_id)
-    lines = [snapshot["title"]]
+    lines = [terminal_literal(snapshot["title"])]
     for section in sections:
-        lines.extend(["", f"== {section['title']} =="])
+        lines.extend(["", f"== {terminal_literal(section['title'])} =="])
         if section.get("description"):
-            lines.extend(wrap(section["description"], width=80))
+            lines.extend(wrap(terminal_literal(section["description"]), width=80))
         columns = section["columns"]
-        text_rows = [[cell.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
-                      for cell in row] for row in [columns, *section["rows"]]]
+        text_rows = [[terminal_literal(cell) for cell in row] for row in [columns, *section["rows"]]]
         widths = [max(len(row[index]) for row in text_rows) for index in range(len(columns))]
         available = 80 - 3 * (len(columns) - 1)
         while sum(widths) > available:

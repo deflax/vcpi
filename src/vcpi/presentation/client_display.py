@@ -10,7 +10,7 @@ from rich.table import Table
 from rich.text import Text
 
 from vcpi.presentation.logo import logo_colour
-from vcpi.presentation.terminal_text import is_binary_values, range_bar, switch_text
+from vcpi.presentation.terminal_text import is_binary_values, range_bar, switch_text, terminal_literal
 
 
 def _table(title: str, *columns: str) -> Table:
@@ -35,6 +35,7 @@ def _help(console: Console, lines: list[str]) -> None:
     category = ""
     notes: list[str] = []
     for line in lines:
+        line = terminal_literal(line)
         stripped = line.strip()
         if not stripped or stripped == "Available commands:":
             continue
@@ -63,6 +64,7 @@ def _status_table(lines: list[str], title: str) -> Table | None:
         return None
     table = _table(title, "Field", "Value")
     for line in lines:
+        line = terminal_literal(line)
         if re.fullmatch(r"\+-+\+", line):
             continue
         if not (line.startswith("| ") and line.endswith(" |")):
@@ -84,6 +86,7 @@ def _get_table(lines: list[str], width: int) -> Table | None:
     bar_width = min(20, max(1, width // 4))
     table = _table("Parameters", "Parameter", "Value", "Range / choices")
     for line in lines:
+        line = terminal_literal(line)
         if line in ("Source controls:", "Controls:", "Plugin settings:", "MIDI parameters:",
                     "Unused parameters:", "Mixer:"):
             if table.row_count:
@@ -135,6 +138,7 @@ def display_response(console: Console, command: str, lines: list[str]) -> None:
     logo_row = 0
     # Preserve spacing and width for diagrams, including on narrow terminals.
     for line in lines:
+        line = terminal_literal(line)
         if line.lstrip().startswith(("Error:", "***")):
             text = Text(line, style="bold red")
         elif logo_width and line.strip() and set(line) <= set(" █░"):

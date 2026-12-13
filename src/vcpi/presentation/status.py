@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from vcpi.deck_bank import current_song_label
 from vcpi.presentation.health import OutputHealth, output_health
+from vcpi.presentation.terminal_text import terminal_literal
 from vcpi.deps import HAS_LINK, HAS_RTMIDI, HAS_MIDO
 
 if TYPE_CHECKING:
@@ -208,7 +209,12 @@ def render_status(host: VcpiCore) -> str:
     # -- render box ----------------------------------------------------------
     title = "vcpi Status"
     key_width = max(len(k) for k, _ in rows)
-    val_width = max(len(v) for _, v in rows)
+    val_width = 0
+    for i, (key, value) in enumerate(rows):
+        literal = terminal_literal(value)
+        if literal != value:
+            rows[i] = key, literal
+        val_width = max(val_width, len(literal))
     body_width = max(len(title), key_width + 3 + val_width)
 
     border = "+" + "-" * (body_width + 2) + "+"

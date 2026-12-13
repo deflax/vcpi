@@ -549,6 +549,27 @@ class FlowTests(unittest.TestCase):
                     for _, marker in (group for group in (general, midimix, beatstep, xonek2) if group not in groups):
                         self.assertNotIn(marker, text)
 
+    def test_external_fields_are_literal_in_plain_and_rich_flow_layouts(self):
+        snapshot = {
+            "title": "Flow\x1b", "sections": [{
+                "id": "track1", "title": "Set\x7f", "description": "Path\x9b",
+                "columns": ["Key\x08", "Label\t"], "rows": [["DJ\r", "Café\n[red]\x07"]],
+            }],
+        }
+        outputs = [render_flow_snapshot(snapshot, "track1")]
+        for width in (120, 19):
+            console = Console(width=width, color_system=None)
+            with console.capture() as capture:
+                flow_display.display_flow(console, snapshot, "track1")
+            outputs.append(capture.get())
+        for text in outputs:
+            with self.subTest(output=text):
+                compact = "".join(text.split())
+                for field in (r"Flow\x1b", r"Set\x7f", r"Path\x9b", r"Key\x08", r"Label\t",
+                              r"DJ\r", r"Café\n[red]\x07"):
+                    self.assertIn(field, compact)
+                self.assertNotRegex(text, r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+
     def test_show_colors_switch_values_but_not_track_numbers_or_midi_velocities(self):
         self.track.muted = True
         self.track.plugin.parameters["switch"] = ParameterSnapshot(kind="enum", valid_values=("0", "1"))
