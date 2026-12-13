@@ -342,6 +342,31 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(self.timeline.timeline()[1], 0)
         self.assertTrue(self.timeline.position_confirmed)
 
+    def test_pending_link_acquisition_rebases_on_transport_rewind(self):
+        self.link.enabled = True
+        self.link.num_peers = 1
+        for action, delay in ((self.timeline.start, 2), (self.timeline.align, 2),
+                              (lambda: self.timeline.midi_message([0xFA]), 2),
+                              (lambda: self.timeline.midi_message([0xF2, 8, 0]), 1)):
+            with self.subTest(action=action):
+                self.timeline.select_source("internal")
+                self.clock.now += 50.25
+                self.timeline.select_source("auto")
+                self.assertIn("acquiring link", self.timeline.status)
+                action()
+                self.assertEqual(self.timeline.cached_snapshot.active_source, "internal")
+                self.clock.now += delay  # First sample after rewind is the new bar.
+                self.assertEqual(self.timeline.active_source, "link")
+
+    def test_forward_song_position_defers_beatstep_until_new_bar(self):
+        self.pulse(16)
+        self.assertIn("acquiring beatstep", self.timeline.status)
+        self.timeline.midi_message([0xF2, 42, 0])  # Beat 10.5, beyond the old boundary.
+        self.pulse(35)
+        self.assertEqual(self.timeline.active_source, "internal")
+        self.pulse(2)
+        self.assertEqual(self.timeline.active_source, "beatstep")
+
     def test_deck_clock_rejects_beatstep_tick_jitter(self):
         bpm = 137.25
         self.timeline.midi_message([0xFA])
@@ -420,6 +445,41 @@ class TimelineTests(unittest.TestCase):
         self.pulse(100)
         self.assertTrue(self.timeline.running)
         self.assertEqual(self.timeline.active_source, "link")
+
+    def test_beatstep_acquisition_tracks_clock_after_ignored_stop(self):
+        self.timeline.select_source("internal")
+        self.timeline.midi_message([0xFA])
+        self.pulse(24, bpm=100)
+        self.timeline.midi_message([0xFC])
+        self.pulse(12, bpm=100)
+        self.timeline.select_source("auto")
+        self.pulse(60, bpm=100)
+        acquired = self.timeline.snapshot()
+        self.assertEqual(acquired.active_source, "beatstep")
+        self.assertTrue(acquired.running)
+        self.assertAlmostEqual(acquired.beat, 95 / 24)
+
+        # Poll more frequently than the phase correction limit at 100 BPM.
+        for tick in range(120):
+            self.clock.now += 0.005
+            if tick % 5 == 4:
+                self.timeline.midi_message([0xF8])
+            self.timeline.snapshot()
+        self.assertAlmostEqual(self.timeline.snapshot().beat, acquired.beat + 1)
+        self.assertAlmostEqual(self.timeline.clock_timeline()[1], acquired.beat + 1)
+
+    def test_external_continue_retains_stopped_position_despite_clock_pulses(self):
+        self.timeline.select_source("internal")
+        self.timeline.midi_message([0xFC])
+        self.timeline.midi_message([0xF2, 48, 0])  # External cursor at beat twelve.
+        self.pulse(24)
+        self.timeline.midi_message([0xFB])
+        self.pulse(24)
+        self.timeline.select_source("beatstep")
+        self.pulse(60)
+        sample = self.timeline.snapshot()
+        self.assertEqual(sample.active_source, "beatstep")
+        self.assertAlmostEqual(sample.beat, 12 + 83 / 24)
 
     def test_midi_stop_freezes_even_when_clock_keeps_arriving(self):
         self.timeline.midi_message([0xFA])

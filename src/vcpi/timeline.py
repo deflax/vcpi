@@ -68,7 +68,8 @@ class MusicalTimeline:
         self._activity_midi_bpm = self._midi_bpm
         self._midi_beat = 0.0
         self._midi_time = self._time
-        self._midi_running = True
+        # Stop saves the transport cursor, not the incoming 24 PPQN phase.
+        self._midi_stopped_beat: float | None = None
         self._midi_confirmed = False
         self._first_pulse = True
         self._stable = False
@@ -119,8 +120,7 @@ class MusicalTimeline:
         return "internal"
 
     def _midi_position(self, now):
-        if not self._midi_running:
-            return self._midi_beat
+        """Filtered clock phase, including pulses received during MIDI Stop."""
         return self._midi_beat + (now - self._midi_time) * self._midi_bpm / 60
 
     def _link_sample(self, now):
@@ -129,7 +129,7 @@ class MusicalTimeline:
 
     def _acquire(self, source, now):
         old = self._position(now)
-        if self._active == "beatstep" and source == "internal" and self._midi_running:
+        if self._active == "beatstep" and source == "internal" and self._midi_stopped_beat is None:
             self._midi_confirmed = False
             self._first_pulse = True
         self._anchor(now)
@@ -152,6 +152,9 @@ class MusicalTimeline:
         if abs(self._beat - old) > 1e-6:
             self._revision += 1
 
+    def _defer_acquisition(self, source, beat):
+        self._pending = (source, (math.floor(beat / self.BAR) + 1) * self.BAR)
+
     def _advance(self, now):
         if self.link.enabled and not self._link_was_enabled and self._active == "beatstep":
             self._publish_phase = self._publish_transport = True
@@ -165,8 +168,7 @@ class MusicalTimeline:
                 self._acquire("internal", now)
             if wanted != self._active:
                 if self._pending is None or self._pending[0] != wanted:
-                    boundary = (math.floor(self._position(now) / self.BAR) + 1) * self.BAR
-                    self._pending = (wanted, boundary)
+                    self._defer_acquisition(wanted, self._position(now))
                 if not self._running or self._position(now) >= self._pending[1]:
                     self._acquire(wanted, now)
         else:
@@ -357,10 +359,11 @@ class MusicalTimeline:
         self._anchor(now, beat)
         if midi and self._active == "link":
             self._active = "internal"
-            self._pending = None
         if running is not None:
             self._running = running
         if beat is not None:
+            if self._pending is not None:
+                self._defer_acquisition(self._pending[0], beat)
             self._revision += 1
             self._reset_revision += 1
             self._confirmed = True
@@ -370,7 +373,7 @@ class MusicalTimeline:
             self._phase_offset = self._phase_position(now) - self._beat
         if not midi:
             self._midi_beat = self._beat
-            self._midi_running = self._running
+            self._midi_stopped_beat = None if self._running else self._beat
             if beat is not None:
                 self._midi_confirmed = True
             self._first_pulse = True
@@ -442,7 +445,7 @@ class MusicalTimeline:
                 elif not self._midi_confirmed:
                     self._midi_beat = self._position(now)
                 phase_time = now
-                if self._midi_running and not self._first_pulse:
+                if not self._first_pulse:
                     self._midi_beat += 1 / 24
                     if was_stable and self._stable:
                         # Predict this tick from the last filtered arrival.
@@ -461,24 +464,32 @@ class MusicalTimeline:
                 if len(raw) < 3 or not 0 <= raw[1] < 128 or not 0 <= raw[2] < 128:
                     return
                 self._midi_beat = (raw[1] | raw[2] << 7) / 4
+                if self._midi_stopped_beat is not None:
+                    self._midi_stopped_beat = self._midi_beat
                 self._midi_confirmed = True
                 self._first_pulse = True
                 if authority:
                     self._transport(beat=self._midi_beat, midi=True, timestamp=now)
             elif status == 0xFA:
                 self._midi_beat = 0.0
-                self._midi_running = self._midi_confirmed = True
+                self._midi_stopped_beat = None
+                self._midi_confirmed = True
                 self._first_pulse = True
                 if authority:
                     self._transport(running=True, beat=0.0, midi=True, timestamp=now)
             elif status == 0xFC:
-                self._midi_beat = self._midi_position(now)
-                self._midi_running = False
                 if authority:
                     self._transport(running=False, midi=True, timestamp=now)
-                    self._midi_beat = self._beat
+                    self._midi_stopped_beat = self._beat
+                elif self._midi_stopped_beat is None:
+                    self._midi_stopped_beat = self._midi_position(now)
+                return  # Keep the last filtered pulse timestamp.
             else:
-                self._midi_running = True
+                if self._midi_stopped_beat is not None:
+                    # A Stop ignored under another authority must not seek a
+                    # locally running transport on a subsequent Continue.
+                    self._midi_beat = self._position(now) if authority else self._midi_stopped_beat
+                    self._midi_stopped_beat = None
                 self._first_pulse = True
                 if authority:
                     self._transport(running=True, midi=True, timestamp=now)
