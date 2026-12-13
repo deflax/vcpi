@@ -528,6 +528,31 @@ class XoneK2Tests(unittest.TestCase):
         self.tap(14)
         self.engine.enqueue_deck_selection.assert_called_once_with(0, 1, "fast", generation=2)
 
+    def test_immediate_turns_advance_and_cancel_unacknowledged_song_loads(self):
+        track = self.engine.tracks[0]
+        track.deck.update(sync_filter=False, tracks=[{"id": s} for s in ("one", "two", "three")])
+        select = self.engine.enqueue_deck_selection
+        select.side_effect = [SimpleNamespace(applied=None) for _ in range(3)]
+        for delta, song in ((1, "two"), (1, "three"), (126, "one")):
+            self.cc(21, delta)
+            self.assertEqual(self.k2.browsed_song_id(0, track), song)
+            self.tap(14)
+            self.assertIsNone(self.k2.browsed_song_id(0, track))
+        self.assertEqual(select.call_args_list, [
+            call(0, 2, "two", generation=2), call(0, 3, "three", generation=2),
+            call(0, 1, "one", generation=2)])
+
+    def test_rejected_song_request_rebases_browsing_on_the_loaded_song(self):
+        track = self.engine.tracks[0]
+        track.deck.update(sync_filter=False, tracks=[{"id": s} for s in ("one", "two", "three")])
+        receipt = SimpleNamespace(applied=None)
+        self.engine.enqueue_deck_selection.return_value = receipt
+        self.cc(21, 1)
+        self.tap(14)
+        receipt.applied = False
+        self.cc(21, 1)
+        self.assertEqual(self.k2.browsed_song_id(0, track), "two")
+
     def test_browse_keeps_rows_in_place_until_crossing_a_page_edge(self):
         songs = range(1, 10)
         self.engine.tracks[0].deck.update(

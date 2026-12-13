@@ -598,13 +598,17 @@ class XoneK2Controller:
         candidate = browse[3] if browse is not None and browse[:3] == key else None
         loaded = deck.get("track_id")
         requested = deck.get("requested_track_id") if deck.get("loading") else None
-        selected = requested or loaded
+        observed = requested or loaded
+        pending_key = index, track.generation, "index"
+        selected = self._pending.current(pending_key, observed)
         if not delta:
             self._browse = None
             if candidate is not None and candidate != selected:
                 for slot, song, _ in playlist_by_bpm(deck, selectable_only=True):
                     if song["id"] == candidate:
-                        self._engine.enqueue_deck_selection(index, slot, candidate, generation=track.generation)
+                        receipt = self._engine.enqueue_deck_selection(
+                            index, slot, candidate, generation=track.generation)
+                        self._pending.remember(pending_key, observed, candidate, receipt=receipt)
                         return
         else:
             songs = playlist_by_bpm(deck, selectable_only=True)
