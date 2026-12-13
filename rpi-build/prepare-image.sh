@@ -51,20 +51,36 @@ publish_image() {
   echo "Offline-ready image: $OUTPUT_IMAGE"
 }
 
+# Quoted WPA strings are literal; GLib keyfiles interpret backslashes
+# and trim whitespace after the equals sign.
+keyfile_string() {
+  local value=$1
+  value=${value//\\/\\\\}
+  value=${value// /\\s}
+  value=${value//$'\t'/\\t}
+  value=${value//$'\r'/\\r}
+  printf '%s' "$value"
+}
+
 wifi_profile() {
-  local ssid psk hidden=""
-  ssid=$(sed -n 's/^[[:space:]]*ssid="\(.*\)".*/\1/p' "$1")
-  psk=$(sed -n 's/^[[:space:]]*psk="\(.*\)".*/\1/p' "$1")
-  if [[ -z $ssid || -z $psk ]]; then
-    echo "ERROR: Wi-Fi config must include SSID and PSK" >&2
+  local ssid psk id hidden=""
+  ssid=$(sed -n 's/^[[:space:]]*ssid[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$1")
+  psk=$(sed -n 's/^[[:space:]]*psk[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$1")
+  if [[ -z $ssid || -z $psk || $ssid == *$'\n'* || $psk == *$'\n'* ]]; then
+    echo "ERROR: Wi-Fi config must include one quoted SSID and PSK" >&2
     return 1
   fi
+  id=$(keyfile_string "$ssid")
+  psk=$(keyfile_string "$psk")
+  # NetworkManager additionally unescapes SSID semicolons after GLib,
+  # distinguishing e.g. the name "65;66;" from a legacy list of bytes.
+  ssid=${id//;/\\\\;}
   if grep -Eq '^[[:space:]]*scan_ssid[[:space:]]*=[[:space:]]*1[[:space:]]*(#.*)?$' "$1"; then
     hidden="hidden=true"
   fi
   cat <<NMEOF
 [connection]
-id=$ssid
+id=$id
 type=wifi
 autoconnect=true
 autoconnect-priority=100

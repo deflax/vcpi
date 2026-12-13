@@ -138,6 +138,23 @@ publish_image
 
 @unittest.skipUnless(shutil.which("bash"), "requires bash")
 class PiWifiTests(unittest.TestCase):
+    def test_keyfile_preserves_literal_wifi_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "wpa_supplicant.conf"
+            config.write_text(
+                'country=BG\nnetwork={\n  ssid = "  Mix\\new\\;β "\n'
+                '  psk=" \tvoice\\tone #&%\\\\ "\n}\n'
+            )
+            result = subprocess.run(
+                ("bash", "-c", 'source "$1"; wifi_profile "$2"', "bash", BUILDER, config),
+                check=True, capture_output=True, text=True,
+            )
+            profile = configparser.ConfigParser(interpolation=None)
+            profile.read_string(result.stdout)
+            self.assertEqual(profile["connection"]["id"], r"\s\sMix\\new\\;β\s")
+            self.assertEqual(profile["wifi"]["ssid"], r"\s\sMix\\new\\\\;β\s")
+            self.assertEqual(profile["wifi-security"]["psk"], r"\s\tvoice\\tone\s#&%\\\\\s")
+
     def test_hidden_network_requires_enabled_scan_ssid(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "wpa_supplicant.conf"
