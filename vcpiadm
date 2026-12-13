@@ -236,6 +236,8 @@ class Checkout:
             if old == new or (old and new and matches(old, new)):
                 continue
             check_parents(self.root, path)
+            if not matches(self.root / path, old):
+                conflict(path)
             if new:
                 # Keep the original as an immutable reference. The hard link
                 # published in the worktree can be edited before recovery.
@@ -291,20 +293,27 @@ class Checkout:
                     if not old:
                         return  # Unrelated addition, not an installed file.
                     conflict(path)
-                if not matches(destination, new):
-                    conflict(path)
-                destination.unlink()
+                self.move_checked(destination, self.stage / "reverted" / path, new, path)
             source = removed if old else None
         else:
             if old:
-                removed.parent.mkdir(parents=True, exist_ok=True)
-                destination.rename(removed)
+                self.move_checked(destination, removed, old, path)
             source = incoming if new else None
         if source:
             destination.parent.mkdir(parents=True, exist_ok=True)
             # Exclusive publication: never replace a file created since the
             # snapshot, even between removal and installation.
             os.link(source, destination, follow_symlinks=False)
+
+    @staticmethod
+    def move_checked(source, moved, expected, path):
+        if not matches(source, expected):
+            conflict(path)
+        moved.parent.mkdir(parents=True, exist_ok=True)
+        source.rename(moved)
+        if not matches(moved, expected):
+            os.link(moved, source, follow_symlinks=False)
+            conflict(path)
 
 
 def native_build_dir(root):

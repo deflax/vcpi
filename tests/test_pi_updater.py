@@ -232,6 +232,7 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertTrue((self.root / ".git/index.lock").exists())
         self.assertFalse(self.install.can_start())
         self.write(self.root / "src/local", "new local source")
+        self.write(self.root / "sessions/late.json", "unsaved set")
         retry = self.interrupt(target, "recover")
         self.assertEqual(retry.returncode, 75, retry.stderr)
         self.assertFalse(self.install.can_start())
@@ -241,6 +242,7 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertEqual((self.root / "patches/voice.pd").read_text(), "stock patch")
         self.assertFalse((self.root / "src/vcpi/added").exists())
         self.assertEqual((self.root / "src/local").read_text(), "new local source")
+        self.assertEqual((self.root / "sessions/late.json").read_text(), "unsaved set")
         self.assertFalse((self.root / ".git/index.lock").exists())
         self.assertFalse((self.root / ".git/HEAD.lock").exists())
         self.assertTrue(self.install.can_start())
@@ -366,6 +368,66 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertEqual(voice.read_text(), "my patch")
         self.assertFalse(drums.exists())
         self.assertFalse(self.session.exists())
+
+    def test_switch_leaves_new_ignored_assets_outside_the_snapshot_alone(self):
+        self.install_checkout()
+        release = self.commit("next")
+        added = self.root / "sessions/late.json"
+        save = self.install.save
+
+        def late_file(root, commit):
+            backup = save(root, commit)
+            self.write(added, "late set")
+            return backup
+
+        with patch.object(self.install, "save", late_file):
+            self.install.update(self.remote.as_uri(), release)
+        self.assert_revision(release)
+        self.assertEqual(added.read_text(), "late set")
+
+    def test_switch_preserves_assets_created_or_edited_after_snapshot(self):
+        self.install_checkout()
+        release = self.commit("next")
+        self.install.update(self.remote.as_uri(), release)
+        local = self.root / "samples/late.wav"
+        voice = self.root / "patches/voice.pd"
+        voice.write_text("saved patch")
+        save = self.install.save
+
+        def late_files(root, commit):
+            backup = save(root, commit)
+            self.write(local, "recording")
+            voice.write_text("newer patch")
+            return backup
+
+        with patch.object(self.install, "save", late_files):
+            with self.assertRaisesRegex(RuntimeError, "Asset conflict: patches/voice.pd"):
+                self.install.rollback()
+        self.assert_revision(release)
+        self.assertEqual(local.read_text(), "recording")
+        self.assertEqual(voice.read_text(), "newer patch")
+        self.assertFalse(self.install.pending.exists())
+
+    def test_recovery_preserves_edits_to_partially_installed_saved_assets(self):
+        self.install_checkout()
+        local = self.root / "sessions/local.json"
+        self.write(local, "base set")
+        target = self.commit("target")
+        self.install.update(self.remote.as_uri(), target)
+        local.write_text("target set")
+        self.install.rollback()
+        failed = self.interrupt(target, "checkout")
+        self.assertEqual(failed.returncode, 74, failed.stderr)
+        self.assertEqual(local.read_text(), "target set")
+        local.write_text("late edit")
+        with self.assertRaisesRegex(RuntimeError, "Asset conflict: sessions/local.json"):
+            self.install.rollback()
+        self.assertEqual(local.read_text(), "late edit")
+        self.assertFalse(self.install.can_start())
+        local.rename(self.root / "sessions/rescued.json")
+        self.install.rollback()
+        self.assertEqual(local.read_text(), "base set")
+        self.assertEqual((self.root / "sessions/rescued.json").read_text(), "late edit")
 
     def test_asset_conflict_leaves_checkout_and_local_file_unchanged(self):
         self.install_checkout()

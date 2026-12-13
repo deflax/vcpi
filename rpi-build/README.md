@@ -314,6 +314,9 @@ is restored. Named sessions in `~/.config/vcpi/sessions/` are shared across
 revisions and are not backed up or rolled back by the updater. Revision backups
 are kept until you remove them, so budget disk space for local samples and
 one native binary backup per revision.
+Avoid editing the checkout during a switch. Newly added unrelated files are
+left in place. If recovery reports a file conflict, move your edited copy to
+a safe location outside the checkout, then run `vcpiadm --rollback` again.
 If another Git command holds a lock, let it finish before retrying. Do not
 delete the pending journal or backups to force a restart.
 
