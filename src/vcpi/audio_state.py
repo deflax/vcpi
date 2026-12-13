@@ -211,7 +211,7 @@ def apply_deck_status(track, status):
 
 
 def capture_state(owner, generations, epoch, devices, cached_master_effects=None,
-                  *, capture_native_state=False):
+                  *, capture_native_state=False, replacement=None):
     """Copy remote track state; inspect native plugins only when stopped."""
     from vcpi.audio import backend
 
@@ -221,6 +221,10 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
     values, readers = {}, {}
     tracks = []
     for index, track in enumerate(engine.tracks):
+        generation = generations[index]
+        if replacement is not None and replacement[0] == index:
+            track = replacement[1]
+            generation += 1
         if track is None:
             tracks.append(None)
             continue
@@ -238,7 +242,7 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
             "solo": bool(track.solo),
             "enabled": bool(track.enabled),
             "deck": dict(track.deck),
-            "generation": generations[index],
+            "generation": generation,
             "worker_realtime": dict(track.worker_realtime),
         }
         # Forward the rest of the published schema, not the live object's

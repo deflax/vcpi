@@ -412,12 +412,12 @@ class _OwnerRuntime:
                     setattr(track, key, value)
                 self.engine._applied_updates.append(("track", index, changed))
 
-    def snapshot(self, inspect_master=False, *, capture_native_state=False):
+    def snapshot(self, inspect_master=False, *, capture_native_state=False, replacement=None):
         self.engine.refresh_health()
         state = capture_state(
             self.owner, self.generations, self.epoch, self.devices,
             cached_master_effects=None if inspect_master else self.master_snapshots,
-            capture_native_state=capture_native_state)
+            capture_native_state=capture_native_state, replacement=replacement)
         if inspect_master:
             self.master_snapshots = state["master_effects"]
         return state
@@ -430,17 +430,21 @@ class _OwnerRuntime:
             # Plugin metadata was captured while quiescent; the resumed
             # stream can have a different hardware width or PortAudio index.
             state.update(self.audio_info())
+        data = self._encode_state_reply(state, result, capture_native_state=capture_native_state,
+                                        error=error)
+        # Updates must never reference a snapshot rejected by the encoder.
+        self.epoch = state["epoch"]
+        return data
+
+    def _encode_state_reply(self, state, result, *, capture_native_state=False, error=None):
         state["epoch"] = self.epoch + 1
         reply = {"ok": error is None, "result": result, "state": state,
                  "update_serial": self.update_serial}
         if error is not None:
             reply.update(error_type=type(error).__name__,
                          error=f"Master effect change applied; audio restart failed: {error}")
-        data = (encode_native_message(reply, STATE_LIMIT) if capture_native_state
+        return (encode_native_message(reply, STATE_LIMIT) if capture_native_state
                 else _encode(reply, STATE_LIMIT))
-        # Updates must never reference a snapshot rejected by the encoder.
-        self.epoch = state["epoch"]
-        return data
 
     def shutdown_tracks(self):
         self._flush_parameter_logs(force=True)
@@ -563,12 +567,23 @@ class _OwnerRuntime:
                 staged.track.midi_channels = {
                     channel for channel, target in self.engine.channel_map.items()
                     if target == index}
+                # The last worker wait may have queued mixer edits. Apply them
+                # before freezing the exact reply (including all other decks'
+                # song maps, the result, generation, epoch and update serial).
+                self.engine.apply_pending_controls()
+                self.send_updates()
+                state = self.snapshot(replacement=(index, staged.track))
+                try:
+                    reply = self._encode_state_reply(state, staged.result)
+                except BufferError as error:
+                    raise ValueError(f"combined audio state exceeds {STATE_LIMIT} bytes") from error
                 retired = self.engine.publish_track(index, staged.track)
                 published = True
                 self.refresh_generations()
+                self.epoch = state["epoch"]
                 if retired is not None:
                     retired.render_owner.shutdown()
-                return self.state_reply(staged.result)
+                return reply
             finally:
                 if not published:
                     staged.shutdown()

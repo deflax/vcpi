@@ -18,7 +18,7 @@ from vcpi.audio.control import AudioEngine
 from vcpi.audio.owner import _OwnerRuntime, _audio_owner
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.audio.track_client import TrackWorker
-from vcpi.audio_state import ParameterSnapshot
+from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.benchmark import snapshot_issues
 from vcpi.models import InstrumentTrack, NUM_TRACKS
 
@@ -166,6 +166,42 @@ class OwnerRuntimeTests(unittest.TestCase):
         owner = SimpleNamespace(engine=engine, audio_output_name=None)
         with patch("vcpi.audio.backend.discover_devices", return_value=[]):
             self.runtime = _OwnerRuntime(owner, None, inputs, updates, SimpleNamespace(value=0))
+
+    def test_oversized_aggregate_rejects_only_the_staged_worker(self):
+        runtime = self.runtime
+        retired = []
+
+        def worker(pid, title, count=1):
+            entries = [{"id": str(i), "title": f"{title}{i}", "path": f"/{i}.wav"}
+                       for i in range(count)]
+            track = InstrumentTrack(name=str(pid), path="", source_type="deck",
+                                    plugin=PluginSnapshot(pid), deck={"tracks": entries})
+            return SimpleNamespace(pid=pid, track=track, result=None, failure=None,
+                                   transport=SimpleNamespace(stats=lambda: {"realtime": {}}),
+                                   transport_path="", shutdown=lambda: retired.append(pid))
+
+        first = worker(1, "a" * 800, 6)
+        old = worker(2, "old")
+        oversized = worker(3, "b" * 800, 6)
+        replacement = worker(4, "replacement")
+        with patch("vcpi.audio.track_client.TrackWorker",
+                   side_effect=[first, old, oversized, replacement]), \
+             patch("vcpi.audio.owner.STATE_LIMIT", 8192):
+            runtime.execute("load_deck", {"track_index": 0})
+            runtime.execute("load_deck", {"track_index": 1})
+            epoch = runtime.epoch
+            with self.assertRaisesRegex(ValueError, "combined audio state exceeds"):
+                runtime.execute("load_deck", {"track_index": 1})
+            self.assertEqual(retired, [3])
+            self.assertEqual(runtime.epoch, epoch)
+            self.assertIs(runtime.engine.tracks[1], old.track)
+            self.assertEqual([t["worker_pid"] for t in runtime.diagnose()["tracks"]], [1, 2])
+            self.assertTrue(runtime.engine.running)
+            reply = pickle.loads(runtime.execute("load_deck", {"track_index": 1}))
+            self.assertEqual(retired, [3, 2])
+            self.assertEqual(reply["state"]["epoch"], epoch + 1)
+            self.assertEqual(reply["state"]["tracks"][1]["generation"], old.track.generation + 1)
+            self.assertEqual(reply["state"]["tracks"][1]["worker_pid"], 4)
 
     def test_running_diagnostics_include_final_input_batch_and_acknowledgment(self):
         runtime = self.runtime
