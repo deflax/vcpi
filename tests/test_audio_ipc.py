@@ -2,14 +2,19 @@
 
 import multiprocessing as mp
 import os
+from multiprocessing.connection import wait as wait_connections
+from multiprocessing.reduction import DupFd
 import pickle
+import signal
 import struct
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from vcpi.audio.client import RemoteAudioEngine
+from vcpi.audio.owner import _audio_owner
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.audio.track_client import TrackWorker
 from vcpi.models import NUM_TRACKS
@@ -49,6 +54,112 @@ def _partial_status(rate, frames, index, operation, arguments, path, control, li
         control.send({"ok": True, "result": operation})
         if operation == "shutdown":
             break
+
+
+def _device_owner(rate, frames, health, control, inputs, updates, cancelled, output, block=None):
+    """Run the real dispatcher and host with only driver and plugin boundaries replaced."""
+    stats = {"running": False, "realtime": {}}
+
+    def blocked(*args):
+        control.send(block)
+        threading.Event().wait(30)
+
+    with patch("vcpi.audio.control.require_native") as backend, \
+         patch("vcpi.audio.backend.discover_devices", return_value=[]) as discover, \
+         patch("vcpi.audio.owner.INPUT_BARRIER_TIMEOUT", 0.1):
+        backend.return_value.OwnershipError = OSError
+        device = backend.return_value.Engine.return_value
+        device.stats.return_value = stats
+        device.stop.side_effect = lambda: stats.update(running=False)
+        device.track_peaks.return_value = [0.0] * NUM_TRACKS
+        device.master_peak.return_value = 0.0
+        if block == "startup":
+            discover.side_effect = blocked
+        elif block == "shutdown":
+            device.shutdown.side_effect = blocked
+        _audio_owner(rate, frames, health, control, inputs, updates, cancelled, output)
+
+
+def _own_blocked_output(connection, stage):
+    context = mp.get_context("spawn")
+    control, child_control = context.Pipe()
+    inputs, writer = context.Pipe(False)
+    reader, updates = context.Pipe(False)
+    process = context.Process(target=_device_owner,
+                              args=(44100, 64, None, child_control, inputs, updates,
+                                    SimpleNamespace(value=False), None, stage))
+    process.start()
+    child_control.close()
+    try:
+        connection.send((process.pid, DupFd(process.sentinel)))
+        if stage == "shutdown":
+            control.recv()  # ready
+            control.send({"operation": "shutdown", "arguments": {}, "after": 0})
+        connection.send(control.recv())  # entered the blocked driver call
+        connection.recv()
+    finally:
+        process.kill()
+        process.join(2)
+        for pipe in (control, inputs, writer, reader, updates, connection):
+            pipe.close()
+
+
+class OwnerLifetimeTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "requires POSIX descriptor transfer")
+    def test_parent_death_stops_blocked_startup_and_teardown(self):
+        context = mp.get_context("spawn")
+        for stage in ("startup", "shutdown"):
+            with self.subTest(stage=stage):
+                connection, child = context.Pipe()
+                parent = context.Process(target=_own_blocked_output, args=(child, stage))
+                parent.start()
+                child.close()
+                sentinel = None
+                try:
+                    self.assertTrue(connection.poll(10))
+                    pid, handle = connection.recv()
+                    sentinel = handle.detach()
+                    self.assertTrue(connection.poll(10))
+                    self.assertEqual(connection.recv(), stage)
+                    parent.kill()
+                    parent.join(2)
+                    self.assertTrue(wait_connections([sentinel], timeout=3),
+                                    "blocked audio owner survived its control process")
+                finally:
+                    if sentinel is not None:
+                        if not wait_connections([sentinel], timeout=0):
+                            os.kill(pid, signal.SIGKILL)
+                        os.close(sentinel)
+                    if parent.is_alive():
+                        parent.kill()
+                        parent.join(2)
+                    connection.close()
+
+
+class OwnerDispatchTests(unittest.TestCase):
+    def setUp(self):
+        with patch("vcpi.audio.client._audio_owner", _device_owner):
+            self.engine = RemoteAudioEngine()
+        self.addCleanup(self.engine.shutdown)
+
+    def test_delayed_input_rejects_only_the_waiting_request(self):
+        engine = self.engine
+        gate = threading.Event()
+        send = engine._input_writer.send_bytes
+
+        def delayed(data):
+            gate.wait(5)
+            send(data)
+
+        with patch.object(engine._input_writer, "send_bytes", delayed):
+            try:
+                engine.enqueue_master_gain(0.25)
+                with self.assertRaisesRegex(RuntimeError, "ordering barrier timed out"):
+                    engine._rpc("set_master_gain", {"value": 0.5}, timeout=2)
+            finally:
+                gate.set()
+        self.assertEqual(engine.request("diagnose")["output"]["master_gain"], 0.25)
+        self.assertEqual(engine.set_master_gain(0.75), 0.75)
 
 
 @unittest.skipUnless(os.name == "posix", "injects a partial POSIX pipe frame")

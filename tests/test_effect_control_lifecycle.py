@@ -11,10 +11,11 @@ from unittest.mock import patch
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.control import AudioEngine
 from vcpi.audio.owner import _OwnerRuntime
+from vcpi.audio.protocol import INPUT_BARRIER_TIMEOUT, TRACK_PEAKS_OFFSET
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot, TrackSnapshot, capture_plugin
 from vcpi.controllers.beatstep_pro import BeatStepProController
 from vcpi.deps import HAS_MIDO
-from vcpi.models import InstrumentTrack, ScreenPages, TrackFocus
+from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
 
@@ -94,7 +95,7 @@ class EffectControlLifecycleTests(unittest.TestCase):
             self.client, MusicalTimeline(LinkSync()), TrackFocus(), ScreenPages())
         self.addCleanup(self.controller.close)
         clock = patch("vcpi.audio.owner.time.monotonic", return_value=10.0)
-        clock.start()
+        self.clock = clock.start()
         self.addCleanup(clock.stop)
         with patch("vcpi.audio.backend.discover_devices", return_value=[]):
             self.runtime = _OwnerRuntime(
@@ -161,6 +162,56 @@ class EffectControlLifecycleTests(unittest.TestCase):
             self.assertEqual((self.first.amount, self.second.amount), (1.0, 1.0))
             self.runtime.apply_track_parameters()
         self.assertEqual((self.first.amount, self.second.amount), (0.0, 1.0))
+
+    def test_reaping_stalled_workers_keeps_callback_watchdog_current(self):
+        self.output.health_buffer = self.client._health = [0.0] * (TRACK_PEAKS_OFFSET + NUM_TRACKS)
+        callbacks = []
+
+        def reap():
+            callbacks.append(self.client.callback_count)
+            self.clock.return_value += 0.5
+
+        device = SimpleNamespace(
+            stats=lambda: {"running": True, "callback_count": len(callbacks), "realtime": {}},
+            track_peaks=lambda: [0.0] * NUM_TRACKS, master_peak=lambda: 0.0)
+        for index in range(6):
+            worker = SimpleNamespace(pid=index, misses=0, realtime={},
+                                     failure="stalled", poll_failure=reap)
+            self.output.tracks[index] = replace(
+                self.output.tracks[0], source_type="vcv", render_owner=worker)
+        self.clock.return_value += 1
+        with patch.object(self.output, "_native", device):
+            self.runtime.publish_track_health()
+        self.assertEqual(callbacks, list(range(6)))
+
+    def test_waiting_request_interrupts_a_batch_and_bounds_its_queued_prefix(self):
+        # A command arrives while the first worker is unresponsive. Its prefix
+        # includes a second stalled worker and a still-healthy insert.
+        self.runtime.control = QueueConnection()
+        attempts = []
+
+        def stall(index, **kwargs):
+            attempts.append(index)
+            self.clock.return_value += INPUT_BARRIER_TIMEOUT + 1
+            if index == 1:
+                self.runtime.control.send_bytes(b"request")
+            raise RuntimeError("track control timed out")
+
+        for index in (1, 2):
+            worker = SimpleNamespace(failure=None, request=lambda op, i=index, **kw: stall(i, **kw))
+            self.output.tracks[index] = replace(self.output.tracks[0], render_owner=worker)
+            self.runtime.generations[index] = 7
+            self.client.enqueue_param_change(index, "amount", 0, generation=7, fx_index=0)
+        self.rotary(8, 127)
+        self.apply_inputs()
+        self.assertEqual(attempts, [1])
+        self.runtime.control.recv_bytes(1024)
+        with self.assertRaisesRegex(RuntimeError, "ordering barrier timed out"):
+            self.runtime.await_inputs(self.client._last_input)
+        self.assertEqual(attempts, [1, 2])
+        self.assertEqual(self.first.amount, 0.25)
+        self.runtime.await_inputs(self.client._last_input)
+        self.assertEqual(self.first.amount, 1.0)
 
     def test_removal_drops_shifted_and_out_of_range_inputs_received_while_waiting(self):
         self.rotary(8, 127)

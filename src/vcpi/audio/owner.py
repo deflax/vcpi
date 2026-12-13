@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import multiprocessing as mp
 import os
 import pickle
 import signal
+import threading
 import time
 from collections import deque
 
@@ -19,7 +21,7 @@ from vcpi.state_transport import (
 )
 
 from .protocol import (
-    CONTROL_LIMIT, INPUT_CAPACITY, INPUT_LIMIT, LIFECYCLE_OPERATIONS,
+    CONTROL_LIMIT, INPUT_BARRIER_TIMEOUT, INPUT_CAPACITY, INPUT_LIMIT, LIFECYCLE_OPERATIONS,
     STATE_LIMIT, UPDATE_LIMIT, _encode,
 )
 
@@ -125,18 +127,25 @@ class _OwnerRuntime:
             raise ValueError(f"unknown audio input kind: {kind}")
 
     def await_inputs(self, sequence):
-        deadline = time.monotonic() + 5
-        while self.received_input < sequence:
+        # A worker wait can admit newer inputs. Only the prefix accepted before
+        # this request belongs to its barrier, including already queued RPCs.
+        deadline = time.monotonic() + INPUT_BARRIER_TIMEOUT
+        while (self.received_input < sequence or
+               (self.pending_parameters and self.pending_parameters[0][0] <= sequence)):
             self.check_cancelled()
+            if time.monotonic() >= deadline:
+                # No native setter is in flight. Leave the remaining FIFO intact
+                # and reject only this request, not the output owner.
+                raise RuntimeError("audio input ordering barrier timed out")
             self.engine.apply_pending_controls()
             self.engine.refresh_health()
             self.send_updates()
-            self.apply_track_parameters(through=sequence)
+            self.apply_track_parameters(through=sequence, deadline=deadline)
             if self.received_input >= sequence:
-                break
+                continue
             if self.pending() >= INPUT_CAPACITY:
-                if not self.engine.running:
-                    raise BufferError("audio input backlog is full while audio is stopped")
+                if not self.engine.running and not self.pending_parameters:
+                    raise RuntimeError("audio input backlog is full while audio is stopped")
                 time.sleep(0.001)
             elif self.inputs.poll(0.01):
                 for _ in range(64):
@@ -145,12 +154,6 @@ class _OwnerRuntime:
                             or self.pending() >= INPUT_CAPACITY
                             or not self.inputs.poll()):
                         break
-            if time.monotonic() >= deadline:
-                raise TimeoutError("audio input ordering barrier timed out")
-        # A track RPC can admit newer inputs while it waits. Only the prefix
-        # covered by this request belongs to its ordering barrier.
-        while self.pending_parameters and self.pending_parameters[0][0] <= sequence:
-            self.apply_track_parameters(through=sequence)
 
     def send_updates(self):
         if self.engine.control_error is not None:
@@ -269,12 +272,16 @@ class _OwnerRuntime:
                 ("deck", index, self.generations[index], deck))
         return result
 
-    def apply_track_parameters(self, *, through=None):
-        # Bound command work per dispatcher pass; never process these on the
-        # mixer callback or inspect a processing plugin from the output owner.
+    def apply_track_parameters(self, *, through=None, deadline=None):
+        # A count alone doesn't bound a run of serial worker timeouts. Yield
+        # to a waiting request, then drain only its prefix on a shared budget.
         count = min(64, len(self.pending_parameters))
         for _ in range(count):
             if through is not None and self.pending_parameters[0][0] > through:
+                break
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+            if through is None and self.control is not None and self.control.poll():
                 break
             _, index, generation, name, value, kind, fx_index, fx_token = self.pending_parameters.popleft()
             if generation != self.generations[index]:
@@ -313,6 +320,10 @@ class _OwnerRuntime:
                     continue
                 self.track_request(index, "set_parameter", name=name, value=value,
                                    fx_index=fx_index)
+            except (TimeoutError, BufferError):
+                # Worker deadlines become TrackProcessError. A native output
+                # failure from the wait hook must still reach owner supervision.
+                raise
             except Exception as error:
                 # The worker records terminal RPC failures itself. A rejected
                 # control (e.g. arming a loop while paused) isn't a worker failure.
@@ -374,6 +385,10 @@ class _OwnerRuntime:
             worker = track.render_owner
             worker.poll_failure()
             status = worker.poll_deck_status() if track.source_type == "deck" else None
+            if worker.failure is not None and track.worker_failure is None:
+                # Reaping several stalled workers can outlast the callback
+                # watchdog even while the device is rendering normally.
+                self.engine.refresh_health()
             if status is not None:
                 apply_deck_status(track, status)
                 self._observe_deck_log(index, status)
@@ -584,7 +599,7 @@ class _OwnerRuntime:
                 while self.engine._midi_queue:
                     self.check_cancelled()
                     if time.monotonic() >= deadline:
-                        raise TimeoutError("MIDI state capture barrier timed out")
+                        raise RuntimeError("MIDI state capture barrier timed out")
                     self.send_updates()
                     time.sleep(0.001)
             for index, track in enumerate(self.engine.tracks):
@@ -718,6 +733,7 @@ class _OwnerRuntime:
                     reply = self.execute(operation, request["arguments"])
                 except Exception as error:
                     fatal = (isinstance(error, (TimeoutError, BufferError))
+                             or self.engine.control_error is not None
                              or self.engine.stream_error is not None)
                     reply = _encode({"ok": False, "error": str(error),
                                      "error_type": type(error).__name__, "fatal": fatal,
@@ -740,8 +756,19 @@ class _OwnerRuntime:
             self.control.poll(0.005)
 
 
+def _watch_parent():
+    # Native device and FX operations release the GIL but can block the main
+    # thread indefinitely, including before readiness and during shutdown.
+    parent = mp.parent_process()
+    assert parent is not None
+    parent.join()
+    os._exit(1)
+
+
 def _audio_owner(sample_rate, buffer_size, health, control, inputs, updates, cancelled,
                  output):
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    threading.Thread(target=_watch_parent, name="vcpi-audio-parent", daemon=True).start()
     with native_output("audio", output):
         _run_audio_owner(sample_rate, buffer_size, health, control, inputs, updates,
                          cancelled)
@@ -749,7 +776,6 @@ def _audio_owner(sample_rate, buffer_size, health, control, inputs, updates, can
 
 def _run_audio_owner(sample_rate, buffer_size, health, control, inputs, updates, cancelled):
     owner = None
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
     configure_logging()
     try:
         from .plugin_host import PluginHost

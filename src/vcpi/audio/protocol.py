@@ -18,6 +18,7 @@ TRACK_PEAKS_OFFSET = MASTER_PEAK_INDEX + 1
 SILENT_TRACK_PEAKS = (0.0,) * NUM_TRACKS
 
 INPUT_CAPACITY = 4096
+INPUT_BARRIER_TIMEOUT = 5.0
 CONTROL_LIMIT = 64 * 1024
 STATE_LIMIT = 16 * 1024 * 1024
 INPUT_LIMIT = 16 * 1024
@@ -37,10 +38,11 @@ OWNER_STARTUP_TIMEOUT = REQUEST_TIMEOUT + 30
 
 
 def owner_timeout(operation):
-    # Allow for an already-in-flight asynchronous gesture and for reaping its
-    # child before dispatching the caller's command. Fan-out operations visit
-    # each track in turn, using the short track deadline for each.
-    dispatch_margin = PARAMETER_TIMEOUT + 4 * SHUTDOWN_TIMEOUT + 5
+    # The dispatcher yields between gestures. One may already be in flight,
+    # and the last one started inside the barrier can finish past its budget.
+    # Both may require terminating and then killing an unresponsive worker.
+    gesture = PARAMETER_TIMEOUT + 2 * SHUTDOWN_TIMEOUT
+    dispatch_margin = 2 * gesture + INPUT_BARRIER_TIMEOUT + 5
     if operation in {"sync_state", "set_log_level"}:
         return NUM_TRACKS * PARAMETER_TIMEOUT + dispatch_margin
     return (REQUEST_TIMEOUT if operation in SLOW_OPERATIONS else PARAMETER_TIMEOUT) + dispatch_margin
