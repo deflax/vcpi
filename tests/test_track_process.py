@@ -152,9 +152,10 @@ class NativeTransportTests(unittest.TestCase):
 
     def playing_tone(self, backend):
         sample_path = Path(self.path).with_suffix(".wav")
-        with wave.open(str(sample_path), "wb") as sample:
-            sample.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
-            sample.writeframes(struct.pack("<h", 4096) * 44100)
+        if not sample_path.exists():
+            with wave.open(str(sample_path), "wb") as sample:
+                sample.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+                sample.writeframes(struct.pack("<h", 4096) * 44100)
         catalog = make_catalog("tone-test", [
             {"id": "tone", "path": str(sample_path), "title": "Tone"},
         ], play=True, sync=False, sync_filter=False)
@@ -205,6 +206,66 @@ class NativeTransportTests(unittest.TestCase):
         check(6145, 0)
         runner.render_once()
         check(6145, 0)
+
+    @staticmethod
+    def replace_submitted_audio(path, block):
+        # The three planar float32 payloads end the transport mapping. Inject
+        # plugin output only after the barrier, with no request outstanding.
+        payload = np.asarray(block, dtype=np.float32).tobytes() * 3
+        with open(path, "r+b") as mapping:
+            mapping.seek(-len(payload), os.SEEK_END)
+            mapping.write(payload)
+
+    def test_nonfinite_samples_are_silence_before_recursive_eq(self):
+        backend = require_native()
+        runner = backend.TrackRunner(self.peer, self.playing_tone(backend), 44100, 64)
+        self.addCleanup(runner.shutdown)
+        engine = backend.Engine(44100, 64)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, self.transport, eq=(6, -3, 2))
+        engine.render_block()
+        runner.barrier()
+        # The right channel supplies the reference response to zeroes in
+        # place of invalid samples, including the rest of the same block.
+        block = np.full((2, 64), 0.125, dtype=np.float32)
+        block[0, 8:11] = (np.nan, np.inf, -np.inf)
+        block[1, 8:11] = 0
+        self.replace_submitted_audio(self.path, block)
+        audio = engine.render_block()
+        self.assertGreater(float(audio[-1, 1]), 0.05)
+        np.testing.assert_array_equal(audio[:, 0], audio[:, 1])
+
+    def test_nonfinite_track_and_overflow_preserve_the_other_mix_channel_samples(self):
+        backend = require_native()
+        engine = backend.Engine(44100, 64)
+        self.addCleanup(engine.shutdown)
+        second_path = self.path + ".second"
+        second = backend.Transport(second_path, 64, True)
+        runners = []
+        for index, transport in enumerate((self.transport, second)):
+            runner = backend.TrackRunner(transport, self.playing_tone(backend), 44100, 64)
+            self.addCleanup(runner.shutdown)
+            runners.append(runner)
+            engine.attach(index, transport, gain=index + 1)
+        engine.render_block()
+        for runner in runners:
+            runner.barrier()
+
+        maximum = float(np.finfo(np.float32).max)
+        first = np.full((2, 64), 0.25, dtype=np.float32)
+        first[0, 5] = maximum * 0.75
+        other = np.full((2, 64), -0.0625, dtype=np.float32)
+        # Bad input, fader overflow, then overflow only on adding two finite
+        # contributions. None should erase the first strip or mute the right.
+        other[0, :6] = (np.nan, np.inf, -np.inf, maximum, -maximum, maximum * 0.25)
+        self.replace_submitted_audio(self.path, first)
+        self.replace_submitted_audio(second_path, other)
+        audio = engine.render_block()
+        np.testing.assert_array_equal(audio[:5, 0], 0.25)
+        self.assertEqual(audio[5, 0], 1.0)
+        np.testing.assert_array_equal(audio[6:, 0], 0.125)
+        np.testing.assert_array_equal(audio[:, 1], 0.125)
+        self.assertEqual(engine.master_peak(), first[0, 5])
 
     def test_muted_filter_does_not_resume_a_discarded_tail(self):
         backend = require_native()

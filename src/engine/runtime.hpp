@@ -3,6 +3,8 @@
 #include "output_routing.hpp"
 #include <array>
 #include <atomic>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -94,10 +96,12 @@ private:
     struct EqMemory {
         double s1 = 0, s2 = 0;
         float process(float sample, const EqCoefficients& c) noexcept {
+            // A bad sample must not corrupt the recursive state for later frames.
+            if (!std::isfinite(sample)) sample = 0.0f;
             const double out = c.b0 * sample + s1;
             s1 = c.b1 * sample - c.a1 * out + s2;
             s2 = c.b2 * sample - c.a2 * out;
-            return static_cast<float>(out);
+            return std::abs(out) <= std::numeric_limits<float>::max() ? static_cast<float>(out) : 0.0f;
         }
         void clearTiny() noexcept;
     };

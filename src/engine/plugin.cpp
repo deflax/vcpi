@@ -593,7 +593,7 @@ void Plugin::process(float* left, float* right, juce::MidiBuffer& midi) {
     if (effect) {
         if (instance->getTotalNumInputChannels() == 1) {
             auto* mono = audio.getWritePointer(0);
-            for (int i = 0; i < frames; ++i) mono[i] = 0.5f * (left[i] + right[i]);
+            for (int i = 0; i < frames; ++i) mono[i] = 0.5f * left[i] + 0.5f * right[i];
         } else {
             audio.copyFrom(0, 0, left, frames);
             audio.copyFrom(1, 0, right, frames);

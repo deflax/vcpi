@@ -17,6 +17,9 @@ unsigned activeSessions = 0;
 void checkPa(PaError error, const char* operation) {
     if (error != paNoError) throw std::runtime_error(std::string(operation) + ": " + Pa_GetErrorText(error));
 }
+float finiteOrZero(float sample) noexcept {
+    return std::isfinite(sample) ? sample : 0.0f;
+}
 }
 PortAudioSession::PortAudioSession() {
     std::lock_guard<std::mutex> lock(sessionMutex);
@@ -552,8 +555,11 @@ void Engine::render(float* output, int channels, const OutputRouting& routes) no
         track.meter.accumulate(frames, peakBucketFrames, [&](int first, int end, float peak) {
             for (int frame = first; frame < end; ++frame) {
                 const auto l = trackLeft[frame] * track.gain, r = trackRight[frame] * track.gain;
-                left[frame] += l;
-                right[frame] += r;
+                // Reject a bad contribution or overflowing sum per channel,
+                // preserving the other tracks before any master DSP sees it.
+                const auto mixedL = left[frame] + l, mixedR = right[frame] + r;
+                if (std::isfinite(mixedL)) left[frame] = mixedL;
+                if (std::isfinite(mixedR)) right[frame] = mixedR;
                 peak = detail::peakSample(detail::peakSample(peak, l), r);
             }
             return peak;
@@ -568,8 +574,18 @@ void Engine::render(float* output, int channels, const OutputRouting& routes) no
             std::fill(left.begin(), left.end(), 0.0f);
             std::fill(right.begin(), right.end(), 0.0f);
         } else {
-            try { for (const auto& effect : masterEffects) effect->process(left.data(), right.data(), masterMidi); }
-            catch (...) {
+            try {
+                for (std::size_t i = 0; i < masterEffects.size(); ++i) {
+                    if (i != 0) {
+                        // The mix is finite, but the preceding insert may not be.
+                        for (int frame = 0; frame < frames; ++frame) {
+                            left[frame] = finiteOrZero(left[frame]);
+                            right[frame] = finiteOrZero(right[frame]);
+                        }
+                    }
+                    masterEffects[i]->process(left.data(), right.data(), masterMidi);
+                }
+            } catch (...) {
                 renderErrors.fetch_add(1, std::memory_order_relaxed);
                 masterMeter.reset();
                 std::fill(left.begin(), left.end(), 0.0f);
@@ -584,7 +600,7 @@ void Engine::render(float* output, int channels, const OutputRouting& routes) no
     masterMeter.accumulate(frames, peakBucketFrames, [&](int first, int end, float peak) {
         for (int frame = first; frame < end; ++frame) {
             const auto l = left[frame] * masterGain, r = right[frame] * masterGain;
-            const auto finiteLeft = std::isfinite(l) ? l : 0.0f, finiteRight = std::isfinite(r) ? r : 0.0f;
+            const auto finiteLeft = finiteOrZero(l), finiteRight = finiteOrZero(r);
             peak = std::max(peak, std::max(std::abs(finiteLeft), std::abs(finiteRight)));
             const auto finalLeft = std::clamp(finiteLeft, -1.0f, 1.0f);
             const auto finalRight = std::clamp(finiteRight, -1.0f, 1.0f);
