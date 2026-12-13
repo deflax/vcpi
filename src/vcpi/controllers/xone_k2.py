@@ -568,20 +568,23 @@ class XoneK2Controller:
             else:
                 self._clear_nudge()
 
-    def clear_deck_holds(self, track_index=None):
+    def clear_deck_holds(self, track_index=None, *, generation=None):
         with self._lock:
-            if self._jump_hold is not None and track_index in (None, self._jump_hold.index):
+            def matches(index, held_generation):
+                return track_index in (None, index) and generation in (None, held_generation)
+
+            if (hold := self._jump_hold) is not None and matches(hold.index, hold.generation):
                 self._jump_hold = None
-            if self._cue_hold is not None and track_index in (None, self._cue_hold.index):
+            if (hold := self._cue_hold) is not None and matches(hold.index, hold.generation):
                 self._cue_hold = None
-            if self._grid_hold is not None and track_index in (None, self._grid_hold.index):
+            if (hold := self._grid_hold) is not None and matches(hold.index, hold.generation):
                 self._grid_hold = None
-            if self._nudge_target is not None and track_index in (None, self._nudge_target.index):
+            if (hold := self._nudge_target) is not None and matches(hold.index, hold.generation):
                 self._clear_nudge()
             for key in tuple(self._pending):
-                if track_index is None or track_index == key[0]:
+                if matches(*key[:2]):
                     del self._pending[key]
-            if self._browse is not None and track_index in (None, self._browse[0]):
+            if (browse := self._browse) is not None and matches(browse[0], browse[2]):
                 self._browse = None
 
     def _song(self, delta):

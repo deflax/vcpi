@@ -70,22 +70,21 @@ class MidiInputController:
             self.clear_deck_holds(channel=channel)
             yield
 
-    def clear_deck_holds(self, track_index=None, channel=None):
-        """Release momentary controls before disconnect, reroute or replacement."""
+    def clear_deck_holds(self, track_index=None, channel=None, *, generation=None):
+        """Release momentary controls for the selected route or track instance."""
         with self._deck_lock:
-            self._clear_deck_holds(track_index, channel)
-            self._instruments.clear(track_index, channel)
-
-    def _clear_deck_holds(self, track_index, channel):
-        for key in list(self._deck_holds):
-            held_channel, index, generation = key
-            if track_index is not None and index != track_index:
-                continue
-            if channel is not None and held_channel != channel:
-                continue
-            held = self._deck_holds.pop(key)
-            if held.intersection((63, 64)):
-                self._nudges.update(self, held_channel, index, generation)
+            for key in list(self._deck_holds):
+                held_channel, index, held_generation = key
+                if track_index is not None and index != track_index:
+                    continue
+                if channel is not None and held_channel != channel:
+                    continue
+                if generation is not None and held_generation != generation:
+                    continue
+                held = self._deck_holds.pop(key)
+                if held.intersection((63, 64)):
+                    self._nudges.update(self, *key)
+            self._instruments.clear(track_index, channel, generation=generation)
 
     def _handle_deck_midi(self, track_index, track, msg):
         generation = track.generation

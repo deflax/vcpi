@@ -56,12 +56,12 @@ class MidiPorts:
                 stack.enter_context(ctrl.route_change(channel))
             yield
 
-    def clear_track_holds(self, track_index):
+    def clear_track_holds(self, track_index, *, generation):
         with self._lock:
             for ctrl in self.inputs:
-                ctrl.clear_deck_holds(track_index=track_index)
-            self.beatstep.clear_deck_holds(track_index=track_index)
-            self.xonek2.clear_deck_holds(track_index=track_index)
+                ctrl.clear_deck_holds(track_index=track_index, generation=generation)
+            self.beatstep.clear_deck_holds(track_index=track_index, generation=generation)
+            self.xonek2.clear_deck_holds(track_index=track_index, generation=generation)
 
     def close(self):
         self._stop.set()

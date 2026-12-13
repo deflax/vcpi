@@ -128,13 +128,21 @@ class VcpiCore:
             raise RuntimeError(f"Audio child did not publish track {track_index + 1}")
         return track
 
+    def _replace_track(self, operation, track_index, **arguments):
+        if not 0 <= track_index < NUM_TRACKS:
+            raise ValueError(f"track must be 1-{NUM_TRACKS}")
+        previous = self.engine.tracks[track_index]
+        result = self.engine.request(operation, track_index=track_index, **arguments)
+        if previous is not None:
+            self.midi.clear_track_holds(track_index, generation=previous.generation)
+        return result
+
     def restore_patch(self, track_index: int, path: str, source_type: Literal["vcv", "pd"],
                       name: Optional[str] = None) -> TrackSnapshot:
         """Stage a Cardinal/Pd backend for restoration from a saved native chunk."""
         if source_type not in ("vcv", "pd"):
             raise ValueError(f"unsupported patch source kind: {source_type!r}")
-        self.midi.clear_track_holds(track_index)
-        self.engine.request("restore_patch", track_index=track_index, path=path,
+        self._replace_track("restore_patch", track_index, path=path,
                             source_type=source_type, name=name)
         return self._loaded_track(track_index)
 
@@ -171,16 +179,14 @@ class VcpiCore:
                 entry["bpm_hint"] = bpm_hint
         catalog = make_catalog(uuid4().hex, entries, sync_filter=sync_filter)
         track = self.engine.tracks[track_index]
-        self.midi.clear_track_holds(track_index)
         previous_deck = track if track is not None and track.source_type == "deck" else None
         if previous_deck is not None and previous_deck.worker_failure is None:
-            self.engine.request("update_deck_catalog", track_index=track_index,
-                                catalog=catalog, name=name)
+            self._replace_track("update_deck_catalog", track_index, catalog=catalog, name=name)
         else:
             if name is None:
                 name = previous_deck.name if previous_deck is not None else f"Deck {track_index + 1}"
-            self.engine.request("load_deck", track_index=track_index, catalog=catalog,
-                                name=name, preserve_mixer=previous_deck is not None)
+            self._replace_track("load_deck", track_index, catalog=catalog, name=name,
+                                preserve_mixer=previous_deck is not None)
         return self._loaded_track(track_index)
 
     def restore_deck(self, track_index: int, deck: dict,
@@ -206,8 +212,7 @@ class VcpiCore:
                                **{key: deck[key] for key in
                                   ("loop_bars", "loop_state", "active_loop_bars", "loop_start") if key in deck},
                                **settings)
-        self.midi.clear_track_holds(track_index)
-        self.engine.request("load_deck", track_index=track_index, catalog=catalog, name=name)
+        self._replace_track("load_deck", track_index, catalog=catalog, name=name)
         return self._loaded_track(track_index)
 
     def remove_instrument(self, track_index: int) -> TrackSnapshot:
@@ -217,7 +222,7 @@ class VcpiCore:
         track = self.engine.tracks[track_index]
         if track is None:
             raise ValueError(f"Track {track_index + 1} is already empty")
-        self.midi.clear_track_holds(track_index)
+        self.midi.clear_track_holds(track_index, generation=track.generation)
         self.engine.request("remove_instrument", track_index=track_index)
         return track
 
@@ -231,9 +236,8 @@ class VcpiCore:
     def load_vcv(self, track_index: int, vcv_path: str,
                  cardinal_path: Optional[str] = None,
                  name: Optional[str] = None) -> tuple[TrackSnapshot, str, str]:
-        self.midi.clear_track_holds(track_index)
-        result = self.engine.request(
-            "load_vcv", track_index=track_index, vcv_path=vcv_path,
+        result = self._replace_track(
+            "load_vcv", track_index, vcv_path=vcv_path,
             cardinal_path=cardinal_path, name=name,
         )
         return self._loaded_track(track_index), result["patch_result"], result["cardinal_path"]
@@ -241,9 +245,8 @@ class VcpiCore:
     def load_vcv_patch(self, track_index: int, patch_name: str,
                        cardinal_path: Optional[str] = None,
                        name: Optional[str] = None) -> tuple[TrackSnapshot, str, str, Path]:
-        self.midi.clear_track_holds(track_index)
-        result = self.engine.request(
-            "load_vcv_patch", track_index=track_index, patch_name=patch_name,
+        result = self._replace_track(
+            "load_vcv_patch", track_index, patch_name=patch_name,
             cardinal_path=cardinal_path, name=name,
         )
         return (
@@ -255,9 +258,8 @@ class VcpiCore:
                 plugdata_path: Optional[str] = None,
                 name: Optional[str] = None) -> tuple[TrackSnapshot, str, str]:
         """Stage a plugdata patch and publish only after successful import."""
-        self.midi.clear_track_holds(track_index)
-        result = self.engine.request(
-            "load_pd", track_index=track_index, pd_path=pd_path,
+        result = self._replace_track(
+            "load_pd", track_index, pd_path=pd_path,
             plugdata_path=plugdata_path, name=name,
         )
         return self._loaded_track(track_index), result["patch_result"], result["plugdata_path"]
@@ -265,9 +267,8 @@ class VcpiCore:
     def load_pd_patch(self, track_index: int, patch_name: str,
                       plugdata_path: Optional[str] = None,
                       name: Optional[str] = None) -> tuple[TrackSnapshot, str, str, Path]:
-        self.midi.clear_track_holds(track_index)
-        result = self.engine.request(
-            "load_pd_patch", track_index=track_index, patch_name=patch_name,
+        result = self._replace_track(
+            "load_pd_patch", track_index, patch_name=patch_name,
             plugdata_path=plugdata_path, name=name,
         )
         return (

@@ -8,6 +8,7 @@ from _test_context import enter_context
 from vcpi.commands.context import CommandContext
 from vcpi.commands.devices import midi
 from vcpi.deps import HAS_MIDO
+from vcpi.host import VcpiCore
 from vcpi.link import LinkSync
 from vcpi.midi import MidiOutPort
 from vcpi.timeline import MusicalTimeline
@@ -100,6 +101,35 @@ class MidiIdentityTests(unittest.TestCase):
         self.assertEqual(self.host.midi.input_names, ['stop'])
         self.command('generic stop stop')
         self.assertFalse(self.host.midi.inputs)
+
+    @unittest.skipUnless(HAS_MIDO, "mido required for raw MIDI dispatch")
+    def test_patch_replacement_only_releases_retired_generation_on_success(self):
+        self.names[:] = ["Keys"]
+        keys = self.host.midi.open_input("Keys")
+        host = VcpiCore.__new__(VcpiCore)
+        host.engine, host.midi = self.engine, self.host.midi
+        self.engine.channel_map = {0: 0}
+        self.engine.tracks = [SimpleNamespace(source_type="pd", generation=7)]
+        messages = []
+        self.engine.enqueue_midi = lambda i, msg, generation: messages.append((msg.type, msg.note, generation))
+        keys.on_midi(([0x90, 60, 127], 0.0))
+
+        def publish(operation, **arguments):
+            if arguments["patch_name"] == "missing":
+                raise FileNotFoundError("missing")
+            self.engine.tracks[0] = SimpleNamespace(source_type="pd", generation=8)
+            # The replacement can receive input before the host request returns.
+            keys.on_midi(([0x90, 61, 127], 0.0))
+            return {"patch_result": None, "plugdata_path": "/plugdata", "patch_path": "/patch.pd"}
+
+        self.engine.request = publish
+        with self.assertRaises(FileNotFoundError):
+            host.load_pd_patch(0, "missing")
+        self.assertEqual(messages, [("note_on", 60, 7)])
+        host.load_pd_patch(0, "new")
+        self.assertEqual(messages, [("note_on", 60, 7), ("note_on", 61, 8), ("note_off", 60, 7)])
+        keys.on_midi(([0x80, 61, 0], 0.0))
+        self.assertEqual(messages[-1], ("note_off", 61, 8))
 
     @unittest.skipUnless(HAS_MIDO, "mido required for raw MIDI dispatch")
     def test_generic_unplug_releases_holds_and_keeps_selection_for_reopen(self):

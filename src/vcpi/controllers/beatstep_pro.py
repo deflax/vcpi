@@ -285,40 +285,37 @@ class BeatStepProController:
             self._held_page_pads.clear()
             self._timeline.disconnect_midi()
 
-    def clear_deck_holds(self, track_index=None, channel=None):
-        """Release held controls AND sequence notes before source replacement.
-
-        Every release carries the original generation, never the replacement's.
-        Host lifecycle hooks call this before removing/replacing a track.
-        """
+    def clear_deck_holds(self, track_index=None, channel=None, *, generation=None):
+        """Release held controls and notes for the selected route or instance."""
         with self._lock:
-            def matches(ch, index):
+            control_channel = self.profile.control_channel
+
+            def matches(ch, index, held_generation):
                 return ((track_index is None or track_index == index)
-                        and (channel is None or channel == ch))
+                        and (channel is None or channel == ch)
+                        and (generation is None or generation == held_generation))
 
             for key in list(self._holds):
-                ch, index, generation = key
-                if matches(ch, index):
+                if matches(*key):
                     held = self._holds.pop(key)
                     if held & {4, 5}:
                         self._nudges.update(self, *key)
-            for pad, (index, generation) in list(self._pad_targets.items()):
-                if matches(self.profile.control_channel, index):
+            for pad, (index, held_generation) in list(self._pad_targets.items()):
+                if matches(control_channel, index, held_generation):
                     self._pad_targets.pop(pad)
                     if pad >= FIRST_SLICE_PAD:
                         self._engine.enqueue_deck_command(
-                            index, "slice_release", pad - FIRST_SLICE_PAD + 1, generation=generation)
-            for index in list(self._banks):
-                if matches(self.profile.control_channel, index):
+                            index, "slice_release", pad - FIRST_SLICE_PAD + 1,
+                            generation=held_generation)
+            for index, (held_generation, _) in list(self._banks.items()):
+                if matches(control_channel, index, held_generation):
                     self._banks.pop(index)
-            self._instruments.clear(track_index, channel)
+            self._instruments.clear(track_index, channel, generation=generation)
             for mapping in (self._pending, self._last_rotary):
                 for key in list(mapping):
-                    index = key[0]
-                    ch = self.profile.control_channel
-                    if matches(ch, index):
+                    if matches(control_channel, *key[:2]):
                         mapping.pop(key)
-            if self._trim_pickup is not None and matches(self.profile.control_channel, self._trim_pickup[0]):
+            if self._trim_pickup is not None and matches(control_channel, *self._trim_pickup[:2]):
                 self._trim_pickup = None
 
     def on_midi(self, event, timestamp=None):

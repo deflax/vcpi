@@ -19,10 +19,11 @@ class HeldMidi:
         for _ in range(count):
             self.engine.enqueue_midi(index, msg, generation=generation)
 
-    def clear(self, track_index=None, channel=None):
-        for key, (index, _, _) in list(self._held.items()):
+    def clear(self, track_index=None, channel=None, *, generation=None):
+        for key, (index, held_generation, _) in list(self._held.items()):
             if ((track_index is None or index == track_index)
-                    and (channel is None or key[0] == channel)):
+                    and (channel is None or key[0] == channel)
+                    and (generation is None or held_generation == generation)):
                 self._release(key)
 
     def dispatch(self, message, index, track):
