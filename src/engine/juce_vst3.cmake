@@ -1,5 +1,4 @@
-# JUCE 8.0.6's private VST3 input list grows on the render thread. Reserve its
-# conversion limit at construction; clearQuick() preserves the allocation.
+# JUCE 8.0.6 VST3 host adaptations.
 # Patch build-local copies so cached and externally supplied sources stay clean.
 set(processors "${juce_SOURCE_DIR}/modules/juce_audio_processors")
 set(overlay "${CMAKE_CURRENT_BINARY_DIR}/vcpi_juce_processors")
@@ -9,6 +8,24 @@ set(host format_types/juce_VST3PluginFormat.cpp)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${processors}/${common}" "${processors}/${host}")
 file(READ "${processors}/${common}" header)
 file(READ "${processors}/${host}" implementation)
+
+function(vcpi_patch_vst3 source needle replacement)
+    string(REPLACE "${needle}" "${replacement}" patched "${${source}}")
+    if(patched STREQUAL ${source})
+        message(FATAL_ERROR "JUCE VST3 host changed; cannot patch: ${needle}")
+    endif()
+    set(${source} "${patched}" PARENT_SCOPE)
+endfunction()
+
+# JUCE's void setter drops the component result. Abort before synchronising
+# the optional controller; Plugin::applyState reactivates DSP on exceptions.
+string(PREPEND implementation "#include <stdexcept>\n")
+vcpi_patch_vst3(implementation
+    [=[            if (componentStream != nullptr && holder->component != nullptr)
+                holder->component->setState (componentStream.get());]=]
+    [=[            if (componentStream == nullptr || holder->component == nullptr
+                || holder->component->setState (componentStream.get()) != kResultOk)
+                throw std::runtime_error ("VST3 rejected component state");]=])
 
 # Use the same bound as MidiEventList::toEventList, not the transport FIFO size.
 string(REGEX MATCH "enum \\{ maxNumEvents = ([0-9]+) \\};" limit "${header}")

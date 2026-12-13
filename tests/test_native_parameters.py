@@ -27,6 +27,9 @@ def juce_state(component, controller=None):
 
 class NativeParameterRestorationTests(unittest.TestCase):
     def surge_bundle(self):
+        return self.native_bundle("Surge XT.vst3", "SURGE_VST3_PATH")
+
+    def native_bundle(self, name, environment_variable):
         if sys.platform == "darwin":
             directories = ("~/Library/Audio/Plug-Ins/VST3", "/Library/Audio/Plug-Ins/VST3")
             binary_suffix = Path("Contents/MacOS")
@@ -37,16 +40,16 @@ class NativeParameterRestorationTests(unittest.TestCase):
             binary_suffix = Path("Contents") / f"{architecture}-linux"
         else:
             self.skipTest("native audio supports Linux and macOS")
-        configured = os.environ.get("SURGE_VST3_PATH")
+        configured = os.environ.get(environment_variable)
         candidates = ([Path(configured).expanduser()] if configured else
-                      [Path(directory).expanduser() / "Surge XT.vst3"
+                      [Path(directory).expanduser() / name
                        for directory in directories])
         for bundle in candidates:
             if (bundle / binary_suffix).is_dir():
                 return bundle.resolve()
         self.skipTest(
-            "install a native Surge XT bundle in a user/system VST3 directory "
-            "or set SURGE_VST3_PATH")
+            f"install a native {name} in a user/system VST3 directory "
+            f"or set {environment_variable}")
 
     def test_saved_state_requires_complete_juce_records(self):
         plugin = NativePlugin(str(self.surge_bundle()), 44100, 512, "instrument")
@@ -214,6 +217,24 @@ class NativeParameterRestorationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     backend.Plugin("/not/a/plugin", 44100, 512, kind)
 
+    def test_rejected_component_state_leaves_dsp_live(self):
+        bundle = self.native_bundle("plugdata.vst3", "PLUGDATA_VST3_PATH")
+        plugin = NativePlugin(str(bundle), 44100, 512, "instrument")
+        patch = Path(__file__).resolve().parents[1] / "patches" / "sine.pd"
+        plugin.load_preset(str(patch))
+        directory = tempfile.TemporaryDirectory(prefix="vcpi-rejected-state-")
+        self.addCleanup(directory.cleanup)
+        backend = require_native()
+        transport = backend.Transport(str(Path(directory.name) / "voice.mmap"), 512, True)
+        runner = backend.TrackRunner(transport, plugin.native, 44100, 512)
+        self.addCleanup(runner.shutdown)
+        runner.barrier()
+        # The raw API accepts an explicitly empty JUCE record, but this
+        # component rejects it. A failed restore must still reactivate DSP.
+        with self.assertRaisesRegex(RuntimeError, "rejected component state"):
+            plugin.load_state(juce_state("0."))
+        transport.send_midi(bytes((0x90, 60, 100)))
+        self.assertGreater(max(float(np.abs(runner.render_once()).max()) for _ in range(8)), 1e-5)
 
 if __name__ == "__main__":
     unittest.main()
