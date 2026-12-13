@@ -177,6 +177,31 @@ class DeckSessionTests(unittest.TestCase):
                     self.assertIs(restored.engine.tracks[0].deck["sync_filter"], True)
                     self.assertIs(snapshot(restored)["tracks"][0]["deck"]["sync_filter"], True)
 
+    def test_deck_restore_fallback_preserves_the_saved_selection(self):
+        self.pulse_song()
+        host = self.host()
+        host.load_deck(0, str(self.root))
+        host.engine.set_track_state(0, gain=0.375)
+        host.save_session()
+        data = json.loads(self.session.read_text())
+        deck = data["tracks"][0]["deck"]
+        fallback = deck["track_id"]
+        deck["track_id"] = deck["tracks"][0]["id"]
+        self.assertNotEqual(deck["track_id"], fallback)
+        original = json.dumps(data)
+        self.session.write_text(original)
+
+        restored = self.host()
+        result = restored.restore_session(start_audio=False)
+        self.assertEqual(len(result.errors), 1)
+        self.assertIn("saved song", result.errors[0])
+        track = restored.engine.tracks[0]
+        self.assertEqual(track.deck["track_id"], fallback)
+        self.assertFalse(track.deck["play"])
+        self.assertAlmostEqual(track.gain, 0.375)
+        restored.save_session()
+        self.assertEqual(self.session.read_text(), original)
+
     def test_invalid_sync_filter_rejected_before_host_or_session_mutation(self):
         song = self.pulse_song()
         host = self.host()

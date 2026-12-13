@@ -112,6 +112,11 @@ def _restore_tracks(host: VcpiCore, tracks, errors: list[str]):
                         deck.get("play"), track.deck.get("play"), deck["track_id"],
                         track.deck.get("track_id"), track.deck.get("loop_error") or "none",
                     )
+                    if track.deck["track_id"] != deck["track_id"]:
+                        errors.append(
+                            f"track {idx + 1} (deck): saved song {deck['track_id']!r} "
+                            f"is unavailable; loaded {track.deck['track_id']!r} paused"
+                        )
                 case "vcv" | "pd":
                     if not plugin_path:
                         raise ValueError("patch backend path is required")

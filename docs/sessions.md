@@ -77,6 +77,9 @@ to zero. Restore reuses source-validated beat-grid cache entries without
 running fresh analysis. A sync-filtered deck with no readable song that has a
 valid cached grid reports a track restore error; load its playlist explicitly
 to analyze it again.
+If only the selected song is unavailable, the deck can load another sync-ready
+song paused. This is reported as a track restore error and leaves the automatic
+checkpoint unchanged.
 Deck sessions require an embedded playlist; external bank manifests are not
 restored. Missing audio or song IDs are reported per track; unaffected tracks
 continue restoring. A pending selection is never persisted in place of the committed track.
