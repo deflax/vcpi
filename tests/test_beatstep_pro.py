@@ -169,6 +169,32 @@ class BeatStepProTests(unittest.TestCase):
                 self.assertAlmostEqual(self.timeline.bpm, bpm)
                 self.controller.close()
 
+    def test_missing_clock_intervals_recover_without_reopening_or_compressing_the_burst(self):
+        self.timeline.stop()
+        self.timeline.select_source("beatstep")
+        period = 1 / 48
+        stream = iter([([0xF8], 0), None] + [([0xF8], period)] * 25)
+        received = Event()
+        timestamps = []
+
+        def dispatch(event, timestamp):
+            self.controller.on_midi(event, timestamp)
+            timestamps.append(timestamp)
+            if len(timestamps) == 1:
+                self.now += 3 + 25 * period  # Three seconds absent from RtMidi's deltas.
+            elif len(timestamps) == 26:
+                received.set()
+
+        endpoint = Mock(get_message=lambda: next(stream, None),
+                        get_port_count=lambda: 1, get_port_name=lambda _: "BSP")
+        with patch("vcpi.midi.monotonic", lambda: self.now), patch("vcpi.midi.HAS_RTMIDI", True), \
+                patch("vcpi.midi.rtmidi", SimpleNamespace(MidiIn=lambda: endpoint)):
+            self.controller._port.open_input_port("BSP", dispatch)
+            self.assertTrue(received.wait(1))
+            self.assertEqual(self.timeline.active_source, "beatstep")
+            for tick, timestamp in enumerate(timestamps[1:]):
+                self.assertAlmostEqual(timestamp, self.now - (24 - tick) * period)
+
     def test_mmc_stop_and_resume_preserve_unknown_external_position(self):
         for _ in range(110):
             self.now += 1 / 48

@@ -14,6 +14,9 @@ from vcpi.deps import HAS_RTMIDI, rtmidi
 
 logger = logging.getLogger(__name__)
 
+_BATCH_LIMIT = 1024
+_MAX_TIMESTAMP_LAG = 0.5  # A larger persistent lag costs BeatStep clock authority.
+
 
 def _port_names(port):
     return (port.get_port_name(i) for i in range(port.get_port_count()))
@@ -71,7 +74,7 @@ def _clock_batch(port, first, previous, opened):
     events = []
     span = 0.0
     # Bound one drain even if an endpoint is continuously flooded.
-    while len(events) < 1024 and (event := port.get_message()) is not None:
+    while len(events) < _BATCH_LIMIT and (event := port.get_message()) is not None:
         delta = event[1]
         if math.isfinite(delta) and delta >= 0:
             span += delta
@@ -83,7 +86,12 @@ def _clock_batch(port, first, previous, opened):
     timestamp = max(opened, now - span)
     if previous is not None:
         if math.isfinite(delta) and delta >= 0:
-            timestamp = min(timestamp, previous + delta)
+            # Missing events can leave the delta stream behind indefinitely.
+            # Only a drained queue gives us an end time; move the whole batch
+            # together so valid intervals inside a burst remain intact.
+            predicted = previous + delta
+            if len(events) == _BATCH_LIMIT or timestamp - predicted <= _MAX_TIMESTAMP_LAG:
+                timestamp = min(timestamp, predicted)
         timestamp = max(previous, timestamp)
     yield first, timestamp
     for event in events:
