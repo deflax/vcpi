@@ -20,11 +20,11 @@ class OutputRouting:
         self.transaction = threading.RLock()
         self._closing = False
         self.master_route: AudioRoute | None = None
-        self.preferred_master_route: AudioRoute | None = None
+        # An exact startup selector becomes a backend-qualified route on resolution.
+        self.master_preference: AudioRoute | str | None = None
         self._primary = None  # (backend-qualified endpoint, master pair, integrated cue pair)
         self._audio_catalog = None
         self._audio_probe_lock = threading.Lock()
-        self._master_override: str | None = None  # An explicit selector not yet resolved.
         self._outputs_paused = False
         self._audio_recovery_stop = threading.Event()
         self._audio_recovery_thread: threading.Thread | None = None
@@ -34,6 +34,11 @@ class OutputRouting:
         with self.transaction:
             self._closing = True
             self._audio_recovery_stop.set()
+
+    @property
+    def preferred_master_route(self) -> AudioRoute | None:
+        preference = self.master_preference
+        return preference if isinstance(preference, AudioRoute) else None
 
     @property
     def master_name(self) -> str | None:
@@ -70,8 +75,7 @@ class OutputRouting:
     def _audio_outputs_pending(self):
         cue = self.cue.snapshot()
         return not self._outputs_paused and (
-            self._master_override is not None
-            or self.preferred_master_route != self.master_route
+            self.master_preference != self.master_route
             or cue.preferred_route != cue.route
         )
 
@@ -180,8 +184,7 @@ class OutputRouting:
             master = resolve_output(self.devices("output"), endpoint, channels)
             cue = self.cue.snapshot()
             self._set_outputs(master, cue.route, armed=cue.armed)
-            self.preferred_master_route = master
-            self._master_override = None
+            self.master_preference = master
 
     def start_cue(self, endpoint, channels=(1, 2), *, armed=True):
         with self.transaction:
@@ -192,8 +195,7 @@ class OutputRouting:
         with self.transaction:
             cue = self.cue.snapshot()
             self._set_outputs(None, cue.route, armed=cue.armed)
-            self.preferred_master_route = None
-            self._master_override = None
+            self.master_preference = None
 
     def stop_cue(self):
         with self.transaction:
@@ -201,18 +203,19 @@ class OutputRouting:
             self.cue.stop()
 
     def pause(self):
-        """Retire both sinks before loading session state."""
+        """Retire both sinks and report whether rollback should resume recovery."""
         with self.transaction:
+            resume_on_failure = not self._outputs_paused or self.engine.running
             self._set_outputs(None, None, armed=False)
             self._outputs_paused = True
-            self._master_override = None
+            return resume_on_failure
 
     def resume(self, *, master_override=None):
         """Resume saved routes, retaining any that aren't ready for a later scan."""
         with self.transaction:
             self._outputs_paused = False
             if master_override is not None:
-                self._master_override = master_override
+                self.master_preference = master_override
             if not self._audio_outputs_pending():
                 return []
             return self._restore_available_outputs(self.devices("output"))
@@ -222,16 +225,16 @@ class OutputRouting:
         current_master = master = self.master_route
         cue_state = self.cue.snapshot()
         cue = cue_state.route
-        desired_master = self.preferred_master_route
+        desired_master = self.master_preference
         armed = cue_state.preferred_armed
-        if self._master_override is not None or desired_master != current_master:
+        if desired_master != current_master:
             try:
-                if self._master_override is not None:
-                    master = resolve_output(catalog, self._master_override, (1, 2))
-                    self._master_override = None
-                elif desired_master is not None:
-                    master = resolve_output(catalog, desired_master, desired_master.channels)
-                self.preferred_master_route = master
+                if desired_master is None:
+                    master = None
+                else:
+                    channels = (1, 2) if isinstance(desired_master, str) else desired_master.channels
+                    master = resolve_output(catalog, desired_master, channels)
+                    self.master_preference = master
             except ValueError as exc:
                 errors.append(f"audio master: {exc}")
         if cue is None and (saved := cue_state.preferred_route) is not None:

@@ -31,13 +31,10 @@ class RestoreApplyError(RuntimeError):
 
 def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> RestoreResult:
     """Replace the live set; track/device failures remain visible to the caller."""
-    master = host.outputs.master_route if plan.keep_master else plan.master
-
-    was_running = host.engine.running
-    previous_master = host.outputs.preferred_master_route
+    previous_master = host.outputs.master_preference
     previous_cue = host.outputs.cue.snapshot()
     errors, warnings = [], []
-    host.outputs.pause()
+    resume_on_failure = host.outputs.pause()
     try:
         # Retire the old bank's gates before any replacement becomes visible.
         host.sequencer.stop()
@@ -56,7 +53,8 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
             host.timeline.select_source(plan.clock_source)
         if plan.master_gain is not None:
             host.engine.set_master_gain(plan.master_gain)
-        host.outputs.preferred_master_route = master
+        if not plan.keep_master:
+            host.outputs.master_preference = plan.master
         host.outputs.cue.restore_settings(level=plan.cue_level, mix=plan.cue_mix,
                                   route=plan.cue, armed=plan.cue_armed)
 
@@ -73,11 +71,11 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
                              skip_settings=plan.skip_settings)
     except Exception as exc:
         # A late application failure must not strand a previously active output.
-        host.outputs.preferred_master_route = previous_master
+        host.outputs.master_preference = previous_master
         host.outputs.cue.restore_settings(level=previous_cue.level, mix=previous_cue.mix,
                                   route=previous_cue.preferred_route,
                                   armed=previous_cue.preferred_armed, error=previous_cue.error)
-        if was_running:
+        if resume_on_failure:
             try:
                 for issue in host.outputs.resume():
                     logger.warning("[Session] Could not restore previous output: %s", issue)

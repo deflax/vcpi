@@ -107,8 +107,13 @@ def _snapshot_cached(host: VcpiCore, sequences, bpm: float) -> dict:
     # Routing: store as 1-based for readability in the JSON file
     routing = {str(ch + 1): idx + 1 for ch, idx in host.channel_map.items()}
 
+    master = host.outputs.master_preference
+    if isinstance(master, str):
+        saved_master = {"selector": master}
+    else:
+        saved_master = master.saved() if master else None
     connections = {
-        "audio_output": host.outputs.preferred_master_route.saved() if host.outputs.preferred_master_route else None,
+        "audio_output": saved_master,
         "midi_inputs": host.midi.preferred_inputs.copy(),
         "midi_mix_in": host.midi.preferred_midimix_ports["input"],
         "midi_mix_out": host.midi.preferred_midimix_ports["output"],

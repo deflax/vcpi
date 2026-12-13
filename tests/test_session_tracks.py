@@ -133,7 +133,7 @@ class TrackSessionTests(unittest.TestCase):
     def test_patch_eq_survives_session_snapshot_and_restore(self):
         host = Mock()
         host.channel_map = {}
-        host.outputs.preferred_master_route = None
+        host.outputs.master_preference = None
         host.midi.preferred_inputs = []
         host.midi.preferred_midimix_ports = {"input": None, "output": None}
         host.midi.preferred_xonek2_ports = {"input": None, "output": None}

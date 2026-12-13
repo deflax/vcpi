@@ -18,7 +18,7 @@ class RestorePlan:
     clock_source: str
     link_enabled: bool
     master_gain: float | None
-    master: AudioRoute | None
+    master: AudioRoute | str | None
     keep_master: bool
     cue: AudioRoute | None
     cue_armed: bool
@@ -121,8 +121,16 @@ def parse_session(data, skip_settings=()) -> RestorePlan:
     cue_armed = cue.get("armed", False)
     if type(cue_armed) is not bool or (cue_armed and cue_device is None):
         raise ValueError("headphone_cue.armed must be a boolean and needs a device when true")
-    master = None if "output" in skip_settings else _route(connections.get("audio_output"), "connections.audio_output")
-    keep_master = "output" not in skip_settings and "audio_output" not in connections
+    keep_master = "output" in skip_settings or "audio_output" not in connections
+    master = None
+    if not keep_master:
+        output = connections["audio_output"]
+        if isinstance(output, dict) and output.keys() == {"selector"}:
+            master = output["selector"]
+            if not isinstance(master, str) or not master.strip():
+                raise ValueError("connections.audio_output.selector must be a nonempty endpoint name")
+        else:
+            master = _route(output, "connections.audio_output")
 
     return RestorePlan(focus - 1, bpm, clock_source, link_enabled, master_gain,
                        master, keep_master, cue_device, cue_armed, cue_level, cue_mix,

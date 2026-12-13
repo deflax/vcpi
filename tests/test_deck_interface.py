@@ -221,7 +221,7 @@ class DeckCLITests(unittest.TestCase):
         self.engine.state_lock = RLock()
         self.engine.master_gain = 1.0
         self.host.channel_map = {0: 0}
-        self.host.outputs = SimpleNamespace(preferred_master_route=None)
+        self.host.outputs = SimpleNamespace(master_preference=None)
         self.host.midi = SimpleNamespace(preferred_inputs=[], preferred_beatstep_input=None)
         self.host.midi.preferred_midimix_ports = {"input": None, "output": None}
         self.host.midi.preferred_xonek2_ports = {"input": None, "output": None}

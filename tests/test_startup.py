@@ -291,6 +291,62 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(host.engine.opened_outputs, ["Studio Output"])
         self.assertEqual(host.engine.opened_pairs, [(1, 2)])
 
+    def test_partial_session_retains_unavailable_master_identity_and_channel_order(self):
+        target = route_data("Studio Output", (4, 3))
+        self.session(connections={"audio_output": target})
+        with patch.object(DeviceEngine, "outputs", ("Built-in",)), \
+                self.assertLogs("vcpi.sessions.persistence", "WARNING"):
+            host = self.boot()
+            self.session(master_gain=0.25)
+            host.restore_session()
+            host.save_session()
+            self.assertEqual(json.loads(self.path.read_text())["connections"]["audio_output"], target)
+            host.shutdown()
+        restored = self.boot()
+        self.assertEqual(restored.engine.opened_outputs, ["Studio Output"])
+        self.assertEqual(restored.engine.opened_pairs, [(4, 3)])
+        self.assertEqual(restored.engine.master_gain, 0.25)
+
+    def test_pending_override_survives_partial_load_and_restart_until_resolved(self):
+        self.session(connections={"audio_output": route_data("Built-in")})
+        with patch.object(DeviceEngine, "outputs", ("Built-in",)):
+            with self.assertLogs("vcpi.main", "WARNING"):
+                host = self.boot("--output", "Test::Studio Output")
+            host.save_session()
+            self.assertEqual(host.engine.opened_outputs, [])
+            with self.assertLogs("vcpi.sessions.persistence", "WARNING"):
+                host.restore_session()
+                self.session(bpm=101)
+                host.restore_session()
+            self.assertEqual(host.engine.opened_outputs, [])
+            host.shutdown()
+        restored = self.boot()
+        self.assertEqual(restored.engine.opened_outputs, ["Studio Output"])
+        self.assertEqual(restored.engine.opened_pairs, [(1, 2)])
+        restored.shutdown()
+        self.assertEqual(json.loads(self.path.read_text())["connections"]["audio_output"],
+                         route_data("Studio Output"))
+
+    def test_explicit_session_stop_cancels_pending_override(self):
+        with patch.object(DeviceEngine, "outputs", ("Built-in",)), self.assertLogs("vcpi.main", "WARNING"):
+            host = self.boot("--output", "Studio Output")
+        self.session(connections={"audio_output": None})
+        host.restore_session()
+        host.shutdown()
+        self.assertEqual(self.boot().engine.opened_outputs, [])
+
+    def test_failed_load_resumes_pending_master_recovery(self):
+        with patch.object(DeviceEngine, "outputs", ("Built-in",)), self.assertLogs("vcpi.main", "WARNING"):
+            host = self.boot("--output", "Studio Output")
+        self.session(connections={"audio_output": None}, routing={"1": 1})
+        with patch.object(host, "route", side_effect=RuntimeError("MIDI unavailable")), \
+                self.assertRaisesRegex(RuntimeError, "MIDI unavailable"):
+            host.restore_session()
+        studio = dict(host.engine.audio_devices[0], name="Studio Output", index=9)
+        with patch("vcpi.audio.outputs.cue_audio._probe_devices", return_value=[studio]):
+            host.outputs.retry_pending()
+        self.assertEqual(host.engine.opened_outputs, ["Studio Output"])
+
     def test_stopping_master_during_scan_cancels_pending_open(self):
         self.session(connections={"audio_output": route_data("Studio Output")})
         with patch.object(DeviceEngine, "outputs", ("Built-in",)), \
