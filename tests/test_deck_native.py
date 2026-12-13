@@ -972,6 +972,18 @@ class NativeDeckTests(unittest.TestCase):
         self.assertTrue(status["ended"])
         self.assertFalse(status["play"])
 
+    def test_play_from_paused_eof_preserves_pending_seek(self):
+        plugin, runner, _ = self.deck([self.tone(seconds=2)], position=2, cue=0.25)
+        self.assertTrue(plugin.deck_status()["ended"])
+        # No render between commands: the earlier position cannot have committed.
+        plugin.set_parameter("seek", 1.25)
+        plugin.set_parameter("play", True)
+        status = self.await_state(plugin, runner, lambda s: not s["loading"])
+        self.assertTrue(status["play"])
+        self.assertFalse(status["ended"])
+        self.assertAlmostEqual(status["position"], 1.25 + 512 / 48000)
+        self.assertGreater(np.sqrt(np.mean(runner.render_once()[:, 0] ** 2)), 0.15)
+
     def test_seek_knob_at_duration_wraps_only_while_playing(self):
         plugin, runner, _ = self.deck([self.tone(seconds=2)], cue=0.75)
         plugin.set_parameter("play", True)

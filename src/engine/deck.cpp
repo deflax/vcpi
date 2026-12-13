@@ -385,8 +385,9 @@ bool Deck::request(int track, double seconds, Mode mode) {
     const bool settled = previous == finishedRequest.load(std::memory_order_acquire);
     if (mode == selection && track == appliedTrack.load(std::memory_order_acquire) &&
         settled && requestedTrack.load(std::memory_order_relaxed) == track) return false;
-    if (mode == gridChange && (!settled || requestedTrack.load(std::memory_order_relaxed) != track ||
-        playing.load(std::memory_order_relaxed) || streams[current].grid.bpm <= 0)) return false;
+    // A settled selection may have failed; grid edits target the committed song.
+    if (mode == gridChange && (!settled || playing.load(std::memory_order_relaxed) ||
+                              streams[current].grid.bpm <= 0)) return false;
     double origin = 0;
     if (mode == beatJump || mode == jogSeek) {
         const bool waiting = previous != finishedRequest.load(std::memory_order_acquire);
@@ -643,9 +644,13 @@ void Deck::setPlaying(bool value) {
     if (value && requested.mode == gridChange && cancelled(finishedRequest.load(std::memory_order_acquire)))
         request(appliedTrack.load(std::memory_order_relaxed), 0, selection);
     if (!value) loopDownbeat = std::numeric_limits<double>::quiet_NaN();
-    if (value && ended.load(std::memory_order_relaxed))
-        request(appliedTrack.load(std::memory_order_relaxed),
-                std::max(0.0, cueSeconds.load(std::memory_order_relaxed)), restart);
+    if (value && ended.load(std::memory_order_relaxed)) {
+        // EOF describes the outgoing head until render commits the seek.
+        const auto track = appliedTrack.load(std::memory_order_relaxed);
+        const bool seekingBack = requested.id != finishedRequest.load(std::memory_order_acquire) &&
+            requested.track == track && requested.seconds < durationSeconds.load(std::memory_order_relaxed);
+        if (!seekingBack) request(track, std::max(0.0, cueSeconds.load(std::memory_order_relaxed)), restart);
+    }
     launchPending = value;
     playing.store(value, std::memory_order_release);
 }

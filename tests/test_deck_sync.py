@@ -652,6 +652,20 @@ class NativeDeckSyncTests(unittest.TestCase):
         plugin.deck_command("restore", 2)
         self.assertAlmostEqual(self.settle_request(deck)["position"], 2)
 
+    def test_grid_cycle_edits_paused_song_after_failed_selection(self):
+        deck = self.deck([self.percussion("ready", seconds=16), self.root / "missing.wav"], position=4)
+        plugin, _ = deck
+        plugin.set_parameter("index", 2)
+        failed = self.settle_request(deck)
+        self.assertTrue(failed["error"])
+        self.assertEqual((failed["track_id"], failed["requested_track_id"]), ("0", "1"))
+
+        self.assertIs(plugin.deck_command("grid_cycle"), True)
+        corrected = self.settle_request(deck)
+        self.assertEqual((corrected["track_id"], corrected["requested_track_id"]), ("0", "0"))
+        self.assertEqual((corrected["error"], corrected["play"], corrected["position"]), ("", False, 4))
+        self.assertEqual((corrected["grid_octave"], corrected["bpm"]), (1, 2 * failed["bpm"]))
+
     def test_enabling_filter_falls_back_paused_and_disabling_restores_manual_selection(self):
         paths = [self.percussion("silent", bpm=0), self.percussion("ready")]
         songs = {"1": dict(position=2, cue=0.5, play=True)}
