@@ -772,6 +772,21 @@ class NativeDeckTests(unittest.TestCase):
                 self.assertGreater(transport.stats()["progress"], 0)
                 self.assertAlmostEqual(plugin.deck_status()["position"], 21 * 512 / 48000, places=7)
 
+    def test_large_downsampled_block_is_primed_through_its_last_frame(self):
+        song = self.tone(rate=192000, seconds=0.25)
+        rate, frames = 44100, 65536
+        for base, pitch in ((1, 0), (2, 16)):
+            with self.subTest(base=base, pitch=pitch):
+                plugin, runner, _ = self.deck([song], rate=rate, frames=frames, sync=False,
+                                              play=True, pitch_base=base, pitch=pitch)
+                audio = runner.render_once()
+                status = plugin.deck_status()
+                elapsed = frames / rate * base * (1 + pitch / 100)
+                self.assertFalse(status["buffering"])
+                self.assertEqual(status["song_wraps"], int(elapsed / 0.25))
+                self.assertAlmostEqual(status["position"], elapsed % 0.25)
+                self.assertGreater(np.sqrt(np.mean(audio[-2048:, 0] ** 2)), 0.15)
+
     def test_fractional_seek_matches_continuous_stereo_after_ring_wrap(self):
         rate, frames, pitch = 96000, 512, 11.25
         path = self.root / "independent-stereo.wav"

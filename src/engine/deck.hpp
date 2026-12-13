@@ -63,11 +63,11 @@ struct DeckStatus {
 // join/prepare off-render and acquire that guard only to publish the change.
 class Deck {
 public:
-    explicit Deck(const std::string& catalog, double outputRate);
+    explicit Deck(const std::string& catalog, double outputRate, int blockFrames);
     ~Deck();
     Deck(const Deck&) = delete;
     Deck& operator=(const Deck&) = delete;
-    void render(float* left, float* right, int frames) noexcept;
+    void render(float* left, float* right) noexcept;
     DeckStatus status() const;
     double parameter(const std::string& key) const;
     double setParameter(const std::string& key, double value);
@@ -217,8 +217,8 @@ private:
     bool cancelled(std::uint64_t id) const noexcept {
         return stopping.load(std::memory_order_acquire) || latestRequest.load(std::memory_order_acquire) != id;
     }
-    const double outputRate, rampStep, pitchStep, nudgeStep;
-    const int fadeFrames;
+    const double outputRate, maxSourceBlockSeconds, rampStep, pitchStep, nudgeStep;
+    const int blockFrames, fadeFrames;
     const float fadeStep;
     const bool phaseSnap;
     std::string bank, locator;

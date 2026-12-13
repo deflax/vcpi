@@ -12,6 +12,8 @@
 namespace vcpi {
 namespace {
 constexpr double minimumSyncSpeed = 0.5, maximumSyncSpeed = 2.0;
+constexpr double maximumPitch = 16.0, nudgeDepth = 0.02;
+constexpr double maximumSpeed = maximumSyncSpeed * (1 + maximumPitch / 100) * (1 + nudgeDepth);
 constexpr double clockSnapThreshold = 0.08; // Beats; routine clock correction stays continuous.
 constexpr double cueWaveformSeconds = 8;
 bool phaseSnapEnabled() noexcept {
@@ -88,7 +90,7 @@ DeckSongState songState(const juce::var& object) {
         throw std::invalid_argument("Deck phase_offset must be finite and in [-0.5, 0.5]");
     if (!std::isfinite(state.position) || state.position < 0 ||
         !std::isfinite(state.cue) || state.cue < 0 ||
-        !std::isfinite(state.pitch) || state.pitch < -16 || state.pitch > 16)
+        !std::isfinite(state.pitch) || std::abs(state.pitch) > maximumPitch)
         throw std::invalid_argument("Invalid deck song position, cue or pitch");
     if (object.hasProperty("cue_set") && !object["cue_set"].isBool())
         throw std::invalid_argument("Deck cue_set must be a boolean");
@@ -177,10 +179,12 @@ Deck::Catalog Deck::parseCatalog(const juce::var& parsed) {
     selected.memory->store(song);
     return result;
 }
-Deck::Deck(const std::string& catalog, double rate)
-    : outputRate(rate), rampStep(1.0 / std::max(1.0, rate * 0.005)),
+Deck::Deck(const std::string& catalog, double rate, int frames)
+    : outputRate(rate), maxSourceBlockSeconds(frames * maximumSpeed / rate),
+      rampStep(1.0 / std::max(1.0, rate * 0.005)),
       pitchStep(1.0 - std::exp(-1.0 / (rate * 0.020))),
       nudgeStep(1.0 - std::exp(-1.0 / (rate * 0.010))),
+      blockFrames(frames),
       fadeFrames(static_cast<int>(std::round(0.005 * (std::isfinite(rate)
           ? std::clamp(rate, 8000.0, 768000.0) : 8000.0)))),
       fadeStep(1.0f / static_cast<float>(fadeFrames)),
@@ -881,7 +885,7 @@ Deck::LoopStep Deck::processLoop(double beat, double phase, double tempo, double
     }
     return step;
 }
-void Deck::render(float* left, float* right, int frames) noexcept {
+void Deck::render(float* left, float* right) noexcept {
     if (pending >= 0 && (cancelled(streams[pending].request.id) ||
                          streams[pending].failed.load(std::memory_order_acquire))) retirePending();
     for (int index = 0; index < static_cast<int>(streams.size()); ++index) {
@@ -891,7 +895,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
             streams[index].state.store(retired, std::memory_order_release);
         else { retirePending(); pending = index; }
     }
-    const double blockSeconds = frames / outputRate;
+    const double blockSeconds = blockFrames / outputRate;
     const bool clockValid = clockReceived.load(std::memory_order_relaxed);
     if (clockValid) {
         const auto now = monotonicSeconds();
@@ -908,7 +912,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
     const auto tempo = targetTempo.load(std::memory_order_relaxed);
     const auto beatStep = tempo / (60 * outputRate);
     // The clock can also advance by up to 0.5% of a block between callbacks.
-    const auto blockStartWindow = beatStep * (1 + 0.005 * frames);
+    const auto blockStartWindow = beatStep * (1 + 0.005 * blockFrames);
     double globalBeat = clockValid ? clockAnchorBeat + (nextClockTime - clockAnchorTime) * tempo / 60
                                    : std::numeric_limits<double>::quiet_NaN();
     if (clockValid) nextClockTime += blockSeconds;
@@ -919,7 +923,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
     // block; raw nudge release freezes the retained target without a smoothing tail.
     auto phase = phaseOffset.load(std::memory_order_relaxed);
     std::uint64_t wraps = 0;
-    for (int frame = 0; frame < frames; ++frame) {
+    for (int frame = 0; frame < blockFrames; ++frame) {
         if (pending >= 0 && (cancelled(streams[pending].request.id) ||
                              streams[pending].failed.load(std::memory_order_acquire))) retirePending();
         const bool playingSeek = pending >= 0 && liveSeek(streams[pending].request.mode) &&
@@ -957,7 +961,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
         manualSpeed += (manualTarget - manualSpeed) * pitchStep;
         const auto targetNudge = nudgeTarget.load(std::memory_order_relaxed);
         nudge += (targetNudge - nudge) * nudgeStep;
-        speed = manualSpeed * (1.0 + 0.02 * nudge);
+        speed = manualSpeed * (1.0 + nudgeDepth * nudge);
         const auto baseSpeed = stream.grid.bpm > 0 ? tempo / stream.grid.bpm : 0;
         activeSync = requestedSync && clockValid && stream.grid.bpm > 0 &&
                      validSyncSpeed(baseSpeed);
@@ -1043,7 +1047,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
         gain += std::clamp(targetGain - gain, -rampStep, rampStep);
         if (audible) {
             if (activeSync && targetNudge != 0)
-                phase = std::remainder(phase + 0.02 * targetNudge * beatStep, 1.0);
+                phase = std::remainder(phase + nudgeDepth * targetNudge * beatStep, 1.0);
             const auto offset = static_cast<std::size_t>(consumed) & (stream.capacity - 1);
             stream.read[stream.head] += stream.sinc[stream.head].process(
                 ratio, stream.ring[0].data() + offset, stream.ring[1].data() + offset, lastLeft, lastRight);
@@ -1084,7 +1088,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
             mixSlice(activeSync ? stream.rate / outputRate * baseSpeed : ratio, left[frame], right[frame]);
         globalBeat += beatStep;
     }
-    if (frames > 0) lastClockBeat = globalBeat - beatStep;
+    lastClockBeat = globalBeat - beatStep;
     updateSliceLoop();
     auto& stream = streams[current];
     auto oldest = stream.read[stream.head];
@@ -1125,7 +1129,7 @@ double Deck::setParameter(const std::string& key, double value) {
     } else if (key == "play") {
         setPlaying(value != 0);
     } else if (key == "pitch") {
-        if (value < -16 || value > 16) throw std::invalid_argument("Deck pitch must be in [-16, 16]");
+        if (std::abs(value) > maximumPitch) throw std::invalid_argument("Deck pitch must be in [-16, 16]");
         setManualPitch(1, value);
     } else if (key == "nudge") {
         if (value < -1 || value > 1) throw std::invalid_argument("Deck nudge must be in [-1, 1]");
@@ -1214,7 +1218,7 @@ std::optional<bool> Deck::command(const std::string& action, double value, doubl
                 }
                 setParameter("sync", 0);
             }
-            const auto next = std::clamp(trim + value, -16.0, 16.0);
+            const auto next = std::clamp(trim + value, -maximumPitch, maximumPitch);
             if (!synced && next == trim) return std::nullopt;
             setManualPitch(base, next);
         }

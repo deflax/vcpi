@@ -382,14 +382,17 @@ bool Deck::prepareAudio(Stream& stream, double target, bool loopReturn) {
     stream.target = target;
     const auto targetFrame = static_cast<juce::int64>(std::floor(target));
     // Keep a half-beat on either side, including the priming window and fades.
-    // Grow only for songs whose source rate/grid won't fit in the default ring.
     stream.retain = phaseSnap && stream.grid.bpm > 0 ? static_cast<std::uint64_t>(
         std::ceil(30 * stream.rate / stream.grid.bpm + 0.012 * stream.rate)) + history : 0;
     const auto extraAhead = loopReturn && stream.grid.bpm > 0
         ? static_cast<std::uint64_t>(std::ceil(60 * stream.rate / stream.grid.bpm)) : 0;
+    // Render releases space only at block end. Even after a forward phase
+    // snap, a full block at maximum pitch and nudge must fit and be primed.
+    const auto blockInput = static_cast<std::uint64_t>(std::ceil(stream.rate * maxSourceBlockSeconds)) + 1;
+    const auto window = stream.retain + history + blockInput;
     stream.capacity = capacity;
-    while (stream.capacity < 2 * stream.retain + extraAhead + 2 * decodeFrames ||
-           stream.capacity < stream.retain + extraAhead + capacity / 2 + 2 * decodeFrames)
+    while (stream.capacity < stream.retain + extraAhead + std::max<std::uint64_t>(window, capacity / 2)
+                             + 2 * decodeFrames)
         stream.capacity *= 2;
     for (auto& channel : stream.ring) channel.resize(stream.capacity + mirror);
     const auto start = std::max<juce::int64>(0, targetFrame - static_cast<juce::int64>(stream.retain));
@@ -398,7 +401,7 @@ bool Deck::prepareAudio(Stream& stream, double target, bool loopReturn) {
     const auto prime = static_cast<std::uint64_t>(targetFrame - stream.nextSource - history / 2);
     const auto ahead = static_cast<std::uint64_t>(std::clamp(stream.rate * 0.25, 8192.0,
                                                              static_cast<double>(capacity / 2)));
-    const auto goal = prime + extraAhead + std::max(ahead, stream.retain + history);
+    const auto goal = prime + extraAhead + std::max(ahead, window);
     while (stream.written.load() < goal) {
         if (obsolete()) return false;
         if (!fill(stream)) break;

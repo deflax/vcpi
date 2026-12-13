@@ -87,7 +87,7 @@ Plugin::Plugin(const std::string& path, double rate, int size, const std::string
     if (kind != "instrument" && kind != "effect" && kind != "deck")
         throw std::invalid_argument("Plugin kind must be instrument, effect or deck");
     if (kind == "deck") {
-        deck = std::make_unique<Deck>(path, rate);
+        deck = std::make_unique<Deck>(path, rate, size);
         description.path = deck->bankPath();
         description.name = deck->bankId();
         description.descriptiveName = description.name;
@@ -588,7 +588,7 @@ void Plugin::reorderDeck(const std::vector<int>& slots) {
     deck->reorder(slots);
 }
 void Plugin::process(float* left, float* right, juce::MidiBuffer& midi) {
-    if (deck) { deck->render(left, right, frames); return; }
+    if (deck) { deck->render(left, right); return; }
     audio.clear();
     if (effect) {
         if (instance->getTotalNumInputChannels() == 1) {
