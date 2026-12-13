@@ -106,14 +106,14 @@ class AppliedKnobLoggingTests(unittest.TestCase):
         with self.assertLogs("vcpi.audio.owner", level="INFO") as captured:
             with patch("vcpi.audio.owner.time.monotonic", return_value=10):
                 worker.request.side_effect = ValueError("rejected")
-                runtime.pending_parameters.append((0, 1, "cutoff", 100, "parameter", None, None))
+                runtime.pending_parameters.append((1, 0, 1, "cutoff", 100, "parameter", None, None))
                 runtime.apply_track_parameters()
                 self.assertIsNone(worker.failure)
                 worker.request.side_effect = None
-                runtime.pending_parameters.append((0, 1, "cutoff", 100, "parameter", None, None))
+                runtime.pending_parameters.append((2, 0, 1, "cutoff", 100, "parameter", None, None))
                 runtime.apply_track_parameters()
                 runtime.generations[0] = 2
-                runtime.pending_parameters.append((0, 1, "attack", 800, "parameter", None, None))
+                runtime.pending_parameters.append((3, 0, 1, "attack", 800, "parameter", None, None))
                 runtime.apply_track_parameters()
                 runtime._flush_parameter_logs(force=True)
         self.assertEqual(captured.output, [
@@ -129,7 +129,7 @@ class AppliedKnobLoggingTests(unittest.TestCase):
                 clock.return_value = 10.2
                 worker.request.return_value = {"result": 0.5}
                 runtime.pending_parameters.append(
-                    (0, 1, "cutoff", 0.5, "parameter", None, None))
+                    (1, 0, 1, "cutoff", 0.5, "parameter", None, None))
                 runtime.apply_track_parameters()
                 clock.return_value = 10.4
                 runtime._flush_parameter_logs()

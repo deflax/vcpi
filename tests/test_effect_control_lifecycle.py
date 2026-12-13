@@ -124,6 +124,25 @@ class EffectControlLifecycleTests(unittest.TestCase):
             track.name, track.path, track.plugin, effects=track.effects,
             source_type=track.source_type, generation=track.generation)
 
+    def test_request_barrier_leaves_newer_controls_for_the_next_dispatch(self):
+        self.rotary(8, 127)
+        self.runtime.receive_input()
+        self.rotary(9, 127)
+        after = self.client._last_input
+        request = self.worker.request
+
+        def request_with_midi(operation, *, wait_hook, **arguments):
+            if arguments["fx_index"] == 0 and arguments["value"] == 1.0:
+                self.rotary(8, 0)
+                wait_hook()
+            return request(operation, wait_hook=wait_hook, **arguments)
+
+        with patch.object(self.worker, "request", side_effect=request_with_midi):
+            self.runtime.await_inputs(after)
+            self.assertEqual((self.first.amount, self.second.amount), (1.0, 1.0))
+            self.runtime.apply_track_parameters()
+        self.assertEqual((self.first.amount, self.second.amount), (0.0, 1.0))
+
     def test_removal_drops_shifted_and_out_of_range_inputs_received_while_waiting(self):
         self.rotary(8, 127)
         self.rotary(9, 0)

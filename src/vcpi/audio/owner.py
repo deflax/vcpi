@@ -101,17 +101,17 @@ class _OwnerRuntime:
                         return
                 self.engine.enqueue_param_change(index, name, value, fx_index=fx_index)
             else:
-                self.pending_parameters.append((index, generation, name, value,
+                self.pending_parameters.append((sequence, index, generation, name, value,
                                                 "parameter", fx_index, fx_token))
         elif kind == "deck":
             self.pending_parameters.append(
-                (index, generation, payload[0], payload[1], "deck", None, None))
+                (sequence, index, generation, payload[0], payload[1], "deck", None, None))
         elif kind == "deck_select":
             self.pending_parameters.append(
-                (index, generation, "index", payload, "deck_select", None, None))
+                (sequence, index, generation, "index", payload, "deck_select", None, None))
         elif kind == "deck_clock":
             self.pending_parameters.append(
-                (index, generation, None, payload, "deck_clock", None, None))
+                (sequence, index, generation, None, payload, "deck_clock", None, None))
         elif kind == "track":
             self.engine.enqueue_track_change(index, **payload)
         elif kind == "master_gain":
@@ -128,7 +128,9 @@ class _OwnerRuntime:
             self.engine.apply_pending_controls()
             self.engine.refresh_health()
             self.send_updates()
-            self.apply_track_parameters()
+            self.apply_track_parameters(through=sequence)
+            if self.received_input >= sequence:
+                break
             if self.pending() >= INPUT_CAPACITY:
                 if not self.engine.running:
                     raise BufferError("audio input backlog is full while audio is stopped")
@@ -142,6 +144,10 @@ class _OwnerRuntime:
                         break
             if time.monotonic() >= deadline:
                 raise TimeoutError("audio input ordering barrier timed out")
+        # A track RPC can admit newer inputs while it waits. Only the prefix
+        # covered by this request belongs to its ordering barrier.
+        while self.pending_parameters and self.pending_parameters[0][0] <= sequence:
+            self.apply_track_parameters(through=sequence)
 
     def send_updates(self):
         if self.engine.control_error is not None:
@@ -260,12 +266,14 @@ class _OwnerRuntime:
                 ("deck", index, self.generations[index], deck))
         return result
 
-    def apply_track_parameters(self):
+    def apply_track_parameters(self, *, through=None):
         # Bound command work per dispatcher pass; never process these on the
         # mixer callback or inspect a processing plugin from the output owner.
         count = min(64, len(self.pending_parameters))
         for _ in range(count):
-            index, generation, name, value, kind, fx_index, fx_token = self.pending_parameters.popleft()
+            if through is not None and self.pending_parameters[0][0] > through:
+                break
+            _, index, generation, name, value, kind, fx_index, fx_token = self.pending_parameters.popleft()
             if generation != self.generations[index]:
                 continue
             track = self.engine.tracks[index]
@@ -702,8 +710,6 @@ class _OwnerRuntime:
                     _encode(request, CONTROL_LIMIT)
                 try:
                     self.await_inputs(request["after"])
-                    while self.pending_parameters:
-                        self.apply_track_parameters()
                     if not self.engine.running:
                         self.engine.apply_pending_controls()
                     reply = self.execute(operation, request["arguments"])
