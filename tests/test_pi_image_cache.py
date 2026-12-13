@@ -138,6 +138,33 @@ publish_image
 
 @unittest.skipUnless(shutil.which("bash"), "requires bash")
 class PiWifiTests(unittest.TestCase):
+    def test_country_ignores_comments_network_fields_and_credentials(self):
+        network = (
+            '# country=US\nnetwork={\n  ssid="country=FR"\n'
+            '  psk="country=secret"\n  country=IT\n}\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "wpa_supplicant.conf"
+            for directive, expected in (
+                ("country=GB\n", "GB"), ("  country = bg  # country=DE", "BG"),
+                ("", None), ("country=G", None), ("country=ABC", None),
+                ("country=1A", None), ("country=UK tail", None),
+                ("country=GB\ncountry=GB", None), ("country=GB\ncountry=", None),
+            ):
+                with self.subTest(directive=directive):
+                    config.write_text(network + directive)
+                    result = subprocess.run(
+                        ("bash", "-c", 'set -eu; source "$1"; wifi_country "$2"', "bash", BUILDER, config),
+                        capture_output=True, text=True,
+                    )
+                    if expected:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout, expected + "\n")
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(result.stdout, "")
+                    self.assertNotIn("secret", result.stderr)
+
     def test_keyfile_preserves_literal_wifi_credentials(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "wpa_supplicant.conf"

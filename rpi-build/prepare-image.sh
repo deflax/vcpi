@@ -62,6 +62,29 @@ keyfile_string() {
   printf '%s' "$value"
 }
 
+wifi_country() {
+  local LC_ALL=C line value country="" block=0
+  while IFS= read -r line || [[ -n $line ]]; do
+    if ((block)); then
+      if [[ $line =~ ^[[:space:]]*\} ]]; then block=0; fi
+    elif [[ $line =~ ^[[:space:]]*country[[:space:]]*= ]]; then
+      value=${line#*=}
+      if [[ -n $country || ! ${value%%#*} =~ ^[[:space:]]*([A-Za-z]{2})[[:space:]]*$ ]]; then
+        country=""
+        break
+      fi
+      country=${BASH_REMATCH[1]^^}
+    elif [[ $line =~ ^[[:space:]]*[[:alnum:]_]+[[:space:]]*=[[:space:]]*\{ ]]; then
+      block=1
+    fi
+  done < "$1"
+  if [[ -z $country ]]; then
+    echo "ERROR: Wi-Fi config must include exactly one two-letter country directive" >&2
+    return 1
+  fi
+  printf '%s\n' "$country"
+}
+
 wifi_profile() {
   local ssid psk id hidden=""
   ssid=$(sed -n 's/^[[:space:]]*ssid[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$1")
@@ -190,10 +213,7 @@ if [[ "$USERCONF_LINE" != pi:\$* ]]; then
   echo "ERROR: userconf must contain pi:<encrypted password hash>"; exit 1
 fi
 WIFI_PROFILE=$(wifi_profile "$WPA_CONF_PATH")
-WIFI_COUNTRY=$(grep -oP '(?<=country=)\w+' "$WPA_CONF_PATH" || true)
-if [ -z "$WIFI_COUNTRY" ]; then
-  echo "ERROR: Wi-Fi config must include country"; exit 1
-fi
+WIFI_COUNTRY=$(wifi_country "$WPA_CONF_PATH")
 IMAGE_URL="$1"
 IMAGE_SHA256="$2"
 CACHE_DIR="${IMAGE_CACHE_DIR:-$SCRIPT_DIR/.image-cache}"
