@@ -178,7 +178,7 @@ with `passwd` after your first login.
 `payload.service` runs as `pi`, sets `LOG_LEVEL=INFO`, and starts:
 
 ```text
-/home/pi/vcpi/.venv/bin/python -m vcpi serve --socket /run/vcpi/vcpi.sock
+/home/pi/vcpi/.venv/bin/python -I -m vcpi serve --socket /run/vcpi/vcpi.sock
 ```
 
 Run `vcpi` as `pi` from any directory. The installed command connects to
@@ -286,9 +286,11 @@ vcpiadm --rollback
 ```
 
 On older images, the installed updater adds systemd drop-ins as needed before
-switching or recovering. Startup is guarded by the update journal, and a stop
-gives the daemon 30 seconds to save its session and shut down its workers before
-systemd kills remaining processes. Forced shutdown can lose unsaved changes.
+switching or recovering. The stock launch command uses isolated Python so files
+in the working directory cannot shadow the installed package. Startup is guarded
+by the update journal, and a stop gives the daemon 30 seconds to save its session
+and shut down its workers before systemd kills remaining processes. Forced
+shutdown can lose unsaved changes.
 Keep `/usr/local/bin/vcpiadm` installed: `payload.service` uses it to check the
 journal without loading the application or its virtual environment.
 

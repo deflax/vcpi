@@ -34,6 +34,8 @@ SOCKET = "/run/vcpi/vcpi.sock"
 STARTUP_TIMEOUT = 900
 PROBE_TIMEOUT = 2
 SERVICE_GUARD = "/usr/bin/python3 -I /usr/local/bin/vcpiadm --can-start"
+SERVICE_PYTHON = "/home/pi/vcpi/.venv/bin/python"
+SERVICE_ARGS = f"-m vcpi serve --socket {SOCKET}"
 
 
 def run(*args, cwd=None):
@@ -94,13 +96,16 @@ def ensure_service_guard(*, recovering=False):
     # the system unit. Keep any local unit customizations in place.
     def missing():
         settings = subprocess.check_output(
-            ("systemctl", "show", "-p", "ExecCondition,KillMode,TimeoutStopUSec,SendSIGKILL",
+            ("systemctl", "show", "-p", "ExecStart,ExecCondition,KillMode,TimeoutStopUSec,SendSIGKILL",
              "payload.service"), text=True,
         )
         properties = dict(line.split("=", 1) for line in settings.splitlines() if "=" in line)
         overrides = {}
         if SERVICE_GUARD not in properties.get("ExecCondition", ""):
             overrides["vcpiadm.conf"] = f"ExecCondition={SERVICE_GUARD}"
+        # Migrate only the stock command. Don't discard local arguments.
+        if f"argv[]={SERVICE_PYTHON} {SERVICE_ARGS}" in properties.get("ExecStart", "").split(" ; "):
+            overrides["vcpiadm-python.conf"] = f"ExecStart=\nExecStart={SERVICE_PYTHON} -I {SERVICE_ARGS}"
         if (properties.get("KillMode") != "mixed" or properties.get("SendSIGKILL") != "yes"
                 or properties.get("TimeoutStopUSec") in (None, "", "0", "infinity")):
             overrides["vcpiadm-stop.conf"] = "KillMode=mixed\nTimeoutStopSec=30s\nSendSIGKILL=yes"

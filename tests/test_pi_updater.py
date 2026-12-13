@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import configparser
 import os
 import runpy
 import shutil
@@ -188,6 +189,18 @@ class PiUpdaterTests(unittest.TestCase):
     def assert_revision(self, commit):
         self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), commit)
         self.assertEqual(self.git(self.root, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD")
+
+    def test_service_imports_the_provisioned_package_not_a_checkout_shadow(self):
+        self.install_checkout()
+        self.write(self.root / "vcpi.py", "print('shadow')\n")
+        self.write(self.root / "src/vcpi/__main__.py", "print('provisioned')\n")
+        unit = configparser.ConfigParser(strict=False)
+        unit.read(SCRIPT.parent / "rpi-build/services/payload.service")
+        _, *args = unit["Service"]["ExecStart"].split()
+        result = subprocess.check_output(
+            (self.root / ".venv/bin/python", *args), cwd=self.root, text=True,
+        )
+        self.assertEqual(result.strip(), "provisioned")
 
     def test_matching_stamps_do_not_mask_another_editable_checkout(self):
         self.install_checkout(legacy=True)
@@ -1044,6 +1057,8 @@ class ReadinessTests(unittest.TestCase):
         active = {
             "ExecCondition": self.script["SERVICE_GUARD"], "KillMode": "process",
             "TimeoutStopUSec": "infinity", "SendSIGKILL": "no",
+            "ExecStart": "{ path=/home/pi/vcpi/.venv/bin/python ; argv[]=/home/pi/vcpi/.venv/bin/python "
+                         "-m vcpi serve --socket /run/vcpi/vcpi.sock ; ignore_errors=no ; }",
         }
         installed = {}
 
@@ -1065,6 +1080,9 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(active["SendSIGKILL"], "yes")
         self.assertGreater(int(active["TimeoutStopUSec"].removesuffix("s")), 0)
         self.assertEqual(active["ExecCondition"], self.script["SERVICE_GUARD"])
+        unit = configparser.ConfigParser(strict=False)
+        unit.read(SCRIPT.parent / "rpi-build/services/payload.service")
+        self.assertEqual(active["ExecStart"], unit["Service"]["ExecStart"])
 
     def test_stop_policy_override_must_take_effect_before_recovery(self):
         settings = f"ExecCondition={self.script['SERVICE_GUARD']}\nKillMode=mixed\nSendSIGKILL=yes\n"
