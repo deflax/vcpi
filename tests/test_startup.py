@@ -568,6 +568,23 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(override.timeline.source, "beatstep")
         self.assertEqual(override.timeline.active_source, "internal")
 
+    def test_explicit_clock_source_applies_before_restored_beatstep_can_stop(self):
+        from vcpi.midi_ports import MidiPorts
+
+        self.session(clock_source="beatstep", connections={"beatstep_in": "Arturia BeatStep Pro"})
+        open_beatstep = MidiPorts.open_beatstep
+
+        def open_and_stop(ports, name, **kwargs):
+            open_beatstep(ports, name, **kwargs)
+            ports.beatstep.on_midi(([0xFC], 0))
+
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro")), \
+                patch.object(MidiPorts, "open_beatstep", open_and_stop):
+            host = self.boot("--clock-source", "internal")
+        self.assertEqual(host.midi.beatstep.input_port_name, "Arturia BeatStep Pro")
+        self.assertEqual(host.timeline.source, "internal")
+        self.assertTrue(host.timeline.running)
+
     def test_auto_controller_connection_is_dedicated_and_close_stays_closed(self):
         with patch.object(MidiHardware, "names", (*MidiHardware.names, "Arturia BeatStep Pro")):
             host = self.boot("--no-restore")

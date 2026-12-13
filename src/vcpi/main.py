@@ -113,6 +113,8 @@ def _boot_host(args) -> "VcpiCore":
         }
         if args.bpm is not None:
             host.timeline.bpm = args.bpm
+        if args.clock_source is not None:
+            host.timeline.select_source(args.clock_source)
         if not args.no_restore:
             try:
                 host.restore_session(skip_settings=overridden)
@@ -152,8 +154,6 @@ def _boot_host(args) -> "VcpiCore":
             except Exception as e:
                 logger.warning("MIDI Mix OUT startup failed: %s", e)
 
-        if args.clock_source is not None:
-            host.timeline.select_source(args.clock_source)
         if args.beatstep_input is not None:
             try:
                 host.midi.open_beatstep(args.beatstep_input)
