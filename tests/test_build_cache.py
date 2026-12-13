@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from build_native import native_build_directory
@@ -53,6 +54,30 @@ class RelocatedBuildTests(unittest.TestCase):
             copied_build = relocated / original_build.relative_to(original)
             self.assertEqual((copied_build / "CMakeCache.txt").read_bytes(), original_cache)
             self.assertEqual((original_build / "CMakeCache.txt").read_bytes(), original_cache)
+
+    def test_future_object_forces_offline_rebuild_without_discarding_dependencies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = Path(directory)
+            source = checkout / "src/engine"
+            source.mkdir(parents=True)
+            shutil.copyfile(ROOT / "build_native.py", checkout / "build_native.py")
+            build = native_build_directory(checkout)
+            dependency = build / "_deps/probe-src"
+            dependency.mkdir(parents=True)
+            (dependency / "value.h").write_text('#define VALUE "cached"\n')
+            (source / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.22)\nproject(probe C)\n"
+                "add_executable(cache_probe main.c)\n"
+                'target_include_directories(cache_probe PRIVATE "${CMAKE_BINARY_DIR}/_deps/probe-src")\n'
+            )
+            main = source / "main.c"
+            main.write_text('#include <stdio.h>\nint main(void) { puts("old"); }\n')
+            self.assertEqual(self.build(checkout), "old")
+            obj, = build.rglob("main.c.o")
+            future = time.time() + 3600
+            os.utime(obj, (future, future))
+            main.write_text('#include <stdio.h>\n#include "value.h"\nint main(void) { puts(VALUE); }\n')
+            self.assertEqual(self.build(checkout), "cached")
 
 
     @unittest.skipUnless(shutil.which("ninja"), "requires Ninja Multi-Config")

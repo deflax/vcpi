@@ -498,6 +498,22 @@ def prepare_native_cache(root, backup, *, restoring=False, departing=None, curre
     configure_fetch(root, build, base, offline=True)
 
 
+def invalidate_future_outputs(root, cutoff):
+    # Do this before switching files: even if the clock catches up during
+    # checkout, a newly published input must not predate a cached object.
+    # The target may be an older release without a clock-aware build script.
+    for directory, dirs, files in os.walk(root / "build/engine"):
+        dirs[:] = [name for name in dirs if not name.endswith(("-src", "-subbuild"))]
+        for name in files:
+            if name.endswith((".o", ".a")):
+                path = Path(directory) / name
+                if path.stat().st_mtime_ns > cutoff:
+                    path.unlink()
+    for binary in (root / "src/vcpi").glob(NATIVE_GLOB):
+        if binary.stat().st_mtime_ns > cutoff:
+            binary.unlink()
+
+
 def sync_native(root, backup, *, departing=None, current=None):
     package = root / "src/vcpi"
     saved = list((backup / "native").glob(NATIVE_GLOB)) if backup else []
@@ -508,7 +524,8 @@ def sync_native(root, backup, *, departing=None, current=None):
     for binary in package.glob(NATIVE_GLOB):
         binary.unlink()
     for binary in saved:
-        shutil.copy2(binary, package / binary.name)
+        # Publish at the Pi's current time, not the image builder's clock.
+        shutil.copy(binary, package / binary.name)
     # The system service runs the saved binary directly. A missing toolchain
     # or partial dependency cache only affects future incremental builds.
     try:
@@ -678,6 +695,7 @@ class Deployment:
                 service("stop")
             backup = (self.backups / state / "latest").resolve(strict=True)
             checkout_state = Checkout(root, backup)
+            invalidate_future_outputs(root, time.time_ns())
             checkout_state.install(reverse=True)
             sync_python(root)
             sync_native(root, backup)
@@ -727,11 +745,15 @@ class Deployment:
             # Persist the unique name before even creating the staging tree.
             self.mark_pending(f"preparing {checkout_state.stage.name}")
             checkout_state.stage.mkdir(mode=0o700)
+            # checkout-index timestamps the staged inputs, not the later
+            # hard links published by install().
+            cutoff = time.time_ns()
             checkout_state.prepare(current, target, backup, restore)
             # Persist the Git state, assets, session and native binary before
             # authorizing any changes to the checkout or runtime.
             os.sync()
             self.mark_pending(current)
+            invalidate_future_outputs(root, cutoff)
             checkout_state.install()
             sync_python(root)
             sync_native(root, restore, departing=backup, current=current)

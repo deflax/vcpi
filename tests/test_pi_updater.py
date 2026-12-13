@@ -823,6 +823,30 @@ print(bootstrap.with_name("version").read_text())
         self.assertEqual(subprocess.check_output([self.binary], text=True).strip(), "base")
 
     @unittest.skipUnless(shutil.which("cmake") and shutil.which("cc"), "requires CMake and C")
+    def test_skewed_image_and_rollback_do_not_shadow_new_sources(self):
+        self.install_native_probe()
+        build = self.script["native_build_dir"](self.root)
+        obj, = build.rglob("main.c.o")
+        dependency = build / "_deps/vendor-src/prebuilt.a"
+        self.write(dependency, "dependency")
+        future = time.time() + 3600
+        for artifact in (obj, self.binary, dependency):
+            os.utime(artifact, (future, future))
+        main = self.remote / "src/engine/main.c"
+        main.write_text('#include <stdio.h>\nint main(void) { puts("updated"); }\n')
+        target = self.commit("updated")
+        self.install.update(self.remote.as_uri(), target)
+        self.assertEqual(subprocess.check_output([self.binary], text=True).strip(), "updated")
+        os.utime(obj, (future, future))
+        self.install.rollback()
+        self.assertEqual(subprocess.check_output([self.binary], text=True).strip(), "base")
+        self.assertLess(self.binary.stat().st_mtime, future)
+        self.assertFalse(obj.exists())
+        self.assertEqual(dependency.read_text(), "dependency")
+        self.run_command(self.root / ".venv/bin/python", "build_native.py", cwd=self.root)
+        self.assertEqual(subprocess.check_output([self.binary], text=True).strip(), "base")
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("cc"), "requires CMake and C")
     def test_cmake_reuses_objects_and_builds_correctly_after_binary_restore(self):
         self.install_native_probe()
         engine = self.remote / "src/engine"

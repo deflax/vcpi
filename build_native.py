@@ -8,6 +8,7 @@ import platform
 import subprocess
 import shlex
 import sys
+import time
 
 
 OUTPUT_FRAGMENT_BYTES = 4096
@@ -56,17 +57,34 @@ def native_build_directory(root: Path) -> Path:
     return root / "build" / "engine" / target / checkout
 
 
+def _clock_skew(root, build):
+    now = time.time_ns()
+    if any(binary.stat().st_mtime_ns > now for binary in (root / "src/vcpi").glob("_vcpi_native*.so")):
+        return True
+    for directory, dirs, files in os.walk(build):
+        # FetchContent trees can dwarf the build itself. Never inspect the
+        # fetched sources or the separate download/configuration projects.
+        dirs[:] = [name for name in dirs if not name.endswith(("-src", "-subbuild"))]
+        for name in files:
+            if name.endswith((".o", ".a")) and (Path(directory) / name).stat().st_mtime_ns > now:
+                return True
+    return False
+
+
 def main():
     root = Path(__file__).resolve().parent
     build = native_build_directory(root)
     try:
+        # Let the generator clean its own outputs, not the fetched sources
+        # or CMake cache needed for an offline rebuild.
+        clean = ["--clean-first"] if _clock_skew(root, build) else []
         run_build_step([
             "cmake", "-S", str(root / "src" / "engine"), "-B", str(build),
             "-DCMAKE_BUILD_TYPE=Release", f"-DPython_EXECUTABLE={sys.executable}",
         ])
         # Large JUCE translation units can exhaust memory on small machines.
         jobs = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "2")
-        run_build_step(["cmake", "--build", str(build), "--config", "Release", "--parallel", jobs])
+        run_build_step(["cmake", "--build", str(build), "--config", "Release", *clean, "--parallel", jobs])
     except subprocess.CalledProcessError as error:
         return error.returncode if error.returncode > 0 else 1
     except OSError as error:
