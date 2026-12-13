@@ -103,6 +103,8 @@ class SignalCheckTests(unittest.TestCase):
         self.assertEqual(dict(state.stages)["Output"], "Stopped: closed")
 
     def test_mute_and_solo_block_the_focused_track_not_every_track(self):
+        self.engine.tracks[0] = InstrumentTrack("Keys", "", None, source_type="deck", solo=True, enabled=False)
+        self.assert_notice("No known blocker", "neutral")
         self.engine.tracks[9] = InstrumentTrack("Drums", "", None, source_type="deck", solo=True)
         self.track.muted = True
         self.assert_notice("Muted", "warning")

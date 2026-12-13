@@ -396,7 +396,10 @@ class FlowTests(unittest.TestCase):
             self.assertIn(reason, self.track_state())
             self.assertNotIn("eligible", self.track_state())
             setattr(self.track, field, original)
-        self.engine.tracks[1] = InstrumentTrack("Solo", "", PluginSnapshot(3), solo=True, source_type="vcv")
+        self.engine.tracks[1] = InstrumentTrack("Solo", "", PluginSnapshot(3), solo=True, enabled=False,
+                                                source_type="vcv")
+        self.assertEqual(self.track_state(), "eligible")
+        self.engine.tracks[1].enabled = True
         self.assertIn("solo-excluded", self.track_state())
         self.track.solo = True
         self.assertEqual(self.track_state(), "eligible")
@@ -424,6 +427,26 @@ class FlowTests(unittest.TestCase):
         rows = {row[0]: row[1:] for row in self.rows("audio")}
         self.assertEqual(rows["Headphone cue"][-1], "cue output disconnected")
         self.assertEqual(rows["Master output"][-1], "running")
+
+    def test_headphone_cue_warns_only_when_neither_tap_can_contribute(self):
+        self.track.muted = True
+        self.track.gain = 0
+        self.engine.tracks[1] = InstrumentTrack("Solo", "", PluginSnapshot(3), solo=True, source_type="vcv")
+        for enabled, master_gain, mix, silent in (
+            (False, 1, 0, True), (True, 0, 1, True), (False, 0, 0.5, True),
+            (False, 1, 0.5, False), (True, 0, 0.5, False), (True, 0, 0, False),
+        ):
+            with self.subTest(enabled=enabled, master_gain=master_gain, mix=mix):
+                self.track.enabled = enabled
+                self.engine.master_gain = master_gain
+                cue = CueStatus(route=AudioRoute("Phones", "ALSA"), armed=True, mix=mix)
+                self.host.outputs.cue.snapshot = lambda: cue
+                section = self.section("audio")
+                state, token = next((row[-1], tokens[-1])
+                                    for row, tokens in zip(section["rows"], section["cell_states"])
+                                    if row[0] == "Headphone cue")
+                self.assertEqual("silent" in state, silent)
+                self.assertEqual(token, "warning" if silent else "healthy")
 
     def test_mapping_targets_survive_muting_and_controller_disconnect(self):
         self.track.muted = True

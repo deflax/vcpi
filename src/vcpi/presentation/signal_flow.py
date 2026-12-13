@@ -321,15 +321,18 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
     elif health.cue_state == "off":
         cue_state, cue_token = "disarmed", "neutral"
     else:
-        focus, _ = host.track_focus.snapshot()
+        focus_available = False
         if cue.mix == 1:
             source = "master mix"
         else:
+            focus, _ = host.track_focus.snapshot()
+            focused = tracks[focus]
+            focus_available = focused is not None and focused.enabled and not focused.worker_failure
             source = f"{_target(tracks, focus)}; pre-fader"
         cue_state = f"{source}; level {_value(cue.level)}; mix {_value(cue.mix)}"
         cue_token = "healthy"
-        no_track = tracks[focus] is None or tracks[focus].worker_failure
-        if cue.level == 0 or (cue.mix == 0 and no_track):
+        master_available = cue.mix > 0 and master_gain != 0
+        if cue.level == 0 or not (focus_available or master_available):
             cue_state += "; silent"
             cue_token = "warning"
     audio_rows.append(["Headphone cue", cue_device, cue_state])

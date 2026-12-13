@@ -63,7 +63,7 @@ def output_health(host) -> OutputHealth:
 
 def first_solo(tracks) -> tuple[int, str] | None:
     return next(((number, track.name) for number, track in enumerate(tracks, 1)
-                 if track is not None and track.solo), None)
+                 if track is not None and track.enabled and track.solo), None)
 
 
 def deck_selection_failed(deck: dict) -> bool:
