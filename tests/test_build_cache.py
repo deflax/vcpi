@@ -1,4 +1,4 @@
-"""A copied checkout must build without reusing absolute-path CMake state."""
+"""Build caches stay private to a checkout and publish the selected target."""
 
 from pathlib import Path
 import os
@@ -13,18 +13,20 @@ from build_native import native_build_directory
 
 
 ROOT = Path(__file__).resolve().parents[1]
+PROBE_OUTPUT = 'file(GENERATE OUTPUT "native-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:cache_probe>")\n'
 
 
 @unittest.skipUnless(shutil.which("cmake") and shutil.which("cc"),
                      "requires CMake and a C compiler")
 class RelocatedBuildTests(unittest.TestCase):
     def build(self, checkout):
+        (checkout / "src/vcpi").mkdir(exist_ok=True)
         result = subprocess.run(
             [sys.executable, str(checkout / "build_native.py")], cwd=checkout,
             capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        executable = native_build_directory(checkout) / "cache_probe"
+        executable = checkout / "src/vcpi/cache_probe"
         return subprocess.check_output([str(executable)], text=True).strip()
 
     def test_copied_cache_is_preserved_and_relocated_source_is_compiled(self):
@@ -37,6 +39,7 @@ class RelocatedBuildTests(unittest.TestCase):
                 "cmake_minimum_required(VERSION 3.22)\n"
                 "project(cache_relocation C)\n"
                 "add_executable(cache_probe main.c)\n"
+                + PROBE_OUTPUT
             )
             (source / "main.c").write_text(
                 '#include <stdio.h>\nint main(void) { puts("original"); return 0; }\n'
@@ -69,6 +72,7 @@ class RelocatedBuildTests(unittest.TestCase):
                 "cmake_minimum_required(VERSION 3.22)\nproject(probe C)\n"
                 "add_executable(cache_probe main.c)\n"
                 'target_include_directories(cache_probe PRIVATE "${CMAKE_BINARY_DIR}/_deps/probe-src")\n'
+                + PROBE_OUTPUT
             )
             main = source / "main.c"
             main.write_text('#include <stdio.h>\nint main(void) { puts("old"); }\n')
@@ -79,6 +83,28 @@ class RelocatedBuildTests(unittest.TestCase):
             main.write_text('#include <stdio.h>\n#include "value.h"\nint main(void) { puts(VALUE); }\n')
             self.assertEqual(self.build(checkout), "cached")
 
+    def test_up_to_date_cache_republishes_over_another_architecture_atomically(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = Path(directory)
+            source = checkout / "src/engine"
+            source.mkdir(parents=True)
+            shutil.copyfile(ROOT / "build_native.py", checkout / "build_native.py")
+            (source / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.22)\nproject(probe C)\n"
+                "add_executable(cache_probe main.c)\n" + PROBE_OUTPUT
+            )
+            (source / "main.c").write_text('#include <stdio.h>\nint main(void) { puts("local"); }\n')
+            self.assertEqual(self.build(checkout), "local")
+            linked = Path((native_build_directory(checkout) / "native-Release.txt").read_text())
+            linked_at = linked.stat().st_mtime_ns
+            published = checkout / "src/vcpi/cache_probe"
+            foreign = b"x" * linked.stat().st_size
+            published.write_bytes(foreign)
+            os.utime(published, ns=(linked_at, linked_at))
+            with published.open("rb") as running_daemon:
+                self.assertEqual(self.build(checkout), "local")
+                self.assertEqual(running_daemon.read(), foreign)
+            self.assertEqual(linked.stat().st_mtime_ns, linked_at)
 
     @unittest.skipUnless(shutil.which("ninja"), "requires Ninja Multi-Config")
     def test_multi_config_build_produces_release_artifact(self):
@@ -86,12 +112,14 @@ class RelocatedBuildTests(unittest.TestCase):
             checkout = Path(directory)
             source = checkout / "src" / "engine"
             source.mkdir(parents=True)
+            (checkout / "src/vcpi").mkdir()
             shutil.copy2(ROOT / "build_native.py", checkout / "build_native.py")
             (source / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 3.22)\n"
                 "project(config_probe NONE)\n"
                 'add_custom_target(config_probe ALL COMMAND "${CMAKE_COMMAND}" '
                 '-E touch "${CMAKE_BINARY_DIR}/built-$<CONFIG>")\n'
+                'file(GENERATE OUTPUT "native-$<CONFIG>.txt" CONTENT "${CMAKE_BINARY_DIR}/built-$<CONFIG>")\n'
             )
             result = subprocess.run(
                 [sys.executable, str(checkout / "build_native.py")], cwd=checkout,
@@ -99,7 +127,7 @@ class RelocatedBuildTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue((native_build_directory(checkout) / "built-Release").is_file())
+            self.assertTrue((checkout / "src/vcpi/built-Release").is_file())
             self.assertFalse((native_build_directory(checkout) / "built-Debug").exists())
 
 

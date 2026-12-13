@@ -73,7 +73,8 @@ def _build(root: Path, venv: Path, lock_fd: int):
             raise OSError(ctypes.get_errno(), "Cannot supervise native build")
 
     command = [venv / "bin/python", "-I", root / "build_native.py"]
-    with subprocess.Popen(command, pass_fds=(lock_fd,), start_new_session=True) as build:
+    env = {**os.environ, "VCPI_NATIVE_LOCK_FD": str(lock_fd)}
+    with subprocess.Popen(command, pass_fds=(lock_fd,), env=env, start_new_session=True) as build:
         code = build.wait()
         if sys.platform == "linux":
             while True:

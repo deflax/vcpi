@@ -10,9 +10,13 @@ For the runtime architecture, source layout, and focused regression tests, see t
 See [startup and configuration](startup.md#manual-setup) for the manual build
 and [macOS SDK troubleshooting](startup.md#macos-sdk-troubleshooting).
 
-CMake places the `_vcpi_native` extension in `src/vcpi`. The build cache lives at
-`build/engine/<platform-architecture-python-abi>/<checkout-id>/`, where the
-checkout ID is derived from the resolved checkout path. Moving or copying a
+CMake links `_vcpi_native` in the build cache at
+`build/engine/<platform-architecture-python-abi>/<checkout-id>/`. After a
+successful build, `build_native.py` atomically publishes the selected extension
+in `src/vcpi` under the checkout lock. Run the wrapper even when switching back
+to an architecture you have already built.
+
+The checkout ID is derived from the resolved checkout path. Moving or copying a
 checkout selects a fresh cache rather than reusing incompatible absolute
 CMake paths. Existing caches are left untouched, and the first build at the new
 location may download the pinned build dependencies again.

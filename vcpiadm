@@ -7,6 +7,7 @@ import ctypes
 import errno
 import fcntl
 import filecmp
+from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
@@ -39,7 +40,7 @@ def run(*args, cwd=None):
     subprocess.run(args, cwd=cwd, check=True)
 
 
-def _supervise(args, cwd, mask):
+def _supervise(args, cwd, mask, options):
     # Keep a copy of the transaction's open lock descriptions outside both
     # vcpiadm and the installer. pip/build scripts close inherited descriptors
     # when spawning tools, and may exit before those tools finish writing.
@@ -54,7 +55,7 @@ def _supervise(args, cwd, mask):
             PR_SET_CHILD_SUBREAPER = 36
             if prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
                 raise OSError(ctypes.get_errno(), "Cannot supervise installer")
-        code = subprocess.call(args, cwd=cwd)
+        code = subprocess.call(args, cwd=cwd, **options)
         while True:
             try:
                 _, status = os.wait()
@@ -68,14 +69,14 @@ def _supervise(args, cwd, mask):
         os._exit(code if code >= 0 else 128 - code)
 
 
-def run_installer(*args, cwd):
+def run_installer(*args, cwd, **options):
     # A handled interrupt must not start in-process rollback while the
     # installer is still writing, either.
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
     try:
         pid = os.fork()
         if pid == 0:
-            _supervise(args, cwd, mask)
+            _supervise(args, cwd, mask, options)
         _, status = os.waitpid(pid, 0)
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
@@ -540,7 +541,7 @@ def invalidate_future_outputs(root, cutoff):
     for directory, dirs, files in os.walk(root / "build/engine"):
         dirs[:] = [name for name in dirs if not name.endswith(("-src", "-subbuild"))]
         for name in files:
-            if name.endswith((".o", ".a")):
+            if name.endswith((".o", ".a")) or fnmatchcase(name, NATIVE_GLOB):
                 path = Path(directory) / name
                 if path.stat().st_mtime_ns > cutoff:
                     path.unlink()
@@ -549,12 +550,13 @@ def invalidate_future_outputs(root, cutoff):
             binary.unlink()
 
 
-def sync_native(root, backup, *, departing=None, current=None):
+def sync_native(root, backup, lock_fd, *, departing=None, current=None):
     package = root / "src/vcpi"
     saved = list((backup / "native").glob(NATIVE_GLOB)) if backup else []
     if not saved:
         prepare_native_cache(root, backup, departing=departing, current=current)
-        run_installer(root / ".venv/bin/python", "build_native.py", cwd=root)
+        run_installer(root / ".venv/bin/python", "build_native.py", cwd=root,
+                      pass_fds=(lock_fd,), env={**os.environ, "VCPI_NATIVE_LOCK_FD": str(lock_fd)})
         return
     for binary in package.glob(NATIVE_GLOB):
         binary.unlink()
@@ -639,6 +641,7 @@ class Deployment:
             build.mkdir(exist_ok=True)
             with (build / ".vcpi-native.lock").open("a") as native:
                 fcntl.flock(native, fcntl.LOCK_EX)
+                self.native_lock_fd = native.fileno()
                 with (venv / ".vcpi-bootstrap.lock").open("a") as bootstrap:
                     fcntl.flock(bootstrap, fcntl.LOCK_EX)
                     yield root
@@ -733,7 +736,7 @@ class Deployment:
             restore_python(root, checkout_state.stage)
             invalidate_future_outputs(root, time.time_ns())
             checkout_state.install(reverse=True)
-            sync_native(root, backup)
+            sync_native(root, backup, self.native_lock_fd)
             self.restore_session(backup)
         try:
             self.start_and_verify()
@@ -791,7 +794,7 @@ class Deployment:
             invalidate_future_outputs(root, cutoff)
             checkout_state.install()
             sync_python(root, checkout_state.stage)
-            sync_native(root, restore, departing=backup, current=current)
+            sync_native(root, restore, self.native_lock_fd, departing=backup, current=current)
             if restore is not None:
                 self.restore_session(restore)
             # Even a failed or interrupted start may have launched the daemon.

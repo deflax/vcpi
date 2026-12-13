@@ -47,7 +47,7 @@ def status(timeout):
     assert deployment.pending.exists() and deployment.can_start()
     if action == "readiness":
         os._exit(76)
-def command(*args, cwd=None):
+def command(*args, cwd=None, **options):
     if args == ("sudo", "-v"):
         return
     if args[-1] == "build_native.py":
@@ -159,7 +159,7 @@ class PiUpdaterTests(unittest.TestCase):
         version = self.root / "src/vcpi/version"
         self.actions.append((action, version.read_text() if version.exists() else None))
 
-    def run_command(self, *args, cwd=None):
+    def run_command(self, *args, cwd=None, **options):
         if args == ("sudo", "-v"):
             return
         if args[0] == "cmake":
@@ -177,7 +177,7 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertEqual(args[1:], ("build_native.py",))
         self.builds.append(self.version())
         if self.real_build:
-            subprocess.run(args, cwd=cwd, check=True, capture_output=True)
+            subprocess.run(args, cwd=cwd, check=True, capture_output=True, **options)
         else:
             self.write(self.binary, self.version())
         if self.version() == self.fail_build:
@@ -859,8 +859,8 @@ script.chmod(0o755)
         self.write(engine / "CMakeLists.txt",
                    "cmake_minimum_required(VERSION 3.22)\nproject(probe C)\n"
                    "add_executable(probe main.c)\n"
-                   "set_target_properties(probe PROPERTIES OUTPUT_NAME _vcpi_native_probe.so "
-                   'RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../vcpi")\n')
+                   "set_target_properties(probe PROPERTIES OUTPUT_NAME _vcpi_native_probe.so)\n"
+                   'file(GENERATE OUTPUT "native-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:probe>")\n')
         self.write(engine / "main.c", '#include <stdio.h>\nint main(void) { puts("base"); }\n')
         self.base = self.commit("native base")
         self.install_checkout()
@@ -890,7 +890,8 @@ script.chmod(0o755)
         dependency = build / "_deps/vendor-src/prebuilt.a"
         self.write(dependency, "dependency")
         future = time.time() + 3600
-        for artifact in (obj, self.binary, dependency):
+        cached = Path((build / "native-Release.txt").read_text())
+        for artifact in (obj, self.binary, cached, dependency):
             os.utime(artifact, (future, future))
         main = self.remote / "src/engine/main.c"
         main.write_text('#include <stdio.h>\nint main(void) { puts("updated"); }\n')
@@ -898,10 +899,12 @@ script.chmod(0o755)
         self.install.update(self.remote.as_uri(), target)
         self.assertEqual(subprocess.check_output([self.binary], text=True).strip(), "updated")
         os.utime(obj, (future, future))
+        os.utime(cached, (future, future))
         self.install.rollback()
         self.assertEqual(subprocess.check_output([self.binary], text=True).strip(), "base")
         self.assertLess(self.binary.stat().st_mtime, future)
         self.assertFalse(obj.exists())
+        self.assertFalse(cached.exists())
         self.assertEqual(dependency.read_text(), "dependency")
         self.run_command(self.root / ".venv/bin/python", "build_native.py", cwd=self.root)
         self.assertEqual(subprocess.check_output([self.binary], text=True).strip(), "base")
@@ -940,7 +943,7 @@ script.chmod(0o755)
         self.write(engine / "main.c", '#include <stdio.h>\n#include "value.h"\n'
                                       'int main(void) { puts(VALUE); }\n')
 
-        def revision(value):
+        def revision(value, *, legacy=False):
             self.write(dependency / "value.h", f'#define VALUE "{value}"\n')
             self.git(dependency, "add", "value.h")
             self.git(dependency, "commit", "-qm", value)
@@ -953,8 +956,10 @@ script.chmod(0o755)
                        f'FetchContent_Declare(dep GIT_REPOSITORY "{dependency.as_uri()}" GIT_TAG pin-{pin})\n'
                        "FetchContent_MakeAvailable(dep)\nadd_executable(probe main.c)\n"
                        'target_include_directories(probe PRIVATE "${dep_SOURCE_DIR}")\n'
-                       "set_target_properties(probe PROPERTIES OUTPUT_NAME _vcpi_native_probe.so "
-                       'RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../vcpi")\n')
+                       "set_target_properties(probe PROPERTIES OUTPUT_NAME _vcpi_native_probe.so)\n"
+                       + ('set_target_properties(probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY '
+                          '"${CMAKE_CURRENT_SOURCE_DIR}/../vcpi")\n' if legacy else
+                          'file(GENERATE OUTPUT "native-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:probe>")\n'))
             return self.commit(value)
 
         self.base = revision("one")
@@ -975,7 +980,7 @@ if __name__ == "__main__":
     subprocess.run(["cmake", "-S", "src/engine", "-B", build], check=True)
     subprocess.run(["cmake", "--build", build], check=True)
 """)
-        three = revision("three")
+        three = revision("three", legacy=True)
         self.install.update(self.remote.as_uri(), two)
 
         def assert_program(value):

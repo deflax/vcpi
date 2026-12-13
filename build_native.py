@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Build the native audio extension for this interpreter and platform."""
 
+from contextlib import contextmanager
+import fcntl
+import filecmp
 from pathlib import Path
 import hashlib
 import os
 import platform
 import subprocess
 import shlex
+import shutil
 import sys
+import tempfile
 import time
 
 
@@ -20,11 +25,11 @@ def _write_build_fragment(fragment):
     sys.stdout.flush()
 
 
-def run_build_step(command):
+def run_build_step(command, *, pass_fds=()):
     """Run a build step, streaming prefixed output regardless of logging level."""
     pending = bytearray()
     with subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, pass_fds=pass_fds
     ) as process:
         while chunk := process.stdout.read(OUTPUT_FRAGMENT_BYTES):
             pending.extend(chunk)
@@ -57,34 +62,68 @@ def native_build_directory(root: Path) -> Path:
     return root / "build" / "engine" / target / checkout
 
 
-def _clock_skew(root, build):
+def _clock_skew(build):
     now = time.time_ns()
-    if any(binary.stat().st_mtime_ns > now for binary in (root / "src/vcpi").glob("_vcpi_native*.so")):
-        return True
     for directory, dirs, files in os.walk(build):
         # FetchContent trees can dwarf the build itself. Never inspect the
         # fetched sources or the separate download/configuration projects.
         dirs[:] = [name for name in dirs if not name.endswith(("-src", "-subbuild"))]
         for name in files:
-            if name.endswith((".o", ".a")) and (Path(directory) / name).stat().st_mtime_ns > now:
+            if name.endswith((".o", ".a", ".so")) and (Path(directory) / name).stat().st_mtime_ns > now:
                 return True
     return False
+
+
+@contextmanager
+def _checkout_lock(root):
+    path = root / "build/.vcpi-native.lock"
+    inherited = os.environ.pop("VCPI_NATIVE_LOCK_FD", None)
+    if inherited is None:
+        path.parent.mkdir(exist_ok=True)
+        lock = path.open("a")
+    else:
+        lock = os.fdopen(int(inherited), "a")
+    with lock:
+        if not os.path.samefile(lock.fileno(), path):
+            raise OSError("Native build lock belongs to a different checkout")
+        # Never wait on an older updater which already holds the lock but
+        # does not pass its descriptor to this script.
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise OSError("Checkout busy; retry after the current build or update, "
+                          "or install the current vcpiadm") from None
+        yield lock.fileno()
+
+
+def _publish(root, build):
+    artifact = Path((build / "native-Release.txt").read_text())
+    destination = root / "src/vcpi" / artifact.name
+    if destination.exists() and filecmp.cmp(artifact, destination, shallow=False):
+        return
+    # Never overwrite the inode mapped by a running daemon.
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        staged = Path(tmp) / artifact.name
+        shutil.copy(artifact, staged)
+        staged.replace(destination)
 
 
 def main():
     root = Path(__file__).resolve().parent
     build = native_build_directory(root)
     try:
-        # Let the generator clean its own outputs, not the fetched sources
-        # or CMake cache needed for an offline rebuild.
-        clean = ["--clean-first"] if _clock_skew(root, build) else []
-        run_build_step([
-            "cmake", "-S", str(root / "src" / "engine"), "-B", str(build),
-            "-DCMAKE_BUILD_TYPE=Release", f"-DPython_EXECUTABLE={sys.executable}",
-        ])
-        # Large JUCE translation units can exhaust memory on small machines.
-        jobs = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "2")
-        run_build_step(["cmake", "--build", str(build), "--config", "Release", *clean, "--parallel", jobs])
+        with _checkout_lock(root) as lock_fd:
+            # Clean only generator outputs, preserving offline dependencies.
+            clean = ["--clean-first"] if _clock_skew(build) else []
+            run_build_step([
+                "cmake", "-S", str(root / "src" / "engine"), "-B", str(build),
+                "-DCMAKE_BUILD_TYPE=Release", f"-DPython_EXECUTABLE={sys.executable}",
+            ], pass_fds=(lock_fd,))
+            # Large JUCE translation units can exhaust memory on small machines.
+            jobs = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "2")
+            run_build_step(["cmake", "--build", str(build), "--config", "Release",
+                            *clean, "--parallel", jobs], pass_fds=(lock_fd,))
+            _publish(root, build)
     except subprocess.CalledProcessError as error:
         return error.returncode if error.returncode > 0 else 1
     except OSError as error:
