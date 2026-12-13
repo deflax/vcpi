@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import os
 import runpy
 import shutil
 import socket
@@ -12,6 +13,7 @@ import time
 from typing import Any
 import unittest
 from unittest.mock import patch
+import venv
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "vcpiadm"
@@ -92,6 +94,7 @@ class PiUpdaterTests(unittest.TestCase):
         self.write(self.remote / ".gitignore", ".venv/\nbuild/\n*.so\nsessions/*.json\n")
         self.write(self.remote / "requirements.txt", "base-deps\n")
         self.write(self.remote / "pyproject.toml", "[build-system]\n")
+        self.write(self.remote / "src/vcpi/__init__.py", "")
         self.write(self.remote / "patches/voice.pd", "stock patch")
         self.write(self.remote / "patches/drums.pd", "stock drums")
         self.base = self.commit("base")
@@ -124,8 +127,11 @@ class PiUpdaterTests(unittest.TestCase):
         return self.git(self.remote, "rev-parse", "HEAD")
 
     def provision(self):
-        (self.root / ".venv/bin").mkdir(parents=True)
-        (self.root / ".venv/bin/python").symlink_to(sys.executable)
+        env = self.root / ".venv"
+        venv.EnvBuilder(symlinks=True).create(env)
+        self.site, = env.glob("lib/python*/site-packages")
+        self.editable = self.site / "vcpi.pth"
+        self.editable.write_text(f"{self.root / 'src'}\n")
         for name in self.script["PACKAGE_INPUTS"]:
             shutil.copyfile(self.root / name, self.root / ".venv" / f".vcpi-{name}")
         self.write(self.binary, self.version())
@@ -164,8 +170,9 @@ class PiUpdaterTests(unittest.TestCase):
             return
         self.assertEqual(args[0], self.root / ".venv/bin/python")
         self.assertEqual(cwd, self.root)
-        if args[1:] == ("-m", "pip", "install", "-e", "."):
+        if args[1:] == ("-I", "-m", "pip", "install", "-e", "."):
             self.installs.append((self.root / "requirements.txt").read_text())
+            self.editable.write_text(f"{cwd / 'src'}\n")
             return
         self.assertEqual(args[1:], ("build_native.py",))
         self.builds.append(self.version())
@@ -179,6 +186,24 @@ class PiUpdaterTests(unittest.TestCase):
     def assert_revision(self, commit):
         self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), commit)
         self.assertEqual(self.git(self.root, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD")
+
+    def test_matching_stamps_do_not_mask_another_editable_checkout(self):
+        self.install_checkout(legacy=True)
+        self.editable.write_text(f"{self.remote / 'src'}\n")
+        target = self.commit("python only")
+        with patch.dict(os.environ, PYTHONPATH=str(self.root / "src")):
+            self.install.update(self.remote.as_uri(), target)
+        self.assertEqual(self.installs, ["base-deps\n"])
+        self.assertEqual(Path(self.editable.read_text().strip()), self.root / "src")
+
+    def test_shadowed_install_is_not_marked_current(self):
+        self.install_checkout()
+        self.write(self.site / "vcpi/__init__.py", "")
+        with self.assertRaisesRegex(RuntimeError, "still cannot find vcpi"):
+            self.script["sync_python"](self.root)
+        self.assertEqual(self.installs, ["base-deps\n"])
+        for name in self.script["PACKAGE_INPUTS"]:
+            self.assertFalse((self.root / ".venv" / f".vcpi-{name}").exists())
 
     def test_select_tag_and_sha_then_restore_each_revision_offline(self):
         self.install_checkout(legacy=True)
@@ -238,11 +263,13 @@ Path("src/vcpi/_vcpi_native_probe.so").write_text("late write")
 """
         if name == "pip.py":
             self.write(self.remote / "requirements.txt", "target-deps\n")
-        elif sys.platform == "linux":
-            # The build wrapper exits, but a compiler with no inherited
-            # updater descriptors is still writing to the installation.
-            writer = f"import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', {writer!r}])"
-        self.write(self.remote / name, writer)
+            self.write(self.site / name, writer)
+        else:
+            if sys.platform == "linux":
+                # The build wrapper exits, but a compiler with no inherited
+                # updater descriptors is still writing to the installation.
+                writer = f"import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', {writer!r}])"
+            self.write(self.remote / name, writer)
         target = self.commit("target")
         updater = subprocess.Popen(
             (sys.executable, "-c", CRASH_DRIVER, str(SCRIPT), str(self.home), target, "installer"),
@@ -397,18 +424,13 @@ Path("src/vcpi/_vcpi_native_probe.so").write_text("late write")
         broken = self.commit("broken")
         self.fail_build = "broken"
         venv = self.root / ".venv"
-        (venv / "pyvenv.cfg").touch()
-        python = venv / "bin/python"
-        python.unlink()
-        python.write_text(f"#!{sys.executable}\n" + """\
+        client_driver = """\
 from pathlib import Path
-import sys
-root = Path(__file__).parents[2]
-if sys.argv[-1] != "check":
-    sys.exit("client tried to install during update")
-print((root / "src/vcpi/version").read_text())
-""")
-        python.chmod(0o755)
+import runpy, sys
+bootstrap = Path(sys.argv.pop(1))
+runpy.run_path(str(bootstrap))["main"]()
+print(bootstrap.with_name("version").read_text())
+"""
         checkout = self.script["Checkout"]
         publish = checkout.install
 
@@ -417,7 +439,7 @@ print((root / "src/vcpi/version").read_text())
             publish(state, reverse=reverse)
             if not reverse:
                 client = subprocess.Popen(
-                    [sys.executable, "-I", self.install.live / bootstrap, "prepare", venv],
+                    [sys.executable, "-I", "-c", client_driver, self.install.live / bootstrap, "prepare", venv],
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                 )
                 self.addCleanup(client.wait)
@@ -718,6 +740,7 @@ print((root / "src/vcpi/version").read_text())
 
     def test_image_snapshot_can_be_restored_without_relocating_it(self):
         self.write(self.root / "src/vcpi/version", "locally edited image")
+        self.write(self.root / "src/vcpi/__init__.py", "")
         self.write(self.root / ".vcpi-revision", self.base + "\n")
         self.write(self.root / "requirements.txt", "base-deps\n")
         self.write(self.root / "pyproject.toml", "[build-system]\n")

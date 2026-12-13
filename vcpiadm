@@ -179,14 +179,31 @@ def sync_directory(path):
 
 def sync_python(root):
     venv = root / ".venv"
+    python = venv / "bin/python"
+    if not (venv / "pyvenv.cfg").is_file():
+        raise RuntimeError(f"No provisioned Python environment at {venv}")
+    # The standalone updater must also work with revisions predating the
+    # launcher check. Ignore PYTHONPATH and the calling directory, as it does.
+    check = """\
+from importlib.util import find_spec
+from pathlib import Path
+import sys
+spec = find_spec("vcpi")
+expected = Path.cwd() / "src/vcpi/__init__.py"
+sys.exit(0 if spec and spec.origin and Path(spec.origin).resolve() == expected else 1)
+"""
+    probe = (python, "-I", "-c", check)
     inputs = [(root / name, venv / f".vcpi-{name}") for name in PACKAGE_INPUTS]
-    if all(saved.is_file() and source.read_bytes() == saved.read_bytes() for source, saved in inputs):
+    if (all(saved.is_file() and source.read_bytes() == saved.read_bytes() for source, saved in inputs)
+            and subprocess.run(probe, cwd=root).returncode == 0):
         return
     # Don't trust the old markers if pip gets interrupted halfway through.
     for _, saved in inputs:
         saved.unlink(missing_ok=True)
     sync_directory(venv)
-    run_installer(venv / "bin/python", "-m", "pip", "install", "-e", ".", cwd=root)
+    run_installer(python, "-I", "-m", "pip", "install", "-e", ".", cwd=root)
+    if subprocess.run(probe, cwd=root).returncode:
+        raise RuntimeError(f"After installation, {python} still cannot find vcpi in {root / 'src'}")
     for source, saved in inputs:
         shutil.copyfile(source, saved)
 

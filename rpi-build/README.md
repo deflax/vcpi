@@ -294,9 +294,11 @@ on an offline-ready image. When the CMake definitions change, it keeps a
 separate dependency tree so the old one still works on rollback. Regular
 startup and incremental builds use the prepared sources without fetching.
 Budget disk space for those cached dependencies. The updater also refreshes
-Python dependencies when `pyproject.toml` or `requirements.txt` changes. Plan
-for downtime while the build runs. The default HTTPS remote needs no SSH key;
-a private repository requires credentials.
+Python dependencies when `pyproject.toml` or `requirements.txt` changes, or
+if the virtual environment no longer points to this checkout. It verifies
+the package location before starting the service. Plan for downtime while
+the build runs. The default HTTPS remote needs no SSH key; a private
+repository requires credentials.
 
 Before leaving a revision, `vcpiadm` saves the native binary, automatic session
 (`~/.config/vcpi/session.json`), and local assets under
