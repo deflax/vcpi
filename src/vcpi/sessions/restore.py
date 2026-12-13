@@ -38,6 +38,8 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
     try:
         # Retire the old bank's gates before any replacement becomes visible.
         host.sequencer.stop()
+        # Retire an outgoing BeatStep clock before it can override the saved BPM.
+        pending_inputs = host.midi.retire_for_restore(plan.connections, plan.skip_settings)
         # A local tempo must never be published to the outgoing Link session.
         restore_link = "link" not in plan.skip_settings
         if restore_link and not plan.link_enabled:
@@ -66,7 +68,6 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
         _restore_routing(host, plan.routing)
         errors.extend(host.sequencer.restore(plan.sequences))
         host.track_focus.select(plan.focus)
-        pending_inputs = host.midi.retire_for_restore(plan.connections, plan.skip_settings)
         if start_audio and "output" not in plan.skip_settings:
             warnings.extend(host.outputs.resume())
     except Exception as exc:

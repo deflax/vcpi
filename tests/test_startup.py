@@ -751,6 +751,27 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(override.timeline.source, "beatstep")
         self.assertEqual(override.timeline.active_source, "internal")
 
+    def test_loading_session_that_disables_beatstep_restores_its_saved_tempo(self):
+        port = "Arturia BeatStep Pro"
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, port)):
+            host = self.boot("--no-restore", "--beatstep-input", port)
+            host._stop_deck_clock()
+            timeline = host.timeline
+            now = timeline.snapshot().time
+            with patch.object(timeline, "_clock", side_effect=lambda: now):
+                timeline.stop()
+                for _ in range(32):
+                    now += 60 / 144 / 24
+                    timeline.midi_message([0xF8], now)
+                self.assertEqual(timeline.active_source, "beatstep")
+                self.assertAlmostEqual(timeline.bpm, 144, delta=0.01)
+
+                self.session(bpm=95, clock_source="auto", connections={"beatstep_in": ""})
+                self.assertEqual(host.restore_session(start_audio=False).errors, ())
+                self.assertIsNone(host.midi.beatstep.input_port_name)
+                self.assertEqual(timeline.active_source, "internal")
+                self.assertEqual(timeline.bpm, 95)
+
     def test_explicit_clock_source_applies_before_restored_beatstep_can_stop(self):
         from vcpi.midi_ports import MidiPorts
 
