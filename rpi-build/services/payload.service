@@ -17,8 +17,10 @@ StandardOutput=journal+console
 StandardError=journal+console
 Restart=always
 RestartSec=10s
-KillMode=process
-TimeoutSec=infinity
+# Let the daemon save the session and shut down its audio owners first.
+KillMode=mixed
+TimeoutStopSec=30s
+SendSIGKILL=yes
 
 [Install]
 WantedBy=multi-user.target

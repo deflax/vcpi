@@ -284,10 +284,12 @@ vcpiadm --repo https://github.com/<owner>/vcpi.git <tag-or-commit>
 vcpiadm --rollback
 ```
 
-On older images, the installed updater adds a systemd drop-in before the first
-switch to protect startup during updates. Keep `/usr/local/bin/vcpiadm` installed:
-`payload.service` uses it to check the update journal without loading the
-application or its virtual environment.
+On older images, the installed updater adds systemd drop-ins as needed before
+switching or recovering. Startup is guarded by the update journal, and a stop
+gives the daemon 30 seconds to save its session and shut down its workers before
+systemd kills remaining processes. Forced shutdown can lose unsaved changes.
+Keep `/usr/local/bin/vcpiadm` installed: `payload.service` uses it to check the
+journal without loading the application or its virtual environment.
 
 The first visit to a revision fetches it if needed, stops `payload.service`,
 and checks it out in place with a detached HEAD. The updater reuses the

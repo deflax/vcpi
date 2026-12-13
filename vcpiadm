@@ -92,23 +92,34 @@ def service(action):
 def ensure_service_guard(*, recovering=False):
     # Older images upgrade vcpiadm independently of both the checkout and
     # the system unit. Keep any local unit customizations in place.
-    def active():
-        return SERVICE_GUARD in subprocess.check_output(
-            ("systemctl", "show", "-p", "ExecCondition", "--value", "payload.service"), text=True,
+    def missing():
+        settings = subprocess.check_output(
+            ("systemctl", "show", "-p", "ExecCondition,KillMode,TimeoutStopUSec,SendSIGKILL",
+             "payload.service"), text=True,
         )
+        properties = dict(line.split("=", 1) for line in settings.splitlines() if "=" in line)
+        overrides = {}
+        if SERVICE_GUARD not in properties.get("ExecCondition", ""):
+            overrides["vcpiadm.conf"] = f"ExecCondition={SERVICE_GUARD}"
+        if (properties.get("KillMode") != "mixed" or properties.get("SendSIGKILL") != "yes"
+                or properties.get("TimeoutStopUSec") in (None, "", "0", "infinity")):
+            overrides["vcpiadm-stop.conf"] = "KillMode=mixed\nTimeoutStopSec=30s\nSendSIGKILL=yes"
+        return overrides
 
     if not recovering:
         # A checkout-local invocation must not install a condition that an
         # old or absent standalone updater cannot evaluate on the next boot.
         run(*SERVICE_GUARD.split())
-    if not active():
+    overrides = missing()
+    if overrides:
         with tempfile.TemporaryDirectory() as tmp:
-            drop_in = Path(tmp) / "vcpiadm.conf"
-            drop_in.write_text(f"[Service]\nExecCondition={SERVICE_GUARD}\n")
-            run("sudo", "install", "-Dm0644", drop_in, "/etc/systemd/system/payload.service.d/vcpiadm.conf")
+            for name, settings in overrides.items():
+                drop_in = Path(tmp) / name
+                drop_in.write_text(f"[Service]\n{settings}\n")
+                run("sudo", "install", "-Dm0644", drop_in, f"/etc/systemd/system/payload.service.d/{name}")
         run("sudo", "systemctl", "daemon-reload")
-        if not active():
-            raise RuntimeError("Cannot enable the payload.service update guard")
+        if missing():
+            raise RuntimeError("Cannot enable the payload.service startup guard and bounded shutdown")
 
 
 def git(root, *args):

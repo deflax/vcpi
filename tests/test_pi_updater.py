@@ -1010,6 +1010,39 @@ class ReadinessTests(unittest.TestCase):
         self.home = Path(temp.name)
         self.script = runpy.run_path(str(SCRIPT))["main"].__globals__
 
+    def test_recovery_upgrades_unbounded_shutdown_even_when_start_is_guarded(self):
+        active = {
+            "ExecCondition": self.script["SERVICE_GUARD"], "KillMode": "process",
+            "TimeoutStopUSec": "infinity", "SendSIGKILL": "no",
+        }
+        installed = {}
+
+        def show(*args, **kwargs):
+            return "".join(f"{key}={value}\n" for key, value in active.items())
+
+        def run(*args):
+            if args[:2] == ("sudo", "install"):
+                for setting in Path(args[-2]).read_text().splitlines():
+                    if "=" in setting:
+                        key, value = setting.split("=", 1)
+                        installed[key.replace("TimeoutStopSec", "TimeoutStopUSec")] = value
+            elif args == ("sudo", "systemctl", "daemon-reload"):
+                active.update(installed)
+
+        with patch.object(subprocess, "check_output", show), patch.dict(self.script, run=run):
+            self.script["ensure_service_guard"](recovering=True)
+        self.assertEqual(active["KillMode"], "mixed")
+        self.assertEqual(active["SendSIGKILL"], "yes")
+        self.assertGreater(int(active["TimeoutStopUSec"].removesuffix("s")), 0)
+        self.assertEqual(active["ExecCondition"], self.script["SERVICE_GUARD"])
+
+    def test_stop_policy_override_must_take_effect_before_recovery(self):
+        settings = f"ExecCondition={self.script['SERVICE_GUARD']}\nKillMode=mixed\nSendSIGKILL=yes\n"
+        with (patch.object(subprocess, "check_output", return_value=settings + "TimeoutStopUSec=infinity\n"),
+              patch.dict(self.script, run=lambda *args: None)):
+            with self.assertRaisesRegex(RuntimeError, "bounded shutdown"):
+                self.script["ensure_service_guard"](recovering=True)
+
     def test_readiness_waits_for_status_not_just_socket_or_banner(self):
         path = str(self.home / "test.sock")
 
