@@ -580,6 +580,33 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertGreater(status["position"], start + 0.4)
         self.assertLess(status["position"], start + 2)
 
+    def test_synced_cue_inside_each_loop_wrap_fade_finishes_on_that_pass(self):
+        self.frames = 128
+        start = 1.25
+        cue = start + 0.0025  # Halfway through the 5 ms wrap fade.
+        deck = self.deck([self.percussion("cue-at-seam")], bpm_hint=120, play=True,
+                         position=start, cue=cue, loop_state="looping", loop_start=start,
+                         loop_bars=0.25, active_loop_bars=0.25)
+        plugin, runner = deck
+        initial = plugin.deck_status()
+        bpm = initial["bpm"]
+        self.clock([deck], bpm, beat=(start - initial["beat_offset"]) * bpm / 60)
+        self.render([deck], 0.1)
+        plugin.deck_command("cue_jump")
+        # Leave ample time for read-ahead, but not another matching beat.
+        for _ in range(round(0.6 * self.rate / self.frames)):
+            runner.render_once()
+            status = plugin.deck_status()
+            if not status["loading"]:
+                break
+            time.sleep(0.001)
+        self.assertFalse(status["loading"])
+        self.assertEqual(status["error"], "")
+        self.assertEqual((status["armed_loop_wraps"], status["loop_state"]), (1, "looping"))
+        self.assertAlmostEqual(status["position"], cue, delta=0.005 + self.frames / self.rate)
+        self.assertAlmostEqual(status["beat_phase_error"], 0, delta=0.001)
+        self.assertAlmostEqual(status["playback_speed"], 1, delta=0.005)
+
     def test_repeated_off_phase_cue_jumps_do_not_pull_sync_speed(self):
         cue = 1.25
         deck = self.deck([self.percussion("cue-stabs")], bpm_hint=120, sync=True,

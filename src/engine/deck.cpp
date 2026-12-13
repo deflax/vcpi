@@ -909,7 +909,11 @@ void Deck::render(float* left, float* right) noexcept {
         if (!streams[index].state.compare_exchange_strong(expected, held, std::memory_order_acq_rel)) continue;
         if (cancelled(streams[index].request.id) || streams[index].failed.load(std::memory_order_acquire))
             streams[index].state.store(retired, std::memory_order_release);
-        else { retirePending(); pending = index; }
+        else {
+            retirePending();
+            pending = index;
+            matchedFadeFrames = 0;
+        }
     }
     const double blockSeconds = blockFrames / outputRate;
     const bool clockValid = clockReceived.load(std::memory_order_relaxed);
@@ -947,16 +951,26 @@ void Deck::render(float* left, float* right) noexcept {
                                  cursor < streams[current].length;
         const auto phaseWindow = frame == 0 ? blockStartWindow : beatStep;
         if (pending >= 0) {
-            const auto& next = streams[pending];
+            auto& next = streams[pending];
             bool phaseReady = true;
             if ((next.request.mode == cueJump || next.request.mode == beatJump) &&
                 playingSeek && clockValid &&
                 syncEnabled.load(std::memory_order_relaxed) && next.grid.bpm > 0 &&
                 validSyncSpeed(tempo / next.grid.bpm)) {
-                const auto target = next.target < next.length ? next.target : 0;
-                const auto period = loopPhasePeriod(activeLoopBars.load(std::memory_order_relaxed));
-                const auto error = std::remainder(globalBeat + phase - next.beatAt(target), period);
-                phaseReady = error >= 0 && error <= phaseWindow;
+                if (matchedFadeFrames == 0) {
+                    const auto target = next.target < next.length ? next.target : 0;
+                    const auto period = loopPhasePeriod(activeLoopBars.load(std::memory_order_relaxed));
+                    const auto error = std::remainder(globalBeat + phase - next.beatAt(target), period);
+                    phaseReady = error >= 0 && error <= phaseWindow;
+                    if (phaseReady) matchedFadeFrames = fadeRemaining;
+                } else if (fadeRemaining == 0) {
+                    // A loop may wrap at this same phase on every pass. Finish
+                    // its blend once, then join the cue where it would be now.
+                    const auto advanced = next.target + matchedFadeFrames * next.rate / outputRate * (tempo / next.grid.bpm);
+                    if ((loopStart.load(std::memory_order_relaxed) < 0 || advanced < loopEnd) &&
+                        next.primeHead(next.head, advanced, mirror))
+                        next.target = advanced;
+                }
             }
             if (phaseReady && (gain <= 0 || (playingSeek && fadeRemaining == 0))) commit(pending, phase);
         }

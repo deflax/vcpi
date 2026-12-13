@@ -293,6 +293,7 @@ private:
     LoopTrace wrapTrace{};
     int wrapTraceFrames = 0;
     int fadeRemaining = 0;
+    int matchedFadeFrames = 0; // Pending jump matched phase this many frames before the fade ends.
     double seekTailRatio = 0;
     int sliceBank = -1, slicePad = -1;
     bool sliceHeld = false;
