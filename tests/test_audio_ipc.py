@@ -14,12 +14,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from vcpi.audio.client import RemoteAudioEngine
-from vcpi.audio.owner import _audio_owner
+from vcpi.audio.control import AudioEngine
+from vcpi.audio.owner import _OwnerRuntime, _audio_owner
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.audio.track_client import TrackWorker
 from vcpi.audio_state import ParameterSnapshot
 from vcpi.benchmark import snapshot_issues
-from vcpi.models import NUM_TRACKS
+from vcpi.models import InstrumentTrack, NUM_TRACKS
 
 
 def _state():
@@ -149,6 +150,39 @@ class OwnerLifetimeTests(unittest.TestCase):
                         parent.kill()
                         parent.join(2)
                     connection.close()
+
+
+class OwnerRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        with patch("vcpi.audio.control.require_native") as backend:
+            self.device = backend.return_value.Engine.return_value
+            self.device.stats.return_value = {"running": True, "realtime": {}}
+            engine = AudioEngine()
+        self.addCleanup(engine.shutdown)
+        inputs, self.sender = mp.Pipe(duplex=False)
+        self.receiver, updates = mp.Pipe(duplex=False)
+        for connection in (inputs, self.sender, self.receiver, updates):
+            self.addCleanup(connection.close)
+        owner = SimpleNamespace(engine=engine, audio_output_name=None)
+        with patch("vcpi.audio.backend.discover_devices", return_value=[]):
+            self.runtime = _OwnerRuntime(owner, None, inputs, updates, SimpleNamespace(value=0))
+
+    def test_running_diagnostics_include_final_input_batch_and_acknowledgment(self):
+        runtime = self.runtime
+        worker = SimpleNamespace(transport=SimpleNamespace(stats=dict), transport_path="",
+                                 pid=1, failure=None)
+        runtime.engine.tracks[0] = InstrumentTrack(
+            name="test", path="", plugin=None, source_type="vcv", render_owner=worker)
+        for n, operation in enumerate(("diagnose", "benchmark"), start=1):
+            with self.subTest(operation=operation):
+                self.sender.send((2 * n - 1, "master_gain", None, None, 0.25 * n))
+                self.sender.send((2 * n, "track", 0, 0, {"gain": 0.125 * n}))
+                runtime.await_inputs(2 * n)
+                reply = pickle.loads(runtime.execute(operation, {}))
+                self.assertEqual(reply["result"]["output"]["master_gain"], 0.25 * n)
+                self.assertEqual(reply["result"]["tracks"][0]["gain"], 0.125 * n)
+                self.assertTrue(self.receiver.poll())
+                self.assertEqual(self.receiver.recv()[2], reply["update_serial"])
 
 
 class OwnerDispatchTests(unittest.TestCase):

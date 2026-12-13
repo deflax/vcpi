@@ -154,6 +154,12 @@ class _OwnerRuntime:
                             or self.pending() >= INPUT_CAPACITY
                             or not self.inputs.poll()):
                         break
+        # Receiving the final batch can satisfy the sequence check without
+        # applying its mixer/master controls. Order RPC reads and acknowledgments
+        # after those controls on both stopped and running streams.
+        if self.engine.pending_control_count:
+            self.engine.apply_pending_controls()
+            self.send_updates()
 
     def send_updates(self):
         if self.engine.control_error is not None:
@@ -741,8 +747,6 @@ class _OwnerRuntime:
                     _encode(request, CONTROL_LIMIT)
                 try:
                     self.await_inputs(request["after"])
-                    if not self.engine.running:
-                        self.engine.apply_pending_controls()
                     reply = self.execute(operation, request["arguments"])
                 except Exception as error:
                     fatal = (isinstance(error, (TimeoutError, BufferError))
