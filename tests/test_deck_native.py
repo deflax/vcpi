@@ -1105,6 +1105,26 @@ class NativeDeckTests(unittest.TestCase):
                 self.render(runner, 4)
                 self.assertGreater(plugin.deck_status()["position"], 1.6)
 
+    def test_updated_loop_never_publishes_slices_from_a_replaced_file(self):
+        song = self.tone("original", rate=16000, seconds=16, bpm=120)
+        plugin, runner, _ = self.deck([song], rate=16000, sync=False, play=True, position=0.3,
+                                      loop_state="looping", loop_start=0.115,
+                                      loop_bars=1, active_loop_bars=1)
+        self.tone("replacement", rate=16000, seconds=16, bpm=120, frequency=300).replace(song)
+        plugin.set_parameter("loop_bars", 2)
+        # Restart the worker without switching the playing reader. The added
+        # entry completes only after the new slice revision has been handled.
+        plugin.update_deck_catalog(self.catalog([song, self.tone("added")]))
+        deadline = time.monotonic() + 5
+        while plugin.deck_status()["song_bpms"]["track-2"] is None:
+            self.assertLess(time.monotonic(), deadline, plugin.deck_status())
+            time.sleep(0.001)
+        plugin.deck_command("slice_press", 1)
+        self.assertEqual(plugin.deck_status()["slice_count"], 0)
+        # No replacement pulse over the quiet part of the original song.
+        self.assertLess(np.max(np.abs(self.render(runner, 2))), 0.001)
+        self.assertGreater(plugin.deck_status()["position"], 0.3)
+
     def test_background_analysis_keeps_repeated_loop_returns_ready(self):
         song = self.tone("loop", rate=16000, seconds=20, bpm=120)
         other = self.sparse_wav("background.wav", 48000, 20000)

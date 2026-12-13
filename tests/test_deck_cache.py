@@ -488,6 +488,27 @@ print(json.dumps({key: status[key] for key in ("state", "bpm", "beat_offset", "b
         self.assertEqual(self.load()["bpm"], 0)
         self.assertNotEqual(json.loads(entry.read_text())["source"], data["source"])
 
+    def test_open_reader_and_cache_follow_the_same_source_through_a_directory_link(self):
+        # A stable version of an open/identity race: collapsing ".." before
+        # following the link would open the one-second song at the root while
+        # identifying and caching the two-second song in "nested".
+        nested = self.root / "nested"
+        (nested / "child").mkdir(parents=True)
+        alias = self.root / "link"
+        alias.symlink_to(nested / "child", target_is_directory=True)
+        target = nested / self.song.name
+        with wave.open(str(target), "wb") as output:
+            output.setnchannels(1)
+            output.setsampwidth(2)
+            output.setframerate(22050)
+            output.writeframes(b"\0\0" * 44100)
+        self.load(target)
+        entry, data = self.entry()
+        seeded = self.seed_valid_grid(entry, data)
+        status = self.load(alias / ".." / self.song.name)
+        self.assertEqual(status["duration"], 2)
+        self.assert_grid(status, seeded)
+
     def test_replacement_with_same_size_and_mtime_invalidates(self):
         self.load()
         entry, data = self.entry()

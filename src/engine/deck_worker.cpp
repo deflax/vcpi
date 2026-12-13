@@ -4,7 +4,6 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
 #include <future>
 #include <stdexcept>
 
@@ -135,13 +134,13 @@ bool Deck::feedStreams() {
     }
     return prepareLoop() || didWork;
 }
-std::unique_ptr<juce::AudioFormatReader> Deck::openReader(const Track& track) {
+std::unique_ptr<juce::AudioFormatReader> Deck::openReader(const Track& track, const BeatAnalysisCache& source) {
     const juce::File file{juce::String(track.path)};
     if (!file.hasFileExtension("wav;wave;aif;aiff;aifc;mp3;flac"))
         throw std::invalid_argument("Deck supports AIFF, WAV, MP3 and FLAC files");
-    if (!std::filesystem::is_regular_file(file.getFullPathName().toStdString()))
-        throw std::invalid_argument("Deck audio must be a regular file");
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    auto* format = formats.findFormatForFileExtension(file.getFileExtension());
+    std::unique_ptr<juce::AudioFormatReader> reader;
+    if (format) reader.reset(format->createReaderFor(source.openSource().release(), true));
     if (!reader) throw std::runtime_error("Unable to decode deck audio: " + file.getFullPathName().toStdString());
     if (reader->numChannels < 1 || reader->numChannels > 2)
         throw std::invalid_argument("Deck audio must be mono or stereo");
@@ -162,7 +161,9 @@ bool Deck::scanWaveform(WaveformScan& scan) {
         // A separate sequential reader avoids disturbing playback or doing
         // costly random seeks in compressed files. Process one chunk at a time.
         if (!scan.reader) {
-            scan.reader = openReader(song);
+            const auto& source = streams[publishedStream.load(std::memory_order_acquire)];
+            if (source.state.load(std::memory_order_acquire) != active || source.request.track != track) return false;
+            scan.reader = openReader(song, *source.gridSource);
             const auto length = scan.reader->lengthInSamples;
             const auto overviewBins = std::min<juce::int64>(waveformOverviewBins, length);
             const auto wanted = std::ceil(length / scan.reader->sampleRate * waveformDetailBinsPerSecond
@@ -283,9 +284,10 @@ bool Deck::analyze(Track& track, juce::AudioFormatReader& reader, std::uint64_t 
     analyzingTrackId.clear();
     return !cancelled(id);
 }
-bool Deck::ensureGrid(Track& track, std::uint64_t id, GridLoad load, juce::AudioFormatReader* reader) {
+bool Deck::ensureGrid(Track& track, std::uint64_t id, GridLoad load, Stream* stream) {
     if (cancelled(id)) return false;
     BeatAnalysisCache source(track.path, track.bpmHint);
+    if (stream) stream->reader = openReader(track, source);
     const bool sameSource = track.gridSource && source.matches(*track.gridSource);
     std::optional<BeatAnalysis> grid;
     if (load == GridLoad::refresh) {
@@ -298,9 +300,9 @@ bool Deck::ensureGrid(Track& track, std::uint64_t id, GridLoad load, juce::Audio
     } else grid = sameSource && track.grid ? track.grid : source.load();
     if (!grid && load != GridLoad::cached) {
         // Cache hits never open or decode a separate analysis reader.
-        auto ownedReader = reader ? nullptr : openReader(track);
+        auto ownedReader = stream ? nullptr : openReader(track, source);
         BeatAnalysis analyzed;
-        if (!analyze(track, reader ? *reader : *ownedReader, id, analyzed)) return false;
+        if (!analyze(track, stream ? *stream->reader : *ownedReader, id, analyzed)) return false;
         source.store(analyzed);
         grid = analyzed;
     }
@@ -348,10 +350,9 @@ void Deck::prepareCatalog(Stream& stream, Request wanted, std::vector<Track>& en
 }
 bool Deck::prepare(Stream& stream, const Request& wanted, Track& track, bool requireGrid, GridLoad load) {
     stream.request = wanted;
-    stream.reader = openReader(track);
+    if (!ensureGrid(track, wanted.id, load, &stream)) return false;
     stream.rate = stream.reader->sampleRate;
     stream.length = stream.reader->lengthInSamples;
-    if (!ensureGrid(track, wanted.id, load, stream.reader.get())) return false;
     stream.gridSource = track.gridSource;
     stream.grid = track.grid.value_or(BeatAnalysis{});
     stream.grid.bpm = std::ldexp(stream.grid.bpm, wanted.song.gridOctave);
@@ -435,14 +436,13 @@ bool Deck::prepareLoop() {
     slot->target = start;
     try {
         const auto& entry = tracks[static_cast<std::size_t>(track - 1)];
-        slot->reader = openReader(entry);
+        slot->reader = openReader(entry, *source.gridSource);
         slot->rate = slot->reader->sampleRate;
         slot->length = slot->reader->lengthInSamples;
         // A pending seek may already have refreshed the catalog's grid. The
         // seam and anchor still belong to the reader actually playing.
         if (start >= slot->length || slot->rate != source.rate || slot->length != source.length ||
-            slot->reader->numChannels != source.reader->numChannels ||
-            !BeatAnalysisCache(entry.path, entry.bpmHint).matches(*source.gridSource))
+            slot->reader->numChannels != source.reader->numChannels)
             throw std::runtime_error("Deck loop source changed");
         slot->gridSource = source.gridSource;
         slot->grid = source.grid;
@@ -468,6 +468,8 @@ bool Deck::prepareSlices() {
         preparedSliceRevision = revision;
         return false;
     }
+    const auto& source = streams[publishedStream.load(std::memory_order_acquire)];
+    if (source.state.load(std::memory_order_acquire) != active || source.request.track != track) return false;
     SliceBank* bank = nullptr;
     for (auto& candidate : sliceBanks) {
         int state = candidate.state.load(std::memory_order_acquire);
@@ -486,7 +488,7 @@ bool Deck::prepareSlices() {
         return true;
     };
     try {
-        auto reader = openReader(tracks[static_cast<std::size_t>(track - 1)]);
+        auto reader = openReader(tracks[static_cast<std::size_t>(track - 1)], *source.gridSource);
         const auto first = static_cast<std::int64_t>(std::floor(start));
         const auto stop = std::min<std::int64_t>(reader->lengthInSamples, static_cast<std::int64_t>(std::ceil(end)));
         const auto cuts = analyzeLoopSlices(*reader, first, stop, bpm, checkpoint);

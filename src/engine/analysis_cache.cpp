@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <stdexcept>
 #include <system_error>
 #include <unistd.h>
 
@@ -31,13 +32,15 @@ struct SourceIdentity {
     std::string json;
 };
 
-std::optional<SourceIdentity> identify(const std::string& path, std::optional<double> bpmHint) {
+std::optional<SourceIdentity> identify(const std::string& path, std::optional<double> bpmHint,
+                                       const struct stat* opened = nullptr) {
     std::error_code error;
     const auto canonical = std::filesystem::canonical(path, error);
     if (error) return std::nullopt;
-    struct stat status {};
-    if (::stat(canonical.c_str(), &status) != 0 || !S_ISREG(status.st_mode) || status.st_size < 0)
-        return std::nullopt;
+    struct stat fromPath {};
+    if (!opened && ::stat(canonical.c_str(), &fromPath) != 0) return std::nullopt;
+    const auto& status = opened ? *opened : fromPath;
+    if (!S_ISREG(status.st_mode) || status.st_size < 0) return std::nullopt;
     auto* identity = new juce::DynamicObject;
     const juce::var object(identity);
     identity->setProperty("path", juce::String::fromUTF8(canonical.c_str()));
@@ -60,6 +63,44 @@ std::optional<SourceIdentity> identify(const std::string& path, std::optional<do
     if (bpmHint) identity->setProperty("bpm_hint", *bpmHint);
     return SourceIdentity{canonical.string(), juce::JSON::toString(object, true, 17).toStdString()};
 }
+
+// JUCE's FileInputStream hides the descriptor and queries length by path.
+// Validate the open file itself and keep using that descriptor for decoding.
+class SourceInputStream final : public juce::InputStream {
+public:
+    SourceInputStream(const std::string& path, std::optional<double> hint, const std::string& expected)
+        : file(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK)) {
+        struct stat status {};
+        if (file.value < 0 || ::fstat(file.value, &status) != 0)
+            throw std::runtime_error("Unable to open deck audio: " + path);
+        const auto opened = identify(path, hint, &status);
+        if (!opened || opened->json != expected)
+            throw std::runtime_error("Deck audio source changed: " + path);
+        length = status.st_size;
+    }
+
+    juce::int64 getTotalLength() override { return length; }
+    juce::int64 getPosition() override { return position; }
+    bool isExhausted() override { return position >= length; }
+    bool setPosition(juce::int64 target) override {
+        if (target < 0) return false;
+        position = target;
+        return true;
+    }
+    int read(void* buffer, int bytes) override {
+        ssize_t count;
+        do {
+            count = ::pread(file.value, buffer, static_cast<std::size_t>(bytes), position);
+        } while (count < 0 && errno == EINTR);
+        if (count < 0) return 0;
+        position += count;
+        return static_cast<int>(count);
+    }
+
+private:
+    Descriptor file;
+    juce::int64 length, position = 0;
+};
 
 std::string cacheDirectory() {
     std::filesystem::path base;
@@ -168,6 +209,11 @@ BeatAnalysisCache::BeatAnalysisCache(const std::string& audioPath, std::optional
 
 bool BeatAnalysisCache::matches(const BeatAnalysisCache& other) const noexcept {
     return !sourceIdentity.empty() && sourceIdentity == other.sourceIdentity;
+}
+
+std::unique_ptr<juce::InputStream> BeatAnalysisCache::openSource() const {
+    if (sourceIdentity.empty()) throw std::invalid_argument("Deck audio must be a regular file");
+    return std::make_unique<SourceInputStream>(sourcePath, bpmHint, sourceIdentity);
 }
 
 std::optional<BeatAnalysis> BeatAnalysisCache::load() const noexcept {

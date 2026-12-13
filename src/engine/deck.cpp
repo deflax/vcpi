@@ -584,6 +584,7 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
     }
     commitSequence.fetch_add(1, std::memory_order_acq_rel);
     if (live && mode == selection) rememberSong(phase);
+    const bool replaceSlices = mode == selection || stream.gridSource != streams[current].gridSource;
     switchStream(index, syncSpeed, live && liveSeek(mode) && gain > 0);
     pending = -1;
     cursor = stream.target;
@@ -621,7 +622,7 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
     publishGrid(stream);
     finishedRequest.store(stream.request.id, std::memory_order_release);
     stream.state.store(active, std::memory_order_release);
-    if (mode == selection) updateSliceLoop(true);
+    if (replaceSlices) updateSliceLoop(true);
     lastLeft = lastRight = 0;
     commitSequence.fetch_add(1, std::memory_order_release);
 }

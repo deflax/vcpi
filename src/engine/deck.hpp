@@ -188,8 +188,8 @@ private:
     int reclaimStream(Stream& stream) noexcept;
     bool feedStreams();
     bool scanWaveform(WaveformScan& scan);
-    std::unique_ptr<juce::AudioFormatReader> openReader(const Track& track);
-    bool ensureGrid(Track& track, std::uint64_t id, GridLoad load, juce::AudioFormatReader* reader = nullptr);
+    std::unique_ptr<juce::AudioFormatReader> openReader(const Track& track, const BeatAnalysisCache& source);
+    bool ensureGrid(Track& track, std::uint64_t id, GridLoad load, Stream* stream = nullptr);
     bool analyze(Track& track, juce::AudioFormatReader& reader, std::uint64_t id, BeatAnalysis& grid);
     void unavailable(Track& track, std::uint64_t id);
     void publishGrid(const Stream& stream) noexcept;
