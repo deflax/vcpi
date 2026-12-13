@@ -598,6 +598,37 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertEqual((self.root / "build/CMakeCache.txt").read_text(), "image cache")
         self.assertEqual(self.builds, ["new"])
 
+    def test_rollback_restores_binary_with_missing_or_incomplete_build_cache(self):
+        shutil.copyfile(SCRIPT.parent / "build_native.py", self.remote / "build_native.py")
+        project = self.remote / "src/engine/CMakeLists.txt"
+        self.write(project, "cmake_minimum_required(VERSION 3.22)\nproject(probe NONE)\n"
+                            'include("${FETCHCONTENT_BASE_DIR}/dep.cmake")\n')
+        before = self.commit("before")
+        self.install_checkout()
+        build = self.script["native_build_dir"](self.root)
+        base = build / "_deps"
+        self.write(build / "CMakeCache.txt", f"FETCHCONTENT_BASE_DIR:PATH={base}\n")
+        self.write(base / "dep.cmake", "# cached dependency\n")
+        project.unlink()
+        target = self.commit("after")
+        self.install.update(self.remote.as_uri(), target)
+        (base / "dep.cmake").unlink()
+        self.session.write_text("target session")
+
+        self.install.rollback()
+        self.assert_revision(before)
+        self.assertEqual(self.binary.read_text(), "before")
+        self.assertEqual(self.session.read_text(), "base session")
+        self.assertTrue(self.install.can_start())
+        self.install.rollback()
+        self.assert_revision(target)
+        shutil.rmtree(build)
+        self.install.rollback()
+        self.assert_revision(before)
+        self.assertEqual(self.binary.read_text(), "before")
+        self.assertTrue(self.install.can_start())
+        self.assertEqual(self.builds, ["after"])
+
     def install_native_probe(self):
         shutil.copyfile(SCRIPT.parent / "build_native.py", self.remote / "build_native.py")
         engine = self.remote / "src/engine"

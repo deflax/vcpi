@@ -404,36 +404,49 @@ def configure_fetch(root, build, base, *, offline):
         f"-DFETCHCONTENT_FULLY_DISCONNECTED:BOOL={'ON' if offline else 'OFF'}", cwd=root)
 
 
+def prepare_native_cache(root, backup, *, restoring=False, departing=None, current=None):
+    if not (root / "src/engine/CMakeLists.txt").is_file():
+        return
+    build = native_build_dir(root)
+    # Keep the old dependency sources intact for disconnected rollbacks.
+    # Python-only or C++-only changes can reuse the same dependency tree.
+    snapshot = backup
+    if snapshot is None and departing is not None and not git(
+        root, "diff", "--name-only", "-z", current, "HEAD", "--",
+        ":(glob)**/CMakeLists.txt", ":(glob)**/*.cmake", ":(glob)**/*.cmake.in",
+    ):
+        snapshot = departing
+    recorded = snapshot / "fetch-base" if snapshot else None
+    if recorded and recorded.is_file():
+        base = Path(recorded.read_text())
+    else:
+        base = build / ("_deps" if backup else f"_deps-{head(root)}")
+    if not restoring:
+        configure_fetch(root, build, base, offline=False)
+    elif not base.is_dir() and not (build / "CMakeCache.txt").is_file():
+        return
+    # Pin the ordinary launcher's configure to the prepared sources. Do
+    # this before compiling, not in a finally block after a failed fetch.
+    configure_fetch(root, build, base, offline=True)
+
+
 def sync_native(root, backup, *, departing=None, current=None):
     package = root / "src/vcpi"
     saved = list((backup / "native").glob(NATIVE_GLOB)) if backup else []
-    if (root / "src/engine/CMakeLists.txt").is_file():
-        build = native_build_dir(root)
-        # Keep the old dependency sources intact for disconnected rollbacks.
-        # Python-only or C++-only changes can reuse the same dependency tree.
-        snapshot = backup
-        if snapshot is None and departing is not None and not git(
-            root, "diff", "--name-only", "-z", current, "HEAD", "--",
-            ":(glob)**/CMakeLists.txt", ":(glob)**/*.cmake", ":(glob)**/*.cmake.in",
-        ):
-            snapshot = departing
-        recorded = snapshot / "fetch-base" if snapshot else None
-        if recorded and recorded.is_file():
-            base = Path(recorded.read_text())
-        else:
-            base = build / ("_deps" if backup else f"_deps-{head(root)}")
-        if not saved:
-            configure_fetch(root, build, base, offline=False)
-        # Pin the ordinary launcher's configure to the prepared sources. Do
-        # this before compiling, not in a finally block after a failed fetch.
-        configure_fetch(root, build, base, offline=True)
     if not saved:
+        prepare_native_cache(root, backup, departing=departing, current=current)
         run(root / ".venv/bin/python", "build_native.py", cwd=root)
         return
     for binary in package.glob(NATIVE_GLOB):
         binary.unlink()
     for binary in saved:
         shutil.copy2(binary, package / binary.name)
+    # The system service runs the saved binary directly. A missing toolchain
+    # or partial dependency cache only affects future incremental builds.
+    try:
+        prepare_native_cache(root, backup, restoring=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"Restored native binary, but could not prepare the offline build cache: {exc}", file=sys.stderr)
 
 
 def probe_status(deadline):
