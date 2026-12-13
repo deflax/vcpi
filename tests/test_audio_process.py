@@ -165,6 +165,12 @@ class AudioProcessTests(unittest.TestCase):
         self.assertRegex(diagnose, r"Headphone cue\s+\|\s+closed")
         self.assertIn("Live audio diagnostics unavailable: owner unavailable", diagnose)
 
+    def test_status_shows_unresolved_startup_master_as_pending(self):
+        self.host.outputs.resume(master_override="Unavailable USB Interface")
+        status = self.command_output("status")
+        self.assertRegex(status, r"Master output\s+: closed\s+\|")
+        self.assertRegex(status, r"Preferred master\s+: pending \| Unavailable USB Interface")
+
     def test_status_reports_xonek2_midi_ports_independently(self):
         self.host._stop_deck_clock()
         for input_name, output_name in (

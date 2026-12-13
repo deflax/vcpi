@@ -114,7 +114,9 @@ def render_status(host: VcpiCore) -> str:
     rows.append(("Audio owner", f"PID {engine.owner_pid} (output mixer and master effects)"))
     rows.append(("Audio failure", str(failure) if failure else "(none)"))
     rows.append(("Master output", format_audio_route(health.master)))
-    rows.append(("Preferred master", format_audio_route(host.outputs.preferred_master_route)))
+    preferred = host.outputs.master_preference
+    rows.append(("Preferred master", f"pending | {preferred}" if isinstance(preferred, str)
+                 else format_audio_route(preferred)))
     rows.append(("Backend", engine.backend_label))
     rows.append(("Output realtime", format_realtime(engine.output_realtime)))
     rows.append(("Headphone cue", format_headphone_cue(health, host.track_focus)))
