@@ -80,6 +80,13 @@ class _MidiHandle:
 
 
 class HostShutdownTests(unittest.TestCase):
+    def test_unrepresentable_note_duration_does_not_send_note_on(self):
+        host = VcpiCore.__new__(VcpiCore)
+        with patch("vcpi.host.threading.Timer") as timer:
+            with self.assertRaisesRegex(ValueError, "timer range"):
+                host.send_note(0, 60, duration=2 * threading.TIMEOUT_MAX)
+        timer.assert_not_called()
+
     def _activate_resources(self, host):
         self.addCleanup(host.shutdown, save=False)
         host.engine.tracks[0] = InstrumentTrack(

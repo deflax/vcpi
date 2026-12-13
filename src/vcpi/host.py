@@ -307,6 +307,8 @@ class VcpiCore:
 
     def send_note(self, track_index: int, note: int, velocity: int = 100,
                   duration: float = 0.3):
+        if not 0 < duration <= threading.TIMEOUT_MAX:
+            raise ValueError("note duration is outside the system timer range")
         if not deps.HAS_MIDO or deps.mido is None:
             return
         note = max(0, min(127, note))

@@ -199,7 +199,7 @@ HELP_TOPICS = {
     "clock align": ("Set the current instant as beat one", "clock align",
                     "No additional arguments.", "Confirms the downbeat without changing whether the transport is running."),
     "note": ("Send a timed MIDI test note", "note <1-16> <midi_note> [--velocity <value>] [--duration-ms <value>]",
-             "midi_note: integer 0-127. --velocity: integer 0-127, default 100.\n--duration-ms: positive finite milliseconds, default 300.",
+             "midi_note: integer 0-127. --velocity: integer 0-127, default 100.\n--duration-ms: positive milliseconds within the system timer range, default 300.",
              "Options may appear in either order, once each. Example: note 1 60 --duration-ms 500 --velocity 90."),
     "seq": ("Edit and route sequence banks",
             "seq\nseq <bank> [notes...]\nseq link <bank> <track>\nseq cut <track>\nseq clear <bank>",
