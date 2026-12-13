@@ -44,7 +44,7 @@ TimingStats TimingRecord::stats() const noexcept {
     TimingStats result;
     // Only the control caller retries. A busy renderer cannot block stats forever.
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
-        const auto before = publication.load(std::memory_order_acquire);
+        const auto before = publication.load(std::memory_order_seq_cst);
         if (before & 1) continue;
         result.count = count.load(std::memory_order_relaxed);
         result.wakeupNsSum = wakeupNsSum.load(std::memory_order_relaxed);
@@ -175,21 +175,25 @@ TransportStats Transport::stats() const {
 void Transport::setTimingEnabled(bool enabled) noexcept {
     auto& timing = header->timing;
     const auto revision = timing.revision.fetch_add(1, std::memory_order_relaxed) + 1;
-    timing.state.store((revision << 1) | static_cast<std::uint64_t>(enabled), std::memory_order_release);
+    timing.state.store((revision << 1) | static_cast<std::uint64_t>(enabled), std::memory_order_seq_cst);
 }
 bool Transport::timingActive(std::uint64_t state) const noexcept {
-    return (state & 1) != 0 && header->timing.state.load(std::memory_order_acquire) == state;
+    return (state & 1) != 0 && header->timing.state.load(std::memory_order_seq_cst) == state;
 }
 void Transport::recordTiming(std::uint64_t state, std::uint64_t requestedNs,
                              std::uint64_t startedNs, std::uint64_t finishedNs,
                              bool cpuValid, std::uint64_t cpuNs) noexcept {
-    // A request from a previous enabled interval must not leak into a later one.
-    if (!timingActive(state) || requestedNs == 0 || startedNs < requestedNs || finishedNs < startedNs) return;
+    if (requestedNs == 0 || startedNs < requestedNs || finishedNs < startedNs) return;
     const auto wakeupNs = startedNs - requestedNs;
     const auto renderNs = finishedNs - startedNs;
     auto& timing = header->timing;
-    // The native renderer is the sole writer. No publication retry or lock.
-    timing.publication.fetch_add(1, std::memory_order_relaxed);
+    // Order this pair against setTimingEnabled followed by stats: either
+    // control sees the pending publication or we see its new interval token.
+    timing.publication.fetch_add(1, std::memory_order_seq_cst);
+    if (!timingActive(state)) {
+        timing.publication.fetch_add(1, std::memory_order_release);
+        return;
+    }
     std::atomic_thread_fence(std::memory_order_release);
     timing.wakeupNsSum.fetch_add(wakeupNs, std::memory_order_relaxed);
     timing.renderNsSum.fetch_add(renderNs, std::memory_order_relaxed);

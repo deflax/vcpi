@@ -57,6 +57,31 @@ class NativeOutputRoutingTests(unittest.TestCase):
         self.assertEqual(child.exitcode, 0)
         self.assertFalse((self.root / "CueBuffer").exists())
 
+    def test_timing_restart_excludes_pending_request_from_new_baseline(self):
+        engine = self.native.Engine(self.rate, self.frames)
+        self.addCleanup(engine.shutdown)
+        path = str(self.root / "timing.mmap")
+        transport = self.native.Transport(path, self.frames, True)
+        engine.attach(0, transport)
+        transport.set_timing_enabled(True)
+        engine.render_block()
+        transport.set_timing_enabled(False)
+        transport.set_timing_enabled(True)
+        baseline = transport.stats()["timing"]
+        self.assertTrue(baseline["coherent"])
+
+        # Delay the renderer until the new interval has already started.
+        plugin = self.native.Plugin(self.catalog, self.rate, self.frames, "deck")
+        peer = self.native.Transport(path, self.frames, False)
+        runner = self.native.TrackRunner(peer, plugin, self.rate, self.frames)
+        self.addCleanup(runner.shutdown)
+        runner.barrier()
+        self.assertEqual(transport.stats()["submitted"], 1)
+        self.assertEqual(transport.stats()["timing"], baseline)
+        engine.render_block()
+        runner.barrier()
+        self.assertEqual(transport.stats()["timing"]["count"], baseline["count"] + 1)
+
     def test_transport_failure_truncated_mid_character_remains_readable(self):
         transport = self.native.Transport(str(self.root / "failed.mmap"), self.frames, True)
         prefix = "é" * 255  # One remaining byte in the NUL-terminated failure record.
