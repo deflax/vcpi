@@ -202,6 +202,30 @@ class OwnerRuntimeTests(unittest.TestCase):
         with patch("vcpi.audio.backend.discover_devices", return_value=[]):
             self.runtime = _OwnerRuntime(owner, None, inputs, updates, SimpleNamespace(value=0))
 
+    def test_worker_wait_coalesces_clocks_without_stranding_note_offs(self):
+        runtime = self.runtime
+        runtime.engine.tracks[0] = InstrumentTrack(
+            "deck", "", PluginSnapshot(1), source_type="deck",
+            render_owner=SimpleNamespace(failure=None))
+        events = []
+        for beat in range(20):
+            events.append(("deck_clock", (120, beat, beat)))
+        events.append(("deck", ("play_toggle", (0, None))))
+        for beat in range(20, 40):
+            events.append(("deck_clock", (120, beat, beat)))
+        message = runtime.mido.Message("note_off", note=60)
+        events.append(("midi", message.dict()))
+        with patch("vcpi.audio.owner.INPUT_CAPACITY", 8), \
+             patch.object(runtime.engine, "enqueue_midi") as midi, \
+             patch.object(runtime, "track_request") as dispatch:
+            for sequence, (kind, payload) in enumerate(events, 1):
+                self.sender.send((sequence, kind, 0, 0, payload))
+                runtime._service_inputs()
+            midi.assert_called_once_with(0, message, generation=0)
+            runtime.await_inputs(len(events))
+        self.assertEqual([(call.args[1], call.kwargs.get("beat")) for call in dispatch.call_args_list],
+                         [("set_deck_clock", 19), ("deck_command", None), ("set_deck_clock", 39)])
+
     def test_long_callback_period_bounds_cue_bursts_before_rpc_deadline(self):
         runtime = self.runtime
         period = 8.192

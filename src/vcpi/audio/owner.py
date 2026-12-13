@@ -63,6 +63,7 @@ class _OwnerRuntime:
         self.update_serial = 0
         self.devices = discover_devices()
         self.pending_parameters = deque()
+        self._pending_deck_clocks = {}
         self._pending_toggles = []
         self._pending_parameter_logs = {}
         self._pending_deck_logs = {}
@@ -78,8 +79,20 @@ class _OwnerRuntime:
     def pending(self):
         # Stopped MIDI has its own bounded FIFO. Counting it here would
         # prevent receiving the inputs ordered before a restart or removal.
-        return (self.engine.pending_control_count
-                + len(self.engine._applied_updates) + len(self.pending_parameters))
+        return (self.engine.pending_control_count + len(self.engine._applied_updates)
+                + len(self.pending_parameters) + len(self._pending_deck_clocks))
+
+    def _flush_deck_clocks(self, through=None):
+        # Dict order is sample order: each replacement moves the deck to the end.
+        for index, event in tuple(self._pending_deck_clocks.items()):
+            if through is not None and event[0] > through:
+                break
+            self.pending_parameters.append(self._pending_deck_clocks.pop(index))
+
+    def _queue_track_parameter(self, event):
+        # Clock samples are replaceable only until an ordered deck gesture.
+        self._flush_deck_clocks()
+        self.pending_parameters.append(event)
 
     def receive_input(self):
         sequence, kind, index, generation, payload = pickle.loads(
@@ -107,17 +120,18 @@ class _OwnerRuntime:
                         return
                 self.engine.enqueue_param_change(index, name, value, fx_index=fx_index)
             else:
-                self.pending_parameters.append((sequence, index, generation, name, value,
-                                                "parameter", fx_index, fx_token))
+                self._queue_track_parameter((sequence, index, generation, name, value,
+                                             "parameter", fx_index, fx_token))
         elif kind == "deck":
-            self.pending_parameters.append(
+            self._queue_track_parameter(
                 (sequence, index, generation, payload[0], payload[1], "deck", None, None))
         elif kind == "deck_select":
-            self.pending_parameters.append(
+            self._queue_track_parameter(
                 (sequence, index, generation, "index", payload, "deck_select", None, None))
         elif kind == "deck_clock":
-            self.pending_parameters.append(
-                (sequence, index, generation, None, payload, "deck_clock", None, None))
+            self._pending_deck_clocks.pop(index, None)
+            self._pending_deck_clocks[index] = (
+                sequence, index, generation, None, payload, "deck_clock", None, None)
         elif kind == "track":
             self.engine.enqueue_track_change(index, **payload)
             if "muted" in payload or "solo" in payload:
@@ -141,8 +155,11 @@ class _OwnerRuntime:
         # A worker wait can admit newer inputs. Only the prefix accepted before
         # this request belongs to its barrier, including already queued RPCs.
         deadline = time.monotonic() + max(INPUT_BARRIER_TIMEOUT, 2 * self.engine.block_period_ms / 1000)
-        while (self.received_input < sequence or
-               (self.pending_parameters and self.pending_parameters[0][0] <= sequence)):
+        while True:
+            self._flush_deck_clocks(through=sequence)
+            if (self.received_input >= sequence
+                    and (not self.pending_parameters or self.pending_parameters[0][0] > sequence)):
+                break
             self.check_cancelled()
             if time.monotonic() >= deadline:
                 # No native setter is in flight. Leave the remaining FIFO intact
@@ -299,6 +316,7 @@ class _OwnerRuntime:
     def apply_track_parameters(self, *, through=None, deadline=None):
         # A count alone doesn't bound a run of serial worker timeouts. Yield
         # to a waiting request, then drain only its prefix on a shared budget.
+        self._flush_deck_clocks(through=through)
         count = min(64, len(self.pending_parameters))
         for _ in range(count):
             if through is not None and self.pending_parameters[0][0] > through:
