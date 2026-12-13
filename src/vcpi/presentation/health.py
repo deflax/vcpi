@@ -66,13 +66,20 @@ def first_solo(tracks) -> tuple[int, str] | None:
                  if track is not None and track.solo), None)
 
 
+def deck_selection_failed(deck: dict) -> bool:
+    """A rejected request can leave a different song ready for playback."""
+    return bool(deck.get("error") and deck.get("ready") and deck.get("track_id")
+                and deck.get("requested_track_id") and deck["requested_track_id"] != deck["track_id"])
+
+
 def track_blockers(track, solo, health: OutputHealth, master_gain, *, detailed=False):
     """Yield known blockers in display priority order (errors before warnings)."""
     if failure := health.stream.failure:
         yield (f"audio owner failed: {failure}" if detailed else "audio owner failed"), "error"
     if track is not None and track.worker_failure:
         yield f"worker failed: {track.worker_failure}", "error"
-    if track is not None and track.source_type == "deck" and track.deck.get("error"):
+    if (track is not None and track.source_type == "deck" and track.deck.get("error")
+            and not deck_selection_failed(track.deck)):
         yield f"deck error: {track.deck['error']}", "error"
     if health.master is None and not failure:
         yield ("master output closed" if health.stream.running else "audio stopped"), "warning"

@@ -67,6 +67,17 @@ class SignalCheckTests(unittest.TestCase):
         self.track.deck["play"] = False
         self.assert_notice("Deck paused", "warning")
 
+    def test_failed_selection_keeps_current_song_eligible(self):
+        self.track.source_type = "deck"
+        self.track.deck = {"track_id": "first", "track_title": "Opening", "requested_track_id": "second",
+                           "play": True, "ready": True, "error": "Cannot open second song"}
+        state = self.assert_notice("No known blocker", "neutral")
+        self.assertEqual(dict(state.stages)["Source"], "Deck selection failed; still on Opening")
+        self.track.deck["play"] = False
+        self.assert_notice("Deck paused", "warning")
+        self.track.deck.update(ready=False, error="Read failed")
+        self.assert_notice("Deck error: Read failed", "error")
+
     def test_known_failures_outrank_stopped_and_muted(self):
         self.engine._failure = "device lost"
         self.engine._health[0] = 0

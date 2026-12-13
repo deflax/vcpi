@@ -605,6 +605,8 @@ class _OwnerRuntime:
                     self.track_request(index, "sync_state")
             if not self.engine.master_effects:
                 return self.state_reply(capture_native_state=True)
+            if self.engine.running:
+                self.benchmark_revision += 1
         if operation in {"load_effect", "remove_effect", "load_plugin_state", "sync_state"}:
             # Only native master-bus inspection/chain edits still need the
             # entire device stopped. Track native work lives in its own child.

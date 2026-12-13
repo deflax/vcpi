@@ -239,6 +239,26 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(midi["Deck note 64"], "nudge_up")
         self.assertIn("pitch", midi["Deck CC 20"])
 
+    def test_failed_selection_warns_without_blocking_the_playing_deck(self):
+        self.track.source_type = "deck"
+        self.track.deck = {"track_id": "first", "track_title": "Opening", "requested_track_id": "second",
+                           "play": True, "ready": True, "error": "Cannot open second song"}
+        self.assertEqual(self.track_state(), "eligible")
+        overview = self.section("overview")
+        self.assertIn("Opening", overview["rows"][0][1])
+        self.assertEqual(overview["cell_states"][0][-1], "healthy")
+        problems = next(row[1] for row in overview["rows"] if row[0] == "Problems")
+        self.assertIn("Track 1: deck selection failed", problems)
+        self.assertNotIn("blocked", problems)
+        source = self.section("track1source")
+        index = next(i for i, row in enumerate(source["rows"]) if row[0] == "Deck selection failed")
+        self.assertEqual(source["rows"][index][1:], ["Cannot open second song", "requested: second"])
+        self.assertEqual(source["cell_states"][index][-1], "warning")
+
+        self.track.deck.update(requested_track_id="first", error="Cannot decode current song")
+        self.assertEqual(self.track_state(), "deck error: Cannot decode current song")
+        self.assertEqual(self.section("overview")["cell_states"][0][-1], "error")
+
     def test_deck_pitch_uses_applied_speed(self):
         self.track.source_type = "deck"
         for sync, speed, expected in ((True, 1.25, "+25.00%"), (False, 0.98, "-2.00%"),

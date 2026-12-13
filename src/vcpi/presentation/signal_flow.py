@@ -16,7 +16,7 @@ from vcpi.deck_bank import (
     DECK_GRID_LABELS, DECK_LOOP_BARS_BY_LABEL, current_song_label, deck_loop_bars_label, playlist_by_bpm,
 )
 from vcpi.models import NUM_TRACKS
-from vcpi.presentation.health import first_solo, output_health, track_blockers
+from vcpi.presentation.health import deck_selection_failed, first_solo, output_health, track_blockers
 from vcpi.presentation.plugin_info import plugin_metadata_rows
 from vcpi.presentation.show_request import select_flow_sections
 from vcpi.presentation.status import format_audio_route
@@ -163,6 +163,7 @@ def _build_flow_snapshot(host, engine):
                     for index in range(NUM_TRACKS)]
 
     overview, overview_states = [], []
+    problem_parts = []
     gain_values = {"Master": _value(master_gain)}
     for index, track in enumerate(tracks):
         source = _source(track)
@@ -176,11 +177,12 @@ def _build_flow_snapshot(host, engine):
         stage = f"Track {index + 1}"
         if track is not None:
             gain_values[stage] = _value(track.gain)
+            if track.source_type == "deck" and deck_selection_failed(track.deck):
+                problem_parts.append(f"{stage}: deck selection failed")
         overview.append([stage, source, "; ".join(route) or "-", statuses[index][0]])
         overview_states.append(statuses[index][1])
     connected = [_CONTROLLER_NAMES[key] for key, port in ports.items() if port]
     problems = sum(state in {"warning", "error"} for _, state in statuses)
-    problem_parts = []
     if failure:
         problem_parts.append("audio owner failed")
     elif health.master is None:
@@ -402,9 +404,14 @@ def _build_flow_snapshot(host, engine):
                 speed = deck.get("playback_speed")
                 track_row("Effective pitch", f"{(speed - 1) * 100:+.2f}%" if speed is not None else "not cached",
                           "applied playback speed, including sync / nudge")
-                for field in ("error", "sync_error", "loop_error"):
+                if error := deck.get("error"):
+                    if deck_selection_failed(deck):
+                        track_row("Deck selection failed", error, f"requested: {deck['requested_track_id']}", "warning")
+                    else:
+                        track_row("Deck error", error, state="error")
+                for field in ("sync_error", "loop_error"):
                     if deck.get(field):
-                        track_row(f"Deck {field}", deck[field], state="error" if field == "error" else "warning")
+                        track_row(f"Deck {field}", deck[field], state="warning")
                 track_row("Deck track_title", current_song_label(deck, "not cached"))
                 for field in ("bank_id", "track_id", "requested_track_id", "request_id",
                               "cue", "nudge", "phase_offset", "beat_offset",

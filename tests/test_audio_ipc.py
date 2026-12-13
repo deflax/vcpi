@@ -18,6 +18,7 @@ from vcpi.audio.owner import _audio_owner
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.audio.track_client import TrackWorker
 from vcpi.audio_state import ParameterSnapshot
+from vcpi.benchmark import snapshot_issues
 from vcpi.models import NUM_TRACKS
 
 
@@ -198,6 +199,21 @@ class OwnerDispatchTests(unittest.TestCase):
         self.assertEqual([fx.token for fx in engine.master_effects], [survivor])
         engine.set_parameter(None, "amount", 0.75, fx_index=0)
         self.assertEqual(engine.master_effects[0].values["amount"], 0.75)
+
+    def test_only_running_master_capture_invalidates_benchmark(self):
+        engine = self.engine
+        engine.start()
+        for running, master in ((True, False), (True, True), (False, True)):
+            with self.subTest(running=running, master=master):
+                if not running:
+                    engine.stop()
+                elif master:
+                    engine.request("load_effect", path="echo")
+                before = engine.request("benchmark")
+                engine.sync_state()
+                after = engine.request("benchmark")
+                self.assertEqual("audio configuration/lifecycle changed"
+                                 in snapshot_issues(before, after), running and master)
 
 
 @unittest.skipUnless(os.name == "posix", "injects a partial POSIX pipe frame")

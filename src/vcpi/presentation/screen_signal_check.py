@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from vcpi.controllers.beatstep_pro import SEQUENCE_TRACKS
 from vcpi.deck_bank import current_song_label
-from vcpi.presentation.health import first_solo, output_health, track_blockers
+from vcpi.presentation.health import deck_selection_failed, first_solo, output_health, track_blockers
 from vcpi.presentation.signal_flow import effect_chain, plugin_name
 from vcpi.presentation.status import format_audio_route
 
@@ -47,6 +47,8 @@ def _source_text(track) -> str:
         return "Empty"
     if track.source_type == "deck":
         title = current_song_label(track.deck)
+        if deck_selection_failed(track.deck):
+            return f"Deck selection failed; still on {title}"
         return f"Deck: {title}" if title else "Deck"
     plugin = plugin_name(track.plugin)
     path = track.vcv_patch_path if track.source_type == "vcv" else track.pd_patch_path
