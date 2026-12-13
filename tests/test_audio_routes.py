@@ -1,5 +1,6 @@
 """Endpoint identity resolution must never substitute another device."""
 
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -108,6 +109,41 @@ class RouteReplacementTests(unittest.TestCase):
         self.assertEqual(self.active, 'USB')
         self.assertEqual(self.engine.request.call_args.kwargs['master_channels'], (2, 1))
         probe.assert_called_once()
+
+    def test_device_recovery_does_not_retire_master_during_effect_edits(self):
+        self.engine.failure = None
+        expected = AudioRoute('USB', 'ALSA', (2, 1))
+        outputs = self.host.outputs
+        for operation, edit in (('load_effect', lambda: self.host.load_effect('plugin.vst3')),
+                                ('remove_effect', lambda: self.host.remove_effect(None, 0))):
+            with self.subTest(operation=operation):
+                paused, resume = threading.Event(), threading.Event()
+
+                def request(op, **arguments):
+                    if op != operation:
+                        self.fail(f'unexpected device operation: {op}')
+                    self.engine.running = False
+                    paused.set()
+                    resume.wait(2)
+                    self.engine.running = True
+
+                self.engine.request.side_effect = request
+                worker = threading.Thread(target=edit)
+                worker.start()
+                try:
+                    self.assertTrue(paused.wait(2))
+                    with patch('vcpi.audio.cue._probe_devices', return_value=[]):
+                        if outputs.transaction.acquire(blocking=False):
+                            try:
+                                outputs.retry_pending()
+                            finally:
+                                outputs.transaction.release()
+                finally:
+                    resume.set()
+                    worker.join(2)
+                self.assertFalse(worker.is_alive())
+                outputs.retry_pending()
+                self.assertEqual(outputs.master_route, expected)
 
     def test_failed_renumbered_master_recovery_never_rolls_back_to_stale_address(self):
         old, new = 'USB (hw:1,0)', 'USB (hw:3,0)'

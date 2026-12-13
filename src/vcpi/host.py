@@ -228,10 +228,19 @@ class VcpiCore:
 
     def load_effect(self, path: str, track_index: Optional[int] = None,
                     name: Optional[str] = None):
-        self.engine.request("load_effect", path=path, track_index=track_index, name=name)
+        self._edit_effect("load_effect", track_index, path=path, name=name)
 
     def remove_effect(self, track_index: Optional[int], effect_index: int):
-        self.engine.request("remove_effect", track_index=track_index, effect_index=effect_index)
+        self._edit_effect("remove_effect", track_index, effect_index=effect_index)
+
+    def _edit_effect(self, operation, track_index, **arguments):
+        if track_index is None:
+            # Master-chain edits stop and reopen the device inside the owner.
+            # Recovery must see the final result, not the deliberate pause.
+            with self.outputs.transaction:
+                self.engine.request(operation, track_index=None, **arguments)
+        else:
+            self.engine.request(operation, track_index=track_index, **arguments)
 
     def load_vcv(self, track_index: int, vcv_path: str,
                  cardinal_path: Optional[str] = None,
