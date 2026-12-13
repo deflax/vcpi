@@ -441,6 +441,28 @@ class StartupTests(unittest.TestCase):
         host.shutdown()
         self.assertEqual(self.path.read_text(), original)
 
+    def test_failed_named_application_does_not_leave_bare_save_target(self):
+        host = self.boot("--no-restore")
+        previous = self.path.with_name("previous.json")
+        previous.write_text(json.dumps({"version": 4, "master_gain": 0.6}))
+        original = previous.read_bytes()
+        incoming = self.path.with_name("incoming.json")
+        incoming.write_text(json.dumps({"version": 4, "master_gain": 0.2, "routing": {"1": 1}}))
+        invalid = self.path.with_name("invalid.json")
+        invalid.write_text(json.dumps({"version": 0}))
+        stream = io.StringIO()
+        cli = HostCLI(host, stdout=stream, owns_host=False)
+
+        cli.onecmd(f'load "{previous}"')
+        cli.onecmd(f'load "{invalid}"')
+        self.assertEqual(host.loaded_session_path, previous)
+        with patch.object(host, "route", side_effect=RuntimeError("MIDI routing unavailable")):
+            cli.onecmd(f'load "{incoming}"')
+        self.assertAlmostEqual(host.engine.master_gain, 0.2)
+        cli.onecmd("save")
+        self.assertIn("no session loaded", stream.getvalue())
+        self.assertEqual(previous.read_bytes(), original)
+
     def test_rejected_startup_checkpoint_survives_autosave_and_shutdown(self):
         for original in ('{"version": 999, "master_gain": 0.6}\n', '{"version":'):
             with self.subTest(original=original):

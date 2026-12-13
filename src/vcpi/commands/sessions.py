@@ -1,5 +1,7 @@
 """Sessions command handlers."""
 
+from vcpi.sessions.restore import RestoreApplyError
+
 from . import assets
 
 
@@ -69,5 +71,9 @@ def load(ctx, arg):
         # Checkpoint the loaded state immediately.
         ctx.host.save_session()
         ctx.emit(f"  Loaded from {path}")
+    except RestoreApplyError as e:
+        # A partial application no longer represents the previously loaded set.
+        ctx.host.loaded_session_name = ctx.host.loaded_session_path = None
+        ctx.emit(f"Error: {e}")
     except Exception as e:
         ctx.emit(f"Error: {e}")
