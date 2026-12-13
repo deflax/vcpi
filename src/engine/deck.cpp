@@ -597,17 +597,18 @@ void Deck::switchStream(int index, double speed, bool crossfade) noexcept {
 void Deck::commit(int index, double& phase, bool live) noexcept {
     auto& stream = streams[index];
     const auto mode = stream.request.mode;
-    // A cached seek can pick up a new grid or a replacement file. Loop
-    // bounds are source frames even when the tempo hasn't changed.
-    const bool gridChanged = mode == reanalysis || mode == gridChange ||
+    // A cached seek can pick up a new grid or a replacement file. Even
+    // at identical tempo and rate, the new EOF can invalidate the loop.
+    const bool rebuildLoop = mode == reanalysis || mode == gridChange ||
         (live && mode != selection && (stream.grid.bpm != streams[current].grid.bpm ||
-                                       stream.rate != streams[current].rate));
+                                       stream.rate != streams[current].rate ||
+                                       stream.length != streams[current].length));
     const auto previousLoop = live && mode != selection ? savedLoop() : DeckLoopState{};
     if ((previousLoop.state == looping || previousLoop.state == loopResizing) && stream.grid.bpm > 0) {
         // The loop can start or shrink while a seek is being decoded or
         // waiting for phase. Keep the current head if the seek no longer fits.
         const auto start = previousLoop.start * stream.rate;
-        const auto end = gridChanged ? start + previousLoop.activeBars * 240.0 * stream.rate / stream.grid.bpm
+        const auto end = rebuildLoop ? start + previousLoop.activeBars * 240.0 * stream.rate / stream.grid.bpm
                                      : loopEnd;
         const bool resizingGrid = previousLoop.state == loopResizing && stream.request.song.loop.state == loopResizing;
         if (end <= stream.length && (stream.target < start || (!resizingGrid && stream.target >= end))) {
@@ -646,7 +647,7 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
         nudge = 0;
         k2NudgeOwned = false;
     }
-    if (gridChanged) restoreLoop(previousLoop);
+    if (rebuildLoop) restoreLoop(previousLoop);
     if (mode == catalogRefresh) restoreLoop(stream.request.song.loop);
     applyEnd(liveSeek(mode));
     buffering.store(false, std::memory_order_release);

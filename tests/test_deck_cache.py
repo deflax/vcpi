@@ -30,9 +30,9 @@ class NativeDeckCacheTests(unittest.TestCase):
         self.addCleanup(self.environment.stop)
         self.song = self.tone("song")
 
-    def tone(self, name, rate=22050):
+    def tone(self, name, rate=22050, seconds=1):
         path = self.root / f"{name}.wav"
-        audio = np.sin(np.arange(rate, dtype=np.float64) * (2 * np.pi * 1000 / rate)) * 8192
+        audio = np.sin(np.arange(round(rate * seconds), dtype=np.float64) * (2 * np.pi * 1000 / rate)) * 8192
         with wave.open(str(path), "wb") as output:
             output.setnchannels(1)
             output.setsampwidth(2)
@@ -401,6 +401,30 @@ print(json.dumps({key: status[key] for key in ("state", "bpm", "beat_offset", "b
         wrapped = self.await_status(plugin, runner, lambda state: state["armed_loop_wraps"] == 1)
         self.assertAlmostEqual(wrapped["position"], 0.5, delta=512 / 48000)
         self.assertGreater(np.max(np.abs(runner.render_once())), 0.1)
+
+    def test_seek_revalidates_loop_at_same_rate_and_bpm_when_file_shrinks(self):
+        self.load()
+        seeded = self.seed_valid_grid(*self.entry())
+        plugin, runner, _ = self.live_deck(sync=False, position=0.5, loop_state="looping",
+                                           loop_start=0.5, loop_bars=0.25, active_loop_bars=0.25)
+        self.assertEqual(plugin.deck_status()["loop_state"], "looping")
+        # Keep the anchor and seek playable, but cut off the old loop end.
+        self.tone("shorter", seconds=0.75).replace(self.song)
+        self.load()
+        self.seed_valid_grid(*self.entry())
+        plugin.deck_command("seek", 0.7)
+        after = self.await_status(plugin, runner, lambda state: not state["loading"])
+        self.assert_grid(after, seeded)
+        self.assertAlmostEqual(after["position"], 0.7)
+        self.assertEqual(after["loop_state"], "armed")
+        self.assertIsNone(after["loop_start"])
+        self.assertIn("end", after["loop_error"])
+
+        plugin.set_parameter("play", True)
+        for _ in range(8):
+            audio = runner.render_once()
+        self.assertEqual(plugin.deck_status()["song_wraps"], 1)
+        self.assertGreater(np.max(np.abs(audio)), 0.1)
 
     def test_seek_superseding_reanalysis_releases_short_loop_and_wraps_at_eof(self):
         self.load()
