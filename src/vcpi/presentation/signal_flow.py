@@ -33,7 +33,7 @@ _CONTROLLER_NAMES = {"midimix": "MIDI Mix", "beatstep": "BeatStep Pro", "xonek2"
 def plugin_name(plugin) -> str:
     if plugin is None:
         return "no instrument"
-    return plugin.name or Path(plugin.path_to_plugin_file).stem or "Unknown"
+    return plugin.display_label or plugin.name or Path(plugin.path_to_plugin_file).stem or "Unknown"
 
 
 def _value(value) -> str:

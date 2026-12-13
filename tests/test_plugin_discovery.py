@@ -11,6 +11,9 @@ from unittest.mock import patch
 from vcpi.commands import assets
 from vcpi.audio.plugin_host import PluginHost
 from vcpi.audio_state import capture_plugin
+from vcpi.presentation.signal_flow import plugin_name
+from vcpi.sessions.restore import _restore_effect
+from vcpi.sessions.snapshot import _saved_effect
 
 
 class PluginDiscoveryTests(unittest.TestCase):
@@ -80,6 +83,27 @@ class PluginDiscoveryTests(unittest.TestCase):
                 self.assertTrue(Path(effect.path_to_plugin_file).is_dir())
             finally:
                 os.chdir(previous)
+
+    def test_custom_effect_label_round_trips_without_replacing_native_identity(self):
+        with tempfile.TemporaryDirectory(prefix="vcpi-effect-label-") as directory:
+            bundle = Path(directory) / "Delay.vst3"
+            bundle.mkdir()
+            owner = PluginHost.__new__(PluginHost)
+            owner.sample_rate, owner.buffer_size = 44100, 512
+            owner.engine = SimpleNamespace(master_effects=[], edit_effects=nullcontext)
+            owner.engine.set_effects = lambda effects, _: owner.engine.master_effects.extend(effects)
+            owner.engine.load_plugin_state = lambda *_args, **_kwargs: None
+            native = SimpleNamespace(parameters=dict, metadata=lambda: {"name": "Native Delay"},
+                                     get_state=lambda: b"chunk")
+            with patch("vcpi.audio.plugin_host.require_native",
+                       return_value=SimpleNamespace(Plugin=lambda *_: native)):
+                owner.load_effect(str(bundle), name="Dub Feedback")
+                effect = capture_plugin(owner.engine.master_effects.pop(), {}, {}, capture_native_state=True)
+                self.assertEqual(plugin_name(effect), "Dub Feedback")
+                _restore_effect(owner, None, _saved_effect(effect))
+                restored = capture_plugin(owner.engine.master_effects[0], {}, {})
+                self.assertEqual(plugin_name(restored), "Dub Feedback")
+                self.assertEqual(restored.name, "Native Delay")
 
     def test_plugdata_ignores_working_directory_but_honors_override(self):
         with tempfile.TemporaryDirectory(prefix="vcpi-plugdata-discovery-") as directory:

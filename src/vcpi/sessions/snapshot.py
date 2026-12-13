@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .plugin_state import _saved_plugin_state
@@ -13,9 +12,12 @@ if TYPE_CHECKING:
 SESSION_VERSION = 4
 
 
-def _fx_path(plugin) -> str:
-    """Return the effect path captured by the audio process."""
-    return plugin.path_to_plugin_file
+def _saved_effect(plugin) -> dict:
+    return {
+        "path": plugin.path_to_plugin_file,
+        "name": plugin.display_label or None,
+        "native_state": _saved_plugin_state(plugin),
+    }
 
 
 def snapshot(host: VcpiCore) -> dict:
@@ -34,14 +36,6 @@ def _snapshot_cached(host: VcpiCore, sequences, bpm: float) -> dict:
         if track is None:
             tracks_data.append(None)
             continue
-        effects_data = []
-        for fx in track.effects:
-            fxp = _fx_path(fx)
-            effects_data.append({
-                "path": fxp,
-                "name": Path(fxp).stem if fxp else "unknown",
-                "native_state": _saved_plugin_state(fx),
-            })
         track_entry = {
             "kind": track.source_type,
             "path": track.path,
@@ -54,7 +48,7 @@ def _snapshot_cached(host: VcpiCore, sequences, bpm: float) -> dict:
             "eq_low": track.eq_low,
             "eq_mid": track.eq_mid,
             "eq_high": track.eq_high,
-            "effects": effects_data,
+            "effects": [_saved_effect(fx) for fx in track.effects],
         }
         if track.source_type == "deck":
             status = track.deck
@@ -95,15 +89,6 @@ def _snapshot_cached(host: VcpiCore, sequences, bpm: float) -> dict:
             track_entry["pd_patch_path"] = track.pd_patch_path
         tracks_data.append(track_entry)
 
-    master_fx_data = []
-    for fx in host.engine.master_effects:
-        fxp = _fx_path(fx)
-        master_fx_data.append({
-            "path": fxp,
-            "name": Path(fxp).stem if fxp else "unknown",
-            "native_state": _saved_plugin_state(fx),
-        })
-
     # Routing: store as 1-based for readability in the JSON file
     routing = {str(ch + 1): idx + 1 for ch, idx in host.channel_map.items()}
 
@@ -136,7 +121,7 @@ def _snapshot_cached(host: VcpiCore, sequences, bpm: float) -> dict:
                           "armed": cue.preferred_armed, "level": cue.level, "mix": cue.mix},
         "routing": routing,
         "tracks": tracks_data,
-        "master_effects": master_fx_data,
+        "master_effects": [_saved_effect(fx) for fx in host.engine.master_effects],
         "connections": connections,
         "sequences": sequences,
     }

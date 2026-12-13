@@ -396,6 +396,7 @@ class PluginHost:
                 raise ValueError(f"Track {track_index + 1} is empty")
 
         plugin = NativePlugin(path, self.sample_rate, self.buffer_size, "effect")
+        object.__setattr__(plugin, "_vcpi_label", name or "")
         self._set_plugin_info_type(plugin, "Effect")
         label = name or Path(path).stem
         with self.engine.edit_effects():

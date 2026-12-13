@@ -54,6 +54,7 @@ class PluginSnapshot:
     parameters: dict[str, ParameterSnapshot] = field(default_factory=dict)
     values: dict = field(default_factory=dict)
     native_state: bytes | None = None
+    display_label: str = ""
 
     def parameter_group(self, name: str) -> str:
         """Classify host controls using cached identity and published parameter labels.
@@ -146,6 +147,7 @@ def capture_plugin(plugin, values, readers, *, capture_native_state=False):
         reported_latency_samples=int(_attr(plugin, "reported_latency_samples", 0)),
         info_type=str(_attr(plugin, "info_type", "Unknown")),
         path_to_plugin_file=path,
+        display_label=str(_attr(plugin, "_vcpi_label", "")),
     )
     if capture_native_state:
         from vcpi.state_transport import validate_native_state

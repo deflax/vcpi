@@ -44,6 +44,8 @@ def plugin_metadata_rows(plugin: PluginSnapshot, *, include_path: bool = True) -
     rows: list[tuple[str, str]] = []
 
     rows.append(("Name", name))
+    if plugin.display_label:
+        rows.append(("Label", plugin.display_label))
     if descriptive != name and descriptive != "n/a":
         rows.append(("Desc", descriptive))
     rows.append(("Vendor", vendor))
