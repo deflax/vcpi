@@ -202,6 +202,15 @@ class SocketSessionTests(unittest.TestCase):
             self.assertIn("oversized request", "\n".join(_read_response_lines(stream)))
             self.assertEqual(stream.readline(), "")
 
+    def test_control_byte_in_text_does_not_consume_the_next_reply(self):
+        replies = [("Before\n\x00\nAfter", False), ("Next reply", False)]
+        with patch.object(self.server, "_submit_command", side_effect=replies):
+            client, stream = self._connect()
+            self.assertIsNotNone(_read_response_lines(stream))
+            client.sendall(b"status\nstatus\n")
+            self.assertEqual(_read_response_lines(stream), ["Before", r"\x00", "After"])
+            self.assertEqual(_read_response_lines(stream), ["Next reply"])
+
     def test_shutdown_interrupts_idle_reader(self):
         _, stream = self._connect()
         self.assertIsNotNone(_read_response_lines(stream))

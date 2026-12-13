@@ -285,6 +285,17 @@ class VcpiServer:
             raise RuntimeError("shutdown flag must be a boolean")
         return output, shutdown
 
+    @staticmethod
+    def _write_response(stream, output: str = ""):
+        # Keep the wire delimiter out of display text. JSON replies already
+        # encode NUL as text, so this also preserves their original values.
+        if output:
+            stream.write(output.replace(END_OF_RESPONSE, r"\x00"))
+            if not output.endswith("\n"):
+                stream.write("\n")
+        stream.write(END_OF_RESPONSE + "\n")
+        stream.flush()
+
     def _start_client(self, conn: socket.socket):
         """Bound live sessions independently of the listener's pending queue."""
         with self._shutdown_lock:
@@ -305,23 +316,19 @@ class VcpiServer:
 
             # Send the banner on connect
             banner = (HostCLI.intro or "").lstrip("\n")
-            wfile.write(banner + "\n")
-            wfile.write(END_OF_RESPONSE + "\n")
-            wfile.flush()
+            self._write_response(wfile, banner + "\n")
 
             while frame := rfile.readline(MAX_REQUEST_BYTES):
                 if not frame.endswith(b"\n"):
                     # Do not dispatch a truncated command or parse its tail as
                     # a second request. No unbounded drain to find the newline.
-                    wfile.write(f"Error: incomplete or oversized request (limit {MAX_REQUEST_BYTES} bytes).\n")
-                    wfile.write(END_OF_RESPONSE + "\n")
-                    wfile.flush()
+                    self._write_response(
+                        wfile, f"Error: incomplete or oversized request (limit {MAX_REQUEST_BYTES} bytes).")
                     break
                 line = frame.rstrip(b"\r\n").decode("utf-8", errors="replace")
 
                 if not line:
-                    wfile.write(END_OF_RESPONSE + "\n")
-                    wfile.flush()
+                    self._write_response(wfile)
                     continue
 
                 # Submit to main thread and wait for result
@@ -329,17 +336,11 @@ class VcpiServer:
 
                 if output is None:
                     # quit / exit / EOF  -> close this client
-                    wfile.write("[Host] Disconnected.\n")
-                    wfile.write(END_OF_RESPONSE + "\n")
-                    wfile.flush()
+                    self._write_response(wfile, "[Host] Disconnected.")
                     logger.info("%s requested disconnect", client_id)
                     break
 
-                wfile.write(output)
-                if output and not output.endswith("\n"):
-                    wfile.write("\n")
-                wfile.write(END_OF_RESPONSE + "\n")
-                wfile.flush()
+                self._write_response(wfile, output)
 
                 if shutdown_requested:
                     reply_sent.set()
