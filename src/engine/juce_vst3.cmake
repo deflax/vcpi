@@ -107,6 +107,33 @@ vcpi_patch_vst3(patched_header "            if (const auto message = toMidiMessa
                 result.addEvent (e.data.bytes, (int) e.data.size, e.sampleOffset);
             else if (const auto message = toMidiMessage (e))]=])
 file(CONFIGURE OUTPUT "${overlay}/${common}" CONTENT "${patched_header}" @ONLY)
+
+# The headless owners don't run JUCE's timer loop between commands. Service
+# renderer updates on ordinary owner reads and *before* committing a new edit.
+# Avoid a full parameter scan per access when no renderer work is queued.
+vcpi_patch_vst3(patched_host "            cache.set (index, value);"
+    [=[        {
+            cache.set (index, value);
+            pending.store (true, std::memory_order_release);
+        }]=])
+vcpi_patch_vst3(patched_host "    void flush()\n    {"
+    [=[    std::atomic<bool> pending { false };
+
+    void flushForParameterAccess()
+    {
+        if (pending.load (std::memory_order_acquire) && MessageManager::getInstance()->isThisTheMessageThread())
+            flush();
+    }
+
+    void flush()
+    {
+        pending.store (false, std::memory_order_relaxed);]=])
+vcpi_patch_vst3(patched_host "            return pluginInstance.cachedParamValues.get (vstParamIndex);"
+    [=[            pluginInstance.parameterDispatcher.flushForParameterAccess();
+            return pluginInstance.cachedParamValues.get (vstParamIndex);]=])
+vcpi_patch_vst3(patched_host "            pluginInstance.cachedParamValues.set (vstParamIndex, newValue);"
+    [=[            pluginInstance.parameterDispatcher.flushForParameterAccess();
+            pluginInstance.cachedParamValues.set (vstParamIndex, newValue);]=])
 file(CONFIGURE OUTPUT "${overlay}/${host}" CONTENT "${patched_host}" @ONLY)
 
 # JUCE's single translation unit uses quoted relative includes. Mirror just

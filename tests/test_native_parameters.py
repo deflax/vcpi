@@ -1,5 +1,6 @@
 """Real VST3 controller conversions and opaque native-state restoration."""
 
+from concurrent.futures import ThreadPoolExecutor
 import math
 import os
 from pathlib import Path
@@ -122,6 +123,31 @@ class NativeParameterRestorationTests(unittest.TestCase):
             setattr(plugin, name, value)
         after = capture_plugin(plugin, {}, {})
         self.assertEqual(after.values, before.values)
+
+    def test_newer_edit_survives_queued_renderer_cc_and_state_capture(self):
+        plugin = NativePlugin(str(self.surge_bundle()), 44100, 512, "instrument")
+        controls = {parameter.label: name for name, parameter in plugin.parameters.items()}
+        if "MIDI CC 0|1" not in controls:
+            self.skipTest("this build does not expose JUCE's VST3 MIDI mapping")
+        edited, untouched = controls["MIDI CC 0|1"], controls["MIDI CC 0|2"]
+        backend = require_native()
+        with tempfile.TemporaryDirectory(prefix="vcpi-controller-") as directory:
+            transport = backend.Transport(str(Path(directory) / "cc.mmap"), 512, True)
+            runner = backend.TrackRunner(transport, plugin.native, 44100, 512)
+            try:
+                # Only a render off the message thread queues controller updates.
+                transport.send_midi(bytes((0xB0, 1, 127)))
+                transport.send_midi(bytes((0xB0, 2, 127)))
+                with ThreadPoolExecutor(max_workers=1) as renderer:
+                    renderer.submit(runner.render_once).result()
+                setattr(plugin, edited, 0.25)
+                # Reapplying the component refreshes JUCE's cached parameters
+                # from the controller, exposing stale writes during get_state.
+                plugin.load_saved_state(plugin.get_state())
+                self.assertAlmostEqual(plugin.parameter_descriptor(edited).raw_value, 0.25)
+                self.assertAlmostEqual(plugin.parameter_descriptor(untouched).raw_value, 1.0)
+            finally:
+                runner.shutdown()
 
     def test_native_state_restores_synth_parameters_and_audible_notes(self):
         bundle = self.surge_bundle()
