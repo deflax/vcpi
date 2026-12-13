@@ -136,7 +136,7 @@ class PluginHost:
 
         for candidate in candidates:
             if candidate.exists():
-                return candidate
+                return candidate.resolve()
 
         sample = CARDINAL_VST3_CANDIDATES[0]
         raise FileNotFoundError(

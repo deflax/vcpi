@@ -84,6 +84,33 @@ class PluginDiscoveryTests(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_relative_cardinal_backend_restores_from_another_working_directory(self):
+        with tempfile.TemporaryDirectory(prefix="vcpi-cardinal-") as directory:
+            root = Path(directory).resolve()
+            working = root / "show"
+            bundle = working / "Cardinal.vst3"
+            bundle.mkdir(parents=True)
+            project = working / "bass.vcv"
+            project.touch()
+            owner = PluginHost.__new__(PluginHost)
+            owner.sample_rate, owner.buffer_size = 44100, 512
+            owner.engine = SimpleNamespace(tracks=[None])
+            previous = Path.cwd()
+            try:
+                for override, env in (("./Cardinal.vst3", ""), (None, "./Cardinal.vst3")):
+                    with self.subTest(override=override), \
+                            patch("vcpi.audio.plugin_host.NativePlugin") as native:
+                        os.chdir(working)
+                        with patch.dict(os.environ, {"CARDINAL_VST3_PATH": env}):
+                            track, _, used = owner.load_vcv(0, str(project), override)
+                        os.chdir(root)
+                        restored = owner.restore_patch(0, track.path, "vcv")
+                        self.assertEqual(used, str(bundle))
+                        self.assertEqual(restored.path, str(bundle))
+                        native.assert_called_with(str(bundle), 44100, 512, "instrument")
+            finally:
+                os.chdir(previous)
+
     def test_custom_effect_label_round_trips_without_replacing_native_identity(self):
         with tempfile.TemporaryDirectory(prefix="vcpi-effect-label-") as directory:
             bundle = Path(directory) / "Delay.vst3"
