@@ -254,6 +254,60 @@ class MidiIdentityTests(unittest.TestCase):
         self.assertEqual(ports.preferred_inputs, ["Keys", "Pads"])
 
     @unittest.skipUnless(HAS_MIDO, "mido required for raw MIDI dispatch")
+    def test_reader_failure_releases_holds_even_if_port_is_still_listed(self):
+        self.names[:] = ["Keys"]
+        ports = self.host.midi
+        messages = []
+        self.engine.tracks = [SimpleNamespace(source_type="pd", generation=7)]
+        self.engine.channel_map = {0: 0}
+        self.engine.enqueue_midi = lambda i, msg, generation: messages.append(msg.bytes())
+        keys = ports.open_input("Keys")
+        keys.on_midi(([0x90, 60, 127], 0.0))
+        keys.on_midi(([0xB0, 64, 127], 0.0))
+        handle = self.handles["Keys"]
+        with (self.assertLogs("vcpi.midi", "ERROR"),
+              patch.object(handle, "get_message", side_effect=OSError("read failed"))):
+            self.assertTrue(keys._port._stop.wait(1))
+            ports.check_generic_inputs()
+        self.assertTrue(handle.deleted)
+        self.assertEqual(messages[2:], [[0x80, 60, 64], [0xB0, 64, 0]])
+        self.assertFalse(ports.input_names)
+        self.assertEqual(ports.preferred_inputs, ["Keys"])
+        self.assertIsNot(ports.open_input("Keys"), keys)
+        self.assertEqual(ports.input_names, ["Keys"])
+
+    def test_controller_reader_failure_retires_handle_without_enumeration(self):
+        self.names[:] = ["Mix", "K2"]
+        ports = self.host.midi
+        ports.open_mixer("input", "Mix")
+        ports.open_xonek2("input", "K2")
+        for name, reader, check, preferences in (
+            ("Mix", ports.midimix._in_port, ports.check_midimix_ports, ports.preferred_midimix_ports),
+            ("K2", ports.xonek2._input, ports.check_xonek2_ports, ports.preferred_xonek2_ports),
+        ):
+            handle = self.handles[name]
+            with (self.subTest(name=name), self.assertLogs("vcpi.midi", "ERROR"),
+                  patch.object(handle, "get_message", side_effect=OSError("read failed")),
+                  patch("vcpi.midi_ports.list_midi_input_ports", side_effect=OSError("busy"))):
+                self.assertTrue(reader._stop.wait(1))
+                check()
+                self.assertTrue(handle.deleted)
+                self.assertEqual(preferences["input"], name)
+
+    def test_clock_batch_failure_reopens_beatstep_on_discovery(self):
+        self.names[:] = ["BeatStep Pro"]
+        ports = self.host.midi
+        ports.enable_discovery()
+        old = self.handles["BeatStep Pro"]
+        with (self.assertLogs("vcpi.midi", "ERROR"),
+              patch.object(old, "get_message", side_effect=[([0xF8], 0.0), OSError("drain failed")])):
+            self.assertTrue(ports.beatstep._port._stop.wait(1))
+            ports.discover_beatstep()
+        self.assertTrue(old.deleted)
+        self.assertIsNot(self.handles["BeatStep Pro"], old)
+        self.assertEqual(ports.beatstep.input_port_name, "BeatStep Pro")
+
+    @unittest.skipUnless(HAS_MIDO, "mido required for raw MIDI dispatch")
     def test_native_close_failure_still_releases_all_disconnected_inputs(self):
         messages = []
         self.engine.tracks = [SimpleNamespace(source_type="pd", generation=7)]

@@ -188,7 +188,15 @@ class MidiInPort:
                 else:
                     dispatch(epoch, event)
 
-        self._reader = Thread(target=read, name="vcpi-midi-input", daemon=True)
+        def run():
+            try:
+                read()
+            except Exception:
+                # Only the owner can join this thread and release controller holds.
+                self._stop.set()
+                logger.exception("MIDI input reader failed for %r", self._name)
+
+        self._reader = Thread(target=run, name="vcpi-midi-input", daemon=True)
         self._reader.start()
 
     def close(self):
@@ -206,12 +214,16 @@ class MidiInPort:
                 port.delete()
 
     @property
+    def reader_failed(self) -> bool:
+        return self._port is not None and self._stop.is_set()
+
+    @property
     def is_open(self) -> bool:
-        return self._port is not None
+        return self._port is not None and not self._stop.is_set()
 
     @property
     def name(self) -> Optional[str]:
-        return self._name
+        return self._name if self.is_open else None
 
 
 class MidiOutPort:
