@@ -154,6 +154,10 @@ class MidiPorts:
                 raise RuntimeError("MIDI ports are shutting down")
             names = list_midi_input_ports()
             name = names[resolve_midi_index(names, port, "input", restoring=restoring)]
+            if restoring and port != name and name in self.preferred_inputs:
+                # Another saved selector already owns this endpoint, even if
+                # its exact name comes later in the restore order.
+                raise ValueError(f"Generic MIDI input {name!r} is already selected")
             for ctrl in self.inputs:
                 if ctrl.port_name == name:
                     if not restoring:
@@ -175,10 +179,7 @@ class MidiPorts:
         targets = self.preferred_inputs
         if port in targets:
             if name != port:
-                if name in targets:
-                    targets.remove(port)
-                else:
-                    targets[targets.index(port)] = name
+                targets[targets.index(port)] = name
             return
         # A manual open after a missed restore may use a new ALSA client
         # number. Replace a pending selection only if the match is unique.

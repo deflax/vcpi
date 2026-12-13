@@ -345,3 +345,21 @@ class MidiIdentityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Ambiguous'):
             self.host.midi.open_input('Keys 20:1', restoring=True)
         self.assertEqual(self.opened, ['Keys 31:1'])
+
+    def test_restore_cannot_merge_distinct_saved_inputs_into_one_alias(self):
+        self.names[:] = ["Keys 31:0"]
+        ports = self.host.midi
+        pending = ports.retire_for_restore({"midi_inputs": ["Keys 20:0", "Keys 21:0"]}, ())
+        ports.open_input(pending[0], restoring=True)
+        with self.assertRaisesRegex(ValueError, "already selected"):
+            ports.open_input(pending[1], restoring=True)
+        self.assertEqual(ports.input_names, ["Keys 31:0"])
+        self.assertEqual(ports.preferred_inputs, ["Keys 31:0", "Keys 21:0"])
+
+        # A renumbered selector must not consume a later exact selection.
+        ports.close_input("Keys 31:0")
+        ports.select_inputs(["Keys 21:0", "Keys 31:0"])
+        with self.assertRaisesRegex(ValueError, "already selected"):
+            ports.open_input("Keys 21:0", restoring=True)
+        ports.open_input("Keys 31:0", restoring=True)
+        self.assertEqual(ports.preferred_inputs, ["Keys 21:0", "Keys 31:0"])
