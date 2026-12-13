@@ -32,6 +32,12 @@ class NativeOutputRoutingTests(unittest.TestCase):
         self.catalog = make_catalog("routing", [{"id": "stereo", "path": str(path)}],
                                     sync=False, sync_filter=False, play=True)
 
+    def test_transport_failure_truncated_mid_character_remains_readable(self):
+        transport = self.native.Transport(str(self.root / "failed.mmap"), self.frames, True)
+        prefix = "é" * 255  # One remaining byte in the NUL-terminated failure record.
+        transport.set_failure(prefix + "é")
+        self.assertEqual(transport.stats()["failure"], prefix + "\ufffd")
+
     def track(self, index):
         plugin = self.native.Plugin(self.catalog, self.rate, self.frames, "deck")
         transport = self.native.Transport(str(self.root / f"track-{index}.mmap"), self.frames, True)

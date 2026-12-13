@@ -146,7 +146,10 @@ py::dict transportDict(const TransportStats& info) {
     result["submitted"] = info.submitted;
     result["progress"] = info.progress;
     result["misses"] = info.misses;
-    result["failure"] = info.failure;
+    // The shared failure record is byte-bounded, even mid-codepoint.
+    auto* failure = PyUnicode_DecodeUTF8(info.failure.data(), info.failure.size(), "replace");
+    if (!failure) throw py::error_already_set();
+    result["failure"] = py::reinterpret_steal<py::str>(failure);
     result["midi_pending"] = info.midiPending;
     result["midi_sent"] = info.midiSent;
     result["midi_consumed"] = info.midiConsumed;
@@ -340,8 +343,8 @@ PYBIND11_MODULE(_vcpi_native, module) {
                 reinterpret_cast<std::uintptr_t>(view.ptr) % alignof(std::uint64_t))
                 throw std::invalid_argument("Expected aligned shared output signal storage");
             py::gil_scoped_release release;
-            engine.setSharedSignals(static_cast<std::uint64_t*>(view.ptr));
-        }, py::keep_alive<1, 2>())
+            engine.setSharedSignals({owner, static_cast<std::uint64_t*>(owner->ptr)});
+        })
         .def("attach", &Engine::attach, py::arg("index"), py::arg("transport"), py::arg("gain") = 1.0,
              py::arg("muted") = false, py::arg("solo") = false, py::arg("eq") = Engine::EqGains{},
              py::arg("enabled") = true, py::call_guard<py::gil_scoped_release>())
