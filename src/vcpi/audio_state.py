@@ -128,7 +128,7 @@ def _attr(obj, name, default=None):
         return default
 
 
-def capture_plugin(plugin, values, readers, *, capture_native_state=False):
+def capture_plugin(plugin, values, readers, *, capture_native_state=False, deck_status=None):
     """Inspect metadata; capture opaque state only at an explicit save barrier."""
     if isinstance(plugin, PluginSnapshot):
         return (plugin if capture_native_state or plugin.native_state is None
@@ -180,6 +180,8 @@ def capture_plugin(plugin, values, readers, *, capture_native_state=False):
             snapshot.values[name] = plain_value(value, value_type)
         except Exception:
             pass
+    if deck_status is not None:
+        _apply_deck_parameters(snapshot, deck_status)
     values[id(plugin)] = dict(snapshot.values)
     readers[id(plugin)] = raw_readers
     return snapshot
@@ -187,20 +189,24 @@ def capture_plugin(plugin, values, readers, *, capture_native_state=False):
 
 def apply_deck_status(track, status):
     """Refresh transport and typed parameter caches from one applied snapshot."""
-    metadata = status.get("parameters")
     track.deck.update((key, value) for key, value in status.items() if key != "parameters")
-    plugin = track.plugin
+    _apply_deck_parameters(track.plugin, status)
+
+
+def _apply_deck_parameters(plugin, status):
+    """The native index parameter is a request; only status identifies the applied slot."""
+    metadata = status.get("parameters")
     if metadata is not None and plugin.parameters != metadata:
         plugin.parameters = metadata
-    values = dict(status)
-    if "position" in status:
-        values["seek"] = status["position"]
-    if "loop_state" in status:
-        values["loop"] = status["loop_state"] in ("armed", "looping", "resize queued")
     for name in ("index", "seek", "nudge", "play", "pitch", "sync", "phase_offset", "loop", "loop_bars"):
-        if name not in values:
+        if name == "seek" and "position" in status:
+            value = status["position"]
+        elif name == "loop" and "loop_state" in status:
+            value = status["loop_state"] in ("armed", "looping", "resize queued")
+        elif name in status:
+            value = status[name]
+        else:
             continue
-        value = values[name]
         plugin.values[name] = value
         descriptor = plugin.parameters.get(name)
         if descriptor is not None:
@@ -222,8 +228,9 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
     values, readers = {}, {}
     budget = NativeStateBudget() if capture_native_state else None
 
-    def capture(plugin):
-        snapshot = capture_plugin(plugin, values, readers, capture_native_state=capture_native_state)
+    def capture(plugin, deck_status=None):
+        snapshot = capture_plugin(plugin, values, readers, capture_native_state=capture_native_state,
+                                  deck_status=deck_status)
         if budget is not None:
             # Charge the collected track chunks before reading live master FX.
             budget.add_plugin(snapshot)
@@ -241,7 +248,7 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
         if engine.running and track.render_owner is None:
             raise RuntimeError("native track metadata capture requires stopped audio")
         record = {
-            "plugin": capture(track.plugin),
+            "plugin": capture(track.plugin, track.deck if track.source_type == "deck" else None),
             "effects": [capture(effect) for effect in track.effects],
             "midi_channels": set(track.midi_channels),
             "gain": float(track.gain),

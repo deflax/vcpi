@@ -701,6 +701,26 @@ class SpawnedTrackTests(unittest.TestCase):
         runtime.refresh_generations()
         return runtime
 
+    def test_pending_selection_keeps_applied_slot_through_echo_and_checkpoint(self):
+        songs = [{"id": name, "path": str(self.sample)} for name in ("first", "second")]
+        self.catalog = make_catalog("set", songs, sync_filter=False)
+        worker = self.worker()
+        runtime = self.owner_runtime(worker.test_engine)
+        # Without a render commit the acknowledged slot is still just a request.
+        runtime.track_request(2, "set_parameter", name="index", value=2)
+
+        def check(deck, plugin):
+            self.assertEqual((deck["index"], deck["requested_index"]), (1, 2))
+            self.assertEqual(plugin.values["index"], 1)
+            self.assertEqual(plugin.parameters["index"].string_value, "1")
+            self.assertEqual(plugin.parameters["index"].raw_value, 0)
+
+        check(worker.track.deck, worker.track.plugin)
+        self.assertFalse(any(item[0] == "parameter" and item[3] == "index"
+                             for item in runtime.engine._applied_updates))
+        state = worker.request("sync_state")["state"]
+        check(state["deck"], state["plugin"])
+
     def test_queued_song_commands_cannot_change_replacement_in_same_worker(self):
         engine = RemoteAudioEngine()
         self.addCleanup(engine.shutdown)

@@ -154,8 +154,6 @@ class TrackWorker:
                 self.track.name = state["name"]
                 self.track.path = state["path"]
                 self.track.deck = state.get("deck", {})
-        if reply.get("deck") is not None:
-            apply_deck_status(self.track, reply["deck"])
         for update in reply.get("updates", ()):
             if update[0] != "parameter":
                 continue
@@ -171,6 +169,8 @@ class TrackWorker:
                     if raw is not None:
                         descriptor.raw_value = raw
                     descriptor.string_value = str(value) if display is None else display
+        if reply.get("deck") is not None:
+            apply_deck_status(self.track, reply["deck"])
 
     def request(self, operation, *, wait_hook=None, admit_effect=None, **arguments):
         self._assert_main()

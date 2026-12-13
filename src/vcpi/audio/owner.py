@@ -297,7 +297,13 @@ class _OwnerRuntime:
             for update in reply.get("updates", ()):
                 if update[0] == "parameter":
                     self._queue_parameter_log(*update[1:5])
-        self.engine._applied_updates.extend(reply.get("updates", ()))
+        for update in reply.get("updates", ()):
+            # A large deck status can travel in a later frame. Never expose a
+            # requested index as applied, even transiently between the frames.
+            if (deck is not None and update[0] == "parameter"
+                    and update[2] is None and update[3] == "index"):
+                continue
+            self.engine._applied_updates.append(update)
         if deck is not None:
             if pending_deck_name is not None:
                 # Seek and selection acknowledge the request before the new audio commits.

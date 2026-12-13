@@ -28,8 +28,9 @@ logger = logging.getLogger(__name__)
 _DECK_WRAP_FIELDS = (("song_wraps", "song start"), ("armed_loop_wraps", "armed loop start"))
 
 
-def _capture_native_plugin(plugin, values, readers, *, budget=None):
-    snapshot = capture_plugin(plugin, values, readers, capture_native_state=budget is not None)
+def _capture_native_plugin(plugin, values, readers, *, budget=None, deck_status=None):
+    snapshot = capture_plugin(plugin, values, readers, capture_native_state=budget is not None,
+                              deck_status=deck_status)
     if budget is not None:
         budget.add_plugin(snapshot)
     # Native object addresses are unique only within a process. Snapshot
@@ -41,13 +42,15 @@ def _capture_native_plugin(plugin, values, readers, *, budget=None):
 def _track_state(owner, index, *, budget=None, catalog_only=False):
     track = owner.engine.tracks[index]
     values, readers = {}, {}
+    status = None
     if track.source_type == "deck":
-        track.deck.update(track.plugin.native.deck_status())
+        status = track.plugin.native.deck_status()
+        track.deck.update(status)
         track.deck["status_time"] = time.monotonic()
     state = {
         "name": track.name,
         "path": track.path,
-        "plugin": _capture_native_plugin(track.plugin, values, readers, budget=budget),
+        "plugin": _capture_native_plugin(track.plugin, values, readers, budget=budget, deck_status=status),
         "midi_channels": set(track.midi_channels),
         "gain": float(track.gain),
         "muted": bool(track.muted),
