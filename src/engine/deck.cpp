@@ -575,9 +575,11 @@ void Deck::switchStream(int index, double speed, bool crossfade) noexcept {
 void Deck::commit(int index, double& phase, bool live) noexcept {
     auto& stream = streams[index];
     const auto mode = stream.request.mode;
-    // A cached seek can supersede reanalysis after it erased the old grid.
+    // A cached seek can pick up a new grid or a replacement file. Loop
+    // bounds are source frames even when the tempo hasn't changed.
     const bool gridChanged = mode == reanalysis || mode == gridChange ||
-        (live && mode != selection && stream.grid.bpm != streams[current].grid.bpm);
+        (live && mode != selection && (stream.grid.bpm != streams[current].grid.bpm ||
+                                       stream.rate != streams[current].rate));
     const auto previousLoop = live && mode != selection ? savedLoop() : DeckLoopState{};
     if ((previousLoop.state == looping || previousLoop.state == loopResizing) && stream.grid.bpm > 0) {
         // The loop can start or shrink while a seek is being decoded or

@@ -30,9 +30,8 @@ class NativeDeckCacheTests(unittest.TestCase):
         self.addCleanup(self.environment.stop)
         self.song = self.tone("song")
 
-    def tone(self, name):
+    def tone(self, name, rate=22050):
         path = self.root / f"{name}.wav"
-        rate = 22050
         audio = np.sin(np.arange(rate, dtype=np.float64) * (2 * np.pi * 1000 / rate)) * 8192
         with wave.open(str(path), "wb") as output:
             output.setnchannels(1)
@@ -380,6 +379,28 @@ print(json.dumps({key: status[key] for key in ("state", "bpm", "beat_offset", "b
         self.assertAlmostEqual(after["position"], 0.25)
         self.assertEqual(after["song_bpms"], {"song": 0})
         self.assertEqual((after["bpm"], after["beat_offset"], after["beat_confidence"]), (0, 0, 0))
+
+    def test_seek_rebuilds_loop_frames_when_replacement_rate_changes_at_same_bpm(self):
+        self.load()
+        seeded = self.seed_valid_grid(*self.entry())
+        plugin, runner, _ = self.live_deck(sync=False, position=0.5, loop_state="looping",
+                                           loop_start=0.5, loop_bars=0.25, active_loop_bars=0.25)
+        self.assert_grid(plugin.deck_status(), seeded)
+
+        # Another deck caches the same grid for a file with half as many frames.
+        self.tone("replacement", rate=11025).replace(self.song)
+        self.load()
+        self.seed_valid_grid(*self.entry())
+        plugin.deck_command("seek", 0.9)
+        after = self.await_status(plugin, runner, lambda state: not state["loading"])
+        self.assert_grid(after, seeded)
+        self.assertAlmostEqual(after["position"], 0.9)
+        self.assertAlmostEqual(after["loop_start"], 0.5)
+
+        plugin.set_parameter("play", True)
+        wrapped = self.await_status(plugin, runner, lambda state: state["armed_loop_wraps"] == 1)
+        self.assertAlmostEqual(wrapped["position"], 0.5, delta=512 / 48000)
+        self.assertGreater(np.max(np.abs(runner.render_once())), 0.1)
 
     def test_seek_superseding_reanalysis_releases_short_loop_and_wraps_at_eof(self):
         self.load()
