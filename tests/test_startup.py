@@ -788,9 +788,12 @@ class StartupTests(unittest.TestCase):
 
     def test_runtime_load_disables_saved_link_and_retains_running_default_output(self):
         host = self.boot("--no-restore", "--link")
+        outgoing = host.link._link
+        outgoing.num_peers = 1
         host.outputs.start_master("Studio Output")
         self.session(bpm=97, link_enabled=False)
         host.restore_session()
+        self.assertEqual(outgoing.tempo, 120)
         self.assertFalse(host.link.enabled)
         self.assertEqual(host.link.bpm, 97)
         self.assertTrue(host.engine.running)

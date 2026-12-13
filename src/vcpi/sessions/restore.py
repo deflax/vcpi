@@ -41,11 +41,15 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
     try:
         # Retire the old bank's gates before any replacement becomes visible.
         host.sequencer.stop()
+        # A local tempo must never be published to the outgoing Link session.
+        restore_link = "link" not in plan.skip_settings
+        if restore_link and not plan.link_enabled:
+            host.stop_link()
         if plan.bpm is not None:
             host.timeline.bpm = plan.bpm
-        if "link" not in plan.skip_settings:
+        if restore_link and plan.link_enabled:
             try:
-                (host.start_link if plan.link_enabled else host.stop_link)()
+                host.start_link()
             except Exception as exc:
                 warnings.append(f"link state: {exc}")
         if "clock_source" not in plan.skip_settings:
