@@ -75,30 +75,28 @@ def resolve_vst_token(token: str) -> str:
         return str(path)
 
     key = token.lower()
-    exact: list[Path] = []
-    prefix: list[Path] = []
-
+    rank = 0
+    matches: list[Path] = []
     for candidate in iter_vst_plugin_paths():
-        stem = candidate.stem.lower()
-        name = candidate.name.lower()
-
-        if key in {stem, name} or (not key.endswith(".vst3") and f"{key}.vst3" == name):
-            exact.append(candidate)
+        stem, name = candidate.stem.lower(), candidate.name.lower()
+        if token == candidate.stem or token == candidate.name:
+            priority = 3
+        elif key == stem or key == name:
+            priority = 2
+        elif stem.startswith(key) or name.startswith(key):
+            priority = 1
+        else:
             continue
+        if priority > rank:
+            matches.clear()
+            rank = priority
+        if priority == rank:
+            matches.append(candidate)
 
-        if stem.startswith(key) or name.startswith(key):
-            prefix.append(candidate)
-
-    if len(exact) == 1:
-        return str(exact[0])
-    if len(exact) > 1:
-        preview = ", ".join(sorted({p.stem for p in exact})[:5])
-        raise ValueError(f"ambiguous VST name '{token}' (matches: {preview})")
-
-    if len(prefix) == 1:
-        return str(prefix[0])
-    if len(prefix) > 1:
-        preview = ", ".join(sorted({p.stem for p in prefix})[:5])
+    if len(matches) == 1:
+        return str(matches[0])
+    if matches:
+        preview = ", ".join(sorted({p.stem for p in matches})[:5])
         raise ValueError(f"ambiguous VST name '{token}' (matches: {preview})")
 
     return token

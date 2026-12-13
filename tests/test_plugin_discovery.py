@@ -44,6 +44,15 @@ class PluginDiscoveryTests(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_exact_vst_name_disambiguates_case_collisions(self):
+        upper = Path("/plugins/Plate.vst3")
+        lower = Path("/plugins/plate.vst3")
+        with patch.object(assets, "iter_vst_plugin_paths", return_value=[upper, lower]):
+            self.assertEqual(assets.resolve_vst_token("Plate"), str(upper))
+            self.assertEqual(assets.resolve_vst_token("plate.vst3"), str(lower))
+            with self.assertRaisesRegex(ValueError, "ambiguous VST name"):
+                assets.resolve_vst_token("PLATE")
+
     def test_plugdata_ignores_working_directory_but_honors_override(self):
         with tempfile.TemporaryDirectory(prefix="vcpi-plugdata-discovery-") as directory:
             root = Path(directory)
