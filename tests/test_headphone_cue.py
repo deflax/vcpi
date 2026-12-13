@@ -508,6 +508,71 @@ class HeadphoneCueTests(unittest.TestCase):
         self.assertEqual(self.engine.pairs, ((1, 2), (4, 3)))
         self.assertEqual(outputs.master_route, master)
 
+    def test_rejected_separate_master_does_not_interrupt_cue_only_fallback(self):
+        outputs = self.host.outputs
+        outputs.pause()
+        phones = AudioRoute('Xone K2', 'ALSA', (4, 3))
+        outputs.cue.restore_settings(level=0.25, mix=0.5, route=phones, armed=True)
+        request = self.engine.request
+
+        def busy_master(operation, **kwargs):
+            if operation == 'start_audio' and kwargs['master_channels']:
+                self.engine.running = False
+                raise RuntimeError('master busy')
+            request(operation, **kwargs)
+
+        master = self.engine.audio_devices[0]
+        with patch.object(cue, '_probe_devices', return_value=self.engine.audio_devices), \
+                patch.object(self.engine, 'request', side_effect=busy_master) as attempts:
+            self.assertIn('master busy', '; '.join(outputs.resume()))
+            self.assertEqual(self.engine.pairs, (None, (4, 3)))
+            self.assertTrue(outputs.cue.snapshot().armed)
+            attempts.reset_mock()
+            master['index'] = 27  # PortAudio indices are not device identities.
+            outputs.retry_pending()
+            outputs.retry_pending()
+            attempts.assert_not_called()
+            self.engine.disarm_cue.assert_not_called()
+
+            master['max_output_channels'] = 6
+            outputs.retry_pending()
+            outputs.retry_pending()
+            self.assertEqual(attempts.call_count, 2)  # Master open and cue-only rollback.
+            self.assertTrue(self.engine.running)
+            self.assertEqual(outputs.cue.snapshot().route, phones)
+            self.assertEqual(self.engine.pairs, (None, (4, 3)))
+            self.assertIn('master busy', '; '.join(outputs.resume()))  # Explicit retry.
+            self.assertEqual(attempts.call_count, 4)
+
+        outputs.start_master('Pi DAC')
+        self.assertEqual(outputs.master_name, 'Pi DAC')
+        self.assertEqual(outputs.cue.snapshot().route, phones)
+
+    def test_rejected_late_master_retries_after_disappearance_and_replug(self):
+        outputs = self.host.outputs
+        outputs.pause()
+        phones = AudioRoute('Xone K2', 'ALSA')
+        outputs.cue.restore_settings(level=0.25, mix=0.5, route=phones, armed=False)
+        master = self.engine.audio_devices.pop(0)
+        self.assertIn('missing', '; '.join(outputs.resume()))
+        catalog = self.engine.audio_devices.copy()
+        with patch.object(cue, '_probe_devices', return_value=catalog), \
+                patch.object(self.engine, 'request', wraps=self.engine.request) as attempts:
+            catalog.append(master)  # Discoverable, but not yet openable by the owner.
+            outputs.retry_pending()
+            outputs.retry_pending()
+            self.assertEqual(attempts.call_count, 2)
+            self.assertEqual(self.engine.pairs, (None, (1, 2)))
+            catalog.remove(master)
+            outputs.retry_pending()
+            self.assertEqual(attempts.call_count, 2)
+            catalog.append(master)
+            self.engine.audio_devices.append(master)
+            outputs.retry_pending()
+            self.assertEqual(outputs.master_name, 'Pi DAC')
+            self.assertEqual(outputs.cue.snapshot().route, phones)
+            self.assertFalse(outputs.cue.snapshot().armed)
+
     def test_distinct_saved_alsa_cards_cannot_collapse_onto_one_output(self):
         outputs = self.host.outputs
         outputs.pause()

@@ -23,7 +23,7 @@ class OutputRouting:
         # An exact startup selector becomes a backend-qualified route on resolution.
         self.master_preference: AudioRoute | str | None = None
         self._primary = None  # (backend-qualified endpoint, master pair, integrated cue pair)
-        self._rejected_shared = None
+        self._rejected_pair = None
         self._audio_catalog = None
         self._audio_probe_lock = threading.Lock()
         self._outputs_paused = False
@@ -108,11 +108,14 @@ class OutputRouting:
             if errors:
                 logger.debug("[Audio] Output retry: %s", "; ".join(errors))
 
-    def _shared_format(self, master, cue, catalog):
+    def _pair_format(self, master, cue, catalog):
         # PortAudio indices can change when unrelated devices come and go.
-        capacity = next((d["max_output_channels"] for d in catalog
-                         if d["name"] == master.name and d["hostapi_name"] == master.hostapi_name), None)
-        return master, cue, capacity, self.engine.sample_rate, self.engine.buffer_size
+        def capacity(route):
+            return next((d["max_output_channels"] for d in catalog
+                         if d["name"] == route.name and d["hostapi_name"] == route.hostapi_name), None)
+
+        return (master, cue, capacity(master), None if master.shares_device(cue) else capacity(cue),
+                self.engine.sample_rate, self.engine.buffer_size)
 
     def _apply_outputs(self, master, cue, armed):
         """Move at most the sinks that actually need a different configuration."""
@@ -139,23 +142,10 @@ class OutputRouting:
                         and width <= self.engine.output_channels):
                     # In-place validation leaves the old stream and pairs intact.
                     # A cue-only stream may be running at a non-graph rate.
-                    try:
-                        self.engine.request("set_output_channels", **pairs)
-                    except ValueError:
-                        if master and shared and self.master_route is None:
-                            self._rejected_shared = self._shared_format(master, cue, self.devices("output"))
-                        raise
+                    self.engine.request("set_output_channels", **pairs)
                 else:
                     self.master_route = self._primary = None
-                    try:
-                        self.engine.request("start_audio", output_device=primary, **pairs)
-                    except (ValueError, RuntimeError, OSError):
-                        if master and shared:
-                            self._rejected_shared = self._shared_format(master, cue, self.devices("output"))
-                        raise
-                # Restoring either pair alone says nothing about the combined format.
-                if master and shared:
-                    self._rejected_shared = None
+                    self.engine.request("start_audio", output_device=primary, **pairs)
                 self._primary = target
                 self.master_route = master
 
@@ -196,7 +186,12 @@ class OutputRouting:
                                           route=old_cue.preferred_route,
                                           armed=old_cue.preferred_armed,
                                           error=str(error) if cue or old_cue.route else old_cue.error)
+            if master and cue and (master.shares_device(cue) or old_master is None):
+                self._rejected_pair = self._pair_format(master, cue, self.devices("output"))
             raise
+        # Restoring either role alone says nothing about the combined configuration.
+        if master and cue:
+            self._rejected_pair = None
 
     def _retire_failed_cue(self, failed):
         # Called off the focus listener and outside the cue lifecycle lock.
@@ -297,15 +292,16 @@ class OutputRouting:
             errors.append("audio cue: master and cue channels overlap on this output")
             cue = None
 
-        if self._rejected_shared is not None:
-            if not master or not cue or self._shared_format(master, cue, catalog) != self._rejected_shared:
-                self._rejected_shared = None
+        if self._rejected_pair is not None:
+            if not master or not cue or self._pair_format(master, cue, catalog) != self._rejected_pair:
+                self._rejected_pair = None
             elif automatic and self.engine.running:
-                if master == current_master and max(cue.channels) > self.engine.output_channels:
+                if (master == current_master and master.shares_device(cue)
+                        and max(cue.channels) > self.engine.output_channels):
                     # Another failed wider open would interrupt the working master.
                     return errors
                 if current_master is None and cue == cue_state.route:
-                    # Preserve cue-only playback after a rejected rate or width upgrade.
+                    # Switching to a separate master also tears down a cue-only primary.
                     return errors
 
         def apply(master, cue, label):
@@ -325,8 +321,10 @@ class OutputRouting:
                     return errors  # Rollback kept the existing cue; don't take it down to retry.
                 if apply(master, None, "audio master"):
                     cue = None  # Keep the saved cue pending without reopening master this pass.
-            else:
-                apply(master, None, "audio master")
+            elif not apply(master, None, "audio master") and master and cue:
+                # If cue-only fallback succeeds, don't interrupt it to repeat
+                # this failed open until a device or format changes.
+                self._rejected_pair = self._pair_format(master, cue, catalog)
         # A surviving secondary still needs a primary to clock the graph.
         if cue is not None and (cue != cue_state.route or self._primary is None):
             apply(self.master_route, cue, "audio cue")
