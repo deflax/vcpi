@@ -93,6 +93,39 @@ class SocketPathTests(unittest.TestCase):
         self.assertTrue(any(0 < n < 100 for n in saves))
         self.assertTrue(any(0 < n < 100 for n in accepts))
 
+    def test_benchmark_defers_only_disruptive_checkpoints_until_lease_ends(self):
+        for master_fx, disconnect in ((True, False), (True, True), (False, False)):
+            with self.subTest(master_fx=master_fx, disconnect=disconnect):
+                host = Mock()
+                host.engine.master_effects = [object()] if master_fx else []
+                host.engine.request.return_value = {}
+                server = VcpiServer(host, self.path, autosave_interval=1)
+                now = 0
+                saves = []
+                host.save_session.side_effect = lambda: saves.append(now)
+
+                def accept(_):
+                    nonlocal now
+                    now += 1
+                    if now == 1:
+                        server._cmd_queue.put(_CommandRequest(
+                            '\x03{"action":"start"}', "benchmark", threading.Event(), []))
+                    elif now == 4:
+                        server._cmd_queue.put(_CommandRequest(
+                            '\x03{"action":"stop"}', "benchmark", threading.Event(), [],
+                            disconnected=disconnect))
+                    elif now == 5:
+                        raise OSError("end of connections")
+                    raise socket.timeout
+
+                try:
+                    with (patch.object(socket.socket, "accept", accept),
+                          patch("vcpi.server.time", SimpleNamespace(monotonic=lambda: now))):
+                        server.start()
+                    self.assertEqual(saves, [4] if master_fx else [1, 2, 3, 4])
+                finally:
+                    server.shutdown()
+
 
 class PrivateSocketTests(unittest.TestCase):
     def setUp(self):

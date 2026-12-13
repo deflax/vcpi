@@ -146,6 +146,10 @@ class VcpiServer:
 
                 # Use the same main thread as explicit saves and plugin commands.
                 if self._running and next_save is not None and time.monotonic() >= next_save:
+                    # A master-FX checkpoint pauses the output stream. Keep this
+                    # checkpoint due until the benchmark releases its timing lease.
+                    if self._benchmark_owner is not None and self.host.engine.master_effects:
+                        continue
                     try:
                         self.host.save_session()
                     except Exception:

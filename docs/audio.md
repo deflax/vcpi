@@ -217,6 +217,11 @@ buffer size, track/effect setup, musical pattern, logging level, and background
 load the same between runs. Measure on the target hardware. Repeat each version
 several times before drawing conclusions.
 
+When master effects are loaded, the daemon defers periodic session saves until
+the benchmark stops or disconnects; those saves would otherwise pause audio.
+Any overdue save runs when the connection releases timing. Save important
+changes before starting a benchmark.
+
 The console summary and optional JSON report include:
 
 - **CPU:** daemon and descendant process CPU, counted once per process;
