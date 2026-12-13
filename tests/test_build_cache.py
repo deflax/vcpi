@@ -1,5 +1,6 @@
 """Build caches stay private to a checkout and publish the selected target."""
 
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 import os
 import shutil
@@ -8,12 +9,46 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
-from build_native import native_build_directory
+from build_native import _publish, native_build_directory
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PROBE_OUTPUT = 'file(GENERATE OUTPUT "native-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:cache_probe>")\n'
+
+
+class WorkerImportTests(unittest.TestCase):
+    def test_new_workers_still_resolve_their_build_after_another_cpu_publishes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = Path(directory)
+            package = checkout / "src/vcpi"
+            package.mkdir(parents=True)
+            shutil.copyfile(ROOT / "src/vcpi/__init__.py", package / "__init__.py")
+            for machine in ("cpu_one", "cpu_two"):
+                with patch("platform.machine", return_value=machine):
+                    build = native_build_directory(checkout)
+                    build.mkdir(parents=True)
+                    artifact = build / ("_vcpi_native" + EXTENSION_SUFFIXES[0])
+                    artifact.write_text(machine)
+                    (build / "native-Release.txt").write_text(str(artifact))
+                    _publish(checkout, build)
+
+            # Use a fresh interpreter, not an already imported module or
+            # mapped inode. Inspect the resolved file without loading code.
+            probe = """\
+from importlib.util import find_spec
+from pathlib import Path
+import platform, sys
+platform.machine = lambda: sys.argv[1]
+sys.path.insert(0, sys.argv[2])
+print(Path(find_spec("vcpi._vcpi_native").origin).read_text())
+"""
+            for machine in ("cpu_one", "cpu_two"):
+                result = subprocess.check_output(
+                    [sys.executable, "-I", "-c", probe, machine, checkout / "src"], text=True,
+                )
+                self.assertEqual(result.strip(), machine)
 
 
 @unittest.skipUnless(shutil.which("cmake") and shutil.which("cc"),
@@ -83,7 +118,7 @@ class RelocatedBuildTests(unittest.TestCase):
             main.write_text('#include <stdio.h>\n#include "value.h"\nint main(void) { puts(VALUE); }\n')
             self.assertEqual(self.build(checkout), "cached")
 
-    def test_up_to_date_cache_republishes_over_another_architecture_atomically(self):
+    def test_up_to_date_cache_republishes_over_stale_artifact_atomically(self):
         with tempfile.TemporaryDirectory() as directory:
             checkout = Path(directory)
             source = checkout / "src/engine"

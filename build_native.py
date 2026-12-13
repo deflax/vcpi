@@ -6,6 +6,7 @@ import fcntl
 import filecmp
 from pathlib import Path
 import hashlib
+from importlib.machinery import EXTENSION_SUFFIXES
 import os
 import platform
 import subprocess
@@ -98,7 +99,15 @@ def _checkout_lock(root):
 
 def _publish(root, build):
     artifact = Path((build / "native-Release.txt").read_text())
-    destination = root / "src/vcpi" / artifact.name
+    directory = root / "src/vcpi"
+    # CPython on macOS uses the same suffix for Intel and Apple Silicon.
+    # Linux/Pi suffixes already include the CPU and are backed up in place.
+    suffix = EXTENSION_SUFFIXES[0]
+    machine = platform.machine()
+    if artifact.name.endswith(suffix) and machine not in suffix:
+        directory = directory / "_native" / machine
+        directory.mkdir(parents=True, exist_ok=True)
+    destination = directory / artifact.name
     if destination.exists() and filecmp.cmp(artifact, destination, shallow=False):
         return
     # Never overwrite the inode mapped by a running daemon.

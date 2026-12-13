@@ -13,8 +13,11 @@ and [macOS SDK troubleshooting](startup.md#macos-sdk-troubleshooting).
 CMake links `_vcpi_native` in the build cache at
 `build/engine/<platform-architecture-python-abi>/<checkout-id>/`. After a
 successful build, `build_native.py` atomically publishes the selected extension
-in `src/vcpi` under the checkout lock. Run the wrapper even when switching back
-to an architecture you have already built.
+under the checkout lock. When Python's extension suffix already identifies the
+CPU (including on Raspberry Pi), the file lives in `src/vcpi/`. Otherwise, as on
+macOS, it lives in `src/vcpi/_native/<architecture>/`. Each Python process picks
+its architecture, so switching builds doesn't redirect a running daemon's new
+audio workers.
 
 The checkout ID is derived from the resolved checkout path. Moving or copying a
 checkout selects a fresh cache rather than reusing incompatible absolute
