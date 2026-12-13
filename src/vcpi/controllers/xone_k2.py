@@ -262,6 +262,9 @@ class XoneK2Controller:
                 and self._nudge_target is None and self.output_port_name is None):
             return
         with self._lock:
+            if self._input.reader_failed:
+                # The port monitor may not retire this reader for seconds.
+                self.release_input_holds()
             focused, revision = self._focus.snapshot()
             tracks = self._engine.tracks
             now = monotonic()

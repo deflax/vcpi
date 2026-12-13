@@ -224,6 +224,22 @@ class XoneK2Tests(unittest.TestCase):
                 self.midi(0x8E, 30, 127)
                 commands.assert_called_once_with(0, "beat_jump", 4, generation=2, expected_song_id="original")
 
+    def test_failed_reader_cancels_holds_before_monitor_cleanup(self):
+        self.engine.tracks[0].deck.update(play=True, bpm=120)
+        with patch("vcpi.controllers.xone_k2.monotonic", self.clock):
+            for note in (26, 30, 38, 25):
+                self.midi(0x9E, note, 127)
+            self.clock.return_value = 1
+            with patch.object(self.k2, "_input", SimpleNamespace(reader_failed=True)):
+                self.k2.poll(0.0)
+                self.engine.tracks[0].deck["play"] = False
+                self.k2.poll(0.0)
+        self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
+            call(0, "k2_nudge_start", 1.0, generation=2, expected_song_id="one"),
+            call(0, "beat_jump", 4, generation=2, expected_song_id="one"),
+            call(0, "k2_nudge_end", generation=2),
+        ])
+
     def test_failed_input_close_cancels_repeats_nudges_and_tap_tempo(self):
         self.engine.tracks[0].deck["play"] = True
         with patch("vcpi.controllers.xone_k2.monotonic", self.clock):
