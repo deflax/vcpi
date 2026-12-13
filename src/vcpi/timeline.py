@@ -298,6 +298,18 @@ class MusicalTimeline:
             self._advance(now)
             self._set_bpm(now, value)
 
+    def restore_bpm(self, value):
+        """Restore local timing without editing an existing Link session."""
+        value = validate_bpm(value)
+        with self._lock:
+            now = self._clock()
+            self._advance(now)
+            if not self._link_peers:
+                self._set_bpm(now, value)
+            elif self._active == "internal":
+                self._anchor(now, bpm=value)
+                self._cache_snapshot(now, activity=True)
+
     def adjust_bpm(self, delta: float) -> None:
         """Adjust the shared tempo without overriding a BeatStep Pro clock."""
         with self._lock:

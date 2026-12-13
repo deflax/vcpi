@@ -306,6 +306,20 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(peer.tempo, 87)
         self.assertFalse(peer.playing)
 
+    def test_restoring_local_tempo_does_not_edit_an_existing_link_session(self):
+        host = self.boot("--no-restore", "--link", "--clock-source", "link")
+        host._stop_deck_clock()
+        host.timeline.stop()
+        peer = host.link._link
+        peer.num_peers, peer.tempo, peer.beat = 1, 87, 12.5
+        self.assertEqual(host.timeline.active_source, "link")
+        self.session(link_enabled=True, bpm=112, clock_source="internal")
+        self.assertEqual(host.restore_session(start_audio=False).errors, ())
+        self.assertEqual(host.timeline.bpm, 112)
+        self.assertEqual((peer.tempo, peer.beat, peer.playing), (87, 12.5, False))
+        host.timeline.bpm = 117
+        self.assertEqual(peer.tempo, 117)
+
     def test_failed_link_restore_retries_after_checkpoint_and_shutdown(self):
         self.session(link_enabled=True, bpm=112)
         with patch("vcpi.link.HAS_LINK", False), self.assertLogs("vcpi.sessions.persistence", "WARNING"):

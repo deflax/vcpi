@@ -45,15 +45,15 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
             restore_link = "link" not in plan.skip_settings
             if restore_link and not plan.link_enabled:
                 host.stop_link()
+            if "clock_source" not in plan.skip_settings:
+                host.timeline.select_source(plan.clock_source)
             if plan.bpm is not None:
-                host.timeline.bpm = plan.bpm
+                host.timeline.restore_bpm(plan.bpm)
             if restore_link and plan.link_enabled:
                 try:
                     host.start_link()
                 except Exception as exc:
                     warnings.append(f"link state: {exc}")
-            if "clock_source" not in plan.skip_settings:
-                host.timeline.select_source(plan.clock_source)
             if plan.master_gain is not None:
                 host.engine.set_master_gain(plan.master_gain)
             if not plan.keep_master:
