@@ -56,10 +56,10 @@ def _prepare(root: Path, venv: Path, lock_fd: int):
 
 
 @contextmanager
-def _lock(path: Path):
+def _lock(path: Path, mode=fcntl.LOCK_EX):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        fcntl.flock(lock, mode)
         yield lock.fileno()
 
 
@@ -83,6 +83,10 @@ def _build(root: Path, venv: Path, lock_fd: int):
                 except ChildProcessError:
                     break
                 code = code or os.waitstatus_to_exitcode(status)
+            # The supervisor now execs the daemon; don't make it responsible
+            # for reaping unrelated descendants of plugins or audio owners.
+            if prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) != 0:
+                raise OSError(ctypes.get_errno(), "Cannot end native build supervision")
         else:
             # macOS has no subreaper. Wait for the isolated build group,
             # including any compilers reparented to launchd.
@@ -96,45 +100,74 @@ def _build(root: Path, venv: Path, lock_fd: int):
         raise subprocess.CalledProcessError(code, command)
 
 
+def _deployment_lock(root: Path, venv: Path):
+    home = Path.home()
+    live = home / "vcpi"
+    if live.resolve() != root and (live / ".venv").resolve() != venv:
+        return nullcontext()
+    store = home / ".vcpi-updates"
+    store.mkdir(mode=0o700, exist_ok=True)
+    return _lock(store / "lock", fcntl.LOCK_SH)
+
+
+def _check_pending():
+    if (Path.home() / ".vcpi-updates/pending").exists():
+        sys.exit("Interrupted vcpi update; run vcpiadm --rollback before launching")
+
+
 def main():
     root = Path(__file__).resolve().parents[2]
     action = sys.argv.pop(1)
     if action == "check":
         return int(not _matches_checkout(root))
     if action == "run":
+        descriptor = sys.argv.pop(2)
+        lease = nullcontext()
+        if descriptor != "-":
+            fd = int(descriptor)
+            os.set_inheritable(fd, False)
+            lease = os.fdopen(fd, "a")
+            _check_pending()
         # Another checkout can replace the editable install after preparation,
         # especially during the native build. Spawned audio owners inherit this
         # search path and resolve vcpi._vcpi_native in the same package.
         sys.path.insert(0, str(root / "src"))
         if not _matches_checkout(root):
             sys.exit(f"Cannot launch vcpi from {root / 'src'}")
-        runpy.run_module("vcpi", run_name="__main__", alter_sys=True)
+        # The CLI releases the lease after importing its client. A manual
+        # server must exclude deployment until it gives up the server lock.
+        with lease as lock:
+            runpy.run_module("vcpi", run_name="__main__", alter_sys=True,
+                             init_globals={"_vcpi_deployment_lock": lock})
         return 0
-    if action not in ("prepare", "build"):
+    if action not in ("cli", "serve"):
         sys.exit(f"Unknown launcher action: {action}")
 
-    venv = Path(sys.argv[1]).resolve()
+    venv = Path(sys.argv.pop(1)).resolve()
     # Different venvs can still publish to the same checkout. Take the
     # checkout lock first, as vcpiadm does, but let clients use the venv
     # while the incremental native build is running.
-    native = _lock(root / "build/.vcpi-native.lock") if action == "build" else nullcontext()
+    native = _lock(root / "build/.vcpi-native.lock") if action == "serve" else nullcontext()
     try:
-        with native as build_fd:
-            with _lock(venv / ".vcpi-bootstrap.lock") as bootstrap_fd:
-                # The updater may have died after publishing new package
-                # inputs but before saving the old environment. Its locks
-                # are gone; only the journal survives until recovery.
-                home = Path.home()
-                live = home / "vcpi"
-                if ((home / ".vcpi-updates/pending").exists()
-                        and (live.resolve() == root or (live / ".venv").resolve() == venv)):
-                    sys.exit("Interrupted vcpi update; run vcpiadm --rollback before launching")
-                _prepare(root, venv, bootstrap_fd)
-            if build_fd is not None:
-                _build(root, venv, build_fd)
+        # Match vcpiadm's order: deployment, checkout, venv. Keep just the
+        # shared deployment lease across exec, before Python reads any .pth
+        # files. The updater's own systemd start never takes this lease.
+        with _deployment_lock(root, venv) as lease_fd:
+            if lease_fd is not None:
+                _check_pending()
+            with native as build_fd:
+                with _lock(venv / ".vcpi-bootstrap.lock") as bootstrap_fd:
+                    _prepare(root, venv, bootstrap_fd)
+                if build_fd is not None:
+                    _build(root, venv, build_fd)
+            python = venv / "bin/python"
+            descriptor = "-"
+            if lease_fd is not None:
+                os.set_inheritable(lease_fd, True)
+                descriptor = str(lease_fd)
+            os.execv(python, [python, "-I", __file__, "run", action, descriptor, *sys.argv[1:]])
     except subprocess.CalledProcessError as error:
         return error.returncode if error.returncode > 0 else 1
-    return 0
 
 
 if __name__ == "__main__":

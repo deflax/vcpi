@@ -580,21 +580,18 @@ Path(sys.prefix, "installed").write_text("target")
         self.assertTrue(self.install.can_start())
 
     def test_client_waits_for_failed_checkout_and_dependency_recovery(self):
-        bootstrap = Path("src/vcpi/_bootstrap_venv.py")
-        shutil.copyfile(SCRIPT.parent / bootstrap, self.remote / bootstrap)
+        for path in ("vcpi", "src/vcpi/_bootstrap_venv.py"):
+            shutil.copy2(SCRIPT.parent / path, self.remote / path)
+        self.write(self.remote / "src/vcpi/__main__.py", """\
+from pathlib import Path
+print(Path(__file__).with_name("version").read_text())
+""")
         self.base = self.commit("provisioned")
         self.install_checkout(legacy=True)
         self.write(self.remote / "requirements.txt", "target-deps\n")
         broken = self.commit("broken")
         self.fail_build = "broken"
         venv = self.root / ".venv"
-        client_driver = """\
-from pathlib import Path
-import runpy, sys
-bootstrap = Path(sys.argv.pop(1))
-runpy.run_path(str(bootstrap))["main"]()
-print(bootstrap.with_name("version").read_text())
-"""
         checkout = self.script["Checkout"]
         publish = checkout.install
 
@@ -603,7 +600,8 @@ print(bootstrap.with_name("version").read_text())
             publish(state, reverse=reverse)
             if not reverse:
                 client = subprocess.Popen(
-                    [sys.executable, "-I", "-c", client_driver, self.install.live / bootstrap, "prepare", venv],
+                    [self.install.live / "vcpi"],
+                    env={**os.environ, "HOME": str(self.home), "VENV_DIR": str(venv)},
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                 )
                 self.addCleanup(client.wait)

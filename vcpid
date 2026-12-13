@@ -4,13 +4,10 @@ set -euo pipefail
 
 ROOT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 VENV_DIR="${VENV_DIR:-$ROOT_DIR/.venv}"
-PYTHON_BIN="$VENV_DIR/bin/python"
 BOOTSTRAP="$ROOT_DIR/src/vcpi/_bootstrap_venv.py"
 
 export LOG_LEVEL="${LOG_LEVEL:-INFO}"
 
 # Prepare the environment and incremental native build under the checkout
 # lock before spawning audio owners; never compile on the audio path.
-python3 -I "$BOOTSTRAP" build "$VENV_DIR"
-
-exec "$PYTHON_BIN" -I "$BOOTSTRAP" run serve "$@"
+exec python3 -I "$BOOTSTRAP" serve "$VENV_DIR" "$@"

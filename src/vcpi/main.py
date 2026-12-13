@@ -225,6 +225,12 @@ def _cmd_cli(args):
     """Connect to a running server."""
     from vcpi.client import connect
 
+    # The launcher protects imports from a Pi checkout switch. An idle
+    # interactive client must not keep the updater out after startup.
+    lease = getattr(sys.modules["__main__"], "_vcpi_deployment_lock", None)
+    if lease is not None:
+        lease.close()
+
     connect(args.socket)
 
 

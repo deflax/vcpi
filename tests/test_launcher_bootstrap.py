@@ -103,6 +103,79 @@ if __name__ == "__main__":
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "client")
 
+    def test_deployment_cannot_switch_files_during_launcher_handoff(self):
+        work, _, env = self._launcher_env()
+        env["HOME"] = str(work)
+        root = work / "vcpi"
+        package = self._checkout(root)
+        (root / ".venv").symlink_to(env["VENV_DIR"])
+        (root / "build_native.py").touch()
+        (package / "__init__.py").write_text(f"__path__.append({str(ROOT / 'src/vcpi')!r})\n")
+        # Pause at the venv interpreter boundary, even before site initialization.
+        python = Path(env["VENV_DIR"]) / "bin/python"
+        python.with_name("python-real").symlink_to(sys.executable)
+        python.unlink()
+        python.write_text("""#!/bin/sh
+if [ "$3" = run ]; then
+    python3 -I "$HOME/try-update.py" || exit 1
+fi
+exec "$(dirname "$0")/python-real" "$@"
+""")
+        python.chmod(0o755)
+        (work / "try-update.py").write_text(f"""\
+from pathlib import Path
+import os, runpy
+install = runpy.run_path({str(ROOT / 'vcpiadm')!r})["Deployment"](Path.home())
+try:
+    with install.transaction():
+        raise SystemExit("update overtook launcher")
+except RuntimeError as error:
+    if "manual launcher" not in str(error):
+        raise
+    print("handoff protected")
+if "INTERRUPT" in os.environ:
+    install.pending.touch()
+""")
+        (package / "__main__.py").write_text("""\
+import fcntl, sys
+from pathlib import Path
+root = Path.home() / "vcpi"
+for path in (root / "build/.vcpi-native.lock", root / ".venv/.vcpi-bootstrap.lock"):
+    if path.exists():
+        with path.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+with (Path.home() / ".vcpi-updates/lock").open("a") as lock:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("imports protected")
+if sys.argv[1] == "cli":
+    from vcpi.main import main
+    main()
+""")
+        (package / "client.py").write_text("""\
+import fcntl
+from pathlib import Path
+def connect(path):
+    with (Path.home() / ".vcpi-updates/lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        print("client released")
+""")
+        for launcher in ("vcpi", "vcpid"):
+            with self.subTest(launcher=launcher):
+                result = subprocess.run([root / launcher], env=env, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected = ["handoff protected", "imports protected"]
+                if launcher == "vcpi":
+                    expected.append("client released")
+                self.assertEqual(result.stdout.splitlines(), expected)
+                result = subprocess.run([root / launcher], env={**env, "INTERRUPT": "1"},
+                                        capture_output=True, text=True, timeout=5)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout.splitlines(), ["handoff protected"])
+                self.assertIn("vcpiadm --rollback", result.stderr)
+                (work / ".vcpi-updates/pending").unlink()
+
     def test_editable_install_switched_during_build_does_not_redirect_daemon_or_worker(self):
         work, _, env = self._launcher_env()
         daemon = self._checkout(work / "daemon")

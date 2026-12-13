@@ -687,7 +687,7 @@ class Deployment:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise RuntimeError("Another vcpi update is already running") from None
+                raise RuntimeError("Another vcpi update or manual launcher is active; stop any manual vcpid first") from None
             root = self.live.resolve()
             venv = root / ".venv"
             if not venv.is_dir():

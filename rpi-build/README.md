@@ -332,9 +332,11 @@ probe. Override the deadline for both deployment and recovery with, for example,
 A failed build or restart attempts to restore the previous revision and its
 files automatically. After a power loss, the service stays stopped while an
 update is pending, even if power failed during the startup check. The `vcpi`
-and `vcpid` launchers also refuse to prepare the installation while recovery
-is pending. SSH in and rerun the same update: `vcpiadm` first restores the last
-running installation before trying the target again.
+and `vcpid` launchers wait for active updates and refuse to start if recovery
+is pending. Stop a manually launched `vcpid` before updating. An already
+connected client need not be closed. SSH in and rerun the same update:
+`vcpiadm` first restores the last running installation before trying the
+target again.
 Use `--rollback` instead to recover without retrying. An interrupted or failed
 switch does not replace the previous rollback pointer. The `status` check
 confirms the daemon is serving
