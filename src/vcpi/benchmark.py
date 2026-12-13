@@ -24,6 +24,7 @@ import psutil
 from vcpi.models import MIXER_EQ_BANDS
 from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
 from vcpi.presentation.status import format_realtime
+from vcpi.presentation.terminal_text import terminal_literal
 
 OUTPUT_COUNTERS = ("callback_count", "underruns", "render_errors", "deadline_misses")
 TRACK_COUNTERS = ("sequence", "submitted", "progress", "misses", "midi_sent", "midi_consumed")
@@ -466,7 +467,8 @@ def print_summary(report):
                f"incomplete; observed {cpu['observed_cpu_percent'] or 0:.2f}%"))
         for process in cpu["processes"]:
             percent = process["cpu_percent"]
-            print(f"  process {process['pid']} {process['role']} [{process['name']}]: CPU " +
+            role, name = terminal_literal(process["role"]), terminal_literal(process["name"])
+            print(f"  process {process['pid']} {role} [{name}]: CPU " +
                   (f"{percent:.2f}%" if percent is not None else
                    f"incomplete; observed {process['observed_cpu_percent'] or 0:.2f}%"))
         for number, item in enumerate(report["intervals"], 1):
@@ -478,10 +480,10 @@ def print_summary(report):
                   f"; audio deltas {json.dumps(counters, sort_keys=True)}")
         print("Audio counter deltas: " + json.dumps(audio["output_counters"], sort_keys=True))
         for track in audio["tracks"]:
-            print(f"Track {track['index']} {track['name']}: " +
+            print(terminal_literal(f"Track {track['index']} {track['name']}: ") +
                   json.dumps(track["counters"], sort_keys=True))
-            print("  scheduling: " + format_realtime(track["realtime"]))
-            print(f"  wakeup mode: {track['wakeup_mode']}")
+            print("  scheduling: " + terminal_literal(format_realtime(track["realtime"])))
+            print(terminal_literal(f"  wakeup mode: {track['wakeup_mode']}"))
             timing = track["timing"]
             for name, label in (("wakeup", "request-to-render"), ("render", "render elapsed"),
                                 ("render_cpu", "render CPU")):
@@ -500,7 +502,7 @@ def print_summary(report):
                 print(f"  elapsed-minus-CPU: mean={timing['render_wall_minus_cpu_mean_ns'] / 1000:.3f}us "
                       "(approximate non-running time, not pure scheduling delay)")
     for issue in report["issues"]:
-        print("  INVALID: " + issue)
+        print("  INVALID: " + terminal_literal(issue))
     print("CPU sampling cannot observe processes that start and exit between polls.")
 
 
@@ -540,7 +542,7 @@ def main(argv=None):
         try:
             args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         except OSError as exc:
-            print(f"Cannot write benchmark report: {exc}", file=sys.stderr)
+            print(terminal_literal(f"Cannot write benchmark report: {exc}"), file=sys.stderr)
             return 2
     return 0 if report["valid"] else 1
 

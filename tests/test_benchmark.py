@@ -1,11 +1,14 @@
 """Deterministic arithmetic/validity tests, independent of audio hardware."""
 
 import copy
+import io
+import json
 import unittest
+from contextlib import redirect_stdout
 
 from vcpi.benchmark import (
     CpuSample, ProcessSample, aggregate_cpu, audio_delta, cpu_delta,
-    histogram_percentile, snapshot_issues, timing_delta,
+    histogram_percentile, print_summary, snapshot_issues, timing_delta,
 )
 
 
@@ -129,6 +132,26 @@ class CpuArithmeticTests(unittest.TestCase):
         self.assertFalse(result["complete"])
         self.assertIn("access denied", result["issues"])
         self.assertTrue(any("regressed" in issue for issue in result["issues"]))
+
+
+class SummaryTests(unittest.TestCase):
+    def test_external_fields_stay_literal_on_console_and_original_in_report(self):
+        audio = audio_delta(snapshot(), snapshot(at=2, callbacks=11))
+        audio["tracks"][0]["name"] = "Bass\nline"
+        report = {"valid": False, "issues": ["failed\rnext"], "intervals": [],
+                  "aggregate": {"audio": audio, "cpu": {
+                      "elapsed_seconds": 1, "cpu_percent": 1,
+                      "processes": [{"pid": 102, "role": "track 1 (Bass\nline)",
+                                     "name": "worker\x1b", "cpu_percent": 1}]}}}
+        original = json.dumps(report)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            print_summary(report)
+        text = output.getvalue()
+        self.assertIn(r"track 1 (Bass\nline) [worker\x1b]", text)
+        self.assertIn(r"Track 1 Bass\nline:", text)
+        self.assertIn(r"INVALID: failed\rnext", text)
+        self.assertEqual(json.dumps(report), original)
 
 
 class TimingArithmeticTests(unittest.TestCase):
