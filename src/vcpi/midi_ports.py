@@ -168,6 +168,8 @@ class MidiPorts:
                 raise ValueError("BeatStep Pro input is already owned by its controller integration")
             if self.xonek2.input_port_name == name:
                 raise ValueError("Xone:K2 input is already owned by its controller integration")
+            if self.midimix.input_port_name == name:
+                raise ValueError("MIDI Mix input is already owned by its controller integration")
             ctrl = MidiInputController(self.engine, nudges=self._nudges)
             ctrl.open(name)
             self._remember_input(port, name, names)
@@ -227,8 +229,13 @@ class MidiPorts:
     def open_mixer(self, direction, port: str, *, restoring=False):
         with self._lock:
             name = self._midi_name(port, direction, restoring)
-            if direction == "input" and name == self.xonek2.input_port_name:
-                raise ValueError("Close the Xone:K2 input before opening MIDI Mix")
+            if direction == "input":
+                if name in self.input_names:
+                    raise ValueError("Close this generic MIDI input before opening MIDI Mix")
+                if name == self.beatstep.input_port_name:
+                    raise ValueError("Close the BeatStep Pro input before opening MIDI Mix")
+                if name == self.xonek2.input_port_name:
+                    raise ValueError("Close the Xone:K2 input before opening MIDI Mix")
             opener = self.midimix.open_input if direction == "input" else self.midimix.open_output
             opener(name)
             self.preferred_midimix_ports[direction] = name
@@ -291,6 +298,8 @@ class MidiPorts:
             raise ValueError("Close this generic MIDI input before opening BeatStep Pro")
         if name == self.xonek2.input_port_name:
             raise ValueError("Close the Xone:K2 input before opening BeatStep Pro")
+        if name == self.midimix.input_port_name:
+            raise ValueError("Close the MIDI Mix input before opening BeatStep Pro")
         if self.beatstep.input_port_name != name:
             self.beatstep.open_input(name)
         self.preferred_beatstep_input = name

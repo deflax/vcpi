@@ -290,6 +290,27 @@ class MidiIdentityTests(unittest.TestCase):
         self.assertEqual(ports.preferred_midimix_ports["input"], "Mix")
         self.assertEqual(ports.xonek2.input_port_name, "Controls 28:0")
 
+    def test_midimix_excludes_generic_and_beatstep_in_both_directions(self):
+        self.names[:] = ["Keys", "BeatStep Pro", "Mix 28:0"]
+        ports = self.host.midi
+        ports.open_input("Keys")
+        ports.open_beatstep("BeatStep Pro")
+        ports.open_mixer("input", "Mix 28:0")
+        for name in ("Keys", "BeatStep Pro"):
+            with self.assertRaisesRegex(ValueError, "MIDI Mix"):
+                ports.open_mixer("input", name)
+        for opener in (ports.open_input, ports.open_beatstep):
+            with self.assertRaisesRegex(ValueError, "MIDI Mix"):
+                opener("Mix 21:0", restoring=True)
+        self.assertEqual(ports.midimix.input_port_name, "Mix 28:0")
+        self.assertEqual(ports.beatstep.input_port_name, "BeatStep Pro")
+        self.assertEqual(ports.input_names, ["Keys"])
+        ports.close_beatstep()
+        ports.defer_beatstep("Mix 28:0")
+        ports.enable_discovery()
+        self.assertIsNone(ports.beatstep.input_port_name)
+        self.assertEqual(self.opened, self.names)
+
     def test_restore_reserves_renumbered_roles_before_automatic_discovery(self):
         self.names[:] = ["Old Controls", "BeatStep Pro 28:0", "BeatStep Pro 28:1"]
         ports = self.host.midi
