@@ -178,8 +178,9 @@ class NativeOutputRoutingTests(unittest.TestCase):
         start = transport.stats()["sequence"]
         sink_rate = 48000
         engine.set_cue(0, 0.5, 0.5)
-        with self.assertRaises(ValueError):
-            engine.render_block(output_rate=sink_rate)  # Master still requires the graph rate.
+        for cue in (None, (3, 4)):
+            with self.subTest(cue=cue), self.assertRaisesRegex(ValueError, "graph sample rate"):
+                engine.render_block((1, 2), cue, output_rate=sink_rate)
 
         # Alternate master-preview levels on graph boundaries. Fractional
         # crossings must interpolate, not restart the phase at each callback.

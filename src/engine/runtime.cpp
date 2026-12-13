@@ -20,6 +20,11 @@ void checkPa(PaError error, const char* operation) {
 float finiteOrZero(float sample) noexcept {
     return std::isfinite(sample) ? sample : 0.0f;
 }
+void validateOutputRate(double rate, double graphRate, int frames, bool cueOnly) {
+    validateAudio(rate, frames);
+    if (!cueOnly && rate != graphRate)
+        throw std::invalid_argument("Master output requires the graph sample rate");
+}
 // Both cue sinks negotiate the same rates. Offline rendering supplies the
 // device's accepted rate instead of opening a PortAudio stream.
 template<typename Accept>
@@ -92,12 +97,10 @@ OutputFormat openOutput(PaStream** stream, PaStreamParameters& output, int minim
     if (!format)
         throw std::runtime_error(std::string(cueOnly ? "No compatible cue output format: " : "Open output stream: ")
                                  + Pa_GetErrorText(last));
-    if (cueOnly) {
-        const auto* info = Pa_GetStreamInfo(*stream);
-        if (!info) throw std::runtime_error("Cue stream has no sample rate");
-        validateAudio(info->sampleRate, frames);
-        format->rate = info->sampleRate;
-    }
+    const auto* info = Pa_GetStreamInfo(*stream);
+    if (!info) throw std::runtime_error("Output stream has no sample rate");
+    validateOutputRate(info->sampleRate, graphRate, frames, cueOnly);
+    format->rate = info->sampleRate;
     return *format;
 }
 std::vector<DeviceInfo> devices() {
@@ -780,6 +783,7 @@ std::vector<float> Engine::renderBlock(OutputRouting routes, std::optional<doubl
     checkOperational();
     if (running.load(std::memory_order_acquire)) throw std::runtime_error("Offline rendering requires stopped output");
     const auto rate = outputRate.value_or(sampleRate);
+    validateOutputRate(rate, sampleRate, frames, routes.cueOnly());
     const auto format = selectOutputFormat(sampleRate, frames, routes.cueOnly(),
                                            [rate](OutputFormat candidate) { return candidate.rate == rate; });
     if (!format) throw std::invalid_argument("Unsupported sample rate for selected output routes");
