@@ -1,13 +1,16 @@
 """Plugin discovery no longer searches repository-local vst3 subdirectories."""
 
 import os
+from contextlib import nullcontext
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from vcpi.commands import assets
 from vcpi.audio.plugin_host import PluginHost
+from vcpi.audio_state import capture_plugin
 
 
 class PluginDiscoveryTests(unittest.TestCase):
@@ -52,6 +55,31 @@ class PluginDiscoveryTests(unittest.TestCase):
             self.assertEqual(assets.resolve_vst_token("plate.vst3"), str(lower))
             with self.assertRaisesRegex(ValueError, "ambiguous VST name"):
                 assets.resolve_vst_token("PLATE")
+
+    def test_loaded_effect_path_stays_resolvable_after_working_directory_changes(self):
+        with tempfile.TemporaryDirectory(prefix="vcpi-relative-effect-") as directory:
+            root = Path(directory).resolve()
+            working = root / "show"
+            working.mkdir()
+            bundle = working / "Delay.vst3"
+            bundle.mkdir()
+            owner = PluginHost.__new__(PluginHost)
+            owner.sample_rate, owner.buffer_size = 44100, 512
+            owner.engine = SimpleNamespace(master_effects=[], edit_effects=nullcontext)
+            owner.engine.set_effects = lambda effects, _: owner.engine.master_effects.extend(effects)
+            native = SimpleNamespace(parameters=dict, metadata=dict)
+            previous = Path.cwd()
+            try:
+                os.chdir(working)
+                with patch("vcpi.audio.plugin_host.require_native",
+                           return_value=SimpleNamespace(Plugin=lambda *_: native)):
+                    owner.load_effect("./Delay.vst3")
+                os.chdir(root)
+                effect = capture_plugin(owner.engine.master_effects[0], {}, {})
+                self.assertEqual(Path(effect.path_to_plugin_file), bundle)
+                self.assertTrue(Path(effect.path_to_plugin_file).is_dir())
+            finally:
+                os.chdir(previous)
 
     def test_plugdata_ignores_working_directory_but_honors_override(self):
         with tempfile.TemporaryDirectory(prefix="vcpi-plugdata-discovery-") as directory:
