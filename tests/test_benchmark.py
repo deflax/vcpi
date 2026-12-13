@@ -266,6 +266,16 @@ class MeasurementValidityTests(unittest.TestCase):
         self.assertIn("audio callbacks did not advance", issues)
         self.assertIn("audio render errors occurred", issues)
 
+    def test_long_callback_period_allows_short_intervals_but_detects_a_sustained_stall(self):
+        before = snapshot(at=1)
+        next_poll = snapshot(at=2)
+        next_poll["output"]["block_period_ms"] = 4000
+        self.assertNotIn("audio callbacks did not advance", audio_delta(before, next_poll)["issues"])
+        later = snapshot(at=9)
+        later["output"]["block_period_ms"] = 4000
+        issues = audio_delta(next_poll, later, callback_progress_at=before["sampled_at"])["issues"]
+        self.assertIn("audio callbacks did not advance", issues)
+
     def test_removed_tracks_and_regressing_output_counters_are_explicit(self):
         before = snapshot()
         after = snapshot(at=2, callbacks=2)

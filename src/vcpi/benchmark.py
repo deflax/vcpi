@@ -231,13 +231,19 @@ def counter_delta(before: dict, after: dict, fields: tuple[str, ...]) -> dict:
     return result
 
 
-def audio_delta(before: dict, after: dict) -> dict:
+def audio_delta(before: dict, after: dict, *, callback_progress_at: float | None = None) -> dict:
     issues = snapshot_issues(before, after)
     output = None
     try:
         output = counter_delta(before["output"], after["output"], OUTPUT_COUNTERS)
         if output["callback_count"] == 0:
-            issues.append("audio callbacks did not advance")
+            period_ms = after["output"].get("block_period_ms")
+            if period_ms is None:
+                config = after["config"]
+                period_ms = 1000 * config["buffer_size"] / config["sample_rate"]
+            last_progress = before["sampled_at"] if callback_progress_at is None else callback_progress_at
+            if after["sampled_at"] - last_progress >= max(1.0, 2 * period_ms / 1000):
+                issues.append("audio callbacks did not advance")
         if output["render_errors"]:
             issues.append("audio render errors occurred")
     except (KeyError, TypeError, ValueError) as exc:
@@ -396,12 +402,15 @@ def run_benchmark(args) -> dict:
         started = time.monotonic()
         deadline = started + args.duration
         next_sample = min(started + args.interval, deadline)
+        callback_progress_at = baseline["sampled_at"]
         while True:
             time.sleep(max(0, next_sample - time.monotonic()))
             current = connection.request("sample")
             current_cpu = sample_cpu(root)
             cpu = cpu_delta(previous_cpu, current_cpu)
-            audio = audio_delta(previous, current)
+            audio = audio_delta(previous, current, callback_progress_at=callback_progress_at)
+            if (counters := audio["output_counters"]) is not None and counters["callback_count"]:
+                callback_progress_at = current["sampled_at"]
             issues = snapshot_issues(baseline, current) + audio["issues"] + cpu["issues"]
             report["intervals"].append({"cpu": cpu, "audio": audio})
             report["issues"].extend(issues)
@@ -431,6 +440,8 @@ def run_benchmark(args) -> dict:
         for process in report["aggregate"]["cpu"]["processes"]:
             process["role"] = process_roles.get((process["pid"], process["create_time"]), "descendant")
         report["issues"].extend(audio["issues"])
+        if (counters := audio["output_counters"]) is not None and not counters["callback_count"]:
+            report["issues"].append("no audio callbacks measured")
         for track in audio["tracks"]:
             if track["timing"] is None or not track["timing"]["count"]:
                 report["issues"].append(f"track {track['index']} has no timing measurements (renderer stalled or unavailable)")
