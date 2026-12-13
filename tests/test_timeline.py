@@ -506,6 +506,33 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(sample.active_source, "beatstep")
         self.assertAlmostEqual(sample.beat, 12 + 83 / 24)
 
+    def test_midi_continue_after_link_stop_resumes_cursor_not_acquired_phase(self):
+        self.link.enabled = True
+        self.link.num_peers = 1
+        self.timeline.snapshot()
+        self.clock.now = 2
+        self.assertEqual(self.timeline.active_source, "link")
+        self.link.playing = False
+        stopped = self.timeline.snapshot()
+        self.assertFalse(stopped.running)
+        self.pulse(72)
+        self.assertEqual(self.timeline.active_source, "beatstep")
+        self.clock.now += 1 / 48
+        phase = self.timeline.clock_timeline()[1]
+        self.assertGreater(phase, stopped.beat + 2)
+
+        self.timeline.midi_message([0xFB])
+        self.timeline.midi_message([0xF8])
+        for _ in range(10):
+            self.assertAlmostEqual(self.timeline.snapshot().beat, stopped.beat)
+            self.assertAlmostEqual(self.timeline.clock_timeline()[1], phase)
+        self.pulse(24)
+        resumed = self.timeline.snapshot()
+        self.assertTrue(resumed.running)
+        self.assertEqual(resumed.reset_revision, stopped.reset_revision)
+        self.assertAlmostEqual(resumed.beat, stopped.beat + 1)
+        self.assertAlmostEqual(self.timeline.clock_timeline()[1], phase + 1)
+
     def test_midi_stop_freezes_even_when_clock_keeps_arriving(self):
         self.timeline.midi_message([0xFA])
         self.pulse(100)

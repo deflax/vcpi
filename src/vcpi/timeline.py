@@ -499,11 +499,14 @@ class MusicalTimeline:
                     self._midi_stopped_beat = self._midi_position(now)
                 return  # Keep the last filtered pulse timestamp.
             else:
-                if self._midi_stopped_beat is not None:
-                    # A Stop ignored under another authority must not seek a
-                    # locally running transport on a subsequent Continue.
-                    self._midi_beat = self._position(now) if authority else self._midi_stopped_beat
-                    self._midi_stopped_beat = None
+                # Link can stop transport without a MIDI Stop. In either case
+                # an authoritative Continue resumes the cursor, not the clock
+                # phase accumulated while stopped.
+                if authority and (not self._running or self._midi_stopped_beat is not None):
+                    self._midi_beat = self._position(now)
+                elif self._midi_stopped_beat is not None:
+                    self._midi_beat = self._midi_stopped_beat
+                self._midi_stopped_beat = None
                 self._first_pulse = True
                 if authority:
                     self._transport(running=True, midi=True, timestamp=now)
