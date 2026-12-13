@@ -141,7 +141,7 @@ class VcpiServer:
                 except OSError:
                     break
 
-                # 2. Drain command queue — execute on main thread
+                # 2. Execute one batch, even if clients keep refilling the queue.
                 self._drain_commands()
 
                 # Use the same main thread as explicit saves and plugin commands.
@@ -179,8 +179,8 @@ class VcpiServer:
         self.sock_path.unlink()
 
     def _drain_commands(self):
-        """Execute all pending commands on the main thread."""
-        while True:
+        """Give a full set of clients a turn, then revisit accepts and autosave."""
+        for _ in range(MAX_CLIENTS):
             try:
                 req = self._cmd_queue.get_nowait()
             except queue.Empty:

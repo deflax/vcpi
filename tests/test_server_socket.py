@@ -3,6 +3,7 @@
 import os
 import socket
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ from unittest.mock import Mock, patch
 from _test_context import enter_context
 from vcpi.client import _read_response_lines
 from vcpi.paths import connect_socket
-from vcpi.server import VcpiServer
+from vcpi.server import VcpiServer, _CommandRequest
 
 
 class SocketPathTests(unittest.TestCase):
@@ -61,6 +62,36 @@ class SocketPathTests(unittest.TestCase):
         with patch.object(socket.socket, "accept", side_effect=OSError):
             self.server.start()
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o770)
+
+    def test_continuous_commands_allow_autosave_and_new_connections(self):
+        self.server._autosave_interval = 1
+        processed, saves, accepts = [], [], []
+
+        def enqueue(index):
+            self.server._cmd_queue.put(_CommandRequest(
+                str(index), "busy", threading.Event(), [None, False]))
+
+        def run_command(line, _client_id):
+            processed.append(int(line))
+            if len(processed) < 100:
+                enqueue(len(processed))
+            return "", False
+
+        def accept(_listener):
+            accepts.append(len(processed))
+            if len(processed) == 100 or len(accepts) > 100:
+                raise OSError("end of connections")
+            raise socket.timeout
+
+        enqueue(0)
+        self.server.host.save_session.side_effect = lambda: saves.append(len(processed))
+        with (patch.object(socket.socket, "accept", accept),
+              patch.object(self.server, "_run_command", run_command),
+              patch("vcpi.server.time", SimpleNamespace(monotonic=lambda: len(processed)))):
+            self.server.start()
+        self.assertEqual(processed, list(range(100)))
+        self.assertTrue(any(0 < n < 100 for n in saves))
+        self.assertTrue(any(0 < n < 100 for n in accepts))
 
 
 class PrivateSocketTests(unittest.TestCase):
