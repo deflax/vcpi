@@ -32,7 +32,7 @@ PROFILE_NOTE = "Expected vcpi profile; device template not verified."
 SEQUENCE_TRACKS = (4, 5, 6)  # Zero-based indexes for SEQ1, SEQ2, and DRUM.
 FIRST_SLICE_PAD = 8
 PAD_ACTIONS = (
-    "play_toggle", "cue_jump", "cue_set", "sync", "nudge_down", "nudge_up",
+    "play_toggle", "cue_jump", "cue_set", "sync_toggle", "nudge_down", "nudge_up",
     "phase_reset", "loop_toggle",
     *(("slice",) * 6),
 )
@@ -452,15 +452,10 @@ class BeatStepProController:
         if pad in (4, 5):
             self._nudges.update(self, *key, 4 in held, 5 in held)
         elif pressed:
-            if action == "sync":
-                observed = bool(track.deck.get("sync", False))
-                self._set(index, track, "sync", not self._current(index, track, "sync", observed), observed)
-            elif action == "phase_reset":
+            if action == "phase_reset":
                 observed = float(track.deck.get("phase_offset", 0))
                 self._pending.remember((index, track.generation, "phase_offset"), observed, 0.0)
-                self._engine.enqueue_deck_command(index, action, generation=generation)
-            else:
-                self._engine.enqueue_deck_command(index, action, generation=generation)
+            self._engine.enqueue_deck_command(index, action, generation=generation)
         if not held:
             self._holds.pop(key, None)
 

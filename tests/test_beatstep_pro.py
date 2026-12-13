@@ -484,7 +484,17 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(self.engine.commands, [
             (3, "play_toggle", 0, None, 7), (3, "cue_jump", 0, None, 7),
             (3, "cue_set", 0, None, 7), (3, "phase_reset", 0, None, 7),
-            (3, "sync", True, None, 7), (3, "sync", False, None, 7)])
+            (3, "sync_toggle", 0, None, 7), (3, "sync_toggle", 0, None, 7)])
+
+    def test_sync_pad_toggles_applied_state_after_external_change(self):
+        track = self.engine.tracks[0]
+        self.tap_pad(3)
+        # Another controller turned Sync back off before BeatStep saw an echo.
+        self.engine.enqueue_param_change(0, "sync", False, generation=track.generation)
+        self.pad(3)
+        self.pad(3)  # Duplicate note-on is not a second toggle.
+        self.pad(3, 0)
+        self.assertEqual(self.engine.commands[2:], [(0, "sync_toggle", 0, None, 7)])
 
     def test_blues_pad_toggles_once_per_press_on_focused_deck(self):
         self.press(3)
