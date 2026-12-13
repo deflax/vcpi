@@ -112,10 +112,23 @@ wifi_country() {
 }
 
 wifi_profile() {
-  local ssid psk id hidden=""
-  ssid=$(sed -n 's/^[[:space:]]*ssid[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$1")
-  psk=$(sed -n 's/^[[:space:]]*psk[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$1")
-  if [[ -z $ssid || -z $psk || $ssid == *$'\n'* || $psk == *$'\n'* ]]; then
+  local ssid="" psk="" id hidden="" line key
+  # Only a # outside the quoted literal starts a comment. A backslash is
+  # literal even at the end of the value; it does not escape the delimiter.
+  local quoted='^[[:space:]]*"([^"]+)"[[:space:]]*(#.*)?$'
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line =~ ^[[:space:]]*(ssid|psk)[[:space:]]*= ]]; then
+      key=${BASH_REMATCH[1]}
+      if [[ -n ${!key} || ! ${line#*=} =~ $quoted ]]; then
+        echo "ERROR: Invalid or duplicate Wi-Fi $key" >&2
+        return 1
+      fi
+      printf -v "$key" '%s' "${BASH_REMATCH[1]}"
+    elif [[ $line =~ ^[[:space:]]*scan_ssid[[:space:]]*=[[:space:]]*1[[:space:]]*(#.*)?$ ]]; then
+      hidden="hidden=true"
+    fi
+  done < "$1"
+  if [[ -z $ssid || -z $psk ]]; then
     echo "ERROR: Wi-Fi config must include one quoted SSID and PSK" >&2
     return 1
   fi
@@ -124,9 +137,6 @@ wifi_profile() {
   # NetworkManager additionally unescapes SSID semicolons after GLib,
   # distinguishing e.g. the name "65;66;" from a legacy list of bytes.
   ssid=${id//;/\\\\;}
-  if grep -Eq '^[[:space:]]*scan_ssid[[:space:]]*=[[:space:]]*1[[:space:]]*(#.*)?$' "$1"; then
-    hidden="hidden=true"
-  fi
   cat <<NMEOF
 [connection]
 id=$id

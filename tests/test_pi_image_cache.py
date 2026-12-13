@@ -233,6 +233,38 @@ class PiWifiTests(unittest.TestCase):
             self.assertEqual(profile["wifi"]["ssid"], r"\s\sMix\\new\\\\;β\s")
             self.assertEqual(profile["wifi-security"]["psk"], r"\s\tvoice\\tone\s#&%\\\\\s")
 
+    def test_quoted_comments_are_not_part_of_wifi_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "wpa_supplicant.conf"
+            config.write_text(
+                'network={\n  ssid="Studio #1" # formerly "Office"\n'
+                '  psk = "voice=#bass\\"# old "password" and "notes"\n}\n'
+            )
+            result = subprocess.run(
+                ("bash", "-c", 'set -eu; source "$1"; wifi_profile "$2"', "bash", BUILDER, config),
+                check=True, capture_output=True, text=True,
+            )
+            profile = configparser.ConfigParser(interpolation=None)
+            profile.read_string(result.stdout)
+            self.assertEqual(profile["connection"]["id"], r"Studio\s#1")
+            self.assertEqual(profile["wifi"]["ssid"], r"Studio\s#1")
+            self.assertEqual(profile["wifi-security"]["psk"], r"voice=#bass\\")
+
+    def test_invalid_or_duplicate_credentials_never_publish_a_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "wpa_supplicant.conf"
+            for entry in ('ssid="" # "empty"', 'ssid="Studio" extra', 'ssid=Studio',
+                          'ssid="Studio"\nssid="Other"', 'ssid="Studio"\npsk=""', ''):
+                with self.subTest(entry=entry):
+                    config.write_text(f'network={{\n  psk="secret password"\n  {entry}\n}}\n')
+                    result = subprocess.run(
+                        ("bash", "-c", 'set -eu; source "$1"; wifi_profile "$2"', "bash", BUILDER, config),
+                        capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "")
+                    self.assertNotIn("secret", result.stderr)
+
     def test_hidden_network_requires_enabled_scan_ssid(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "wpa_supplicant.conf"

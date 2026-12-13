@@ -55,9 +55,10 @@ From repository root:
 ```bash
 cp rpi-build/wpa_supplicant.conf.dist rpi-build/wpa_supplicant.conf
 # Set exactly one top-level two-letter country code (e.g. country=GB)
-# and one network's quoted ssid and psk. Type spaces and backslashes
-# literally inside the quotes. Keep scan_ssid=1 for a hidden
-# network; remove that line or use scan_ssid=0 for a broadcast network.
+# and one network's quoted ssid and psk. Spaces, backslashes and # are
+# literal inside the quotes. A # after the closing quote starts a comment.
+# Keep scan_ssid=1 for a hidden network; remove that line or use scan_ssid=0
+# for a broadcast network.
 cp rpi-build/userconf.txt.dist rpi-build/userconf.txt
 
 # Recommended: replace the template password before building
