@@ -17,7 +17,7 @@ from vcpi.commands.cli import HostCLI
 from vcpi.deps import HAS_MIDO
 from vcpi.host import VcpiCore
 from vcpi.link import LinkSync, validate_bpm
-from vcpi.main import _boot_host, _build_parser
+from vcpi.main import _boot_host, _build_parser, _cmd_serve
 from vcpi.models import InstrumentTrack
 from vcpi.presentation.screen_state import DecksState, TrackState, screen_state
 
@@ -521,6 +521,26 @@ class StartupTests(unittest.TestCase):
         fresh = self.boot("--no-restore")
         fresh.shutdown()
         self.assertEqual(json.loads(self.path.read_text())["version"], 4)
+
+    def test_refused_socket_does_not_replace_checkpoint_on_no_restore(self):
+        self.session(master_gain=0.25)
+        original = self.path.read_bytes()
+        occupied = self.path.with_suffix(".sock")
+        occupied.write_text("not a socket")
+        args = self.parser.parse_args([
+            "serve", "--no-restore", "--session", str(self.path), "--socket", str(occupied),
+        ])
+        with patch("vcpi.main.config_dir", return_value=self.path.parent), \
+                patch("vcpi.main.native_output", return_value=contextlib.nullcontext()), \
+                patch("vcpi.main.configure_logging", return_value=20), \
+                patch("vcpi.main.signal.signal"), \
+                patch("vcpi.presentation.turing_smart_screen.startup_screen",
+                      return_value=contextlib.nullcontext(lambda host: None)), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(FileExistsError, "non-socket"):
+            _cmd_serve(args)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(occupied.read_text(), "not a socket")
 
     def test_no_restore_uses_defaults_and_explicit_flags(self):
         self.session(bpm=81, link_enabled=True, master_gain=0.1,

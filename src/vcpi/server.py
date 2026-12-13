@@ -90,6 +90,7 @@ class VcpiServer:
         self._clients: set[socket.socket] = set()
         self._socket_identity: tuple[int, int] | None = None
         self._running = False
+        self._serving_started = False
         # Commands enqueued by reader threads, executed on the main thread.
         self._cmd_queue: queue.Queue[_CommandRequest] = queue.Queue()
         self._benchmark_owner: str | None = None
@@ -123,12 +124,11 @@ class VcpiServer:
         listener.listen(4)
         listener.settimeout(0.05)
 
-        self._running = True
-        logger.info("listening on %s", self.sock_path)
-
         try:
             if self._web_display is not None:
                 self._web_display.start()
+            self._serving_started = self._running = True
+            logger.info("listening on %s", self.sock_path)
             interval = self._autosave_interval
             next_save = time.monotonic() + interval if interval else None
             while self._running:
@@ -250,7 +250,7 @@ class VcpiServer:
         except Exception:
             logger.exception("web display shutdown failed")
         try:
-            self.host.shutdown()
+            self.host.shutdown(save=self._serving_started)
         except Exception:
             logger.exception("host shutdown failed")
         finally:

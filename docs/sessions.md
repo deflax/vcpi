@@ -115,8 +115,8 @@ Explicit startup device flags override saved connections; `--no-restore` skips
 saved connections, while an explicit `--output` still starts audio.
 Interactive `load` also reconnects/starts the saved audio output after restoration.
 
-An interrupted startup retires native owners without saving partially restored
-state; the original session file remains unchanged. Native owners ignore
+An interrupted or failed startup retires native owners without saving; the
+original session file remains unchanged. Native owners ignore
 foreground Ctrl-C, leaving the control process to cancel pending work and
 perform teardown. Canceled control channels cannot accept a late reply as a
 subsequent operation. Track-parent supervision waits for confirmed parent death

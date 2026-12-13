@@ -391,7 +391,8 @@ class ShutdownLifecycleTests(unittest.TestCase):
         entered, release, listening = (threading.Event() for _ in range(3))
         cleanup_threads = []
 
-        def shutdown():
+        def shutdown(*, save):
+            self.assertTrue(save)
             cleanup_threads.append(threading.get_ident())
             entered.set()
             release.wait(3)

@@ -215,7 +215,9 @@ def _cmd_serve(args):
                     run_server(host, args.socket, autosave_interval=args.autosave_interval)
                 finally:
                     if host is not None:
-                        host.shutdown()
+                        # The server checkpoints on a running daemon's shutdown.
+                        # If startup never reached it, only release resources.
+                        host.shutdown(save=False)
 
 
 def _cmd_cli(args):
