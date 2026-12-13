@@ -1,5 +1,6 @@
 """Both launchers wait for a usable checkout when preparing a shared venv."""
 
+import fcntl
 from importlib.machinery import EXTENSION_SUFFIXES
 import os
 import shutil
@@ -167,6 +168,46 @@ with (root / "builds").open("a") as log:
         self.assertEqual((root / "builds").read_text().splitlines(), [
             "first begin", "first end", "second begin", "second end",
         ])
+
+    def test_killed_build_wrapper_keeps_checkout_locked_until_compiler_exits(self):
+        work, _, env = self._launcher_env()
+        root = work / "checkout"
+        package = self._checkout(root)
+        (package / "__init__.py").touch()
+        # Like a compiler launched via CMake, this process owns no lock fd.
+        compiler = """\
+from pathlib import Path
+import sys
+Path("writing").touch()
+sys.stdin.readline()
+Path("finished").touch()
+"""
+        (root / "build_native.py").write_text(f"""\
+import os, signal, subprocess, sys
+subprocess.Popen([sys.executable, "-c", {compiler!r}], cwd={str(root)!r})
+os.kill(os.getpid(), signal.SIGKILL)
+""")
+        launcher = subprocess.Popen(
+            [root / "vcpid"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True,
+        )
+        try:
+            deadline = time.monotonic() + 5
+            while not (root / "writing").exists():
+                self.assertIsNone(launcher.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                launcher.wait(timeout=0.25)
+            with (root / "build/.vcpi-native.lock").open("a") as lock:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            output, _ = launcher.communicate(input="finish\n", timeout=5)
+        self.assertNotEqual(launcher.returncode, 0, output)
+        self.assertTrue((root / "finished").is_file())
+        with (root / "build/.vcpi-native.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_client_waits_for_daemon_bootstrap_of_incomplete_venv(self):
         root = Path(enter_context(self, tempfile.TemporaryDirectory()))

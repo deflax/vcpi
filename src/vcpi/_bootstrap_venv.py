@@ -1,6 +1,7 @@
 """Prepare a shared virtual environment and run vcpi from this checkout."""
 
 from contextlib import contextmanager, nullcontext
+import ctypes
 import fcntl
 import importlib.util
 import os
@@ -8,6 +9,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -61,6 +63,38 @@ def _lock(path: Path):
         yield lock.fileno()
 
 
+def _build(root: Path, venv: Path, lock_fd: int):
+    # A killed build_native.py can leave CMake or a compiler writing after
+    # closing all inherited descriptors. Keep our lock until they finish.
+    if sys.platform == "linux":
+        prctl = ctypes.CDLL(None, use_errno=True).prctl
+        PR_SET_CHILD_SUBREAPER = 36
+        if prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), "Cannot supervise native build")
+
+    command = [venv / "bin/python", "-I", root / "build_native.py"]
+    with subprocess.Popen(command, pass_fds=(lock_fd,), start_new_session=True) as build:
+        code = build.wait()
+        if sys.platform == "linux":
+            while True:
+                try:
+                    _, status = os.wait()
+                except ChildProcessError:
+                    break
+                code = code or os.waitstatus_to_exitcode(status)
+        else:
+            # macOS has no subreaper. Wait for the isolated build group,
+            # including any compilers reparented to launchd.
+            while True:
+                try:
+                    os.killpg(build.pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+    if code:
+        raise subprocess.CalledProcessError(code, command)
+
+
 def main():
     root = Path(__file__).resolve().parents[2]
     action = sys.argv.pop(1)
@@ -88,8 +122,7 @@ def main():
             with _lock(venv / ".vcpi-bootstrap.lock") as bootstrap_fd:
                 _prepare(root, venv, bootstrap_fd)
             if build_fd is not None:
-                subprocess.run([venv / "bin/python", "-I", root / "build_native.py"],
-                               check=True, pass_fds=(build_fd,))
+                _build(root, venv, build_fd)
     except subprocess.CalledProcessError as error:
         return error.returncode if error.returncode > 0 else 1
     return 0
