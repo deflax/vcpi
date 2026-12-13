@@ -117,11 +117,14 @@ def _effect_section(section_id, title, plugin):
 def build_flow_snapshot(host) -> dict:
     """Observe published caches under the snapshot lock, without owner requests."""
     engine = host.engine
+    # MIDI callbacks may report an audio failure while holding these locks.
+    beatstep_bindings = host.midi.beatstep.control_bindings()
+    xonek2_bindings = host.midi.xonek2.control_bindings()
     with getattr(engine, "state_lock", nullcontext()):
-        return _build_flow_snapshot(host, engine)
+        return _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings)
 
 
-def _build_flow_snapshot(host, engine):
+def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
     tracks = list(engine.tracks)
     channel_map = dict(host.channel_map)
     master_effects = list(engine.master_effects)
@@ -140,8 +143,8 @@ def _build_flow_snapshot(host, engine):
     bindings = {
         "midimix": midimix_bindings(engine, midimix_input, midimix_output,
                                    host.track_focus.snapshot()[0], host.midi.midimix.bank_offset),
-        "beatstep": host.midi.beatstep.control_bindings(),
-        "xonek2": xonek2.control_bindings(),
+        "beatstep": beatstep_bindings,
+        "xonek2": xonek2_bindings,
     }
     ports = {"midimix": midimix_input, "beatstep": beatstep_input, "xonek2": xonek2.input_port_name}
     banks = list(host.sequencer.banks)

@@ -175,6 +175,23 @@ class HostShutdownTests(unittest.TestCase):
             host.shutdown()
             self.assertEqual(path.read_bytes(), original)
 
+    def test_checkpoint_can_read_sequences_while_engine_failure_lock_is_available(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session.json"
+            host = self._host(path)
+            state_lock = host.engine.state_lock = threading.Lock()
+            snapshot = host.sequencer.snapshot
+
+            def while_audio_failure_is_reported():
+                if not state_lock.acquire(blocking=False):
+                    raise RuntimeError("an audio failure cannot be published during checkpoint")
+                state_lock.release()
+                return snapshot()
+
+            with patch.object(host.sequencer, "snapshot", side_effect=while_audio_failure_is_reported):
+                host.save_session()
+            self.assertEqual(json.loads(path.read_text())["sequences"][0]["notes"], ["E4"])
+
     def _run_session_ticks(self, host, ticks, interval):
         server = VcpiServer(host, host.session_path.with_suffix(".sock"), autosave_interval=interval)
         now = 0

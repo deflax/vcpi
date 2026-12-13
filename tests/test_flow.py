@@ -3,6 +3,7 @@
 import copy
 import io
 import re
+from threading import Lock
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, PropertyMock, patch
@@ -604,6 +605,21 @@ class FlowTests(unittest.TestCase):
             render_flow_snapshot(snapshot)
         forbidden.assert_not_called()
         self.assertEqual((self.track, self.engine.master_effects), original)
+
+    def test_controller_binding_snapshot_leaves_engine_failure_lock_available(self):
+        state_lock = self.engine.state_lock = Lock()
+        beatstep = self.host.midi.beatstep
+        bindings = beatstep.control_bindings
+
+        def while_audio_failure_is_reported():
+            if not state_lock.acquire(blocking=False):
+                raise RuntimeError("an audio failure cannot be published during inspection")
+            state_lock.release()
+            return bindings()
+
+        with patch.object(beatstep, "control_bindings", side_effect=while_audio_failure_is_reported):
+            output = render_flow_snapshot(build_flow_snapshot(self.host))
+        self.assertIn("BeatStep Pro", output)
 
     def test_effect_sections_follow_current_cached_chains(self):
         self.track.effects.clear()

@@ -20,11 +20,14 @@ def _fx_path(plugin) -> str:
 
 def snapshot(host: VcpiCore) -> dict:
     """Copy one coherent cached state; never inspect a live native plugin."""
+    # The sequencer can acquire the engine lock when reporting an owner failure.
+    sequences = host.sequencer.snapshot()
+    bpm = host.timeline.bpm
     with host.engine.state_lock:
-        return _snapshot_cached(host)
+        return _snapshot_cached(host, sequences, bpm)
 
 
-def _snapshot_cached(host: VcpiCore) -> dict:
+def _snapshot_cached(host: VcpiCore, sequences, bpm: float) -> dict:
     """Capture the full restorable state of the host as a plain dict."""
     tracks_data = []
     for track in host.engine.tracks:
@@ -120,7 +123,7 @@ def _snapshot_cached(host: VcpiCore) -> dict:
         "focus": host.track_focus.snapshot()[0] + 1,
         "sample_rate": host.sample_rate,
         "buffer_size": host.buffer_size,
-        "bpm": host.timeline.bpm,
+        "bpm": bpm,
         "link_enabled": host.link.enabled,
         "clock_source": host.timeline.source,
         "master_gain": host.engine.master_gain,
@@ -130,5 +133,5 @@ def _snapshot_cached(host: VcpiCore) -> dict:
         "tracks": tracks_data,
         "master_effects": master_fx_data,
         "connections": connections,
-        "sequences": host.sequencer.snapshot(),
+        "sequences": sequences,
     }
