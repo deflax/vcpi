@@ -41,6 +41,7 @@ def audio(ctx, arg):
     if parts is None:
         return
     host = ctx.host
+    cue_control = False
     try:
         match parts:
             case ["input" | "output" as direction]:
@@ -61,10 +62,11 @@ def audio(ctx, arg):
                 host.outputs.stop_cue()
             case ["cue", "on" | "off" as setting]:
                 host.outputs.cue.arm(setting == "on")
-            case ["cue", "level", value]:
-                host.outputs.cue.set_level(float(value))
-            case ["cue", "mix", value]:
-                host.outputs.cue.set_mix(float(value))
+                cue_control = True
+            case ["cue", "level" | "mix" as knob, value]:
+                adjust = host.outputs.cue.set_level if knob == "level" else host.outputs.cue.set_mix
+                adjust(float(value))
+                cue_control = True
             case ["cue"]:
                 pass
             case _:
@@ -73,7 +75,10 @@ def audio(ctx, arg):
         if parts[0] == "master":
             ctx.emit(f"  Master output: {format_audio_route(output_health(host).master)}")
         else:
-            ctx.emit(f"  Headphone cue: {format_headphone_cue(output_health(host), host.track_focus)}")
+            health = output_health(host)
+            if cue_control and not health.cue.error:
+                host.screen_pages.activity("overview")
+            ctx.emit(f"  Headphone cue: {format_headphone_cue(health, host.track_focus)}")
     except Exception as error:
         ctx.emit(f"Error: {error}")
 

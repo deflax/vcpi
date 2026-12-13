@@ -216,6 +216,25 @@ class HeadphoneCueTests(unittest.TestCase):
         self.engine.enqueue_cue.assert_called_with(0, 0.05, 0.5)
         self.assertEqual(self.engine.requests, [])
 
+    def test_follow_shows_overview_only_for_successful_cue_controls(self):
+        self.host.outputs.start_cue('Pi DAC', (3, 4))
+        pages = self.host.screen_pages
+        pages.enable_follow()
+        for control in ('off', 'level 0.3', 'mix 0.5', 'on'):
+            with self.subTest(control=control):
+                pages.activity('mixer')
+                self.assertIn('Headphone cue:', self.command(f'cue {control}'))
+                self.assertEqual(pages.snapshot(), ('overview', 'follow'))
+
+        pages.activity('mixer')
+        self.assertIn('mix=0.5', self.command('cue'))
+        self.assertEqual(pages.page, 'mixer')
+        self.assertIn('Error:', self.command('cue mix 2'))
+        self.assertEqual(pages.page, 'mixer')
+        pages.select('track')
+        self.assertIn('level=0.2', self.command('cue level 0.2'))
+        self.assertEqual(pages.snapshot(), ('track', 'pinned'))
+
     def test_explicit_cue_stop_persists_controls_without_reopening_the_device(self):
         self.command('cue "Xone K2" 1 2')
         self.command('cue level 0.35')
