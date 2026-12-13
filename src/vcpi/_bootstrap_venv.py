@@ -1,5 +1,6 @@
 """Prepare a shared virtual environment and run vcpi from this checkout."""
 
+from contextlib import contextmanager, nullcontext
 import fcntl
 import importlib.util
 import os
@@ -52,6 +53,14 @@ def _prepare(root: Path, venv: Path, lock_fd: int):
         shutil.copyfile(source, stamp)
 
 
+@contextmanager
+def _lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield lock.fileno()
+
+
 def main():
     root = Path(__file__).resolve().parents[2]
     action = sys.argv.pop(1)
@@ -66,18 +75,23 @@ def main():
             sys.exit(f"Cannot launch vcpi from {root / 'src'}")
         runpy.run_module("vcpi", run_name="__main__", alter_sys=True)
         return 0
-    if action != "prepare":
+    if action not in ("prepare", "build"):
         sys.exit(f"Unknown launcher action: {action}")
 
     venv = Path(sys.argv[1]).resolve()
-    venv.mkdir(parents=True, exist_ok=True)
-    # Keep one inode for both launchers, even across a failed preparation.
-    with (venv / ".vcpi-bootstrap.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            _prepare(root, venv, lock.fileno())
-        except subprocess.CalledProcessError as error:
-            return error.returncode if error.returncode > 0 else 1
+    # Different venvs can still publish to the same checkout. Take the
+    # checkout lock first, as vcpiadm does, but let clients use the venv
+    # while the incremental native build is running.
+    native = _lock(root / "build/.vcpi-native.lock") if action == "build" else nullcontext()
+    try:
+        with native as build_fd:
+            with _lock(venv / ".vcpi-bootstrap.lock") as bootstrap_fd:
+                _prepare(root, venv, bootstrap_fd)
+            if build_fd is not None:
+                subprocess.run([venv / "bin/python", "-I", root / "build_native.py"],
+                               check=True, pass_fds=(build_fd,))
+    except subprocess.CalledProcessError as error:
+        return error.returncode if error.returncode > 0 else 1
     return 0
 
 

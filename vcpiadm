@@ -566,9 +566,13 @@ class Deployment:
             # Share the launchers' lock from before checkout publication
             # through dependency installation and any rollback. The service
             # starts Python directly and never needs this lock for readiness.
-            with (venv / ".vcpi-bootstrap.lock").open("a") as bootstrap:
-                fcntl.flock(bootstrap, fcntl.LOCK_EX)
-                yield root
+            build = root / "build"
+            build.mkdir(exist_ok=True)
+            with (build / ".vcpi-native.lock").open("a") as native:
+                fcntl.flock(native, fcntl.LOCK_EX)
+                with (venv / ".vcpi-bootstrap.lock").open("a") as bootstrap:
+                    fcntl.flock(bootstrap, fcntl.LOCK_EX)
+                    yield root
 
     def can_start(self):
         if not self.pending.exists():

@@ -9,10 +9,8 @@ BOOTSTRAP="$ROOT_DIR/src/vcpi/_bootstrap_venv.py"
 
 export LOG_LEVEL="${LOG_LEVEL:-INFO}"
 
-python3 -I "$BOOTSTRAP" prepare "$VENV_DIR"
-
-# CMake performs an incremental build for this Python ABI and host platform.
-# Build before spawning audio owners; never compile on the audio path.
-"$PYTHON_BIN" -I "$ROOT_DIR/build_native.py"
+# Prepare the environment and incremental native build under the checkout
+# lock before spawning audio owners; never compile on the audio path.
+python3 -I "$BOOTSTRAP" build "$VENV_DIR"
 
 exec "$PYTHON_BIN" -I "$BOOTSTRAP" run serve "$@"

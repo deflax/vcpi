@@ -119,6 +119,53 @@ subprocess.run([root.parent / "client/vcpi", "second"], check=True)
             str(daemon.resolve() / ("_vcpi_native" + EXTENSION_SUFFIXES[0])),
         ])
 
+    def test_daemons_using_distinct_venvs_serialize_one_checkout_build(self):
+        work, _, env = self._launcher_env()
+        root = work / "checkout"
+        package = self._checkout(root)
+        (package / "__init__.py").touch()
+        (package / "__main__.py").write_text('print("started")\n')
+        (root / "build_native.py").write_text("""\
+import os
+from pathlib import Path
+import sys
+name = os.environ["BUILDER"]
+root = Path(__file__).parent
+with (root / "builds").open("a") as log:
+    print(name, "begin", file=log, flush=True)
+    if name == "first":
+        (root / "building").touch()
+        sys.stdin.readline()
+    print(name, "end", file=log)
+""")
+        second_venv = shutil.copytree(env["VENV_DIR"], work / "second env", symlinks=True)
+
+        def launch(name, venv):
+            child = subprocess.Popen(
+                [root / "vcpid"], env={**env, "BUILDER": name, "VENV_DIR": str(venv)},
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            )
+            self.addCleanup(child.communicate)
+            self.addCleanup(lambda: child.poll() is None and child.kill())
+            return child
+
+        first = launch("first", env["VENV_DIR"])
+        deadline = time.monotonic() + 5
+        while not (root / "building").exists():
+            self.assertIsNone(first.poll())
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        second = launch("second", second_venv)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            second.communicate(timeout=0.5)
+        for child in (first, second):
+            output, _ = child.communicate(timeout=5)
+            self.assertEqual(child.returncode, 0, output)
+            self.assertEqual(output.strip(), "started")
+        self.assertEqual((root / "builds").read_text().splitlines(), [
+            "first begin", "first end", "second begin", "second end",
+        ])
+
     def test_client_waits_for_daemon_bootstrap_of_incomplete_venv(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self._checkout(root)
