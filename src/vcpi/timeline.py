@@ -272,6 +272,14 @@ class MusicalTimeline:
             sample = self.snapshot()
             return sample.bpm, self._phase_position(sample.time), sample.time
 
+    def link_seed(self) -> tuple[float, float, bool] | None:
+        """Sample local timing before Link becomes eligible for acquisition."""
+        with self._lock:
+            sample = self.snapshot()
+            if sample.active_source == "internal":
+                return sample.bpm, self._phase_position(sample.time), sample.running
+            return None  # BeatStep publishes its own timing once Link is enabled.
+
     @property
     def bpm(self):
         return self.snapshot().bpm

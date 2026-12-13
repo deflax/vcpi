@@ -50,7 +50,10 @@ class LinkSync:
 
         def _runner():
             asyncio.set_event_loop(loop)
-            loop.run_forever()
+            try:
+                loop.run_forever()
+            finally:
+                loop.close()
 
         thread = threading.Thread(target=_runner, name="vcpi-aalink-loop", daemon=True)
         thread.start()
@@ -86,25 +89,35 @@ class LinkSync:
 
         return asyncio.run_coroutine_threadsafe(construct(), loop).result(timeout=2.0)
 
-    def enable(self):
+    def enable(self, *, sample_local=None):
+        if self._enabled:
+            return
         self._bpm = validate_bpm(self.bpm)
         if not HAS_LINK:
             raise RuntimeError("aalink not installed")
-        if self._enabled:
-            return
 
+        link = None
         try:
             link = self._make_link()
             link.enabled = True
             link.quantum = 4.0
             link.start_stop_sync_enabled = True
+            # Construction may block. Sample afterwards, without holding the
+            # Link lock across a timeline call, and publish only once seeded.
+            seed = sample_local() if sample_local is not None else None
             with self._clock_lock:
                 self._link = link
+                if seed is not None:
+                    self.seed(*seed)
                 self._enabled = True
         except Exception:
-            self._link = None
-            self._enabled = False
-            self._stop_loop_thread()
+            with self._clock_lock:
+                self._link = None
+            try:
+                if link is not None:
+                    link.enabled = False
+            finally:
+                self._stop_loop_thread()
             raise
 
     def disable(self):

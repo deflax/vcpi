@@ -240,6 +240,71 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(host.engine.opened_pairs, [(4, 3)])
         self.assertEqual(host.outputs.master_name, "Studio Output")
 
+    def test_stopped_link_enable_seeds_local_tap_and_continuous_phase_before_acquisition(self):
+        host = self.boot("--no-restore")
+        host._stop_deck_clock()
+        timeline = host.timeline
+        now = timeline.snapshot().time
+
+        def clock():
+            return now
+
+        with patch.object(timeline, "_clock", clock), patch("vcpi.link.time", SimpleNamespace(monotonic=clock)):
+            timeline.start()
+            timeline.stop()
+            timeline.tap_tempo()
+            now += 0.6
+            timeline.tap_tempo()
+            timeline.select_source("link")
+            now += 1.5
+            self.assertEqual(timeline.bpm, 100)
+            self.assertNotEqual(host.link.bpm, 100)
+            phase = timeline.clock_timeline()[1]
+            host.start_link()
+            sample = timeline.snapshot()
+            self.assertEqual(sample.active_source, "link")
+            self.assertFalse(sample.running)
+            self.assertEqual(sample.beat, 0)
+            self.assertEqual(sample.bpm, 100)
+            self.assertAlmostEqual(timeline.clock_timeline()[1], phase)
+
+    def test_failed_phase_seed_does_not_publish_a_partially_initialized_link(self):
+        host = self.boot("--no-restore", "--clock-source", "link")
+        host.timeline.stop()
+        peer = LinkHardware(87)
+
+        def reject_phase(beat):
+            self.assertEqual(host.timeline.snapshot().active_source, "internal")
+            raise RuntimeError("phase unavailable")
+
+        with patch.object(host.link, "_make_link", return_value=peer), \
+                patch.object(peer, "request_beat", reject_phase), \
+                self.assertRaisesRegex(RuntimeError, "phase unavailable"):
+            host.start_link()
+        self.assertFalse(peer.enabled)
+        self.assertFalse(host.link.enabled)
+        self.assertEqual(host.timeline.bpm, 120)
+        host.start_link()
+        self.assertEqual(host.timeline.active_source, "link")
+
+    def test_repeated_enable_does_not_reseed_an_existing_link_session(self):
+        host = self.boot("--no-restore", "--link", "--clock-source", "internal")
+        peer = host.link._link
+        peer.tempo, peer.beat, peer.playing = 91, 23.5, False
+        host.start_link()
+        self.assertEqual((peer.tempo, peer.beat, peer.playing), (91, 23.5, False))
+
+    def test_joining_link_keeps_peer_tempo_and_transport_and_never_forces_phase(self):
+        host = self.boot("--no-restore")
+        peer = LinkHardware(87)
+        peer.num_peers = 1
+        peer.playing = False
+        with patch.object(host.link, "_make_link", return_value=peer), \
+                patch.object(peer, "force_beat", side_effect=AssertionError("forced peer phase")):
+            host.start_link()
+        self.assertEqual(peer.tempo, 87)
+        self.assertFalse(peer.playing)
+
     def test_failed_link_restore_retries_after_checkpoint_and_shutdown(self):
         self.session(link_enabled=True, bpm=112)
         with patch("vcpi.link.HAS_LINK", False), self.assertLogs("vcpi.sessions.persistence", "WARNING"):

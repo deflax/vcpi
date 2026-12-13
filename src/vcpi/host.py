@@ -343,13 +343,9 @@ class VcpiCore:
     def start_link(self, bpm: Optional[float] = None):
         if bpm is not None:
             self.timeline.bpm = bpm
-        bpm_now, beat, sampled_at = self.timeline.clock_timeline()
         # A failed connection is retryable on next startup, not an explicit cut.
         self.link_requested = True
-        self.link.enable()
-        if self.timeline.active_source == "internal":
-            beat += (time.monotonic() - sampled_at) * bpm_now / 60.0
-            self.link.seed(bpm_now, beat, self.timeline.running)
+        self.link.enable(sample_local=self.timeline.link_seed)
         self.screen_pages.activity("overview")
         logger.info("[Link] Enabled at %.1f BPM", self.link.bpm)
 
