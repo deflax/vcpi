@@ -113,6 +113,10 @@ python -m vcpi serve
 python -m vcpi cli
 ```
 
+## Local verification
+
+This project does not use continuous integration. Do not add CI workflows, hooks, or jobs on any platform, including for releases. Run checks locally; see [focused regression tests](docs/codemap.md#where-to-test-a-change).
+
 ## Raspberry Pi notes
 
 - `rpi-build/` is a deployment subtree, not part of the normal desktop runtime loop.

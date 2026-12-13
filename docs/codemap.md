@@ -65,7 +65,6 @@ handler converts to internal indexes before moving or reusing its logic.
 | Native build | [`build_native.py`](../build_native.py) configures and builds for the current Python and platform. [`src/engine/CMakeLists.txt`](../src/engine/CMakeLists.txt) pins pybind11, JUCE, PortAudio, and Queen Mary DSP and emits `_vcpi_native` into `src/vcpi/`. Neither `build/` nor `.venv/` is source. |
 | Raspberry Pi image | [`prepare-image.sh`](../rpi-build/prepare-image.sh) prepares the ARM64 Raspberry Pi OS image and calls [`provision-target.sh`](../rpi-build/internal/provision-target.sh) in the target root to install dependencies/plugins and build the engine. [`payload.service`](../rpi-build/services/payload.service) starts the prebuilt daemon at boot, without compiling or requiring Internet access. |
 | Installed Pi updates | [`vcpiadm`](../vcpiadm) deploys a revision or rolls back, restarts the service, and probes the daemon for readiness. See the [Pi guide](../rpi-build/README.md) for the operational sequence. |
-| CI | [Smoke workflow](../.github/workflows/smoke.yml) builds and exercises Linux/macOS desktop paths; release and manual runs also build and smoke-check an ARM64 Pi image. |
 
 ## Where to test a change
 

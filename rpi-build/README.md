@@ -43,13 +43,12 @@ checks target execution before provisioning. Use an official ARM64 Raspberry Pi
 OS `.img.xz` with a FAT first partition and ext4 root second partition.
 
 The builder runs programs from the image as root. Use a trusted SHA-256 for
-the **compressed** `.img.xz` archive. The example pins the same release as CI.
+the **compressed** `.img.xz` archive.
 For a different release, copy the dated image URL and the 64 hexadecimal digits
 from its matching `.img.xz.sha256` file in the
 [official Raspberry Pi OS Lite ARM64 archive](https://downloads.raspberrypi.com/raspios_lite_arm64/images/).
 Do not take the digest from an untrusted mirror or compute it from the download
-you want to verify. For a manual CI override, set both `pi_image_url` and
-`pi_image_sha256`.
+you want to verify.
 
 From repository root:
 
