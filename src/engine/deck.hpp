@@ -193,6 +193,7 @@ private:
     bool analyze(Track& track, juce::AudioFormatReader& reader, std::uint64_t id, BeatAnalysis& grid);
     void unavailable(Track& track, std::uint64_t id);
     void publishGrid(const Stream& stream) noexcept;
+    void applyEnd(bool wrap) noexcept;
     void setPlaying(bool value);
     void setManualPitch(double base, double trim) noexcept;
     void setPhase(double value) noexcept;

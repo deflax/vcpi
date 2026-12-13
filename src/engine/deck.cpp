@@ -223,10 +223,9 @@ Deck::Deck(const std::string& catalog, double rate, int frames)
     cueSeconds.store(std::min(initialState.cue, static_cast<double>(streams[0].length) / streams[0].rate));
     positionSeconds.store(cursor / streams[0].rate);
     durationSeconds.store(static_cast<double>(streams[0].length) / streams[0].rate);
-    ended.store(cursor >= streams[0].length);
-    if (ended.load()) playing.store(false);
     publishGrid(streams[0]);
     restoreLoop(initialState.loop);
+    applyEnd(false);
     if (initialState.loop.state != loopExiting) prepareLoop();
     updateSliceLoop();
     worker = std::thread([this] { work(); });
@@ -610,17 +609,7 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
     }
     if (gridChanged) restoreLoop(previousLoop);
     if (!live && stream.request.mode == seek) restoreLoop(stream.request.song.loop);
-    // Read-ahead for an end seek already continues with the start of the file.
-    if (liveSeek(mode) && cursor >= stream.length &&
-        playing.load(std::memory_order_relaxed)) {
-        cursor = 0;
-        stream.sourceZero += stream.length;
-    }
-    ended.store(cursor >= stream.length, std::memory_order_release);
-    if (cursor >= stream.length) {
-        setPlaying(false);
-        launchPending = false;
-    }
+    applyEnd(liveSeek(mode));
     buffering.store(false, std::memory_order_release);
     appliedTrack.store(stream.request.track, std::memory_order_release);
     durationSeconds.store(static_cast<double>(stream.length) / stream.rate, std::memory_order_release);
@@ -631,6 +620,23 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
     if (mode == selection) updateSliceLoop(true);
     lastLeft = lastRight = 0;
     commitSequence.fetch_add(1, std::memory_order_release);
+}
+void Deck::applyEnd(bool wrap) noexcept {
+    auto& stream = streams[current];
+    // A valid queued resize can run out of audio before its downbeat.
+    // It still owns the return to the anchor, even after restoring the song.
+    bool atEnd = cursor >= stream.length && loopState.load(std::memory_order_relaxed) != loopResizing;
+    if (atEnd && wrap && playing.load(std::memory_order_relaxed)) {
+        // Read-ahead for an end seek already continues with the start of the file.
+        cursor = 0;
+        stream.sourceZero += stream.length;
+        atEnd = false;
+    }
+    ended.store(atEnd, std::memory_order_release);
+    if (atEnd) {
+        setPlaying(false);
+        launchPending = false;
+    }
 }
 void Deck::setManualPitch(double base, double trim) noexcept {
     pitchBase.store(base, std::memory_order_relaxed);
