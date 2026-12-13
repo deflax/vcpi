@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from _test_context import enter_context
 from vcpi.client import _read_response_lines
 from vcpi.paths import connect_socket
 from vcpi.server import VcpiServer
@@ -18,7 +19,7 @@ class SocketPathTests(unittest.TestCase):
     server: VcpiServer
 
     def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = Path(enter_context(self, tempfile.TemporaryDirectory()))
         self.path = root / "vcpi.sock"
         self.server = VcpiServer(Mock(), self.path)
         self.addCleanup(self.server.shutdown)
@@ -64,15 +65,15 @@ class SocketPathTests(unittest.TestCase):
 
 class PrivateSocketTests(unittest.TestCase):
     def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = Path(enter_context(self, tempfile.TemporaryDirectory()))
         self.base = root / "runtime"
         self.base.mkdir()
         self.directory = self.base / f"vcpi-{os.getuid()}"
-        self.enterContext(patch("vcpi.paths._FALLBACK_DIR", self.directory))
+        enter_context(self, patch("vcpi.paths._FALLBACK_DIR", self.directory))
         self.path = self.directory / "vcpi.sock"
         self.server = VcpiServer(Mock(), self.path)
         self.addCleanup(self.server.shutdown)
-        self.enterContext(patch.object(socket.socket, "accept", side_effect=OSError))
+        enter_context(self, patch.object(socket.socket, "accept", side_effect=OSError))
 
     def test_creates_private_directory_and_replaces_owned_stale_socket(self):
         self.server.start()
@@ -143,10 +144,10 @@ class SocketSessionTests(unittest.TestCase):
 
     def _connect(self):
         client, peer = socket.socketpair()
-        self.enterContext(client)
+        enter_context(self, client)
         client.settimeout(2)
         self.server._start_client(peer)
-        stream = self.enterContext(client.makefile("r", encoding="utf-8"))
+        stream = enter_context(self, client.makefile("r", encoding="utf-8"))
         return client, stream
 
     def test_client_limit_preserves_existing_session_and_releases_slot(self):

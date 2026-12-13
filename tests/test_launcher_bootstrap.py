@@ -11,15 +11,17 @@ import unittest
 from pathlib import Path
 from venv import EnvBuilder
 
+from _test_context import enter_context
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class LauncherBootstrapTests(unittest.TestCase):
     def _launcher_env(self):
-        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        work = Path(enter_context(self, tempfile.TemporaryDirectory()))
         venv = work / "shared env"
-        EnvBuilder(with_pip=False).create(venv)
+        EnvBuilder(with_pip=False, symlinks=True).create(venv)
         site = next((venv / "lib").glob("python*/site-packages"))
         # Exercise real import resolution with an offline editable install.
         (site / "pip.py").write_text('''\
@@ -167,7 +169,7 @@ with (root / "builds").open("a") as log:
         ])
 
     def test_client_waits_for_daemon_bootstrap_of_incomplete_venv(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = Path(enter_context(self, tempfile.TemporaryDirectory()))
         self._checkout(root)
 
         venv = root / "shared env"

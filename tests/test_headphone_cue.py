@@ -12,6 +12,7 @@ import threading
 import unittest
 from unittest.mock import Mock, call, patch
 
+from _test_context import enter_context
 from vcpi.audio import cue
 from vcpi.audio.cue import _cue_child as run_child
 from vcpi.audio.cue import _probe_child as run_probe
@@ -168,8 +169,8 @@ def _abandon_cue(connection):
 class HeadphoneCueTests(unittest.TestCase):
     def setUp(self):
         self.engine = MasterOwner()
-        self.enterContext(patch('vcpi.host.RemoteAudioEngine', return_value=self.engine))
-        self.enterContext(patch.object(cue, '_cue_child', _device_child))
+        enter_context(self, patch('vcpi.host.RemoteAudioEngine', return_value=self.engine))
+        enter_context(self, patch.object(cue, '_cue_child', _device_child))
         self.host = VcpiCore()
         self.addCleanup(self.host.shutdown, save=False)
         self.host._stop_deck_clock()

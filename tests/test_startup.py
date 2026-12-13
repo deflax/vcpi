@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from _test_context import enter_context
 from vcpi.audio.control import AudioEngine
 from vcpi.audio.routes import AudioRoute
 from vcpi.commands.cli import HostCLI
@@ -128,11 +129,11 @@ class StartupTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "session.json"
         self.parser = _build_parser()
-        self.enterContext(patch("vcpi.host.RemoteAudioEngine", DeviceEngine))
-        self.enterContext(patch("vcpi.link.HAS_LINK", True))
-        self.enterContext(patch("vcpi.link.aalink", SimpleNamespace(Link=LinkHardware)))
-        self.enterContext(patch("vcpi.midi.HAS_RTMIDI", True))
-        self.enterContext(patch("vcpi.midi.rtmidi", SimpleNamespace(
+        enter_context(self, patch("vcpi.host.RemoteAudioEngine", DeviceEngine))
+        enter_context(self, patch("vcpi.link.HAS_LINK", True))
+        enter_context(self, patch("vcpi.link.aalink", SimpleNamespace(Link=LinkHardware)))
+        enter_context(self, patch("vcpi.midi.HAS_RTMIDI", True))
+        enter_context(self, patch("vcpi.midi.rtmidi", SimpleNamespace(
             MidiIn=MidiHardware, MidiOut=MidiHardware)))
         LinkHardware.created_tempos = []
         MidiHardware.opened = []

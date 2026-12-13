@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from _test_context import enter_context
 from vcpi.commands.context import CommandContext
 from vcpi.commands.devices import midi
 from vcpi.deps import HAS_MIDO
@@ -44,8 +45,8 @@ class MidiIdentityTests(unittest.TestCase):
             def delete(self):
                 self.deleted = True
 
-        self.enterContext(patch('vcpi.midi.HAS_RTMIDI', True))
-        self.enterContext(patch('vcpi.midi.rtmidi', SimpleNamespace(MidiIn=MidiIn, MidiOut=MidiIn)))
+        enter_context(self, patch('vcpi.midi.HAS_RTMIDI', True))
+        enter_context(self, patch('vcpi.midi.rtmidi', SimpleNamespace(MidiIn=MidiIn, MidiOut=MidiIn)))
         self.engine = SimpleNamespace()
         self.host = SimpleNamespace(midi=MidiPorts(
             self.engine, MusicalTimeline(LinkSync()), TrackFocus(), ScreenPages(), None))
