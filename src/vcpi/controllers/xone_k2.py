@@ -397,8 +397,9 @@ class XoneK2Controller:
                 step = DECK_LOOP_SIZES.index(current)
                 target = DECK_LOOP_SIZES[_clamp_step(step, delta, len(DECK_LOOP_SIZES))]
                 if target != current:
-                    self._engine.enqueue_param_change(cc, "loop_bars", target, generation=track.generation)
-                    self._pending.remember(key, observed, target)
+                    receipt = self._engine.enqueue_param_change(
+                        cc, "loop_bars", target, generation=track.generation)
+                    self._pending.remember(key, observed, target, receipt=receipt)
                 elif track.worker_failure is None:
                     self._pages.activity("session", cc)
         elif cc in GAIN_CCS:

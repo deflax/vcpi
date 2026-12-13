@@ -96,7 +96,7 @@ class AppliedKnobLoggingTests(unittest.TestCase):
         engine = SimpleNamespace(tracks=[track] + [None] * 7, _applied_updates=deque(),
                                  control_error=None, clear_track=Mock(return_value=track))
         with patch("vcpi.audio.backend.discover_devices", return_value=[]):
-            runtime = _OwnerRuntime(SimpleNamespace(engine=engine), None, None, None,
+            runtime = _OwnerRuntime(SimpleNamespace(engine=engine), None, None, Mock(),
                                     SimpleNamespace(value=False))
         runtime.generations[0] = 1
         return runtime, worker

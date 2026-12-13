@@ -10,8 +10,10 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from functools import cached_property
 from itertools import islice
 from multiprocessing.connection import wait as wait_connections
+from weakref import WeakValueDictionary
 
 from vcpi.audio_state import TrackSnapshot, apply_deck_status, hydrate_tracks
 from vcpi.deck_bank import encode_deck_message, read_song_labels
@@ -30,6 +32,12 @@ from .protocol import (
 
 logger = logging.getLogger(__name__)
 _MIXER_FIELDS = frozenset(("gain", "trim_db", "muted", "solo", *MIXER_EQ_BANDS))
+
+
+class _ControlReceipt:
+    """Local result of one queued control, not a prediction of cached state."""
+
+    applied: bool | None = None
 
 
 class RemoteAudioEngine:
@@ -267,9 +275,17 @@ class RemoteAudioEngine:
                     lambda: epoch <= self._epoch or self._closed or self._failure is not None)
                 if self._closed or self._failure is not None:
                     return
-            if epoch == self._epoch:
-                for update in updates:
-                    kind = update[0]
+            for update in updates:
+                kind = update[0]
+                if kind == "control_result":
+                    # A newer snapshot subsumes state, not the outcome of an
+                    # individual input. Sequences are unique for this owner.
+                    _, index, generation, sequence, applied = update
+                    receipt = self._receipts.pop(sequence, None)
+                    if receipt is not None:
+                        track = self.tracks[index]
+                        receipt.applied = applied and track is not None and track.generation == generation
+                elif epoch == self._epoch:
                     if kind == "parameter":
                         _, index, fx_index, name, value, raw, display = update
                         plugin = self._plugin(index, fx_index)
@@ -355,7 +371,13 @@ class RemoteAudioEngine:
         if not self._closing:
             self._fail(f"audio owner exited (code {self._process.exitcode})")
 
-    def _enqueue(self, kind, index, payload, generation=None, *, activity=None):
+    @cached_property
+    def _receipts(self):
+        # A newer detent can supersede an outstanding request. Keep only
+        # outcomes still needed by controllers, never an input history.
+        return WeakValueDictionary()
+
+    def _enqueue(self, kind, index, payload, generation=None, *, activity=None, track_result=False):
         with self._input_lock:
             self._check_owner()
             timing = kind == "deck_clock"
@@ -368,6 +390,9 @@ class RemoteAudioEngine:
                 generation = track.generation if track is not None else 0
             sequence = self._last_input + 1
             message = _encode((sequence, kind, index, generation, payload), INPUT_LIMIT)
+            result = True
+            if track_result:
+                result = self._receipts[sequence] = _ControlReceipt()
             try:
                 self._events.put_nowait(message)
             except queue.Full:
@@ -393,7 +418,7 @@ class RemoteAudioEngine:
                             notify(activity, index if activity in {"playlist", "session"} else None, None)
                         elif kind == "parameter":
                             self._notify_source_control(notify, index, track, payload[0])
-        return True
+        return result
 
     @staticmethod
     def _notify_source_control(notify, index, track, name):
@@ -408,15 +433,18 @@ class RemoteAudioEngine:
         activity = None
         if fx_index is None and fx_token is None:
             activity = "session" if name == "loop_bars" else "decks"
-        self._enqueue("parameter", track_index, (name, value, fx_index, fx_token), generation, activity=activity)
+        return self._enqueue("parameter", track_index, (name, value, fx_index, fx_token),
+                             generation, activity=activity, track_result=track_index is not None)
 
     def enqueue_deck_command(self, track_index, action, value=0, generation=None):
         activity = ("session" if action == "loop_toggle" else
                     None if action in ("k2_nudge", "k2_nudge_end") else "decks")
-        return self._enqueue("deck", track_index, (action, value), generation, activity=activity)
+        return self._enqueue("deck", track_index, (action, value), generation,
+                             activity=activity, track_result=action == "phase_reset")
 
     def enqueue_deck_selection(self, track_index, slot, song_id, *, generation):
-        return self._enqueue("deck_select", track_index, (slot, song_id), generation, activity="playlist")
+        return self._enqueue("deck_select", track_index, (slot, song_id), generation,
+                             activity="playlist", track_result=True)
 
     def enqueue_deck_clock(self, track_index, bpm, beat, sampled_at, generation=None):
         return self._enqueue("deck_clock", track_index, (bpm, beat, sampled_at), generation)

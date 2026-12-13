@@ -419,11 +419,12 @@ class BeatStepProController:
         return self._pending.current((index, track.generation, field), observed)
 
     def _set(self, index, track, field, value, observed):
-        self._pending.remember((index, track.generation, field), observed, value)
-        self._engine.enqueue_param_change(index, field, value, generation=track.generation)
+        receipt = self._engine.enqueue_param_change(index, field, value, generation=track.generation)
+        self._pending.remember((index, track.generation, field), observed, value, receipt=receipt)
 
     def _pad(self, pad, pressed):
         original = self._pad_targets.get(pad)
+        track = None
         if pressed:
             if original is not None:
                 return
@@ -451,11 +452,11 @@ class BeatStepProController:
         action = PAD_ACTIONS[pad]
         if pad in (4, 5):
             self._nudges.update(self, *key, 4 in held, 5 in held)
-        elif pressed:
+        elif track is not None:
+            receipt = self._engine.enqueue_deck_command(index, action, generation=generation)
             if action == "phase_reset":
                 observed = float(track.deck.get("phase_offset", 0))
-                self._pending.remember((index, track.generation, "phase_offset"), observed, 0.0)
-            self._engine.enqueue_deck_command(index, action, generation=generation)
+                self._pending.remember((index, generation, "phase_offset"), observed, 0.0, receipt=receipt)
         if not held:
             self._holds.pop(key, None)
 
@@ -490,8 +491,8 @@ class BeatStepProController:
         else:
             trim = max(0.0, min(MIXER_TRIM_MAX_DB, current + delta * MIXER_TRIM_MAX_DB / 127))
         if trim != current:
-            self._pending.remember((index, track.generation, "trim_db"), observed, trim)
             self._engine.enqueue_track_change(index, trim_db=trim, generation=track.generation)
+            self._pending.remember((index, track.generation, "trim_db"), observed, trim)
 
     def _rotary(self, rotary, value):
         index = self._focused_index()
@@ -518,9 +519,10 @@ class BeatStepProController:
                                      if entry["id"] == current), start)
                     slot, entry, _ = songs[max(0, min(len(songs) - 1, position + delta))]
                     if entry["id"] != current:
-                        self._pending.remember((index, track.generation, "index"), observed, entry["id"])
-                        self._engine.enqueue_deck_selection(index, slot, entry["id"],
-                                                            generation=track.generation)
+                        receipt = self._engine.enqueue_deck_selection(
+                            index, slot, entry["id"], generation=track.generation)
+                        self._pending.remember((index, track.generation, "index"), observed,
+                                               entry["id"], receipt=receipt)
             else:
                 _, bank, last = self._source_bank(index, track)
                 selected = max(0, min(last, bank + delta))
@@ -534,8 +536,8 @@ class BeatStepProController:
             observed = track.gain
             current = self._current(index, track, "gain", observed)
             gain = value / 127.0 if delta is None else max(0.0, min(1.0, current + delta / 127.0))
-            self._pending.remember((index, track.generation, "gain"), observed, gain)
             self._engine.enqueue_track_change(index, gain=gain, generation=track.generation)
+            self._pending.remember((index, track.generation, "gain"), observed, gain)
         elif rotary == TRIM:
             self._trim(index, track, value, delta)
         elif track.source_type != "deck" or rotary >= FIRST_FX:
@@ -614,7 +616,7 @@ class BeatStepProController:
             mapped = low + fraction * (high - low)
             if parameter.kind == "int":
                 mapped = round(mapped)
-        self._pending.remember(key, observed, fraction, echo=mapped)
-        self._engine.enqueue_param_change(index, name, mapped, fx_index=fx_index,
-                                         fx_token=effect.token if fx_index is not None else None,
-                                         generation=track.generation)
+        receipt = self._engine.enqueue_param_change(
+            index, name, mapped, fx_index=fx_index,
+            fx_token=effect.token if fx_index is not None else None, generation=track.generation)
+        self._pending.remember(key, observed, fraction, echo=mapped, receipt=receipt)

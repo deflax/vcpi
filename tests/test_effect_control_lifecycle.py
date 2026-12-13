@@ -11,12 +11,13 @@ from unittest.mock import patch
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.control import AudioEngine
 from vcpi.audio.owner import _OwnerRuntime
-from vcpi.audio.protocol import INPUT_BARRIER_TIMEOUT, TRACK_PEAKS_OFFSET
+from vcpi.audio.protocol import INPUT_BARRIER_TIMEOUT, TRACK_PEAKS_OFFSET, UPDATE_LIMIT
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot, TrackSnapshot, capture_plugin
 from vcpi.controllers.beatstep_pro import BeatStepProController
 from vcpi.deps import HAS_MIDO
 from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
 from vcpi.link import LinkSync
+from vcpi.state_transport import receive_frame
 from vcpi.timeline import MusicalTimeline
 
 
@@ -124,6 +125,26 @@ class EffectControlLifecycleTests(unittest.TestCase):
         self.client.tracks[0] = TrackSnapshot(
             track.name, track.path, track.plugin, effects=track.effects,
             source_type=track.source_type, generation=track.generation)
+
+    def deliver_updates(self):
+        while self.runtime.updates.poll():
+            _, epoch, serial, updates = receive_frame(self.runtime.updates, UPDATE_LIMIT, native_state=True)
+            self.client._apply_updates(epoch, serial, updates)
+
+    def test_rejected_detent_survives_a_newer_snapshot_of_the_same_track(self):
+        self.client._state_condition = threading.Condition()
+        self.client._epoch = self.runtime.epoch
+        self.controller.profile = replace(self.controller.profile, rotary_modes=("offset",) * 16)
+        self.rotary(8, 65)
+        with patch.object(self.worker, "request", side_effect=ValueError("rejected")):
+            with self.assertLogs("vcpi.audio.owner", level="WARNING"):
+                self.apply_inputs()
+        self.refresh_client()
+        self.client._epoch += 1
+        self.deliver_updates()
+        self.rotary(8, 65)
+        self.apply_inputs()
+        self.assertAlmostEqual(self.first.amount, 0.25 + 1 / 127)
 
     def test_cue_burst_keeps_watchdog_callback_counter_fresh(self):
         self.output.health_buffer = [0.0] * 9

@@ -629,6 +629,23 @@ class BeatStepProTests(unittest.TestCase):
         self.rotary(6, 63)  # Another detent at 1/32 still shows the length.
         self.assertEqual(self.screen_pages.display(0), ("session", 0, None))
 
+    def test_rejected_loop_resize_does_not_pin_encoder_at_limit(self):
+        self.configure(rotary_modes=("offset",) * 16)
+        receipt = SimpleNamespace(applied=None)
+        with patch.object(self.engine, "enqueue_param_change", return_value=receipt):
+            self.rotary(6, 65)
+        receipt.applied = False
+        self.rotary(6, 65)
+        self.assertEqual(self.engine.commands, [(0, "loop_bars", 32, None, 7)])
+
+    def test_failed_enqueue_does_not_advance_the_rotary(self):
+        self.configure(rotary_modes=("offset",) * 16)
+        with patch.object(self.engine, "enqueue_param_change", side_effect=BufferError("queue full")):
+            with self.assertRaises(BufferError):
+                self.rotary(6, 63)
+        self.rotary(6, 63)
+        self.assertEqual(self.engine.commands, [(0, "loop_bars", 8, None, 7)])
+
     def test_all_relative_encodings_use_signed_seek_deltas(self):
         for mode, positive, negative in (
                 ("twos_complement", 1, 127), ("offset", 65, 63),

@@ -112,6 +112,19 @@ class XoneK2Tests(unittest.TestCase):
         self.cc(0, 127)
         self.engine.enqueue_param_change.assert_called_with(0, "loop_bars", 0.125, generation=2)
 
+    def test_rejected_loop_detent_rebases_on_the_applied_length(self):
+        first = SimpleNamespace(applied=None)
+        latest = SimpleNamespace(applied=None)
+        self.engine.enqueue_param_change.side_effect = [first, SimpleNamespace(applied=None), latest, None]
+        self.cc(0, 1)
+        self.cc(0, 1)
+        first.applied = False
+        self.cc(0, 1)  # The second request is still in flight.
+        self.engine.enqueue_param_change.assert_called_with(0, "loop_bars", 32, generation=2)
+        latest.applied = False
+        self.cc(0, 127)
+        self.engine.enqueue_param_change.assert_called_with(0, "loop_bars", 2, generation=2)
+
     def test_loop_detent_at_limit_follows_the_strip_not_track_focus(self):
         self.tap(41)
         self.engine.tracks[0].deck["loop_bars"] = 32

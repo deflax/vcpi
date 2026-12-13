@@ -3,6 +3,7 @@
 from collections import deque
 from dataclasses import dataclass, field
 from math import isclose
+from typing import Protocol
 
 
 def _same(a, b):
@@ -11,13 +12,22 @@ def _same(a, b):
                       and isclose(a, b, rel_tol=1e-6, abs_tol=1e-9))
 
 
+class _Receipt(Protocol):
+    applied: bool | None
+
+
 @dataclass(slots=True)
 class _Request:
     observed: object
     latest: object
-    echoes: deque = field(default_factory=deque)
+    receipt: _Receipt | None
+    echoes: deque[object] = field(default_factory=deque)
 
     def acknowledge(self, observed):
+        # A rejection leaves the cache unchanged. Only the outcome of the
+        # latest request matters; earlier detents may already be superseded.
+        if self.receipt is not None and self.receipt.applied is False:
+            return False
         if _same(self.observed, observed):
             return True
         # Snapshots can skip requests. Consume through the first matching
@@ -38,12 +48,13 @@ class EncoderRequests(dict):
             del self[key]  # An external edit, not an echo of our gestures.
         return observed if normalized is None else normalized
 
-    def remember(self, key, observed, target, *, echo=None):
+    def remember(self, key, observed, target, *, echo=None, receipt=None):
         request = self.get(key)
         if request is None or not request.acknowledge(observed):
-            request = self[key] = _Request(observed, target)
+            request = self[key] = _Request(observed, target, receipt)
         else:
             request.latest = target
+            request.receipt = receipt
         # For discrete plugins retain the unrounded knob fraction, but match
         # acknowledgments against the bool/enum/integer actually sent to DSP.
         expected = target if echo is None else echo

@@ -289,20 +289,21 @@ class _OwnerRuntime:
                 break
             if through is None and self.control is not None and self.control.poll():
                 break
-            _, index, generation, name, value, kind, fx_index, fx_token = self.pending_parameters.popleft()
+            sequence, index, generation, name, value, kind, fx_index, fx_token = self.pending_parameters.popleft()
             if generation != self.generations[index]:
                 continue
-            track = self.engine.tracks[index]
-            if track is None or track.render_owner.failure is not None:
-                continue
-            if fx_token is not None:
-                # A lifecycle request can receive inputs in service_wait before
-                # refreshing the chain. Check identity here, after that refresh,
-                # not when the input first arrives or against a stale index.
-                if (not isinstance(fx_index, int) or not 0 <= fx_index < len(track.effects)
-                        or track.effects[fx_index].token != fx_token):
-                    continue
+            applied = False
             try:
+                track = self.engine.tracks[index]
+                if track is None or track.render_owner.failure is not None:
+                    continue
+                if fx_token is not None:
+                    # A lifecycle request can receive inputs in service_wait before
+                    # refreshing the chain. Check identity here, after that refresh,
+                    # not when the input first arrives or against a stale index.
+                    if (not isinstance(fx_index, int) or not 0 <= fx_index < len(track.effects)
+                            or track.effects[fx_index].token != fx_token):
+                        continue
                 if kind == "deck_select":
                     if track.source_type != "deck":
                         continue
@@ -318,6 +319,7 @@ class _OwnerRuntime:
                     value = slot
                 if kind == "deck":
                     self.track_request(index, "deck_command", action=name, value=value)
+                    applied = True
                     continue
                 if kind == "deck_clock":
                     bpm, beat, sampled_at = value
@@ -326,6 +328,7 @@ class _OwnerRuntime:
                     continue
                 self.track_request(index, "set_parameter", name=name, value=value,
                                    fx_index=fx_index)
+                applied = True
             except (TimeoutError, BufferError):
                 # Worker deadlines become TrackProcessError. A native output
                 # failure from the wait hook must still reach owner supervision.
@@ -334,6 +337,10 @@ class _OwnerRuntime:
                 # The worker records terminal RPC failures itself. A rejected
                 # control (e.g. arming a loop while paused) isn't a worker failure.
                 logger.warning("track %d %s control failed: %s", index + 1, name or kind, error)
+            finally:
+                if kind in ("parameter", "deck_select") or (kind == "deck" and name == "phase_reset"):
+                    self.engine._applied_updates.append(
+                        ("control_result", index, generation, sequence, applied))
         self.send_updates()
         self._flush_parameter_logs()
 
