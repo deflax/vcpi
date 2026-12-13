@@ -17,6 +17,10 @@ logger = logging.getLogger(__name__)
 _DISCOVERY_INTERVAL = 2.0
 
 
+class StartupInputOverride(Exception):
+    """A saved input resolves to a port reserved by a startup option."""
+
+
 class MidiPorts:
     def __init__(self, engine, timeline, focus, pages, cue):
         self.engine = engine
@@ -30,6 +34,7 @@ class MidiPorts:
         self.beatstep_input_exact = False
         self.preferred_xonek2_ports: dict[str, str | None] = {"input": None, "output": None}
         self._auto_beatstep = False
+        self._startup_inputs = {}
         self._lock = threading.RLock()
         self.beatstep = BeatStepProController(engine, timeline, focus, pages, nudges=self._nudges)
         self.midimix = MidiMixController(engine, focus, on_bank_change=lambda: pages.activity("mixer"))
@@ -99,10 +104,32 @@ class MidiPorts:
         with self._lock:
             return [name for ctrl in self.inputs if (name := ctrl.port_name)]
 
-    @staticmethod
-    def _resolve_port(port, direction, restoring=False):
+    @contextmanager
+    def reserve_startup_inputs(self, generic, midimix, beatstep):
+        """Keep saved roles off explicitly selected inputs during startup restore."""
+        for name in generic or ():
+            self._startup_inputs[name] = None
+        if midimix is not None:
+            self._startup_inputs[midimix] = self.midimix
+        if beatstep is not None:
+            self._startup_inputs[beatstep] = self.beatstep
+        try:
+            yield
+        finally:
+            self._startup_inputs.clear()
+
+    def _resolve_port(self, port, direction, restoring=False):
+        if direction == "input" and port in self._startup_inputs:
+            # An identical selector is overridden even when the device is offline.
+            self._reassign_input(self._startup_inputs[port], port, ())
+            raise StartupInputOverride
         names = list_midi_input_ports() if direction == "input" else list_midi_output_ports()
-        return names[resolve_midi_index(names, port, direction, restoring=restoring)], names
+        name = names[resolve_midi_index(names, port, direction, restoring=restoring)]
+        if direction == "input" and name in self._startup_inputs:
+            # Recheck the resolved endpoint on every retry, including late USB arrivals.
+            self._reassign_input(self._startup_inputs[name], name, names)
+            raise StartupInputOverride
+        return name, names
 
     @staticmethod
     def _saved_input_name(target, available, *, exact=False):
@@ -114,7 +141,7 @@ class MidiPorts:
             return target
 
     def _reassign_input(self, owner, name, available):
-        """Only a successful explicit open supersedes a disconnected role."""
+        """Forget conflicting pending roles after a manual open or a startup override."""
         if owner is not None:
             index = self._pending_generic(name, available)
             if index is not None:
@@ -347,11 +374,9 @@ class MidiPorts:
         """Open the dedicated controller using one unambiguous endpoint name."""
         with self._lock:
             name, available = self._resolve_port(port, "input", restoring and not self.beatstep_input_exact)
-            self._connect_beatstep(name)
-            if not restoring:
-                self._reassign_input(self.beatstep, name, available)
+            self._connect_beatstep(name, available, restoring=restoring)
 
-    def _connect_beatstep(self, name):
+    def _connect_beatstep(self, name, available, *, restoring):
         if name in self.input_names:
             raise ValueError("Close this generic MIDI input before opening BeatStep Pro")
         if name == self.xonek2.input_port_name:
@@ -360,6 +385,8 @@ class MidiPorts:
             raise ValueError("Close the MIDI Mix input before opening BeatStep Pro")
         if self.beatstep.input_port_name != name:
             self.beatstep.open_input(name)
+        if not restoring or self.beatstep_input_exact:
+            self._reassign_input(self.beatstep, name, available)
         self.preferred_beatstep_input = name
         self.beatstep_input_exact = False
         logger.info("[BeatStep Pro] Opened: %s", name)
@@ -424,6 +451,6 @@ class MidiPorts:
                 return
             name = matches[0]
         try:
-            self._connect_beatstep(name)
+            self._connect_beatstep(name, ports, restoring=True)
         except Exception:
             logger.debug("[BeatStep Pro] Input not available", exc_info=True)

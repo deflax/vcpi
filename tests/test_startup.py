@@ -535,6 +535,77 @@ class StartupTests(unittest.TestCase):
         self.assertEqual((host.sample_rate, host.buffer_size), (48000, 256))
         self.assertEqual(host.outputs.master_name, "Studio Output")
 
+    def test_explicit_controller_inputs_override_only_matching_saved_generic_ports(self):
+        self.session(connections={
+            "midi_inputs": ["Saved Keyboard", "BeatStep 21:0", "MIDI Mix"],
+            "midi_mix_out": "MIDI Mix", "xonek2_in": "Live Keyboard",
+        })
+        names = list(MidiHardware.names)
+        with (patch.object(MidiHardware, "names", names),
+              patch("vcpi.sessions.restore.time", SimpleNamespace(sleep=lambda _: names.append("BeatStep 31:0")))):
+            host = self.boot("--beatstep-input", "BeatStep 31:0", "--midimix-input", "MIDI Mix")
+            self.assertEqual(host.midi.input_names, ["Saved Keyboard"])
+            self.assertEqual(host.midi.beatstep.input_port_name, "BeatStep 31:0")
+            self.assertEqual(host.midi.midimix.input_port_name, "MIDI Mix")
+            self.assertEqual(host.midi.midimix.output_port_name, "MIDI Mix")
+            self.assertEqual(host.midi.xonek2.input_port_name, "Live Keyboard")
+            self.assertCountEqual(MidiHardware.opened, [*names, "MIDI Mix"])
+            host.shutdown()
+            restored = self.boot()
+            self.assertEqual(restored.midi.input_names, ["Saved Keyboard"])
+            self.assertEqual(restored.midi.beatstep.input_port_name, "BeatStep 31:0")
+            self.assertEqual(restored.midi.midimix.input_port_name, "MIDI Mix")
+
+    def test_explicit_generic_inputs_override_saved_controllers_but_not_led_outputs(self):
+        self.session(connections={
+            "midi_mix_in": "MIDI Mix", "midi_mix_out": "MIDI Mix",
+            "xonek2_in": "Saved Keyboard", "xonek2_out": "Saved Keyboard",
+            "beatstep_in": "BeatStep 21:0",
+        })
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "BeatStep 31:0")):
+            host = self.boot("--midi-input", "MIDI Mix", "Saved Keyboard", "--midi-input", "BeatStep 31:0")
+            self.assertEqual(host.midi.input_names, ["MIDI Mix", "Saved Keyboard", "BeatStep 31:0"])
+            self.assertIsNone(host.midi.midimix.input_port_name)
+            self.assertIsNone(host.midi.xonek2.input_port_name)
+            self.assertIsNone(host.midi.beatstep.input_port_name)
+            self.assertEqual(host.midi.midimix.output_port_name, "MIDI Mix")
+            self.assertEqual(host.midi.xonek2.output_port_name, "Saved Keyboard")
+            self.assertCountEqual(MidiHardware.opened, [*host.midi.input_names, "MIDI Mix", "Saved Keyboard"])
+
+    def test_offline_explicit_input_supersedes_the_same_saved_role_selector(self):
+        self.session(connections={"midi_inputs": ["Saved Keyboard", "Offline"]})
+        with self.assertLogs("vcpi.main", "WARNING"):
+            host = self.boot("--beatstep-input", "Offline")
+        host.shutdown()
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "Offline")):
+            restored = self.boot()
+            self.assertEqual(restored.midi.input_names, ["Saved Keyboard"])
+            self.assertEqual(restored.midi.beatstep.input_port_name, "Offline")
+
+    def test_deferred_explicit_beatstep_supersedes_renumbered_generic_on_arrival(self):
+        self.session(connections={"midi_inputs": ["Saved Keyboard", "Pads 21:0"]})
+        with (patch("vcpi.sessions.restore.time", SimpleNamespace(sleep=lambda _: None)),
+              self.assertLogs("vcpi", "WARNING")):
+            host = self.boot("--beatstep-input", "Pads 31:0")
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "Pads 31:0")):
+            host.midi.discover_beatstep()
+            self.assertEqual(host.midi.beatstep.input_port_name, "Pads 31:0")
+            host.shutdown()
+            restored = self.boot()
+            self.assertEqual(restored.midi.input_names, ["Saved Keyboard"])
+            self.assertEqual(restored.midi.beatstep.input_port_name, "Pads 31:0")
+
+    def test_saved_exact_beatstep_does_not_follow_an_explicit_renumbered_mix(self):
+        self.session(connections={"beatstep_in": "Pads 21:0", "beatstep_in_exact": True})
+        with patch.object(MidiHardware, "names", ("Pads 31:0",)):
+            with self.assertLogs("vcpi.sessions.persistence", "WARNING"):
+                host = self.boot("--midimix-input", "Pads 31:0")
+            self.assertEqual(host.midi.midimix.input_port_name, "Pads 31:0")
+            self.assertTrue(host.midi.beatstep_input_exact)
+        with patch.object(MidiHardware, "names", ("Pads 21:0", "Pads 31:0")):
+            host.midi.discover_beatstep()
+            self.assertEqual(host.midi.beatstep.input_port_name, "Pads 21:0")
+
     def test_omitted_midi_connections_restore_and_link_uses_explicit_tempo(self):
         self.session(bpm=83, link_enabled=True, connections={
             "midi_inputs": ["Saved Keyboard"], "midi_mix_in": "MIDI Mix",

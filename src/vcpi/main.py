@@ -117,7 +117,8 @@ def _boot_host(args) -> "VcpiCore":
             host.timeline.select_source(args.clock_source)
         if not args.no_restore:
             try:
-                host.restore_session(skip_settings=overridden)
+                with host.midi.reserve_startup_inputs(args.midi_input, args.midimix_input, args.beatstep_input):
+                    host.restore_session(skip_settings=overridden)
             except Exception as e:
                 logger.warning("session restore failed: %s", e)
 

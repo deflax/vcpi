@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
 
+from vcpi.midi_ports import StartupInputOverride
 from vcpi.models import NUM_TRACKS
 
 from .plugin_state import _restore_plugin_state
@@ -212,6 +213,8 @@ def _restore_connections(
                 opener(value, restoring=True)
                 if attempt > 0:
                     logger.info("[Session] %s connected on attempt %d", label, attempt + 1)
+                return
+            except StartupInputOverride:
                 return
             except Exception as exc:
                 last_exc = exc
