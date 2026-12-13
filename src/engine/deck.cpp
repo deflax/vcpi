@@ -364,6 +364,9 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership) {
                 appliedTrack.store(newTrack, std::memory_order_release);
                 streams[current].request.track = newTrack;
             }
+            // The restarted worker can resume an interrupted slice build before
+            // the next render. Publish its catalog index under the same guard.
+            updateSliceLoop();
         }
     } catch (...) {
         if (prepared >= 0) streams[prepared].state.store(retired, std::memory_order_release);

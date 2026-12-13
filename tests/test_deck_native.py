@@ -569,6 +569,31 @@ class NativeDeckTests(unittest.TestCase):
             self.assertEqual(edited.parameter("index")["range"], (1, count))
             np.testing.assert_array_equal(runner.render_once(), reference_runner.render_once())
 
+    def test_removing_earlier_song_rebuilds_slices_before_first_render(self):
+        first = self.tone("first")
+        song = self.tone("loop", rate=16000, seconds=20, bpm=120)
+        last = self.tone("last")
+        added = self.tone("added")
+        plugin, runner, _ = self.deck([first, song, last], initial_track=2, sync=False, play=True,
+                                      position=0.3, loop_state="looping", loop_start=0.115,
+                                      loop_bars=4, active_loop_bars=4)
+        # Interrupt the initial build. Leave another song at the old index so
+        # a stale request would read the wrong file rather than invalid memory.
+        plugin.update_deck_catalog(self.catalog([song, added], ids=[2, 4]))
+        # The playlist pass runs after pending slices. Don't render in the
+        # meantime: that could repair a stale index before the worker sees it.
+        deadline = time.monotonic() + 5
+        while plugin.deck_status()["song_bpms"]["track-4"] is None:
+            self.assertLess(time.monotonic(), deadline, plugin.deck_status())
+            time.sleep(0.001)
+        plugin.deck_command("slice_press", 1)
+        status = plugin.deck_status()
+        self.assertEqual((status["index"], status["track_id"]), (1, "track-2"))
+        self.assertEqual(status["slice_count"], 6)
+        # The first pad hits a pulse 10 ms after the anchor; the playhead is
+        # between pulses and would otherwise be silent.
+        self.assertGreater(np.max(np.abs(self.render(runner, 2))), 0.1)
+
     def test_removing_active_entry_chooses_next_then_previous_paused_at_zero(self):
         paths = [self.tone("first", seconds=2), self.tone("middle"), self.tone("last", seconds=6)]
         plugin, runner, _ = self.deck(paths, initial_track=2, cue=0.4, pitch=3, sync=0)
