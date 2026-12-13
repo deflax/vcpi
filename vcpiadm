@@ -2,6 +2,7 @@
 """Update a provisioned Raspberry Pi in place by Git tag or commit."""
 
 import argparse
+import errno
 import fcntl
 import filecmp
 import json
@@ -224,20 +225,30 @@ class Checkout:
         paths = changed.union(departing, returning)
         before = self.tree("before", current, paths, departing)
         after = self.tree("after", target, paths, returning)
+        before_dirs = {p for path, file in before.items() if file for p in path.parents}
+        after_dirs = {p for path, file in after.items() if file for p in path.parents}
         plan = []
         for path in sorted(paths):
             old, new = before.get(path), after.get(path)
             if not restore and path in departing and old is not None:
                 # Carry local files on first visit, unless bundled content
                 # changed too. Local deletions don't hide new stock files.
-                if path in changed and new and not matches(old, new):
+                if (path in after_dirs or any(after.get(p) for p in path.parents)
+                        or (path in changed and new and not matches(old, new))):
                     conflict(path)
                 continue
             if old == new or (old and new and matches(old, new)):
                 continue
-            check_parents(self.root, path)
-            if not matches(self.root / path, old):
-                conflict(path)
+            # A child of a departing file cannot exist yet. In particular,
+            # never look through a tracked symlink that will become a directory.
+            if old or not any(before.get(p) for p in path.parents):
+                check_parents(self.root, path)
+                live = self.root / path
+                if not old and path in before_dirs:
+                    if live.is_symlink() or not live.is_dir():
+                        conflict(path)
+                elif not matches(live, old):
+                    conflict(path)
             if new:
                 # Keep the original as an immutable reference. The hard link
                 # published in the worktree can be edited before recovery.
@@ -267,14 +278,48 @@ class Checkout:
                 git(self.root, "diff", "--cached", "--name-only", "-z", rev) for rev in revisions
             ):
                 raise RuntimeError("Checkout changed outside vcpiadm; save your Git changes before recovery")
-            for name, old, new in json.loads((self.stage / "plan").read_text()):
-                self.replace(Path(name), old and Path(old), new and Path(new), reverse)
+            self.switch_files(reverse)
             for lock in locks:
                 lock.replace(lock.with_suffix(""))
         finally:
             for lock in locks:
                 if lock.is_file() and lock.samefile(side / lock.stem):
                     lock.unlink()
+
+    def switch_files(self, reverse):
+        plan = [(Path(name), old and Path(old), new and Path(new))
+                for name, old, new in json.loads((self.stage / "plan").read_text())]
+        publishing = {path for path, old, new in plan if (old if reverse else new)}
+        prune = set()
+        # In either direction, vacate blocking leaves before publishing any
+        # files. Only directories on the way to a replacement leaf can go.
+        for path, old, new in plan:
+            if path in publishing:
+                continue
+            parents = path.parents
+            boundary = next((i for i, p in enumerate(parents) if p in publishing), None)
+            if boundary is not None:
+                parent = parents[boundary]
+                check_parents(self.root, parent)
+                live = self.root / parent
+                if reverse and (live.is_symlink() or not live.is_dir()):
+                    continue  # Not installed yet, or already restored.
+                prune.update(parents[:boundary + 1])
+            self.replace(path, old, new, reverse)
+
+        for path in sorted(prune, reverse=True):
+            check_parents(self.root, path)
+            directory = self.root / path
+            if directory.is_dir() and not directory.is_symlink():
+                try:
+                    directory.rmdir()
+                except OSError as exc:
+                    if exc.errno == errno.ENOTEMPTY:
+                        conflict(path)
+                    raise
+        for path, old, new in plan:
+            if path in publishing:
+                self.replace(path, old, new, reverse)
 
     def replace(self, path, old, new, reverse):
         check_parents(self.root, path)

@@ -503,6 +503,78 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertEqual(self.version(), "local source")
         self.assertEqual(self.actions, [])
 
+    def file_directory_transitions(self):
+        leaf = self.remote / "patches/voice.pd"
+        branch = self.remote / "src/config"
+        self.write(branch / "nested/value", "original")
+        before = self.commit("before")
+        self.install_checkout()
+        leaf.unlink()
+        self.write(leaf / "nested/voice", "target voice")
+        shutil.rmtree(branch)
+        self.write(branch, "flat")
+        return before, self.commit("after")
+
+    def test_file_directory_switch_and_rollback_in_both_directions(self):
+        before, target = self.file_directory_transitions()
+        self.install.update(self.remote.as_uri(), target)
+        self.assertEqual((self.root / "patches/voice.pd/nested/voice").read_text(), "target voice")
+        self.assertEqual((self.root / "src/config").read_text(), "flat")
+        self.install.rollback()
+        self.assert_revision(before)
+        self.assertEqual((self.root / "patches/voice.pd").read_text(), "stock patch")
+        self.assertEqual((self.root / "src/config/nested/value").read_text(), "original")
+
+    def test_directory_to_file_refuses_untracked_content_and_restores_siblings(self):
+        self.write(self.remote / "src/config/nested/value", "original")
+        before = self.commit("before")
+        self.install_checkout()
+        local = self.root / "src/config/private"
+        self.write(local, "local")
+        shutil.rmtree(self.remote / "src/config")
+        self.write(self.remote / "src/config", "flat")
+        target = self.commit("after")
+
+        with self.assertRaisesRegex(RuntimeError, "Checkout conflict: src/config"):
+            self.install.update(self.remote.as_uri(), target)
+        self.assert_revision(before)
+        self.assertEqual(local.read_text(), "local")
+        self.assertEqual((self.root / "src/config/nested/value").read_text(), "original")
+        self.assertTrue(self.install.can_start())
+
+    def test_recovery_preserves_late_file_inside_new_directory_and_can_retry(self):
+        self.install_checkout()
+        leaf = self.remote / "patches/voice.pd"
+        leaf.unlink()
+        self.write(leaf / "nested/voice", "target voice")
+        target = self.commit("after")
+        failed = self.interrupt(target, "crash")
+        self.assertEqual(failed.returncode, 73, failed.stderr)
+        local = self.root / "patches/voice.pd/recording"
+        self.write(local, "late recording")
+
+        with self.assertRaisesRegex(RuntimeError, "Asset conflict: patches/voice.pd"):
+            self.install.rollback()
+        self.assertEqual(local.read_text(), "late recording")
+        self.assertFalse(self.install.can_start())
+        local.rename(self.home / "saved")
+        self.install.rollback()
+        self.assert_revision(self.base)
+        self.assertEqual((self.root / "patches/voice.pd").read_text(), "stock patch")
+        self.assertTrue(self.install.can_start())
+
+    def test_interrupted_file_directory_transitions_recover_in_dependency_order(self):
+        before, target = self.file_directory_transitions()
+        failed = self.interrupt(target, "checkout")
+        self.assertEqual(failed.returncode, 74, failed.stderr)
+        retry = self.interrupt(target, "recover")
+        self.assertEqual(retry.returncode, 75, retry.stderr)
+        self.install.rollback()
+        self.assert_revision(before)
+        self.assertEqual((self.root / "patches/voice.pd").read_text(), "stock patch")
+        self.assertEqual((self.root / "src/config/nested/value").read_text(), "original")
+        self.assertTrue(self.install.can_start())
+
     def test_image_snapshot_can_be_restored_without_relocating_it(self):
         self.write(self.root / "src/vcpi/version", "locally edited image")
         self.write(self.root / ".vcpi-revision", self.base + "\n")
