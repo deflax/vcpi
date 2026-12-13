@@ -102,6 +102,8 @@ class HostShutdownTests(unittest.TestCase):
 
         self.midi_input = MidiInputController(host.engine)
         host.midi.inputs.append(self.midi_input)
+        port_name = "test MIDI"
+        host.midi.preferred_inputs.append(port_name)
         wrappers = (
             self.midi_input._port, host.midi.midimix._in_port, host.midi.midimix._out_port,
             host.midi.xonek2._input, host.midi.xonek2._output,
@@ -110,7 +112,7 @@ class HostShutdownTests(unittest.TestCase):
         for wrapper in wrappers:
             handle = _MidiHandle()
             wrapper._port = handle
-            wrapper._name = "test MIDI"
+            wrapper._name = port_name
             self.midi_handles.append(handle)
             self.addCleanup(handle.handle.close)
 
