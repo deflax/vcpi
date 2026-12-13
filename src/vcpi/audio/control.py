@@ -62,6 +62,7 @@ class AudioEngine:
         self.tracks = [None] * NUM_TRACKS
         self.master_effects = []
         self.master_gain = 1.0
+        self.benchmark_revision = 0
         self.isolated_tracks = not track_mode
         self.channel_map = {}
         self.parameter_values = {}
@@ -351,9 +352,12 @@ class AudioEngine:
         deadline = time.monotonic() + self._mixer_log_quiet_seconds
         # Cached state and completion notifications remain applied-only: publish
         # them after the entire snapshot has reached the native callback.
+        changed = master != self.master_gain
         for index, fields in updates.items():
             track = self.tracks[index]
             for name, value in fields.items():
+                if not changed and (name in self._mixer_log_fields or name == "enabled"):
+                    changed = value != getattr(track, name)
                 setattr(track, name, value)
                 if name in self._mixer_log_fields:
                     self._pending_mixer_logs[index, name] = (value, deadline)
@@ -362,6 +366,8 @@ class AudioEngine:
             self.master_gain = master
             self._applied_updates.append(("master_gain", master))
             self._pending_mixer_logs[None, "gain"] = (master, deadline)
+        if changed:
+            self.benchmark_revision += 1
 
     def _flush_mixer_logs(self, *, force=False):
         now = time.monotonic()

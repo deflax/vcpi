@@ -68,7 +68,6 @@ class _OwnerRuntime:
         self.master_snapshots = []
         self._last_track_health = 0.0
         self._last_output_realtime = None
-        self.benchmark_revision = 0
         try:
             import mido
         except ImportError:
@@ -573,7 +572,7 @@ class _OwnerRuntime:
             "buffer_size": self.engine.buffer_size,
             "output_channels": self.engine.output_channels,
             "output_index": self.engine.output_index,
-            "revision": self.benchmark_revision,
+            "revision": self.engine.benchmark_revision,
             "owner_pid": os.getpid(),
         }
         return snapshot
@@ -677,7 +676,7 @@ class _OwnerRuntime:
             "start_audio", "stop_audio", "set_output_channels", "load_plugin_state",
         }:
             # Preserve evidence of stop/restart or replace/restore between samples.
-            self.benchmark_revision += 1
+            self.engine.benchmark_revision += 1
         if operation in {
             "restore_patch", "load_vcv", "load_vcv_patch",
             "load_pd", "load_pd_patch", "load_deck",
@@ -756,7 +755,7 @@ class _OwnerRuntime:
                 if not self.engine.master_effects:
                     return self.state_reply(capture_native_state=True)
                 if self.engine.running:
-                    self.benchmark_revision += 1
+                    self.engine.benchmark_revision += 1
                 return self._master_request(operation, arguments)
             finally:
                 # The worker and mixer share these metadata snapshots. Only

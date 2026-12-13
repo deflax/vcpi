@@ -303,6 +303,29 @@ class OwnerRuntimeTests(unittest.TestCase):
             self.assertEqual(reply["state"]["tracks"][1]["generation"], old.track.generation + 1)
             self.assertEqual(reply["state"]["tracks"][1]["worker_pid"], 4)
 
+    def test_benchmark_detects_applied_round_trips_not_coalesced_mixer_inputs(self):
+        runtime = self.runtime
+        worker = SimpleNamespace(transport=SimpleNamespace(stats=dict), transport_path="",
+                                 pid=1, failure=None)
+        runtime.engine.tracks[0] = InstrumentTrack(
+            name="test", path="", plugin=None, source_type="vcv", render_owner=worker)
+        before = runtime.benchmark()
+        for sequence, muted in enumerate((True, False), 1):
+            self.sender.send((sequence, "track", 0, 0, {"muted": muted}))
+        runtime.await_inputs(2)
+        self.assertEqual(runtime.benchmark()["config"], before["config"])
+
+        for sequence, muted in enumerate((True, False), 3):
+            self.sender.send((sequence, "track", 0, 0, {"muted": muted}))
+            runtime.await_inputs(sequence)
+        after = runtime.benchmark()
+        self.assertEqual(before["tracks"], after["tracks"])
+        self.assertIn("audio configuration/lifecycle changed", snapshot_issues(before, after))
+
+        runtime.execute("set_master_gain", {"value": 0.5})
+        runtime.execute("set_master_gain", {"value": 1.0})
+        self.assertIn("audio configuration/lifecycle changed", snapshot_issues(after, runtime.benchmark()))
+
     def test_running_diagnostics_include_final_input_batch_and_acknowledgment(self):
         runtime = self.runtime
         worker = SimpleNamespace(transport=SimpleNamespace(stats=dict), transport_path="",
