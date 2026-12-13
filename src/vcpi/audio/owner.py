@@ -418,18 +418,20 @@ class _OwnerRuntime:
 
     def state_reply(self, result=None, *, state=None, capture_native_state=False):
         self.send_updates()
-        self.epoch += 1
         if state is None:
             state = self.snapshot(capture_native_state=capture_native_state)
         else:
             # Plugin metadata was captured while quiescent; the resumed
             # stream can have a different hardware width or PortAudio index.
             state.update(self.audio_info())
-            state["epoch"] = self.epoch
+        state["epoch"] = self.epoch + 1
         reply = {"ok": True, "result": result, "state": state,
                  "update_serial": self.update_serial}
-        return (encode_native_message(reply, STATE_LIMIT) if capture_native_state
+        data = (encode_native_message(reply, STATE_LIMIT) if capture_native_state
                 else _encode(reply, STATE_LIMIT))
+        # Updates must never reference a snapshot rejected by the encoder.
+        self.epoch = state["epoch"]
+        return data
 
     def shutdown_tracks(self):
         self._flush_parameter_logs(force=True)

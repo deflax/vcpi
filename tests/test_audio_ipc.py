@@ -17,6 +17,7 @@ from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.owner import _audio_owner
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.audio.track_client import TrackWorker
+from vcpi.audio_state import ParameterSnapshot
 from vcpi.models import NUM_TRACKS
 
 
@@ -64,8 +65,15 @@ def _device_owner(rate, frames, health, control, inputs, updates, cancelled, out
         control.send(block)
         threading.Event().wait(30)
 
+    def effect(path, *args):
+        return SimpleNamespace(name=path, native=object(), amount=0.25,
+                               parameters={"amount": ParameterSnapshot()},
+                               get_state=lambda: b"x" * (8192 if path == "large" else 1))
+
     with patch("vcpi.audio.control.require_native") as backend, \
          patch("vcpi.audio.backend.discover_devices", return_value=[]) as discover, \
+         patch("vcpi.audio.plugin_host.NativePlugin", side_effect=effect), \
+         patch("vcpi.state_transport.NATIVE_MESSAGE_LIMIT", 4096), \
          patch("vcpi.audio.owner.INPUT_BARRIER_TIMEOUT", 0.1):
         backend.return_value.OwnershipError = OSError
         device = backend.return_value.Engine.return_value
@@ -141,6 +149,17 @@ class OwnerDispatchTests(unittest.TestCase):
         with patch("vcpi.audio.client._audio_owner", _device_owner):
             self.engine = RemoteAudioEngine()
         self.addCleanup(self.engine.shutdown)
+
+    def test_rejected_native_capture_keeps_updates_and_later_snapshots_usable(self):
+        engine = self.engine
+        engine.request("load_effect", path="large")
+        with self.assertRaisesRegex(ValueError, "native state message exceeds"):
+            engine.sync_state()
+        engine._rpc("set_master_gain", {"value": 0.375}, timeout=2)
+        self.assertEqual(engine.master_gain, 0.375)
+        engine.request("remove_effect", track_index=None, effect_index=0)
+        engine.sync_state()
+        self.assertEqual(engine.master_effects, [])
 
     def test_delayed_input_rejects_only_the_waiting_request(self):
         engine = self.engine
