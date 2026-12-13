@@ -1,4 +1,5 @@
 #include "cue.hpp"
+#include "mapping_storage.hpp"
 #include "transport.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -54,7 +55,7 @@ CueBuffer::CueBuffer(const std::string& path, int frames, bool create)
     if (fd < 0) throw fileError("Open cue buffer");
     void* mapping = MAP_FAILED;
     try {
-        if (create && ::ftruncate(fd, static_cast<off_t>(mappedBytes)) != 0) throw fileError("Size cue buffer");
+        if (create) reserveMapping(fd, static_cast<off_t>(mappedBytes), "Reserve cue buffer");
         struct stat status{};
         if (::fstat(fd, &status) != 0) throw fileError("Stat cue buffer");
         if (!S_ISREG(status.st_mode) || status.st_size != static_cast<off_t>(mappedBytes))

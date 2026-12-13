@@ -1,4 +1,5 @@
 #include "transport.hpp"
+#include "mapping_storage.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -70,20 +71,19 @@ Transport::Transport(const std::string& filePath, int size, bool create) : path(
     mappedBytes = sizeof(SharedHeader) + handoffCells * static_cast<std::size_t>(frames) * 2 * sizeof(float);
     const auto descriptor = ::open(path.c_str(), O_RDWR | (create ? O_CREAT : 0), S_IRUSR | S_IWUSR);
     if (descriptor < 0) throw systemError("open audio transport");
-    if (create && ::ftruncate(descriptor, static_cast<off_t>(mappedBytes)) != 0) {
-        const auto error = systemError("size audio transport");
+    try {
+        if (create) reserveMapping(descriptor, static_cast<off_t>(mappedBytes), "Reserve audio transport");
+        struct stat status{};
+        if (::fstat(descriptor, &status) != 0) throw systemError("stat audio transport");
+        if (status.st_size != static_cast<off_t>(mappedBytes))
+            throw std::invalid_argument("Audio transport layout/size mismatch");
+        mapping = ::mmap(nullptr, mappedBytes, PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, 0);
+        if (mapping == MAP_FAILED) throw systemError("map audio transport");
+    } catch (...) {
         ::close(descriptor);
-        throw error;
+        throw;
     }
-    struct stat status{};
-    if (::fstat(descriptor, &status) != 0 || status.st_size != static_cast<off_t>(mappedBytes)) {
-        ::close(descriptor);
-        throw std::invalid_argument("Audio transport layout/size mismatch");
-    }
-    mapping = ::mmap(nullptr, mappedBytes, PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, 0);
-    const auto savedErrno = errno;
     ::close(descriptor);
-    if (mapping == MAP_FAILED) { mapping = nullptr; errno = savedErrno; throw systemError("map audio transport"); }
     if (create) {
         // Construction and page touching happen before either native audio thread.
         std::memset(mapping, 0, mappedBytes);

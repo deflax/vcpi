@@ -1,5 +1,7 @@
 """Exercise the device callback's routing and finished cue mix without hardware."""
 import multiprocessing as mp
+import resource
+import signal
 import struct
 import tempfile
 import unittest
@@ -13,6 +15,19 @@ from vcpi.audio.backend import require_native
 from vcpi.audio.control import AudioEngine
 from vcpi.deck_bank import make_catalog
 from vcpi.models import InstrumentTrack
+
+
+def reject_oversized_mappings(root):
+    # Isolate the process-wide file limit (and any fatal mapping fault).
+    native = require_native()
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024))
+    for kind in (native.Transport, native.CueBuffer):
+        try:
+            kind(str(root / kind.__name__), 64, True)
+        except RuntimeError:
+            continue
+        raise AssertionError(f"{kind.__name__} accepted an unbacked mapping")
 
 
 class NativeOutputRoutingTests(unittest.TestCase):
@@ -31,6 +46,16 @@ class NativeOutputRoutingTests(unittest.TestCase):
             sample.writeframes(struct.pack("<hh", 8192, -4096) * self.rate)
         self.catalog = make_catalog("routing", [{"id": "stereo", "path": str(path)}],
                                     sync=False, sync_filter=False, play=True)
+
+    def test_mapping_reservation_failure_rejects_staging(self):
+        child = mp.get_context("spawn").Process(target=reject_oversized_mappings, args=(self.root,))
+        child.start()
+        child.join(10)
+        if child.is_alive():
+            child.kill()
+            child.join()
+        self.assertEqual(child.exitcode, 0)
+        self.assertFalse((self.root / "CueBuffer").exists())
 
     def test_transport_failure_truncated_mid_character_remains_readable(self):
         transport = self.native.Transport(str(self.root / "failed.mmap"), self.frames, True)
