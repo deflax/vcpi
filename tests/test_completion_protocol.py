@@ -221,6 +221,16 @@ class ClientSubmissionTests(unittest.TestCase):
                 self.assertEqual(self.errors.getvalue(), "")
                 self.writer.write.assert_called_once_with(command + "\n")
 
+    def test_rejected_uppercase_commands_do_not_end_piped_input(self):
+        unknown = "".join(f"*** Unknown syntax: {command}\n\x00\n"
+                          for command in ("SHUTDOWN", "QUIT", "EXIT"))
+        self.prepare_client(unknown + "Still connected\n\x00\n")
+        with patch("sys.stdin", io.StringIO("SHUTDOWN\nQUIT\nEXIT\nstatus\n")):
+            connect()
+        self.assertIn("Still connected", self.output.getvalue())
+        self.assertEqual(self.writer.write.call_args_list,
+                         [call(command + "\n") for command in ("SHUTDOWN", "QUIT", "EXIT", "status")])
+
 
 class CompletionReplyBoundaryTests(unittest.TestCase):
     def test_invalid_replies_are_silent_fully_consumed_and_never_commands(self):

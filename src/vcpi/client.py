@@ -113,8 +113,7 @@ def connect(sock_path: str | Path | None = None):
             if not _read_response(rfile, console, line):
                 raise ConnectionError("daemon closed the connection before completing its response")
 
-            if len(command) == 1 and (command[0].lower() in {"quit", "exit", "shutdown"}
-                                      or command[0] == "EOF"):
+            if len(command) == 1 and command[0] in {"quit", "exit", "shutdown", "EOF"}:
                 # Explicit disconnect command completed.
                 break
 
