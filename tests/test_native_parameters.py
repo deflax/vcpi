@@ -7,12 +7,22 @@ import platform
 import sys
 import tempfile
 import unittest
+from xml.etree import ElementTree
 
 import numpy as np
 
 from vcpi.audio.backend import require_native
 from vcpi.audio_state import capture_plugin
 from vcpi.audio.plugin_host import NativePlugin
+
+
+def juce_state(component, controller=None):
+    root = ElementTree.Element("VST3PluginState")
+    ElementTree.SubElement(root, "IComponent").text = component
+    if controller is not None:
+        ElementTree.SubElement(root, "IEditController").text = controller
+    xml = ElementTree.tostring(root, encoding="utf-8")
+    return b"VC2!" + len(xml).to_bytes(4, "little") + xml + b"\0"
 
 
 class NativeParameterRestorationTests(unittest.TestCase):
@@ -37,6 +47,37 @@ class NativeParameterRestorationTests(unittest.TestCase):
         self.skipTest(
             "install a native Surge XT bundle in a user/system VST3 directory "
             "or set SURGE_VST3_PATH")
+
+    def test_saved_state_requires_complete_juce_records(self):
+        plugin = NativePlugin(str(self.surge_bundle()), 44100, 512, "instrument")
+        volume = next(name for name, parameter in plugin.parameters.items()
+                      if "global volume" in parameter.label.lower()
+                      and parameter.kind == "float" and parameter.is_automatable)
+        setattr(plugin, volume, -6.0)
+        component = ElementTree.fromstring(plugin.get_state()[8:-1]).findtext("IComponent")
+        setattr(plugin, volume, -12.0)
+        edited = getattr(plugin, volume)
+
+        # JUCE's alphabet starts at '.', with low bits first and no '=' padding.
+        # Include wrong lengths, an invalid digit, and nonzero unused tail bits.
+        for bad in ("2...", "1....", "1x...", "1./.", "1..D", "2...P", "0.A"):
+            with self.subTest(component=bad), self.assertRaisesRegex(ValueError, "component"):
+                plugin.load_saved_state(juce_state(bad))
+            with self.subTest(controller=bad), self.assertRaisesRegex(ValueError, "controller"):
+                plugin.load_saved_state(juce_state(component, bad))
+        with self.assertRaisesRegex(ValueError, "component"):
+            plugin.load_saved_state(juce_state("0."))
+        self.assertEqual(getattr(plugin, volume), edited)
+
+        # A component can be sufficient; a controller can also save zero bytes.
+        for controller in (None, "0."):
+            with self.subTest(controller=controller):
+                setattr(plugin, volume, edited)
+                plugin.load_saved_state(juce_state(component, controller))
+                # The controller's readback can lag component restore. Check
+                # the durable state with which the plug-in will actually restart.
+                restored = ElementTree.fromstring(plugin.get_state()[8:-1]).findtext("IComponent")
+                self.assertEqual(restored, component)
 
     def test_typed_values_survive_changes_and_complete_restoration(self):
         bundle = self.surge_bundle()

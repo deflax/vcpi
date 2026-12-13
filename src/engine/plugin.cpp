@@ -2,11 +2,13 @@
 #include "pd_state.hpp"
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 
 namespace vcpi {
@@ -60,19 +62,45 @@ bool trueText(const std::string& text) {
     const auto value = juce::String(text).trim().toLowerCase();
     return value == "on" || value == "yes" || value == "true" || value == "enabled";
 }
-void validateSavedState(const void* data, std::size_t size) {
-    if (size == 0 || size > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+constexpr std::size_t nativeStateLimit = 128 * 1024 * 1024; // vcpi.state_transport.NATIVE_STATE_LIMIT
+enum class StateKind { raw, saved };
+
+// MemoryBlock::fromBase64Encoding allocates the declared size before reading
+// any payload, and accepts missing data. Check JUCE's own (not RFC 4648)
+// representation without allocating a second copy of the decoded state.
+bool validStateRecord(const juce::XmlElement& record, bool allowEmpty) {
+    const auto* text = record.getFirstChildElement();
+    if (!text || !text->isTextElement() || text->getNextElement()
+        || record.getNextElementWithTagName(record.getTagName()))
+        return false;
+    std::string_view encoded(text->getText().toRawUTF8());
+    if (encoded.empty() || encoded.front() == '0') return allowEmpty && encoded == "0.";
+    std::size_t bytes = 0;
+    const auto end = encoded.data() + encoded.size();
+    const auto length = std::from_chars(encoded.data(), end, bytes);
+    if (length.ec != std::errc() || length.ptr == end || *length.ptr != '.' || bytes > nativeStateLimit)
+        return false;
+    encoded.remove_prefix(static_cast<std::size_t>(length.ptr - encoded.data()) + 1);
+    if (encoded.size() != (bytes * 8 + 5) / 6) return false;
+    if (!std::all_of(encoded.begin(), encoded.end(), [](char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+            || (c >= '0' && c <= '9') || c == '.' || c == '+';
+    })) return false;
+    // JUCE encodes low bits first. Unused high bits of the last sextet are zero.
+    const auto tailBits = bytes * 8 % 6;
+    return tailBits == 0 || std::string_view(".ABCDEFGHIJKLMNO").find(encoded.back()) < (1u << tailBits);
+}
+void validateState(const void* data, std::size_t size, StateKind kind) {
+    if (size == 0 || size > nativeStateLimit)
         throw std::invalid_argument("Invalid VST3 saved state size");
     const auto xml = juce::AudioProcessor::getXmlFromBinary(data, static_cast<int>(size));
     if (!xml || !xml->hasTagName("VST3PluginState"))
         throw std::invalid_argument("Invalid JUCE VST3 saved state");
     const auto* component = xml->getChildByName("IComponent");
-    juce::MemoryBlock componentState;
-    if (!component || !componentState.fromBase64Encoding(component->getAllSubText()) || componentState.getSize() == 0)
+    if (!component || !validStateRecord(*component, kind == StateKind::raw))
         throw std::invalid_argument("VST3 saved state has no valid component state");
     if (const auto* controller = xml->getChildByName("IEditController")) {
-        juce::MemoryBlock controllerState;
-        if (!controllerState.fromBase64Encoding(controller->getAllSubText()))
+        if (!validStateRecord(*controller, true))
             throw std::invalid_argument("VST3 saved state has invalid controller state");
     }
 }
@@ -448,7 +476,7 @@ void Plugin::loadPreset(const std::string& path) {
         applyState(std::string(static_cast<const char*>(imported.getData()), imported.getSize()));
         return;
     } else {
-        if (data.getSize() > static_cast<std::size_t>(std::numeric_limits<int>::max())) throw std::invalid_argument("Preset is too large");
+        validateState(data.getData(), data.getSize(), StateKind::raw);
         instance->setStateInformation(data.getData(), static_cast<int>(data.getSize()));
     }
     discoverParameters();
@@ -469,19 +497,19 @@ juce::MemoryBlock Plugin::getState() {
     instance->getStateInformation(data);
     // JUCE always emits an XML envelope, even if the VST3 returned no state.
     // A nonempty envelope alone is not a restorable instrument.
-    validateSavedState(data.getData(), data.getSize());
+    validateState(data.getData(), data.getSize(), StateKind::saved);
     return data;
 }
 void Plugin::loadState(const std::string& data) {
     if (deck) throw std::invalid_argument("Deck sources use explicit session fields, not plugin state chunks");
     ControlOwnership lock(ownership);
-    if (data.empty() || data.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) throw std::invalid_argument("Invalid state chunk size");
+    validateState(data.data(), data.size(), StateKind::raw);
     applyState(data);
 }
 void Plugin::loadSavedState(const std::string& data) {
     if (deck) throw std::invalid_argument("Deck sources use explicit session fields, not plugin state chunks");
     ControlOwnership lock(ownership);
-    validateSavedState(data.data(), data.size());
+    validateState(data.data(), data.size(), StateKind::saved);
     applyState(data);
 }
 void Plugin::applyState(const std::string& data) {
