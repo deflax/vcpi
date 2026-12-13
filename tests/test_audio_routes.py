@@ -97,6 +97,18 @@ class RouteReplacementTests(unittest.TestCase):
         self.assertEqual(self.active, 'USB')
         self.assertEqual(self.host.outputs.master_route, AudioRoute('USB', 'ALSA', (2, 1)))
 
+    def test_device_recovery_reopens_a_stopped_master_with_its_existing_route(self):
+        self.engine.running = False  # A master edit stopped playback and failed to reopen it.
+        self.engine.failure = None
+        self.active = None
+        with patch('vcpi.audio.cue._probe_devices', return_value=self.engine.audio_devices) as probe:
+            self.host.outputs.retry_pending()
+            self.host.outputs.retry_pending()
+        self.assertTrue(self.engine.running)
+        self.assertEqual(self.active, 'USB')
+        self.assertEqual(self.engine.request.call_args.kwargs['master_channels'], (2, 1))
+        probe.assert_called_once()
+
     def test_failed_rollback_retains_saved_identity_but_not_an_active_master(self):
         self.available.clear()
         with self.assertLogs('vcpi.audio.outputs', level='ERROR'), self.assertRaises(ValueError):

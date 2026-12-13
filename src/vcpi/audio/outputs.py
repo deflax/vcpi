@@ -77,6 +77,7 @@ class OutputRouting:
         return not self._outputs_paused and (
             self.master_preference != self.master_route
             or cue.preferred_route != cue.route
+            or (self._primary is not None and not self.engine.running)
         )
 
     def retry_pending(self):
@@ -93,7 +94,8 @@ class OutputRouting:
             # A stop, route change, or session load may have happened during the probe.
             if self._closing or not self._audio_outputs_pending() or self.engine.failure is not None:
                 return
-            master, cue = self.master_route, self.cue.snapshot().route
+            master = self.master_route if self.engine.running else None
+            cue = self.cue.snapshot().route
             errors = self._restore_available_outputs(catalog)
             for role, old, active in (
                 ("master", master, self.master_route),
@@ -227,6 +229,7 @@ class OutputRouting:
         cue = cue_state.route
         desired_master = self.master_preference
         armed = cue_state.preferred_armed
+        primary_stopped = self._primary is not None and not self.engine.running
         if desired_master != current_master:
             try:
                 if desired_master is None:
@@ -254,9 +257,9 @@ class OutputRouting:
                 errors.append(f"{label}: {exc}")
                 return False
 
-        if master != current_master:
+        if master != current_master or (primary_stopped and master is not None):
             # Keep an already-open cue, or open both pairs on one interface at once.
-            if cue and (cue_state.route or master.shares_device(cue)):
+            if cue and (cue_state.route or (master and master.shares_device(cue))):
                 if apply(master, cue, "audio master" if cue_state.route else "shared audio output"):
                     return errors
                 if cue_state.route:
@@ -265,7 +268,8 @@ class OutputRouting:
                     cue = None  # Retry adding the missing shared cue on the next scan.
             else:
                 apply(master, None, "audio master")
-        if cue is not None and cue != cue_state.route:
+        if cue is not None and (cue != cue_state.route or
+                                (primary_stopped and self.master_route is None and not self.engine.running)):
             apply(self.master_route, cue, "audio cue")
         if errors and cue_state.preferred_route and self.cue.snapshot().route is None:
             state = self.cue.snapshot()
