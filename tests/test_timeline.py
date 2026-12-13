@@ -426,6 +426,28 @@ class TimelineTests(unittest.TestCase):
         self.timeline.midi_message([0xFA])
         self.assertEqual(self.timeline.clock_timeline()[1], 0)
 
+    def test_stopped_beatstep_transport_tracks_a_clock_tempo_change(self):
+        self.timeline.midi_message([0xFA])
+        self.pulse(120)
+        self.assertEqual(self.timeline.active_source, "beatstep")
+        # A previous Stop/Continue separates deck phase from transport position.
+        self.timeline.midi_message([0xFC])
+        self.pulse(24)
+        self.timeline.midi_message([0xFB])
+        self.pulse(24)
+        self.timeline.midi_message([0xFC])
+        frozen = self.timeline.snapshot().beat
+        _, start, _ = self.timeline.clock_timeline()
+        previous = start
+        for _ in range(110):
+            self.pulse(bpm=144)
+            bpm, phase, _ = self.timeline.clock_timeline()
+            self.assertGreaterEqual(phase, previous)
+            previous = phase
+        self.assertAlmostEqual(bpm, 144, delta=0.5)
+        self.assertAlmostEqual(phase, start + 110 / 24, delta=0.02)
+        self.assertEqual(self.timeline.snapshot().beat, frozen)
+
     def test_one_pulse_or_unstable_clock_cannot_steal_authority(self):
         self.pulse()
         self.clock.now += 2

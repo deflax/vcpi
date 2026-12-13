@@ -93,12 +93,10 @@ class MusicalTimeline:
 
     def _anchor(self, now, beat=None, bpm=None, *, phase=None):
         position = self._position(now) if beat is None else beat
-        if phase is not None:
+        if phase is None:
+            phase = beat + self._phase_offset if beat is not None and self._running else self._phase_position(now)
+        elif self._running:
             self._phase_offset = phase - position
-        elif beat is not None and self._running:
-            phase = beat + self._phase_offset
-        else:
-            phase = self._phase_position(now)
         self._phase_beat, self._phase_time = phase, now
         self._beat, self._time = position, now
         if bpm is not None:
@@ -137,6 +135,7 @@ class MusicalTimeline:
         self._pending = None
         if source == "beatstep":
             beat = self._midi_position(now)
+            self._phase_offset = 0.0
             self._anchor(now, beat if self._running else old, self._midi_bpm, phase=beat)
             self._confirmed = self._midi_confirmed
             # Acquisition never implicitly starts or stops transport.
@@ -180,12 +179,15 @@ class MusicalTimeline:
         if self._active == "beatstep" and self._midi_valid(now):
             # Follow the filtered pulse phase without running transport backward.
             expected = self._midi_position(now)
-            current = self._position(now)
-            correction = max(-0.02, min(0.02, expected - current))
             if self._running:
+                current = self._position(now)
+                correction = max(-0.02, min(0.02, expected - current))
                 self._anchor(now, max(self._beat, current + correction), self._midi_bpm)
             else:
-                self._anchor(now, bpm=self._midi_bpm)
+                # MIDI ticks still track phase while the transport cursor is frozen.
+                phase = self._phase_position(now)
+                correction = max(-0.02, min(0.02, expected + self._phase_offset - phase))
+                self._anchor(now, bpm=self._midi_bpm, phase=max(self._phase_beat, phase + correction))
             if self.link.enabled and (self._publish_phase or now - self._last_publish >= 0.25):
                 phase = self._publish_phase
                 # Re-align at most once per bar, and only for material drift.
@@ -386,6 +388,7 @@ class MusicalTimeline:
             self._phase_offset = self._phase_position(now) - self._beat
         if not midi:
             self._midi_beat = self._beat
+            self._phase_offset = self._phase_position(now) - self._midi_beat
             self._midi_stopped_beat = None if self._running else self._beat
             if beat is not None:
                 self._midi_confirmed = True
