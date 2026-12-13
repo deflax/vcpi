@@ -231,11 +231,14 @@ class MidiOutPort:
         self._port.send_message(data)
 
     def close(self):
-        if self._port:
-            self._port.close_port()
-            self._port.delete()
+        if self._port is not None:
+            port = self._port
             self._port = None
             self._name = None
+            try:
+                port.close_port()
+            finally:
+                port.delete()
 
     @property
     def is_open(self) -> bool:

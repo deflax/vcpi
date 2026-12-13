@@ -8,6 +8,7 @@ from vcpi.commands.context import CommandContext
 from vcpi.commands.devices import midi
 from vcpi.deps import HAS_MIDO
 from vcpi.link import LinkSync
+from vcpi.midi import MidiOutPort
 from vcpi.timeline import MusicalTimeline
 from vcpi.midi_ports import MidiPorts
 from vcpi.models import ScreenPages, TrackFocus
@@ -44,7 +45,7 @@ class MidiIdentityTests(unittest.TestCase):
                 self.deleted = True
 
         self.enterContext(patch('vcpi.midi.HAS_RTMIDI', True))
-        self.enterContext(patch('vcpi.midi.rtmidi', SimpleNamespace(MidiIn=MidiIn)))
+        self.enterContext(patch('vcpi.midi.rtmidi', SimpleNamespace(MidiIn=MidiIn, MidiOut=MidiIn)))
         self.engine = SimpleNamespace()
         self.host = SimpleNamespace(midi=MidiPorts(
             self.engine, MusicalTimeline(LinkSync()), TrackFocus(), ScreenPages(), None))
@@ -54,6 +55,24 @@ class MidiIdentityTests(unittest.TestCase):
         lines = []
         midi(CommandContext(self.host, lines.append), args)
         return '\n'.join(lines)
+
+    def test_failed_output_close_retires_handle_and_allows_reopen(self):
+        self.names[:] = ["LEDs"]
+        output = MidiOutPort()
+        self.addCleanup(output.close)
+        output.open_output_port("LEDs")
+        handle = self.handles["LEDs"]
+        with patch.object(handle, "close_port", side_effect=OSError("unplugged")) as close:
+            with self.assertRaisesRegex(OSError, "unplugged"):
+                output.close()
+            self.assertTrue(handle.deleted)
+            self.assertFalse(output.is_open)
+            self.assertIsNone(output.name)
+            with self.assertRaisesRegex(RuntimeError, "not open"):
+                output.send([0x90, 1, 0])
+            output.open_output_port("LEDs")
+            close.assert_called_once_with()
+        self.assertIsNot(self.handles["LEDs"], handle)
 
     def test_numeric_and_reserved_names_select_real_endpoints_and_stop_after_unplug(self):
         self.names[:] = ['Other', '0', 'stop']
