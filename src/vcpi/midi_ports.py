@@ -209,6 +209,8 @@ class MidiPorts:
     def open_mixer(self, direction, port: str, *, restoring=False):
         with self._lock:
             name = self._midi_name(port, direction, restoring)
+            if direction == "input" and name == self.xonek2.input_port_name:
+                raise ValueError("Close the Xone:K2 input before opening MIDI Mix")
             opener = self.midimix.open_input if direction == "input" else self.midimix.open_output
             opener(name)
             self.preferred_midimix_ports[direction] = name

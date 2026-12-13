@@ -124,6 +124,22 @@ class MidiIdentityTests(unittest.TestCase):
         ports.close_input("Keys")
         self.assertEqual(ports.preferred_inputs, ["Pads"])
 
+    def test_xone_and_midi_mix_cannot_claim_each_others_inputs(self):
+        self.names[:] = ["Controls 28:0", "Mix"]
+        ports = self.host.midi
+        ports.open_xonek2("input", "Controls 28:0")
+        ports.open_mixer("input", "Mix")
+        with self.assertRaisesRegex(ValueError, "Xone:K2"):
+            ports.open_mixer("input", "Controls 28:0")
+        with self.assertRaisesRegex(ValueError, "Xone:K2"):
+            ports.open_mixer("input", "Controls 21:0", restoring=True)
+        with self.assertRaisesRegex(ValueError, "Xone:K2"):
+            ports.open_xonek2("input", "Mix")
+        self.assertEqual(self.opened, self.names)
+        self.assertEqual(ports.midimix.input_port_name, "Mix")
+        self.assertEqual(ports.preferred_midimix_ports["input"], "Mix")
+        self.assertEqual(ports.xonek2.input_port_name, "Controls 28:0")
+
     def test_restore_reserves_renumbered_roles_before_automatic_discovery(self):
         self.names[:] = ["Old Controls", "BeatStep Pro 28:0", "BeatStep Pro 28:1"]
         ports = self.host.midi
