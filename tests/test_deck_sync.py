@@ -1129,6 +1129,29 @@ class NativeDeckSyncTests(unittest.TestCase):
                 self.assertEqual(plugin.deck_status()["sync_error"], "")
                 np.testing.assert_allclose(np.diff(self.pulse_times(rendered)), 60 / 126, atol=0.012)
 
+    def test_analysis_diagnostics_identify_selected_and_background_songs(self):
+        song = self.percussion('live "take"')
+        silent = self.percussion("quiet intro", bpm=0, seconds=2)
+        with tempfile.TemporaryFile() as capture:
+            saved = os.dup(2)
+            try:
+                os.dup2(capture.fileno(), 2)
+                plugin, _ = self.deck([song, silent])
+                self.settle_analysis(plugin)
+            finally:
+                os.dup2(saved, 2)
+                os.close(saved)
+            capture.seek(0)
+            log = capture.read().decode()
+
+        def sources(kind):
+            prefix = f"{kind} source="
+            return {json.JSONDecoder().raw_decode(line[len(prefix):])[0]
+                    for line in log.splitlines() if line.startswith(prefix)}
+
+        self.assertEqual(sources("beat-analysis"), {str(song), str(silent)})
+        self.assertEqual(sources("beat-analysis-region"), {str(song)})
+
     def test_sustained_bass_and_aperiodic_noise_do_not_invent_a_grid(self):
         time_axis = np.arange(24 * self.rate) / self.rate
         audio = (0.2 * np.sin(2 * math.pi * 65 * time_axis)

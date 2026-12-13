@@ -22,12 +22,6 @@ constexpr double step = hop / analysisRate, tolerance = 0.025;
 constexpr std::size_t trackerWindow = 4096, trackerOverlap = 1024;
 constexpr std::size_t minimumBeats = 16;
 
-std::string analysisSource(const juce::AudioFormatReader& reader) {
-    const auto* file = dynamic_cast<const juce::FileInputStream*>(reader.input);
-    const auto source = file ? file->getFile().getFullPathName() : juce::String("<stream>");
-    return juce::JSON::toString(juce::var(source), true).toStdString();
-}
-
 // Only used by the non-real-time analysis worker. Raw stderr follows the
 // daemon's existing debug routing; never emit per-beat or render-thread logs.
 struct Diagnostics {
@@ -39,8 +33,7 @@ struct Diagnostics {
     bool twoStep = false;
     double bpm = 0, coverage = -1, rms = -1, confidence = -1;
 
-    void log(const juce::AudioFormatReader& reader) const {
-        const auto source = analysisSource(reader);
+    void log(const std::string& source) const {
         std::ostringstream message;
         message << std::fixed << std::setprecision(4)
                 << "beat-analysis source=" << source
@@ -220,7 +213,7 @@ bool twoStepDoubleTime(const std::vector<double>& novelty, const std::vector<Reg
 }
 
 BeatAnalysis fitGrid(const std::vector<double>& novelty, const std::atomic<bool>& cancel,
-                     Diagnostics& diagnostic, const juce::AudioFormatReader& reader,
+                     Diagnostics& diagnostic, const std::string& source,
                      std::optional<double> bpmHint, double trackerTempo) {
     std::vector<Region> regions;
     for (std::size_t start = 0; start < novelty.size(); start += trackerWindow - trackerOverlap) {
@@ -318,7 +311,6 @@ BeatAnalysis fitGrid(const std::vector<double>& novelty, const std::atomic<bool>
     }
     double squaredError = 0;
     std::size_t matched = 0, total = 0, regionIndex = 0;
-    const auto source = analysisSource(reader);
     for (const auto& region : regions) {
         std::size_t regionMatched = 0, phaseRejected = 0;
         const bool tempoCompatible = std::abs(region.period - period) <= tolerance * 2 / region.points.size();
@@ -446,30 +438,31 @@ bool scanNovelty(juce::AudioFormatReader& reader, juce::int64 first, juce::int64
 } // namespace
 
 BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<bool>& cancel,
-                          std::optional<double> bpmHint) {
+                          const std::string& path, std::optional<double> bpmHint) {
+    const auto source = juce::JSON::toString(juce::var(juce::String(path)), true).toStdString();
     Diagnostics diagnostic;
     std::vector<double> novelty;
     try {
         if (!scanNovelty(reader, 0, reader.lengthInSamples,
                          [&] { return !cancel.load(std::memory_order_relaxed); }, novelty, nullptr)) {
-            diagnostic.log(reader);
+            diagnostic.log(source);
             return {};
         }
     } catch (...) {
         diagnostic.reason = "read-error";
-        diagnostic.log(reader);
+        diagnostic.log(source);
         throw;
     }
-    auto result = fitGrid(novelty, cancel, diagnostic, reader, bpmHint, bpmHint.value_or(120.0));
+    auto result = fitGrid(novelty, cancel, diagnostic, source, bpmHint, bpmHint.value_or(120.0));
     if (bpmHint && *bpmHint != 120 && result.bpm == 0 && !cancel.load(std::memory_order_relaxed)) {
         // A fast prior can predict unsupported subdivisions of a sparse pulse.
         // Recover the ordinary stable fit before applying the same explicit
         // octave preference; reuse decoded novelty and keep cancellation bounded.
-        diagnostic.log(reader);
+        diagnostic.log(source);
         diagnostic = {};
-        result = fitGrid(novelty, cancel, diagnostic, reader, bpmHint, 120.0);
+        result = fitGrid(novelty, cancel, diagnostic, source, bpmHint, 120.0);
     }
-    diagnostic.log(reader);
+    diagnostic.log(source);
     return result;
 }
 std::array<std::int64_t, deckSliceCount> analyzeLoopSlices(

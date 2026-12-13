@@ -269,7 +269,9 @@ bool Deck::analyze(Track& track, juce::AudioFormatReader& reader, std::uint64_t 
     // entries. Its reader is private; this worker keeps ALL playable rings fed.
     std::atomic<bool> cancel{false};
     try {
-        auto result = std::async(std::launch::async, [&] { return analyzeBeats(reader, cancel, track.bpmHint); });
+        auto result = std::async(std::launch::async, [&] {
+            return analyzeBeats(reader, cancel, track.path, track.bpmHint);
+        });
         while (result.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready) {
             if (cancelled(id)) cancel.store(true, std::memory_order_relaxed);
             feedStreams();

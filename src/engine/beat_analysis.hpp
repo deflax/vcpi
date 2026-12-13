@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <string>
 namespace juce { class AudioFormatReader; }
 
 namespace vcpi {
@@ -14,7 +15,7 @@ inline constexpr double minimumGridBpm = 60, maximumGridBpm = 200, minimumGridCo
 // Non-real-time, bounded-memory analysis. Cancellation is observed while decoding
 // and between bounded Queen Mary tracker windows; an interrupted result is unused.
 BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<bool>& cancel,
-                          std::optional<double> bpmHint = std::nullopt);
+                          const std::string& path, std::optional<double> bpmHint = std::nullopt);
 
 inline constexpr int deckSliceCount = 6;
 // Sorted source-frame cuts; unused entries are -1. The callback returns
