@@ -180,11 +180,10 @@ without changing it, the password is `vcpi`. If you set a custom password at
 build time, use that instead. If you used the template password, change it
 with `passwd` after your first login.
 
-`payload.service` runs as `pi`, sets `LOG_LEVEL=INFO`, and starts:
-
-```text
-/home/pi/vcpi/.venv/bin/python -I -m vcpi serve --socket /run/vcpi/vcpi.sock
-```
+`payload.service` runs as `pi` with `LOG_LEVEL=INFO`. It uses isolated Python
+from `/home/pi/vcpi/.venv` to run `vcpi serve --socket /run/vcpi/vcpi.sock`
+from `/home/pi/vcpi/src`, even if another checkout shares that environment.
+It does not install dependencies or build native code at boot.
 
 Run `vcpi` as `pi` from any directory. The installed command connects to
 `/run/vcpi/vcpi.sock` by default, matching `payload.service` regardless of your
@@ -291,11 +290,11 @@ vcpiadm --rollback
 ```
 
 On older images, the installed updater adds systemd drop-ins as needed before
-switching or recovering. The stock launch command uses isolated Python so files
-in the working directory cannot shadow the installed package. Startup is guarded
-by the update journal, and a stop gives the daemon 30 seconds to save its session
-and shut down its workers before systemd kills remaining processes. Forced
-shutdown can lose unsaved changes.
+switching or recovering. Both earlier stock `-m vcpi` commands are upgraded
+to select the installed checkout. Custom launch commands are left intact.
+Startup is guarded by the update journal, and a stop gives the daemon 30 seconds
+to save its session and shut down its workers before systemd kills remaining
+processes. Forced shutdown can lose unsaved changes.
 Keep `/usr/local/bin/vcpiadm` installed: `payload.service` uses it to check the
 journal without loading the application or its virtual environment.
 

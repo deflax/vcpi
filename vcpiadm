@@ -36,7 +36,16 @@ STARTUP_TIMEOUT = 900
 PROBE_TIMEOUT = 2
 SERVICE_GUARD = "/usr/bin/python3 -I /usr/local/bin/vcpiadm --can-start"
 SERVICE_PYTHON = "/home/pi/vcpi/.venv/bin/python"
-SERVICE_ARGS = f"-m vcpi serve --socket {SOCKET}"
+SERVICE_ARGS = f"serve --socket {SOCKET}"
+# Keep the service independent of the target revision's launcher and pip
+# metadata, including when rolling back to a revision without a bootstrap.
+SERVICE_ENTRY = (
+    "import runpy,sys; from importlib.util import find_spec; "
+    "src='/home/pi/vcpi/src'; sys.path.insert(0,src); "
+    "find_spec('vcpi').origin == src+'/vcpi/__init__.py' or sys.exit('Wrong vcpi checkout'); "
+    "runpy.run_module('vcpi',run_name='__main__',alter_sys=True)"
+)
+SERVICE_START = f'{SERVICE_PYTHON} -I -c "{SERVICE_ENTRY}" {SERVICE_ARGS}'
 
 
 def run(*args, cwd=None):
@@ -104,9 +113,11 @@ def ensure_service_guard(*, recovering=False):
         overrides = {}
         if SERVICE_GUARD not in properties.get("ExecCondition", ""):
             overrides["vcpiadm.conf"] = f"ExecCondition={SERVICE_GUARD}"
-        # Migrate only the stock command. Don't discard local arguments.
-        if f"argv[]={SERVICE_PYTHON} {SERVICE_ARGS}" in properties.get("ExecStart", "").split(" ; "):
-            overrides["vcpiadm-python.conf"] = f"ExecStart=\nExecStart={SERVICE_PYTHON} -I {SERVICE_ARGS}"
+        # Migrate both stock commands, including our earlier isolation
+        # drop-in. Never replace a custom command or discard extra arguments.
+        fields = properties.get("ExecStart", "").split(" ; ")
+        if any(f"argv[]={SERVICE_PYTHON} {flags}-m vcpi {SERVICE_ARGS}" in fields for flags in ("", "-I ")):
+            overrides["vcpiadm-python.conf"] = f"ExecStart=\nExecStart={SERVICE_START}"
         if (properties.get("KillMode") != "mixed" or properties.get("SendSIGKILL") != "yes"
                 or properties.get("TimeoutStopUSec") in (None, "", "0", "infinity")):
             overrides["vcpiadm-stop.conf"] = "KillMode=mixed\nTimeoutStopSec=30s\nSendSIGKILL=yes"

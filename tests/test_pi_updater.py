@@ -5,6 +5,7 @@ from pathlib import Path
 import configparser
 import os
 import runpy
+import shlex
 import shutil
 import socket
 import subprocess
@@ -204,17 +205,38 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), commit)
         self.assertEqual(self.git(self.root, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD")
 
-    def test_service_imports_the_provisioned_package_not_a_checkout_shadow(self):
-        self.install_checkout()
-        self.write(self.root / "vcpi.py", "print('shadow')\n")
-        self.write(self.root / "src/vcpi/__main__.py", "print('provisioned')\n")
+    def test_service_and_spawned_owner_ignore_other_editable_checkout(self):
+        self.install_checkout(legacy=True)
+        self.write(self.root / "vcpi.py", "raise SystemExit('working directory shadow')\n")
+        self.write(self.remote / "src/vcpi/__init__.py", "raise SystemExit('other checkout')\n")
+        self.editable.write_text(f"{self.remote / 'src'}\n")
+        self.write(self.root / "src/vcpi/__init__.py", """\
+def owner():
+    print(__file__)
+""")
+        self.write(self.root / "src/vcpi/__main__.py", """\
+import multiprocessing, sys, vcpi
+print(sys.flags.isolated, *sys.argv[1:], vcpi.__file__, flush=True)
+worker = multiprocessing.get_context("spawn").Process(target=vcpi.owner)
+worker.start()
+worker.join()
+sys.exit(worker.exitcode)
+""")
         unit = configparser.ConfigParser(strict=False)
         unit.read(SCRIPT.parent / "rpi-build/services/payload.service")
-        _, *args = unit["Service"]["ExecStart"].split()
-        result = subprocess.check_output(
-            (self.root / ".venv/bin/python", *args), cwd=self.root, text=True,
-        )
-        self.assertEqual(result.strip(), "provisioned")
+        command = shlex.split(unit["Service"]["ExecStart"])
+        command = [arg.replace("/home/pi/vcpi", str(self.install.live)) for arg in command]
+        # In a readiness probe the updater still holds both launcher locks.
+        with self.install.transaction():
+            result = subprocess.check_output(command, cwd=self.root, text=True, timeout=5)
+        source = self.install.live / "src/vcpi/__init__.py"
+        self.assertEqual(result.splitlines(), [
+            f"1 serve --socket /run/vcpi/vcpi.sock {source}", str(source),
+        ])
+        (self.root / "src/vcpi/__init__.py").unlink()
+        failed = subprocess.run(command, cwd=self.root, capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("Wrong vcpi checkout", failed.stderr)
 
     def test_equal_size_python_changes_and_failed_restart_do_not_reuse_bytecode(self):
         module = Path("src/vcpi/revision.py")
@@ -1200,6 +1222,30 @@ class ReadinessTests(unittest.TestCase):
         unit = configparser.ConfigParser(strict=False)
         unit.read(SCRIPT.parent / "rpi-build/services/payload.service")
         self.assertEqual(active["ExecStart"], unit["Service"]["ExecStart"])
+
+    def test_isolated_stock_command_is_upgraded_but_not_custom_arguments(self):
+        unit = configparser.ConfigParser(strict=False)
+        unit.read(SCRIPT.parent / "rpi-build/services/payload.service")
+        stock = "/home/pi/vcpi/.venv/bin/python -I -m vcpi serve --socket /run/vcpi/vcpi.sock"
+        for extra in ("", " --no-restore"):
+            with self.subTest(extra=extra):
+                command = stock + extra
+
+                def show(*args, **kwargs):
+                    return (f"ExecCondition={self.script['SERVICE_GUARD']}\nKillMode=mixed\n"
+                            "SendSIGKILL=yes\nTimeoutStopUSec=30s\n"
+                            f"ExecStart={{ path=/home/pi/vcpi/.venv/bin/python ; argv[]={command} ; }}\n")
+
+                def run(*args):
+                    nonlocal command
+                    if args[:2] == ("sudo", "install"):
+                        override = configparser.ConfigParser(strict=False)
+                        override.read(args[-2])
+                        command = override["Service"]["ExecStart"]
+
+                with patch.object(subprocess, "check_output", show), patch.dict(self.script, run=run):
+                    self.script["ensure_service_guard"]()
+                self.assertEqual(command, stock + extra if extra else unit["Service"]["ExecStart"])
 
     def test_stop_policy_override_must_take_effect_before_recovery(self):
         settings = f"ExecCondition={self.script['SERVICE_GUARD']}\nKillMode=mixed\nSendSIGKILL=yes\n"

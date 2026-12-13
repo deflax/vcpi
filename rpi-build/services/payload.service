@@ -12,7 +12,8 @@ LimitRTPRIO=20
 WorkingDirectory=/home/pi/vcpi
 RuntimeDirectory=vcpi
 ExecCondition=/usr/bin/python3 -I /usr/local/bin/vcpiadm --can-start
-ExecStart=/home/pi/vcpi/.venv/bin/python -I -m vcpi serve --socket /run/vcpi/vcpi.sock
+# A shared venv may have an editable install from a different checkout.
+ExecStart=/home/pi/vcpi/.venv/bin/python -I -c "import runpy,sys; from importlib.util import find_spec; src='/home/pi/vcpi/src'; sys.path.insert(0,src); find_spec('vcpi').origin == src+'/vcpi/__init__.py' or sys.exit('Wrong vcpi checkout'); runpy.run_module('vcpi',run_name='__main__',alter_sys=True)" serve --socket /run/vcpi/vcpi.sock
 StandardOutput=journal+console
 StandardError=journal+console
 Restart=always
