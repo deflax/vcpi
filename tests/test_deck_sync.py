@@ -324,6 +324,28 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertEqual(status["active_loop_bars"], 1)
         self.assertLess(status["position"], 1.1)
 
+    def test_resume_at_eof_keeps_queued_shrink_until_downbeat(self):
+        deck = self.deck([self.percussion("resize-eof", seconds=16)], bpm_hint=120,
+                         play=True, sync=False, position=15.65, loop_state="looping",
+                         loop_bars=1, active_loop_bars=1, loop_start=13.75)
+        plugin, _ = deck
+        self.clock([deck], 120, beat=2)
+        plugin.set_parameter("loop_bars", 0.5)
+        self.render([deck], 0.45)
+        self.assertAlmostEqual(plugin.deck_status()["position"], 16)
+        plugin.set_parameter("play", False)
+        self.render([deck], 0.1)
+        plugin.set_parameter("play", True)
+        self.render([deck], 0.1)
+        self.assertEqual(plugin.deck_status()["loop_state"], "resize queued")
+
+        audio, = self.render([deck], 0.95)
+        status = plugin.deck_status()
+        self.assertEqual((status["loop_state"], status["active_loop_bars"]), ("looping", 0.5))
+        self.assertEqual((status["armed_loop_wraps"], status["song_wraps"]), (1, 0))
+        self.assertAlmostEqual(status["position"], 14.35, delta=0.06)
+        self.assertGreater(np.max(np.abs(audio)), 0.2)
+
     def test_restored_loop_wraps_or_exits_using_saved_source_anchor(self):
         path = self.percussion("restored-loop")
         for state in ("looping", "exit queued"):

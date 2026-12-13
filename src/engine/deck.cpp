@@ -806,7 +806,10 @@ Deck::LoopStep Deck::wrapLoop(double target, double speed, double& sourceBefore)
 Deck::LoopStep Deck::processLoop(double beat, double phase, double tempo, double speed,
                                  double& sourceBefore) noexcept {
     const auto state = loopState.load(std::memory_order_relaxed);
-    if (state == loopOff || !playing.load(std::memory_order_relaxed) || launchPending) return loopUnchanged;
+    if (state == loopOff || !playing.load(std::memory_order_relaxed)) return loopUnchanged;
+    // At EOF there is no playable launch cursor. Let the active loop return
+    // (or exit) first, even if Play was pressed while waiting for the downbeat.
+    if (launchPending && (state == loopArmed || cursor < streams[current].length)) return loopUnchanged;
     const bool quantized = state == loopArmed || state == loopResizing;
     if (quantized && std::isnan(loopDownbeat)) loopDownbeat = std::ceil(beat / 4) * 4;
     const bool downbeat = quantized && beat >= loopDownbeat;
