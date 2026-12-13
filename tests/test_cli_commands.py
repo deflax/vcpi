@@ -393,6 +393,8 @@ class CLICommandTests(unittest.TestCase):
                 self.host.restore_session.assert_called_once_with(str(named))
                 self.assertEqual(json.loads(automatic.read_text()), {"label": "initial"})
                 snapshot.return_value = {"label": "edited"}
+                self.assertIn("Usage:", self.execute('save ""')[1])
+                self.assertEqual(json.loads(named.read_text()), {"label": "initial"})
                 self.execute("save")
                 self.assertEqual(json.loads(named.read_text()), {"label": "edited"})
                 self.assertEqual(json.loads(automatic.read_text()), {"label": "initial"})

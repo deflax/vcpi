@@ -15,17 +15,16 @@ def save(ctx, arg):
     parts = ctx.tokens(arg, "save [name]")
     if parts is None:
         return
-    if len(parts) > 1:
+    if len(parts) > 1 or (parts and not parts[0]):
         ctx.emit("Usage: save [name]; quote names containing spaces")
         return
-    name = parts[0] if parts else ""
-    if not name:
+    if not parts:
         if ctx.host.loaded_session_path is None:
             ctx.emit("Usage: save <name>  (no session loaded)")
             return
         path = ctx.host.loaded_session_path
     else:
-        path = assets.resolve_session_path(name)
+        path = assets.resolve_session_path(parts[0])
     try:
         ctx.host.save_session(str(path))
         ctx.emit(f"  Saved to {path}")
