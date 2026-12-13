@@ -1,22 +1,67 @@
 #!/bin/bash
 
 # Cache by the full URL, including its query string, not by a display name.
-# Publish a refresh only after curl succeeds; a failed refresh leaves the
-# last complete archive usable. Print only the selected path on stdout.
+# Verify the working copy, not a cache path that could change before use.
+# Publish a new cache entry only after the download passes verification.
 cache_image() {
-  local dir=$1 url=$2 refresh=$3 digest cached tmp
+  local dir=$1 url=$2 refresh=$3 expected=$4 work=$5 digest cached tmp download=0
   mkdir -p -- "$dir" || return 1
   digest=$(printf '%s' "$url" | sha256sum) || return 1
   cached="$dir/${digest%% *}.img.xz"
   if [[ $refresh == 1 || ! -f $cached ]]; then
+    download=1
+    echo "Downloading image: $cached" >&2
+    curl --globoff -fL --output "$work" -- "$url" || return 1
+  else
+    cp -- "$cached" "$work" || return 1
+  fi
+  digest=$(sha256sum < "$work") || return 1
+  if [[ ${digest%% *} != "${expected,,}" ]]; then
+    echo "ERROR: Raspberry Pi OS archive SHA-256 mismatch; check the digest or use --refresh" >&2
+    return 1
+  fi
+  if ((download)); then
     tmp=$(mktemp -- "$cached.part.XXXXXXXX") || return 1
-    echo "Downloading image to cache: $cached" >&2
-    if ! curl --globoff -fL --output "$tmp" -- "$url" || ! mv -f -- "$tmp" "$cached"; then
+    if ! cp -- "$work" "$tmp" || ! mv -fT -- "$tmp" "$cached"; then
       rm -f -- "$tmp"
       return 1
     fi
   fi
-  printf '%s\n' "$cached"
+}
+
+wifi_profile() {
+  local ssid psk hidden=""
+  ssid=$(sed -n 's/^[[:space:]]*ssid="\(.*\)".*/\1/p' "$1")
+  psk=$(sed -n 's/^[[:space:]]*psk="\(.*\)".*/\1/p' "$1")
+  if [[ -z $ssid || -z $psk ]]; then
+    echo "ERROR: Wi-Fi config must include SSID and PSK" >&2
+    return 1
+  fi
+  if grep -Eq '^[[:space:]]*scan_ssid[[:space:]]*=[[:space:]]*1[[:space:]]*(#.*)?$' "$1"; then
+    hidden="hidden=true"
+  fi
+  cat <<NMEOF
+[connection]
+id=$ssid
+type=wifi
+autoconnect=true
+autoconnect-priority=100
+
+[wifi]
+mode=infrastructure
+ssid=$ssid
+$hidden
+
+[wifi-security]
+key-mgmt=wpa-psk
+psk=$psk
+
+[ipv4]
+method=auto
+
+[ipv6]
+method=auto
+NMEOF
 }
 
 if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return; fi
@@ -81,8 +126,8 @@ if [ "${1:-}" = "--refresh" ] || [ "${1:-}" = "-r" ]; then
   REFRESH_CACHE=1
   shift
 fi
-if [ "$#" -ne 1 ]; then
-  echo "Usage: $0 [--refresh|-r] <64-bit-raspios-image-url>"
+if [ "$#" -ne 2 ] || ! [[ $2 =~ ^[0-9a-fA-F]{64}$ ]]; then
+  echo "Usage: $0 [--refresh|-r] <64-bit-raspios-image-url> <archive-sha256>" >&2
   exit 1
 fi
 if [ "$EUID" -ne 0 ]; then echo "ERROR: run as root (sudo)"; exit 1; fi
@@ -106,17 +151,20 @@ IFS= read -r USERCONF_LINE < "$USERCONF_PATH" || true
 if [[ "$USERCONF_LINE" != pi:\$* ]]; then
   echo "ERROR: userconf must contain pi:<encrypted password hash>"; exit 1
 fi
-WIFI_SSID=$(grep -oP '(?<=ssid=").*(?=")' "$WPA_CONF_PATH" || true)
-WIFI_PSK=$(grep -oP '(?<=psk=").*(?=")' "$WPA_CONF_PATH" || true)
+WIFI_PROFILE=$(wifi_profile "$WPA_CONF_PATH")
 WIFI_COUNTRY=$(grep -oP '(?<=country=)\w+' "$WPA_CONF_PATH" || true)
-if [ -z "$WIFI_SSID" ] || [ -z "$WIFI_PSK" ] || [ -z "$WIFI_COUNTRY" ]; then
-  echo "ERROR: Wi-Fi config must include SSID, PSK and country"; exit 1
+if [ -z "$WIFI_COUNTRY" ]; then
+  echo "ERROR: Wi-Fi config must include country"; exit 1
 fi
 IMAGE_URL="$1"
+IMAGE_SHA256="$2"
 CACHE_DIR="${IMAGE_CACHE_DIR:-$SCRIPT_DIR/.image-cache}"
-CACHED_IMAGE=$(cache_image "$CACHE_DIR" "$IMAGE_URL" "$REFRESH_CACHE")
 rm -f "$WORK_IMAGE" "$WORK_IMAGE_XZ"
-cp "$CACHED_IMAGE" "$WORK_IMAGE_XZ"
+# xz carries the archive's permissions over to the image containing credentials.
+if ! (umask 077; cache_image "$CACHE_DIR" "$IMAGE_URL" "$REFRESH_CACHE" "$IMAGE_SHA256" "$WORK_IMAGE_XZ"); then
+  rm -f -- "$WORK_IMAGE_XZ"
+  exit 1
+fi
 xz -T 0 -d "$WORK_IMAGE_XZ"
 truncate -s "+${IMAGE_EXTRA_GIB}G" "$WORK_IMAGE"
 # Raspberry Pi OS has a FAT boot partition followed by the ext4 root partition.
@@ -140,27 +188,7 @@ fi
 touch "$BOOT_MOUNT/ssh"
 NM_DIR="$MOUNT_DIR/etc/NetworkManager/system-connections"
 mkdir -p "$NM_DIR"
-cat > "$NM_DIR/wifi.nmconnection" <<NMEOF
-[connection]
-id=$WIFI_SSID
-type=wifi
-autoconnect=true
-autoconnect-priority=100
-
-[wifi]
-mode=infrastructure
-ssid=$WIFI_SSID
-
-[wifi-security]
-key-mgmt=wpa-psk
-psk=$WIFI_PSK
-
-[ipv4]
-method=auto
-
-[ipv6]
-method=auto
-NMEOF
+printf '%s\n' "$WIFI_PROFILE" > "$NM_DIR/wifi.nmconnection"
 chmod 600 "$NM_DIR/wifi.nmconnection"
 if ! grep -q 'cfg80211.ieee80211_regdom=' "$BOOT_MOUNT/cmdline.txt"; then
   sed -i "s/$/ cfg80211.ieee80211_regdom=$WIFI_COUNTRY/" "$BOOT_MOUNT/cmdline.txt"

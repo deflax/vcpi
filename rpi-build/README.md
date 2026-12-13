@@ -42,24 +42,36 @@ Python and compiler under QEMU; this is slower than building on ARM64. The build
 checks target execution before provisioning. Use an official ARM64 Raspberry Pi
 OS `.img.xz` with a FAT first partition and ext4 root second partition.
 
+The builder runs programs from the image as root. Use a trusted SHA-256 for
+the **compressed** `.img.xz` archive. The example pins the same release as CI.
+For a different release, copy the dated image URL and the 64 hexadecimal digits
+from its matching `.img.xz.sha256` file in the
+[official Raspberry Pi OS Lite ARM64 archive](https://downloads.raspberrypi.com/raspios_lite_arm64/images/).
+Do not take the digest from an untrusted mirror or compute it from the download
+you want to verify. For a manual CI override, set both `pi_image_url` and
+`pi_image_sha256`.
 
 From repository root:
 
 ```bash
 cp rpi-build/wpa_supplicant.conf.dist rpi-build/wpa_supplicant.conf
+# Edit the country, SSID and password. Keep scan_ssid=1 for a hidden network;
+# remove that line or use scan_ssid=0 for a broadcast network.
 cp rpi-build/userconf.txt.dist rpi-build/userconf.txt
 
 # Recommended: replace the template password before building
 HASH=$(openssl passwd -6)
 printf 'pi:%s\n' "$HASH" > rpi-build/userconf.txt
 
-sudo ./rpi-build/prepare-image.sh <raspios-image-url>
+IMAGE_URL=https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-2026-12-11/2026-12-11-raspios-trixie-arm64-lite.img.xz
+IMAGE_SHA256=90ecad90745ae6eaaed5d3ae1641496ad076d77a9117a752ed98afbbd6ad92d4
+sudo ./rpi-build/prepare-image.sh "$IMAGE_URL" "$IMAGE_SHA256"
 ```
 
-From inside this folder:
+From inside this folder, with the same variables:
 
 ```bash
-sudo ./prepare-image.sh <raspios-image-url>
+sudo ./prepare-image.sh "$IMAGE_URL" "$IMAGE_SHA256"
 ```
 
 Output image path:
@@ -75,30 +87,31 @@ inside `rpi-build/` and are gitignored.
 
 ```bash
 # Force re-download of cached source archive
-sudo ./rpi-build/prepare-image.sh --refresh <raspios-image-url>
+sudo ./rpi-build/prepare-image.sh --refresh "$IMAGE_URL" "$IMAGE_SHA256"
 
 # Custom cache directory
-sudo IMAGE_CACHE_DIR=/var/cache/vcpi ./rpi-build/prepare-image.sh <raspios-image-url>
+sudo IMAGE_CACHE_DIR=/var/cache/vcpi ./rpi-build/prepare-image.sh "$IMAGE_URL" "$IMAGE_SHA256"
 
 # Custom credentials or Wi-Fi file paths
 sudo USERCONF_PATH=/secure/userconf.txt WPA_CONF_PATH=/secure/wpa_supplicant.conf \
-  ./rpi-build/prepare-image.sh <raspios-image-url>
+  ./rpi-build/prepare-image.sh "$IMAGE_URL" "$IMAGE_SHA256"
 
 # Add filesystem space for provisioning/native compilation (default: 8 GiB)
-sudo IMAGE_EXTRA_GIB=12 ./rpi-build/prepare-image.sh <raspios-image-url>
+sudo IMAGE_EXTRA_GIB=12 ./rpi-build/prepare-image.sh "$IMAGE_URL" "$IMAGE_SHA256"
 
 # Override the pinned Cardinal release or download URL
-sudo CARDINAL_VERSION=26.01 ./rpi-build/prepare-image.sh <raspios-image-url>
+sudo CARDINAL_VERSION=26.01 ./rpi-build/prepare-image.sh "$IMAGE_URL" "$IMAGE_SHA256"
 
 # Use a mirror of the exact pinned plugdata archive (checksum remains enforced)
 sudo PLUGDATA_URL=https://mirror.example/plugdata-Debian-aarch64.tar.xz \
-  ./rpi-build/prepare-image.sh <raspios-image-url>
+  ./rpi-build/prepare-image.sh "$IMAGE_URL" "$IMAGE_SHA256"
 ```
 
 Each complete source URL has its own cached archive, including mirror paths
-and query parameters. `--refresh` replaces only that URL’s archive; a failed
-download leaves the cached copy intact. Old filename-only cache entries are
-not reused.
+and query parameters. Every build checks the archive against the supplied
+SHA-256 before decompression. If a cached copy fails verification, check the
+digest and use `--refresh` to download it again. A failed download or checksum
+mismatch leaves the previous cache entry intact.
 
 ## What Is Installed During Build
 
