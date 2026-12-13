@@ -13,9 +13,6 @@ export DEBIAN_FRONTEND=noninteractive
 export CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
 
 PROJECT_DIR=/home/pi/vcpi
-CARDINAL_VERSION="${CARDINAL_VERSION:-26.01}"
-CARDINAL_ARCHIVE="Cardinal-linux-aarch64-${CARDINAL_VERSION}.tar.gz"
-CARDINAL_URL="${CARDINAL_URL:-https://github.com/DISTRHO/Cardinal/releases/download/${CARDINAL_VERSION}/${CARDINAL_ARCHIVE}}"
 # The native .pd importer supports the 0.9.3 layout reported by this release.
 PLUGDATA_VERSION="0.9.3-2"
 PLUGDATA_ARCHIVE="plugdata-Debian-aarch64.tar.xz"
@@ -39,16 +36,16 @@ install_cardinal_vst3() {
   local tmp_dir archive_path extract_dir cardinal_dir binary dependencies
   tmp_dir="$(mktemp -d /var/tmp/cardinal.XXXXXX)"
   trap "rm -rf '$tmp_dir'" EXIT
-  archive_path="$tmp_dir/$CARDINAL_ARCHIVE"
+  archive_path=/root/Cardinal.tar.gz
   extract_dir="$tmp_dir/extract"
   mkdir -p "$extract_dir"
 
-  echo "Downloading Cardinal VST3: $CARDINAL_URL"
-  curl -fL --retry 6 --retry-delay 2 --retry-all-errors "$CARDINAL_URL" -o "$archive_path"
+  printf '%s  %s\n' "$CARDINAL_SHA256" "$archive_path" | sha256sum --check --strict
   tar -xzf "$archive_path" -C "$extract_dir"
+  rm "$archive_path"
   cardinal_dir="$(find "$extract_dir" -type d -name Cardinal.vst3 -print -quit)"
   if [ -z "$cardinal_dir" ]; then
-    echo "ERROR: full Cardinal.vst3 not found in $CARDINAL_ARCHIVE" >&2
+    echo "ERROR: full Cardinal.vst3 not found in $archive_path" >&2
     exit 1
   fi
 

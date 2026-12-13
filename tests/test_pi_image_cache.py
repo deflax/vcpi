@@ -25,7 +25,7 @@ class PiImageCacheTests(unittest.TestCase):
     def cache(self, url, expected, refresh=False):
         work = self.root / "work.img.xz"
         subprocess.run(
-            ("bash", "-c", 'source "$1"; cache_image "$2" "$3" "$4" "$5" "$6"', "bash",
+            ("bash", "-c", 'source "$1"; cache_archive "$2" "$3" "$4" "$5" "$6" "Raspberry Pi OS" img.xz', "bash",
              BUILDER, self.root / "cache", url, str(int(refresh)),
              hashlib.sha256(expected).hexdigest(), work),
             check=True, capture_output=True, text=True,
@@ -88,6 +88,57 @@ class PiImageCacheTests(unittest.TestCase):
             self.cache(url, b"trusted")
         self.assertIn("SHA-256 mismatch", error.exception.stderr)
         self.assertEqual(self.cache(url, b"trusted", refresh=True), b"trusted")
+
+    def test_cardinal_overrides_require_an_independent_digest(self):
+        for version, url, digest in (
+            ("other", "", ""), ("26.01", self.archive.as_uri(), ""),
+            ("other", self.archive.as_uri(), "x" * 64), ("26.01", "", "0" * 64),
+        ):
+            with self.subTest(version=version, url=url, digest=digest):
+                result = subprocess.run(
+                    ("bash", "-c", 'source "$1"; CARDINAL_VERSION=$2; CARDINAL_URL=$3; '
+                     'CARDINAL_SHA256=$4; select_cardinal', "bash", BUILDER, version, url, digest),
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("CARDINAL_SHA256", result.stderr)
+
+    def test_cardinal_cache_verifies_download_and_cached_copy_before_provisioning(self):
+        script = '''\
+set -euo pipefail
+source "$1"
+CACHE_DIR="$2/cache"
+MOUNT_DIR=$2
+REFRESH_CACHE=$3
+CARDINAL_URL=$4
+CARDINAL_SHA256=$5
+select_cardinal
+stage_cardinal
+'''
+        (self.root / "root").mkdir()
+        work = self.root / "root/Cardinal.tar.gz"
+
+        def stage(expected, refresh=False):
+            subprocess.run(
+                ("bash", "-c", script, "bash", BUILDER, self.root, str(int(refresh)),
+                 self.archive.as_uri(), hashlib.sha256(expected).hexdigest()),
+                check=True, capture_output=True, text=True,
+            )
+            return work.read_bytes()
+
+        self.archive.write_bytes(b"first")
+        self.assertEqual(stage(b"first"), b"first")
+        self.archive.write_bytes(b"second")
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            stage(b"first", refresh=True)
+        self.assertIn("Cardinal archive SHA-256 mismatch", error.exception.stderr)
+        self.assertEqual(stage(b"first"), b"first")
+        self.assertEqual(stage(b"second"), b"second")
+        for cached in (self.root / "cache").rglob("*.tar.gz"):
+            cached.write_bytes(b"tampered")
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            stage(b"second")
+        self.assertIn("Cardinal archive SHA-256 mismatch", error.exception.stderr)
 
     @unittest.skipUnless(shutil.which("xz"), "requires xz")
     def test_overlapping_builds_publish_only_their_own_images_and_clean_up(self):

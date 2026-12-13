@@ -92,7 +92,7 @@ inside `rpi-build/` and are gitignored.
 ## Script Options
 
 ```bash
-# Force re-download of cached source archive
+# Force re-download of the OS and Cardinal archives
 sudo ./rpi-build/prepare-image.sh --refresh "$IMAGE_URL" "$IMAGE_SHA256"
 
 # Custom cache directory
@@ -105,8 +105,9 @@ sudo USERCONF_PATH=/secure/userconf.txt WPA_CONF_PATH=/secure/wpa_supplicant.con
 # Add filesystem space for provisioning/native compilation (default: 8 GiB)
 sudo IMAGE_EXTRA_GIB=12 ./rpi-build/prepare-image.sh "$IMAGE_URL" "$IMAGE_SHA256"
 
-# Override the pinned Cardinal release or download URL
-sudo CARDINAL_VERSION=26.01 ./rpi-build/prepare-image.sh "$IMAGE_URL" "$IMAGE_SHA256"
+# A different Cardinal version or URL requires an independently trusted SHA-256
+sudo CARDINAL_VERSION="$VERSION" CARDINAL_SHA256="$TRUSTED_CARDINAL_SHA256" \
+  ./rpi-build/prepare-image.sh "$IMAGE_URL" "$IMAGE_SHA256"
 
 # Use a mirror of the exact pinned plugdata archive (checksum remains enforced)
 sudo PLUGDATA_URL=https://mirror.example/plugdata-Debian-aarch64.tar.xz \
@@ -139,6 +140,10 @@ mismatch leaves the previous cache entry intact.
 - The standalone `vcpiadm` updater is installed in `/usr/local/bin` alongside
   `vcpi`, outside the application directory so it remains available if an update fails.
 - Cardinal 26.01 ARM64 VST3 is installed at `/usr/local/lib/vst3/Cardinal.vst3`.
+  The [official ARM64 archive](https://github.com/DISTRHO/Cardinal/releases/tag/26.01)
+  is pinned to `51d1e1a937013259428bff7c3aaef50a31776c039e005ea1caa4a24b8b5aae05`.
+  Supply `CARDINAL_SHA256` when changing `CARDINAL_VERSION` or setting `CARDINAL_URL`,
+  including for mirrors. Cardinal downloads are cached by digest and URL.
 - plugdata v0.9.3-2 Debian ARM64 instrument VST3 is installed at
   `/usr/local/lib/vst3/plugdata.vst3`, alongside Cardinal. Its architecture and
   runtime libraries are checked before installation. The archive's SHA-256 is

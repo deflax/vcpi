@@ -3,21 +3,22 @@
 # Cache by the full URL, including its query string, not by a display name.
 # Verify the working copy, not a cache path that could change before use.
 # Publish a new cache entry only after the download passes verification.
-cache_image() {
-  local dir=$1 url=$2 refresh=$3 expected=$4 work=$5 digest cached tmp download=0
+cache_archive() {
+  local dir=$1 url=$2 refresh=$3 expected=$4 work=$5 label=$6 suffix=$7 digest cached tmp download=0
+  shift 7
   mkdir -p -- "$dir" || return 1
   digest=$(printf '%s' "$url" | sha256sum) || return 1
-  cached="$dir/${digest%% *}.img.xz"
+  cached="$dir/${digest%% *}.$suffix"
   if [[ $refresh == 1 || ! -f $cached ]]; then
     download=1
-    echo "Downloading image: $cached" >&2
-    curl --globoff -fL --output "$work" -- "$url" || return 1
+    echo "Downloading $label: $cached" >&2
+    curl --globoff -fL "$@" --output "$work" -- "$url" || return 1
   else
     cp -- "$cached" "$work" || return 1
   fi
   digest=$(sha256sum < "$work") || return 1
   if [[ ${digest%% *} != "${expected,,}" ]]; then
-    echo "ERROR: Raspberry Pi OS archive SHA-256 mismatch; check the digest or use --refresh" >&2
+    echo "ERROR: $label archive SHA-256 mismatch; check the digest or use --refresh" >&2
     return 1
   fi
   if ((download)); then
@@ -29,13 +30,38 @@ cache_image() {
   fi
 }
 
+select_cardinal() {
+  local version=${CARDINAL_VERSION:-26.01}
+  local archive="Cardinal-linux-aarch64-$version.tar.gz"
+  # GitHub release asset 348670799, Cardinal-linux-aarch64-26.01.tar.gz.
+  local pinned=51d1e1a937013259428bff7c3aaef50a31776c039e005ea1caa4a24b8b5aae05
+  if [[ $version == 26.01 && -z ${CARDINAL_URL:-} ]]; then
+    if [[ -n ${CARDINAL_SHA256:-} && ${CARDINAL_SHA256,,} != "$pinned" ]]; then
+      echo "ERROR: CARDINAL_SHA256 does not match the pinned Cardinal 26.01 archive" >&2
+      return 1
+    fi
+    CARDINAL_SHA256=$pinned
+  elif ! [[ ${CARDINAL_SHA256:-} =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "ERROR: supply an independent CARDINAL_SHA256 for a custom Cardinal version or URL" >&2
+    return 1
+  fi
+  CARDINAL_URL=${CARDINAL_URL:-https://github.com/DISTRHO/Cardinal/releases/download/$version/$archive}
+}
+
+stage_cardinal() {
+  cache_archive "$CACHE_DIR/cardinal/${CARDINAL_SHA256,,}" "$CARDINAL_URL" "$REFRESH_CACHE" \
+    "$CARDINAL_SHA256" "$MOUNT_DIR/root/Cardinal.tar.gz" Cardinal tar.gz \
+    --retry 6 --retry-delay 2 --retry-all-errors
+}
+
 # Keep the verified archive and loop backing file private to this build, on
 # the output filesystem so publication is a single rename.
 stage_image() {
   WORK_DIR=$(mktemp -d -- "$(dirname -- "$OUTPUT_IMAGE")/.vcpi-image.XXXXXXXX") || return 1
   WORK_IMAGE="$WORK_DIR/src.img"
   # xz carries the archive's permissions over to the image containing credentials.
-  (umask 077; cache_image "$CACHE_DIR" "$IMAGE_URL" "$REFRESH_CACHE" "$IMAGE_SHA256" "$WORK_IMAGE.xz") || return 1
+  (umask 077; cache_archive "$CACHE_DIR" "$IMAGE_URL" "$REFRESH_CACHE" "$IMAGE_SHA256" \
+    "$WORK_IMAGE.xz" "Raspberry Pi OS" img.xz) || return 1
   xz -T 0 -d -- "$WORK_IMAGE.xz"
 }
 
@@ -191,6 +217,7 @@ if [ "$#" -ne 2 ] || ! [[ $2 =~ ^[0-9a-fA-F]{64}$ ]]; then
   echo "Usage: $0 [--refresh|-r] <64-bit-raspios-image-url> <archive-sha256>" >&2
   exit 1
 fi
+select_cardinal
 if [ "$EUID" -ne 0 ]; then echo "ERROR: run as root (sudo)"; exit 1; fi
 for tool in curl sha256sum xz losetup mount umount mountpoint sfdisk e2fsck resize2fs chroot tar truncate; do
   command -v "$tool" >/dev/null || { echo "ERROR: missing build tool: $tool"; exit 1; }
@@ -283,12 +310,12 @@ if ! chroot "$MOUNT_DIR" /bin/true; then
   echo "ERROR: cannot execute ARM64 binaries; enable qemu aarch64 binfmt on the host"
   exit 1
 fi
+stage_cardinal
 install -m 0644 "$SCRIPT_DIR/internal/provision-target.sh" "$MOUNT_DIR/root/provision-target.sh"
 touch "$MOUNT_DIR/root/.vcpi-image-build"
 VCPI_IMAGE_BUILD=1 \
 VCPI_USERCONF="$USERCONF_LINE" \
-CARDINAL_VERSION="${CARDINAL_VERSION:-26.01}" \
-CARDINAL_URL="${CARDINAL_URL:-}" \
+CARDINAL_SHA256="$CARDINAL_SHA256" \
 PLUGDATA_URL="${PLUGDATA_URL:-}" \
 CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-2}" \
   chroot "$MOUNT_DIR" /bin/bash /root/provision-target.sh
