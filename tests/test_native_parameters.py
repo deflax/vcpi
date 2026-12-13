@@ -1,20 +1,27 @@
 """Real VST3 controller conversions and opaque native-state restoration."""
 
 from concurrent.futures import ThreadPoolExecutor
+import ctypes
 import math
 import os
 from pathlib import Path
 import platform
+import plistlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 from xml.etree import ElementTree
 
 import numpy as np
 
+from build_native import native_build_directory
 from vcpi.audio.backend import require_native
 from vcpi.audio_state import capture_plugin
 from vcpi.audio.plugin_host import NativePlugin
+from vcpi.deck_bank import make_catalog
 
 
 def juce_state(component, controller=None):
@@ -24,6 +31,84 @@ def juce_state(component, controller=None):
         ElementTree.SubElement(root, "IEditController").text = controller
     xml = ElementTree.tostring(root, encoding="utf-8")
     return b"VC2!" + len(xml).to_bytes(4, "little") + xml + b"\0"
+
+
+class NativeVST3RejectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.native = require_native()
+        build = native_build_directory(Path(__file__).resolve().parents[1])
+        sdk = build / "_deps/juce-src/modules/juce_audio_processors/format_types/VST3_SDK"
+        if not sdk.is_dir() or not shutil.which("c++"):
+            raise unittest.SkipTest("requires the native build's JUCE SDK and a C++ compiler")
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.root = Path(temp.name)
+        cls.bundle = cls.root / "RejectionEffect.vst3"
+        contents = cls.bundle / "Contents"
+        if sys.platform == "darwin":
+            binary = contents / "MacOS/RejectionEffect"
+            options = ["-bundle", "-framework", "CoreFoundation"]
+        else:
+            binary = contents / f"{platform.machine()}-linux/RejectionEffect.so"
+            options = ["-shared"]
+        binary.parent.mkdir(parents=True)
+        if sys.platform == "darwin":
+            (contents / "Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleExecutable": binary.name, "CFBundleIdentifier": "vcpi.test.RejectionEffect",
+                "CFBundlePackageType": "BNDL",
+            }))
+        subprocess.run(["c++", "-std=c++17", "-fPIC", "-fvisibility=hidden", *options,
+                        "-I", sdk, Path(__file__).with_name("native_rejection_effect.cpp"),
+                        sdk / "pluginterfaces/base/funknown.cpp", "-o", binary], check=True, timeout=30)
+        cls.library = ctypes.CDLL(str(binary))
+
+    def effect(self, frames):
+        return self.native.Plugin(str(self.bundle), 48000, frames, "effect")
+
+    def test_setup_activation_and_warmup_rejections_leave_no_active_component(self):
+        for frames, stage in ((61, "setupProcessing"), (62, "setActive"), (63, "setProcessing"),
+                              (64, "process failed"), (67, "input bus activation"),
+                              (68, "setBusArrangements"), (69, "MIDI bus activation")):
+            with self.subTest(stage=stage):
+                with self.assertRaisesRegex(RuntimeError, stage):
+                    self.effect(frames)
+                self.assertEqual(self.library.activeComponents(), 0)
+
+    def test_optional_set_processing_and_unsupported_probe_rate_are_allowed(self):
+        engine = self.native.Engine(48000, 66)
+        self.addCleanup(engine.shutdown)
+        engine.set_master_effects([self.effect(66)])
+        self.assertEqual(self.library.activeComponents(), 1)
+        np.testing.assert_array_equal(engine.render_block(), 0.25)
+
+    def test_master_process_failure_discards_partial_output_and_recovers(self):
+        engine = self.native.Engine(48000, 65)
+        self.addCleanup(engine.shutdown)
+        engine.set_master_effects([self.effect(65)])
+        np.testing.assert_array_equal(engine.render_block(), 0)
+        self.assertEqual(engine.stats()["render_errors"], 1)
+        np.testing.assert_array_equal(engine.render_block(), 0.25)
+
+    def test_track_process_failure_is_terminal_and_does_not_submit_audio(self):
+        path = self.root / "source.wav"
+        with wave.open(str(path), "wb") as stream:
+            stream.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+            stream.writeframes(bytes(96000))
+        catalog = make_catalog("track", [{"id": "test", "path": str(path)}],
+                               sync=False, sync_filter=False, play=True)
+        deck = self.native.Plugin(catalog, 48000, 65, "deck")
+        transport = self.native.Transport(str(self.root / "track.mmap"), 65, True)
+        runner = self.native.TrackRunner(transport, deck, 48000, 65)
+        self.addCleanup(runner.shutdown)
+        runner.set_effects([self.effect(65)])
+        engine = self.native.Engine(48000, 65)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, transport)
+        engine.render_block()
+        with self.assertRaisesRegex(RuntimeError, "VST3 process failed"):
+            runner.barrier()
+        self.assertEqual(transport.stats()["submitted"], 0)
 
 
 class NativeParameterRestorationTests(unittest.TestCase):

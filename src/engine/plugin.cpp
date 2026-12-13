@@ -11,6 +11,11 @@
 #include <string_view>
 #include <thread>
 
+namespace juce {
+// Provided by the build-local VST3 host adaptation, for VST3 instances only.
+const char* processVST3Block(AudioPluginInstance&, AudioBuffer<float>&, MidiBuffer&);
+}
+
 namespace vcpi {
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free, "Native ownership requires lock-free atomics");
 void Ownership::acquire() {
@@ -166,9 +171,8 @@ Plugin::Plugin(const std::string& path, double rate, int size, const std::string
     juce::MidiBuffer midi;
     midi.ensureSize(midiStorageBytes);
     for (int block = 0; block < 2; ++block) {
-        audio.clear();
         midi.clear();
-        instance->processBlock(audio, midi);
+        processControlBlock(midi);
     }
     description.name = selected->name.toStdString();
     description.descriptiveName = selected->descriptiveName.toStdString();
@@ -180,6 +184,12 @@ Plugin::Plugin(const std::string& path, double rate, int size, const std::string
     discoverParameters();
 }
 Plugin::~Plugin() = default;
+void Plugin::processControlBlock(juce::MidiBuffer& midi) {
+    audio.clear();
+    if (const auto* error = juce::processVST3Block(*instance, audio, midi))
+        throw std::runtime_error(error);
+    parametersPending = false;
+}
 void Plugin::discoverParameters() {
     parameterInfos.clear();
     parameterIndex.clear();
@@ -464,10 +474,8 @@ void Plugin::loadPreset(const std::string& path) {
         // Commit pending control edits before taking the live state template,
         // just as getState does; importing a patch must not reset parameters.
         if (parametersPending) {
-            audio.clear();
             juce::MidiBuffer midi;
-            instance->processBlock(audio, midi);
-            parametersPending = false;
+            processControlBlock(midi);
         }
         juce::MemoryBlock current;
         instance->getStateInformation(current);
@@ -488,10 +496,8 @@ juce::MemoryBlock Plugin::getState() {
     // parameter flushes with zero samples, so pending edits need one block.
     // Ordinary captures don't advance DSP.
     if (parametersPending) {
-        audio.clear();
         juce::MidiBuffer midi;
-        instance->processBlock(audio, midi);
-        parametersPending = false;
+        processControlBlock(midi);
     }
     juce::MemoryBlock data;
     instance->getStateInformation(data);
@@ -527,9 +533,8 @@ void Plugin::applyState(const std::string& data) {
     // parameter-info notifications finish before publishing metadata.
     juce::MidiBuffer midi;
     for (int block = 0; block < 2; ++block) {
-        audio.clear();
         midi.clear();
-        instance->processBlock(audio, midi);
+        processControlBlock(midi);
         juce::MessageManager::getInstance()->runDispatchLoopUntil(1);
     }
     // JUCE's state getter flushes queued controller updates from preroll.
@@ -538,7 +543,6 @@ void Plugin::applyState(const std::string& data) {
     // closing a restored patch can enqueue destruction of its parameters.
     juce::MemoryBlock settledState;
     instance->getStateInformation(settledState);
-    parametersPending = false;
     discoverParameters();
 }
 ParameterSnapshot Plugin::deckParameter(const std::string& key) const {
@@ -626,8 +630,8 @@ void Plugin::reorderDeck(const std::vector<int>& slots) {
     std::lock_guard<std::mutex> lock(deckMutex);
     deck->reorder(slots);
 }
-void Plugin::process(float* left, float* right, juce::MidiBuffer& midi) {
-    if (deck) { deck->render(left, right); return; }
+const char* Plugin::process(float* left, float* right, juce::MidiBuffer& midi) {
+    if (deck) { deck->render(left, right); return nullptr; }
     audio.clear();
     if (effect) {
         if (instance->getTotalNumInputChannels() == 1) {
@@ -638,9 +642,10 @@ void Plugin::process(float* left, float* right, juce::MidiBuffer& midi) {
             audio.copyFrom(1, 0, right, frames);
         }
     }
-    instance->processBlock(audio, midi);
+    if (const auto* error = juce::processVST3Block(*instance, audio, midi)) return error;
     parametersPending = false;
     std::copy_n(audio.getReadPointer(0), frames, left);
     std::copy_n(audio.getReadPointer(instance->getTotalNumOutputChannels() == 1 ? 0 : 1), frames, right);
+    return nullptr;
 }
 } // namespace vcpi

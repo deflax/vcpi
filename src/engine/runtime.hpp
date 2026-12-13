@@ -26,7 +26,7 @@ public:
 private:
     void run() noexcept;
     void collectMidi(std::uint32_t end);
-    void process();
+    [[nodiscard]] const char* process();
     std::shared_ptr<Transport> transport;
     std::shared_ptr<Plugin> instrument;
     std::vector<std::shared_ptr<Plugin>> effects;

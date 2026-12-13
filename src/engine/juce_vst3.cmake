@@ -27,6 +27,129 @@ vcpi_patch_vst3(implementation
                 || holder->component->setState (componentStream.get()) != kResultOk)
                 throw std::runtime_error ("VST3 rejected component state");]=])
 
+# setupIO probes 44.1 kHz/1024 during discovery. Only the selected setup in
+# prepareToPlay is binding. Keep failures local to the instance: JUCE can
+# also prepare from a plug-in restart callback, where we must not throw.
+vcpi_patch_vst3(implementation
+    [=[        warnOnFailure (processor->setupProcessing (setup));
+
+        holder->initialise();]=]
+    [=[        if (processor->setupProcessing (setup) != kResultOk)
+            return rejectSetup ("VST3 rejected setupProcessing");
+
+        holder->initialise();]=])
+vcpi_patch_vst3(implementation
+    [=[        warnOnFailure (processor->setBusArrangements (inData,  static_cast<int32> (inArrangements .size()),
+                                                      outData, static_cast<int32> (outArrangements.size())));]=]
+    [=[        if (processor->setBusArrangements (inData,  static_cast<int32> (inArrangements .size()),
+                                           outData, static_cast<int32> (outArrangements.size())) != kResultOk)
+            return rejectSetup ("VST3 rejected setBusArrangements");]=])
+vcpi_patch_vst3(implementation
+    [=[            warnOnFailure (holder->component->activateBus (Vst::kAudio, Vst::kInput,  i, getBus (true,  i)->isEnabled() ? 1 : 0));]=]
+    [=[            if (holder->component->activateBus (Vst::kAudio, Vst::kInput, i, getBus (true, i)->isEnabled()) != kResultOk)
+                return rejectSetup ("VST3 rejected input bus activation");]=])
+vcpi_patch_vst3(implementation
+    [=[            warnOnFailure (holder->component->activateBus (Vst::kAudio, Vst::kOutput, i, getBus (false, i)->isEnabled() ? 1 : 0));]=]
+    [=[            if (holder->component->activateBus (Vst::kAudio, Vst::kOutput, i, getBus (false, i)->isEnabled()) != kResultOk)
+                return rejectSetup ("VST3 rejected output bus activation");]=])
+vcpi_patch_vst3(implementation "static void setStateForAllEventBuses" "static bool setStateForAllEventBuses")
+vcpi_patch_vst3(implementation
+    [=[    for (Steinberg::int32 i = numBuses; --i >= 0;)
+        warnOnFailure (component->activateBus (Vst::kEvent, direction, i, state));]=]
+    [=[    bool ok = true;
+    for (Steinberg::int32 i = numBuses; --i >= 0;)
+        if (component->activateBus (Vst::kEvent, direction, i, state) != kResultOk)
+            ok = false;
+    return ok;]=])
+vcpi_patch_vst3(implementation
+    [=[    void setStateForAllMidiBuses (bool newState)
+    {
+        setStateForAllEventBuses (holder->component.get(), newState, Direction::input);
+        setStateForAllEventBuses (holder->component.get(), newState, Direction::output);]=]
+    [=[    bool setStateForAllMidiBuses (bool newState)
+    {
+        const auto inputs = setStateForAllEventBuses (holder->component.get(), newState, Direction::input);
+        const auto outputs = setStateForAllEventBuses (holder->component.get(), newState, Direction::output);
+        return inputs && outputs;]=])
+vcpi_patch_vst3(implementation
+    [=[        setStateForAllMidiBuses (true);
+
+        warnOnFailure (holder->component->setActive (true));
+        warnOnFailureIfImplemented (processor->setProcessing (true));
+
+        isActive = true;]=]
+    [=[        activate();
+    }
+
+    const char* setupError = nullptr;
+
+    void rejectSetup (const char* error)
+    {
+        setupError = error;
+        if (isActive)
+            deactivate();
+        else
+            setStateForAllMidiBuses (false);
+    }
+
+    void activate()
+    {
+        if (! setStateForAllMidiBuses (true))
+            return rejectSetup ("VST3 rejected MIDI bus activation");
+        if (holder->component->setActive (true) != kResultOk)
+            return rejectSetup ("VST3 rejected setActive");
+
+        // JUCE's deactivate() must now run even if setProcessing fails.
+        isActive = true;
+        const auto result = processor->setProcessing (true);
+        if (result != kResultOk && result != kNotImplemented)
+            return rejectSetup ("VST3 rejected setProcessing");
+        setupError = nullptr;]=])
+vcpi_patch_vst3(implementation
+    [=[            processor->setProcessing (false);
+            holder->component->setActive (false);
+
+            holder->component->setActive (true);
+            processor->setProcessing (true);]=]
+    [=[            if (isActive)
+            {
+                deactivate();
+                activate();
+            }]=])
+
+# JUCE's processBlock is void. Return static diagnostics to our float host
+# under the same process lock, without throwing or allocating in a callback.
+vcpi_patch_vst3(implementation
+    [=[    void processBlock (AudioBuffer<float>& buffer, MidiBuffer& midiMessages) override
+    {]=]
+    [=[    void processBlock (AudioBuffer<float>& buffer, MidiBuffer& midiMessages) override
+    {
+        processChecked (buffer, midiMessages);
+    }
+
+    const char* processChecked (AudioBuffer<float>& buffer, MidiBuffer& midiMessages)
+    {]=])
+vcpi_patch_vst3(implementation
+    [=[        if (isActive && processor != nullptr)
+            processAudio (buffer, midiMessages, Vst::kSample32, false);]=]
+    [=[        if (! isActive || processor == nullptr)
+            return setupError != nullptr ? setupError : "VST3 processor inactive";
+        return processAudio (buffer, midiMessages, Vst::kSample32, false);]=])
+vcpi_patch_vst3(implementation "    void processAudio (AudioBuffer<FloatType>&"
+    "    const char* processAudio (AudioBuffer<FloatType>&")
+vcpi_patch_vst3(implementation "        processor->process (data);"
+    [=[        if (processor->process (data) != kResultOk)
+            return "VST3 process failed";]=])
+vcpi_patch_vst3(implementation "        MidiEventList::toMidiBuffer (midiMessages, *midiOutputs);"
+    [=[        MidiEventList::toMidiBuffer (midiMessages, *midiOutputs);
+        return nullptr;]=])
+vcpi_patch_vst3(implementation "} // namespace juce"
+    [=[const char* processVST3Block (AudioPluginInstance& plugin, AudioBuffer<float>& buffer, MidiBuffer& midi)
+{
+    return static_cast<VST3PluginInstance&> (plugin).processChecked (buffer, midi);
+}
+} // namespace juce]=])
+
 # Use the same bound as MidiEventList::toEventList, not the transport FIFO size.
 string(REGEX MATCH "enum \\{ maxNumEvents = ([0-9]+) \\};" limit "${header}")
 if(NOT limit)

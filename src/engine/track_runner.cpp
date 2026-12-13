@@ -98,21 +98,22 @@ void TrackRunner::collectMidi(std::uint32_t end) {
         ++observedMidi;
     }
 }
-void TrackRunner::process() {
+const char* TrackRunner::process() {
     std::fill(left.begin(), left.end(), 0.0f);
     std::fill(right.begin(), right.end(), 0.0f);
-    instrument->process(left.data(), right.data(), midi);
+    if (const auto* error = instrument->process(left.data(), right.data(), midi)) return error;
     for (const auto& effect : effects) {
         // Clear bad input before it can poison an insert's feedback state.
         for (int frame = 0; frame < frames; ++frame) {
             if (!std::isfinite(left[frame])) left[frame] = 0.0f;
             if (!std::isfinite(right[frame])) right[frame] = 0.0f;
         }
-        effect->process(left.data(), right.data(), midi);
+        if (const auto* error = effect->process(left.data(), right.data(), midi)) return error;
     }
     midi.clear();
     // Release only this block's prefix. The remaining FIFO cells stay reserved.
     transport->shared().midiRead.store(observedMidi, std::memory_order_release);
+    return nullptr;
 }
 void TrackRunner::run() noexcept {
     // Complete promotion (including a nonterminal denial) before any barrier ACK.
@@ -152,7 +153,11 @@ void TrackRunner::run() noexcept {
                     const auto startedNs = timed ? monotonicNanoseconds() : 0;
                     std::uint64_t cpuStartedNs = 0, cpuFinishedNs = 0;
                     const bool cpuStarted = timed && threadCpuNanoseconds(cpuStartedNs);
-                    process();
+                    if (const auto* error = process()) {
+                        transport->setFailure(error);
+                        stopping.store(true, std::memory_order_release);
+                        break;
+                    }
                     const bool cpuFinished = timed && threadCpuNanoseconds(cpuFinishedNs);
                     const auto finishedNs = timed ? monotonicNanoseconds() : 0;
                     if (timed) {
@@ -215,7 +220,7 @@ std::vector<float> TrackRunner::renderOnce() {
     PluginOwnership pluginLocks;
     pluginLocks.acquire(instrument.get(), effects);
     collectMidi(transport->shared().midiWrite.load(std::memory_order_acquire));
-    process();
+    if (const auto* error = process()) throw std::runtime_error(error);
     std::vector<float> result(static_cast<std::size_t>(frames) * 2);
     float peak = 0.0f;
     for (int frame = 0; frame < frames; ++frame) {

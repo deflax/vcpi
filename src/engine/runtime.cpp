@@ -707,13 +707,8 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
     masterMidi.clear();
     if (!masterEffects.empty()) {
         PluginOwnership ownership;
-        if (!ownership.tryAcquire(nullptr, masterEffects)) {
-            // Contention drops this entire block just like a DSP exception.
-            renderErrors.fetch_add(1, std::memory_order_relaxed);
-            masterMeter.reset();
-            std::fill(left.begin(), left.end(), 0.0f);
-            std::fill(right.begin(), right.end(), 0.0f);
-        } else {
+        bool failed = !ownership.tryAcquire(nullptr, masterEffects);
+        if (!failed) {
             try {
                 for (std::size_t i = 0; i < masterEffects.size(); ++i) {
                     if (i != 0) {
@@ -723,14 +718,20 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
                             right[frame] = finiteOrZero(right[frame]);
                         }
                     }
-                    masterEffects[i]->process(left.data(), right.data(), masterMidi);
+                    if (masterEffects[i]->process(left.data(), right.data(), masterMidi)) {
+                        failed = true;
+                        break;
+                    }
                 }
             } catch (...) {
-                renderErrors.fetch_add(1, std::memory_order_relaxed);
-                masterMeter.reset();
-                std::fill(left.begin(), left.end(), 0.0f);
-                std::fill(right.begin(), right.end(), 0.0f);
+                failed = true;
             }
+        }
+        if (failed) {
+            renderErrors.fetch_add(1, std::memory_order_relaxed);
+            masterMeter.reset();
+            std::fill(left.begin(), left.end(), 0.0f);
+            std::fill(right.begin(), right.end(), 0.0f);
         }
     }
     float outputPeak = 0.0f;

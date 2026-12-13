@@ -53,7 +53,8 @@ public:
     bool tryAcquire() noexcept { return ownership.tryAcquire(); }
     void release() noexcept { ownership.release(); }
     // Caller owns this plugin; stereo is planar and exactly frames long.
-    void process(float* left, float* right, juce::MidiBuffer& midi);
+    // Returns a static diagnostic on rejection, nullptr on success.
+    [[nodiscard]] const char* process(float* left, float* right, juce::MidiBuffer& midi);
 private:
     struct ParameterInfo {
         juce::AudioProcessorParameter* parameter = nullptr;
@@ -66,6 +67,7 @@ private:
     Scalar parameterValue(const ParameterInfo& info) const;
     ParameterInfo& parameter(const std::string& key);
     void discoverParameters();
+    void processControlBlock(juce::MidiBuffer& midi);
     void applyState(const std::string& data);
     ParameterSnapshot deckParameter(const std::string& key) const;
     // Declared first, destroyed last. JUCE's own scoped reference count keeps
