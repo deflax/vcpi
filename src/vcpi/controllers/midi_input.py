@@ -127,6 +127,8 @@ class MidiInputController:
                 self._engine.enqueue_param_change(
                     track_index, "loop_bars", deck_loop_bars_from_cc(msg.value),
                     generation=generation)
+            elif msg.control == 123:  # All Notes Off
+                self.clear_deck_holds(track_index, msg.channel, generation=generation)
 
     def on_midi(self, event, data=None):
         """rtmidi callback forwarding MIDI into routed tracks."""

@@ -408,6 +408,31 @@ class DeckMidiTests(unittest.TestCase):
         second.close()
         self.assertEqual(self.engine.commands, [(0, "nudge", v, 7) for v in (-1, 0, 1, 0)])
 
+    def test_all_notes_off_releases_only_this_inputs_channel_nudges_and_toggles(self):
+        self.engine.channel_map[1] = 0
+        self.send(0x90, 60, 127)
+        self.send(0x90, 63, 127)
+        self.send(0x91, 64, 127)
+        self.send(0xB0, 123, 0)
+        self.send(0x90, 60, 127)
+        self.send(0xB1, 123, 0)
+        self.assertEqual(self.engine.commands, [
+            (0, "play_toggle", 0, 7), (0, "nudge", -1, 7), (0, "nudge", 0, 7),
+            (0, "nudge", 1, 7), (0, "play_toggle", 0, 7), (0, "nudge", 0, 7)])
+
+    def test_all_notes_off_retires_duplicate_notes_but_keeps_damper_and_other_channels(self):
+        self.engine.tracks[0] = replace(self.engine.tracks[0], source_type="pd")
+        self.engine.channel_map[1] = 0
+        for status, value in [(0x90, 60), (0x90, 60), (0xB0, 64), (0x91, 60)]:
+            self.send(status, value, 127)
+        self.engine.midi.clear()
+        self.send(0xB0, 123, 0)
+        self.send(0x80, 60, 0)
+        self.assertEqual([msg.bytes() for _, msg, _ in self.engine.midi], [[0xB0, 123, 0]])
+        self.controller.close()
+        self.assertEqual([msg.bytes() for _, msg, _ in self.engine.midi], [
+            [0xB0, 123, 0], [0xB0, 64, 0], [0x81, 60, 64]])
+
     def test_reroute_flushes_each_note_and_pedal_only_on_retired_channel(self):
         for index in (0, 1):
             self.engine.tracks[index] = replace(self.engine.tracks[index], source_type="pd")

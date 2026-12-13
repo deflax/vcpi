@@ -53,6 +53,12 @@ class HeldMidi:
             self._held[key] = (index, track.generation, original[2] + 1 if original and not damper else 1)
         elif track is None or track.source_type == "deck":
             return False
+        elif message.type == "control_change" and message.control == 123:
+            # All Notes Off releases every outstanding press on this channel,
+            # but a down damper still needs its eventual CC64 release.
+            for key in list(self._held):
+                if key[0] == message.channel and key[1] is not None:
+                    del self._held[key]
         self.engine.enqueue_midi(index, message, generation=track.generation)
         return True
 
