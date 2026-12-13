@@ -375,6 +375,15 @@ class DeckMidiTests(unittest.TestCase):
         self.assertEqual([msg.type for _, msg, _ in self.engine.midi], ["note_on", "note_off"])
         self.assertTrue(all((index, generation) == (1, 8) for index, _, generation in self.engine.midi))
 
+    def test_generic_note_off_preserves_release_velocity_on_the_original_channel(self):
+        self.engine.tracks[1] = replace(self.engine.tracks[1], source_type="pd")
+        self.send(0x91, 67, 109)
+        self.send(0x81, 67, 23)
+        self.send(0x91, 68, 109)
+        self.send(0x91, 68, 0)
+        self.assertEqual([msg.bytes() for _, msg, _ in self.engine.midi], [
+            [0x91, 67, 109], [0x81, 67, 23], [0x91, 68, 109], [0x81, 68, 0]])
+
     def test_failed_deck_can_be_unrouted_and_reassigned_without_worker_rpc(self):
         routes = AudioEngine.__new__(AudioEngine)
         failed = SimpleNamespace(source_type="deck", midi_channels={0, 1},

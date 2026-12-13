@@ -142,15 +142,9 @@ class MidiInputController:
 
         try:
             msg = None
-            if msg_type == 0x90 and len(raw) >= 3:
-                note, velocity = raw[1], raw[2]
-                if velocity == 0:
-                    msg = mido.Message("note_off", note=note, channel=channel)
-                else:
-                    msg = mido.Message("note_on", note=note, velocity=velocity,
-                                       channel=channel)
-            elif msg_type == 0x80 and len(raw) >= 3:
-                msg = mido.Message("note_off", note=raw[1], channel=channel)
+            if msg_type in (0x80, 0x90) and len(raw) >= 3:
+                kind = "note_on" if msg_type == 0x90 and raw[2] else "note_off"
+                msg = mido.Message(kind, note=raw[1], velocity=raw[2], channel=channel)
             elif msg_type == 0xB0 and len(raw) >= 3:
                 msg = mido.Message("control_change", control=raw[1],
                                    value=raw[2], channel=channel)
