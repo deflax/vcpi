@@ -1,5 +1,6 @@
 """Check dashboard state and the image sent to a Rev A panel."""
 
+import os
 import struct
 import unittest
 import wave
@@ -540,6 +541,13 @@ class ScreenDashboardTests(unittest.TestCase):
             for entry in entries:
                 entry["title"] = f'{entry["id"]}-file'
             labels = read_song_labels(entries)
+            # Model a device at a formerly playable path without opening one.
+            def device_status(fd):
+                self.assertFalse(os.get_blocking(fd))
+                return os.stat(os.devnull)
+
+            with patch("vcpi.deck_bank.os.fstat", side_effect=device_status):
+                self.assertEqual(read_song_labels(entries), {})
 
             def deck(name, index):
                 return SimpleNamespace(name="both-file", source_type="deck", midi_channels=set(), deck={

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import pickle
+import stat
 from pathlib import Path
 from uuid import uuid4
 
@@ -51,6 +53,10 @@ def audio_entry(audio_path):
     return {"id": uuid4().hex, "path": str(path), "title": path.stem}
 
 
+def _open_nonblocking(path: str, flags: int) -> int:
+    return os.open(path, flags | os.O_NONBLOCK)
+
+
 def read_song_labels(entries: list[dict]) -> dict[str, str]:
     """Read display labels once per load, without changing catalog titles."""
     from tinytag import TinyTag, TinyTagException
@@ -58,7 +64,11 @@ def read_song_labels(entries: list[dict]) -> dict[str, str]:
     labels = {}
     for entry in entries:
         try:
-            tags = TinyTag.get(entry["path"], duration=False)
+            # A restored playlist path may no longer point to an audio file.
+            with open(entry["path"], "rb", opener=_open_nonblocking) as source:
+                if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                    continue
+                tags = TinyTag.get(file_obj=source, duration=False)
         except (OSError, TinyTagException):
             continue
         artist = " ".join((tags.artist or "").split())
