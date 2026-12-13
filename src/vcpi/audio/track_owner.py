@@ -227,6 +227,7 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
                 raise ValueError("invalid initial deck catalog envelope")
             encode_deck_message(request, CONTROL_LIMIT)
             arguments = request["arguments"]
+            del request
         owner = PluginHost(sample_rate=sample_rate, buffer_size=frames, track_mode=True)
         loaded = getattr(owner, operation)(track_index=index, **arguments)
         owner.engine.runner = backend.TrackRunner(
@@ -236,6 +237,7 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
             "ok": True, "result": _normalized_result(operation, loaded),
             "state": _track_state(owner, index), "updates": [],
         }, STATE_LIMIT))
+        del arguments, loaded
         ready = True
         if status is not None:
             pending_status = queue.Queue(maxsize=1)
@@ -310,6 +312,9 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
                 send_frame(control, data, STATE_LIMIT)
                 if operation == "shutdown":
                     return
+            finally:
+                # No decoded or serialized native chunks survive into the next poll.
+                request = reply = data = None
     except (EOFError, BrokenPipeError):
         pass
     except Exception as error:

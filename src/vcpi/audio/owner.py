@@ -540,6 +540,30 @@ class _OwnerRuntime:
         }
         return snapshot
 
+    def _master_request(self, operation, arguments):
+        # Only native master-bus inspection/chain edits still need the
+        # entire device stopped. Track native work lives in its own child.
+        capture = operation == "sync_state"
+        state = result = None
+        try:
+            with self.engine.edit_effects():
+                self.engine.apply_pending_controls()
+                self.send_updates()
+                if operation == "load_plugin_state":
+                    self.engine.load_plugin_state(**arguments)
+                elif not capture:
+                    getattr(self.owner, operation)(**arguments)
+                state = self.snapshot(inspect_master=True, capture_native_state=capture)
+        except Exception as error:
+            if state is None or capture or self.engine.stream_error is not None:
+                raise
+            # The edit committed and only reopening the device failed.
+            # The client installs this chain before surfacing the error.
+            return self.state_reply(state=state, error=error)
+        if operation == "load_plugin_state":
+            result = state["master_effects"][arguments["fx_index"]]
+        return self.state_reply(result, state=state, capture_native_state=capture)
+
     def execute(self, operation, arguments):
         if operation in LIFECYCLE_OPERATIONS or operation in {
             "start_audio", "stop_audio", "set_output_channels", "load_plugin_state",
@@ -621,36 +645,28 @@ class _OwnerRuntime:
                         raise RuntimeError("MIDI state capture barrier timed out")
                     self.send_updates()
                     time.sleep(0.001)
-            for index, track in enumerate(self.engine.tracks):
-                if track is not None:
-                    self.track_request(index, "sync_state")
-            if not self.engine.master_effects:
-                return self.state_reply(capture_native_state=True)
-            if self.engine.running:
-                self.benchmark_revision += 1
-        if operation in {"load_effect", "remove_effect", "load_plugin_state", "sync_state"}:
-            # Only native master-bus inspection/chain edits still need the
-            # entire device stopped. Track native work lives in its own child.
-            capture = operation == "sync_state"
-            state = result = None
             try:
-                with self.engine.edit_effects():
-                    self.engine.apply_pending_controls()
-                    self.send_updates()
-                    if operation == "load_plugin_state":
-                        self.engine.load_plugin_state(**arguments)
-                    elif not capture:
-                        getattr(self.owner, operation)(**arguments)
-                    state = self.snapshot(inspect_master=True, capture_native_state=capture)
-            except Exception as error:
-                if state is None or capture or self.engine.stream_error is not None:
-                    raise
-                # The edit committed and only reopening the device failed.
-                # The client installs this chain before surfacing the error.
-                return self.state_reply(state=state, error=error)
-            if operation == "load_plugin_state":
-                result = state["master_effects"][arguments["fx_index"]]
-            return self.state_reply(result, state=state, capture_native_state=capture)
+                for index, track in enumerate(self.engine.tracks):
+                    if track is not None:
+                        self.track_request(index, "sync_state")
+                if not self.engine.master_effects:
+                    return self.state_reply(capture_native_state=True)
+                if self.engine.running:
+                    self.benchmark_revision += 1
+                return self._master_request(operation, arguments)
+            finally:
+                # The worker and mixer share these metadata snapshots. Only
+                # the encoded checkpoint needs the opaque chunks, even when
+                # a later capture or aggregate validation fails.
+                for track in self.engine.tracks:
+                    if track is not None:
+                        track.plugin.native_state = None
+                        for effect in track.effects:
+                            effect.native_state = None
+                for effect in self.master_snapshots:
+                    effect.native_state = None
+        if operation in {"load_effect", "remove_effect", "load_plugin_state"}:
+            return self._master_request(operation, arguments)
         if operation == "start_audio":
             self.engine.stop()
             self.engine.apply_pending_controls()
@@ -776,9 +792,13 @@ class _OwnerRuntime:
                         # its ownership process instead of allowing late writes.
                         os._exit(1)
                     continue
-                send_frame(self.control, reply, STATE_LIMIT)
-                if operation == "shutdown":
-                    return
+                else:
+                    send_frame(self.control, reply, STATE_LIMIT)
+                    if operation == "shutdown":
+                        return
+                finally:
+                    # Do not keep a restore chunk or encoded checkpoint while idle.
+                    request = reply = None
             for _ in range(64):
                 if self.pending() >= INPUT_CAPACITY or not self.inputs.poll():
                     break

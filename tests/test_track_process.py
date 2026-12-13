@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 import wave
+import weakref
 from pathlib import Path
 from functools import partial, wraps
 from multiprocessing.connection import wait as wait_connections
@@ -35,6 +36,40 @@ def _both_wakeup_modes(test):
                     os.environ, {"VCPI_TRACK_WAKEUP": mode}):
                 test(self)
     return run
+
+
+class _TrackedFrame(dict):
+    """Weak-referenceable protocol envelope."""
+
+
+def _track_owner_with_state_probe(*args):
+    from vcpi.audio import track_owner
+
+    receive = track_owner.receive_frame
+    execute = track_owner._execute
+    encode = track_owner.encode_native_message
+    previous = []
+
+    def watch(value):
+        previous.append(weakref.ref(value))
+        return value
+
+    def read(*args, **kwargs):
+        if any(ref() is not None for ref in previous):
+            raise RuntimeError("previous track RPC payload still resident")
+        previous.clear()
+        return watch(_TrackedFrame(receive(*args, **kwargs)))
+
+    def respond(*args):
+        return watch(_TrackedFrame(execute(*args)))
+
+    def serialize(*args):
+        return watch(memoryview(encode(*args)))
+
+    with patch.object(track_owner, "receive_frame", read), \
+         patch.object(track_owner, "_execute", respond), \
+         patch.object(track_owner, "encode_native_message", serialize):
+        _track_owner(*args)
 
 
 def _track_owner_with_wakeup_env(mode, *args):
@@ -624,6 +659,13 @@ class SpawnedTrackTests(unittest.TestCase):
         # Another snapshot without a render request must not advance the source.
         repeated = worker.request("sync_state")["state"]["deck"]
         self.assertEqual(repeated["position"], second_state["position"])
+
+    def test_idle_child_releases_checkpoint_frames_before_next_request(self):
+        with patch("vcpi.audio.track_client._track_owner", _track_owner_with_state_probe):
+            worker = self.worker()
+        first = worker.request("sync_state")
+        second = worker.request("sync_state")
+        self.assertEqual(second["state"]["plugin"].token, first["state"]["plugin"].token)
 
     def test_snapshot_refresh_preserves_parent_mixer_state(self):
         worker = self.worker()

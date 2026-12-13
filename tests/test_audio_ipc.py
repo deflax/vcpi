@@ -167,6 +167,33 @@ class OwnerRuntimeTests(unittest.TestCase):
         with patch("vcpi.audio.backend.discover_devices", return_value=[]):
             self.runtime = _OwnerRuntime(owner, None, inputs, updates, SimpleNamespace(value=0))
 
+    def test_checkpoint_chunks_do_not_stay_in_owner_caches(self):
+        runtime = self.runtime
+        self.device.stats.return_value["running"] = False
+        runtime.engine.refresh_health()
+        runtime.engine.master_effects = [SimpleNamespace(get_state=lambda: b"master")]
+        track = InstrumentTrack("instrument", "", PluginSnapshot(1), source_type="vcv",
+                                effects=[PluginSnapshot(2)])
+
+        def capture(operation, *, wait_hook):
+            track.plugin.native_state = b"instrument"
+            track.effects[0].native_state = b"insert"
+            return {}
+
+        track.render_owner = SimpleNamespace(track=track, request=capture)
+        runtime.engine.tracks[0] = track
+        state = pickle.loads(runtime.execute("sync_state", {}))["state"]
+        self.assertEqual(state["tracks"][0]["plugin"].native_state, b"instrument")
+        self.assertEqual(state["tracks"][0]["effects"][0].native_state, b"insert")
+        self.assertEqual(state["master_effects"][0].native_state, b"master")
+        for plugin in (track.plugin, track.effects[0], runtime.master_snapshots[0]):
+            self.assertIsNone(plugin.native_state)
+        with patch("vcpi.state_transport.NATIVE_MESSAGE_LIMIT", 1):
+            with self.assertRaisesRegex(ValueError, "native state message exceeds"):
+                runtime.execute("sync_state", {})
+        for plugin in (track.plugin, track.effects[0], runtime.master_snapshots[0]):
+            self.assertIsNone(plugin.native_state)
+
     def test_oversized_aggregate_rejects_only_the_staged_worker(self):
         runtime = self.runtime
         retired = []
