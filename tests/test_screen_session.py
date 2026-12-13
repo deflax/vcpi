@@ -1,6 +1,7 @@
 """Session columns show applied loop state and configured sizes, not playlist requests."""
 
 import unittest
+from contextlib import ExitStack
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
@@ -35,6 +36,18 @@ class ScreenSessionTests(unittest.TestCase):
         self.assertEqual(state.columns, ((2, "Configured only", "8 BARS", "OFF", False, ""),
                                          (3, "DJ - Breaks", "1/4 BAR", "LOOPING", False, "16"),
                                          (5, "Stabs", "2 BARS", "NEXT DOWNBEAT", True, "")))
+
+    def test_one_publication_covers_all_visible_song_and_loop_changes(self):
+        first, second = deck("A", "off"), deck("B", "off")
+        lock = ExitStack()
+        lock.callback(first.deck.update, track_title="C", loop_state="looping", loop_bars=1)
+        lock.callback(second.deck.update, track_title="D", loop_state="armed", loop_bars=2)
+        host = cast("VcpiCore", SimpleNamespace(engine=SimpleNamespace(
+            tracks=[first, second], state_lock=lock)))
+        for expected in ([("A", "16 BARS", "OFF"), ("B", "16 BARS", "OFF")],
+                         [("C", "1 BAR", "LOOPING"), ("D", "2 BARS", "NEXT DOWNBEAT")]):
+            columns = session_state(host, 0).columns
+            self.assertEqual([(col.title, col.length, col.status) for col in columns], expected)
 
     def test_paused_decks_keep_their_held_and_armed_loops(self):
         state = session_state(host_with(deck("Tail", "looping", playing=False, selected=1, active=1),

@@ -681,6 +681,21 @@ class ScreenDashboardTests(unittest.TestCase):
         assert isinstance(nearby, PlaylistState)
         self.assertEqual([(row.slot, row.status) for row in nearby.rows], [(8, "LOADING"), (9, "SELECT")])
 
+    def test_deck_title_timing_and_waveform_share_one_applied_snapshot(self):
+        deck = {"track_title": "First", "position": 10, "duration": 120, "waveform": b"abc"}
+        track = InstrumentTrack("Deck", "", None, source_type="deck", deck=deck)
+        pages = ScreenPages()
+        pages.select("decks")
+        lock = ExitStack()
+        lock.callback(deck.update, track_title="Second", position=0, duration=90, waveform=b"xyz")
+        host = cast("VcpiCore", SimpleNamespace(
+            screen_pages=pages, track_focus=TrackFocus(), timeline=MusicalTimeline(LinkSync()),
+            engine=SimpleNamespace(tracks=[track], state_lock=lock)))
+        for expected in (("First", (10, 120), b"abc"), ("Second", (0, 90), b"xyz")):
+            state = screen_state(host)
+            assert isinstance(state, DecksState) and state.featured is not None
+            self.assertEqual((state.featured.title, state.timing, state.waveform), expected)
+
     def test_playlist_header_and_rows_share_one_applied_snapshot(self):
         deck = {"tracks": [{"id": "a", "title": "First"}, {"id": "b", "title": "Second"}],
                 "track_id": "a", "index": 1, "sync_filter": False}

@@ -234,25 +234,27 @@ def dashboard_state(host: VcpiCore, *, recent_underrun: bool = False) -> Dashboa
 
 def decks_state(host: VcpiCore) -> DecksState:
     index = host.track_focus.snapshot()[0]
-    tracks = host.engine.tracks
-    track = tracks[index] if index < len(tracks) else None
-    if track is None or track.source_type != "deck":
-        fallback = None
-        for i, candidate in enumerate(tracks):
-            if candidate is not None and candidate.source_type == "deck":
-                if candidate.deck.get("play"):
-                    fallback = i, candidate
-                    break
-                if fallback is None:
-                    fallback = i, candidate
-        if fallback is None:
-            return DecksState(None, None, None, None, 0, None)
-        index, track = fallback
-    deck = track.deck
+    engine = host.engine
+    with getattr(engine, "state_lock", nullcontext()):
+        tracks = engine.tracks
+        track = tracks[index] if index < len(tracks) else None
+        if track is None or track.source_type != "deck":
+            fallback = None
+            for i, candidate in enumerate(tracks):
+                if candidate is not None and candidate.source_type == "deck":
+                    if candidate.deck.get("play"):
+                        fallback = i, candidate
+                        break
+                    if fallback is None:
+                        fallback = i, candidate
+            if fallback is None:
+                return DecksState(None, None, None, None, 0, None)
+            index, track = fallback
+        name, deck = track.name, track.deck.copy()
 
     loop = deck.get("loop_state") or "off"
     featured = FeaturedDeck(
-        index + 1, current_song_label(deck, track.name), bool(deck.get("play")),
+        index + 1, current_song_label(deck, name), bool(deck.get("play")),
         "ACTIVE" if deck.get("sync_active") else "ARMED" if deck.get("sync") else "OFF",
         _DECK_LOOP_LABELS.get(loop) or loop.upper(),
         deck_loop_display_bars(deck),
