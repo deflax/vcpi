@@ -12,25 +12,32 @@ from vcpi.deck_bank import make_catalog
 
 
 class NativeOutputRoutingTests(unittest.TestCase):
-    def test_sparse_reversed_outputs_and_cue_only_clock(self):
-        native = require_native()
+    rate, frames = 44100, 64
+
+    def setUp(self):
+        self.native = require_native()
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
-        rate, frames = 44100, 64
-        path = root / "stereo.wav"
+        self.root = Path(directory.name)
+        path = self.root / "stereo.wav"
         with wave.open(str(path), "wb") as sample:
             sample.setnchannels(2)
             sample.setsampwidth(2)
-            sample.setframerate(rate)
-            sample.writeframes(struct.pack("<hh", 8192, -4096) * rate)
-        catalog = make_catalog("routing", [{"id": "stereo", "path": str(path)}],
-                               sync=False, sync_filter=False, play=True)
-        plugin = native.Plugin(catalog, rate, frames, "deck")
-        transport = native.Transport(str(root / "track.mmap"), frames, True)
-        runner = native.TrackRunner(transport, plugin, rate, frames)
+            sample.setframerate(self.rate)
+            sample.writeframes(struct.pack("<hh", 8192, -4096) * self.rate)
+        self.catalog = make_catalog("routing", [{"id": "stereo", "path": str(path)}],
+                                    sync=False, sync_filter=False, play=True)
+
+    def track(self, index):
+        plugin = self.native.Plugin(self.catalog, self.rate, self.frames, "deck")
+        transport = self.native.Transport(str(self.root / f"track-{index}.mmap"), self.frames, True)
+        runner = self.native.TrackRunner(transport, plugin, self.rate, self.frames)
         self.addCleanup(runner.shutdown)
-        engine = native.Engine(rate, frames)
+        return transport, runner
+
+    def test_sparse_reversed_outputs_and_cue_only_clock(self):
+        transport, runner = self.track(0)
+        engine = self.native.Engine(self.rate, self.frames)
         self.addCleanup(engine.shutdown)
         engine.attach(0, transport)
 
@@ -67,14 +74,61 @@ class NativeOutputRoutingTests(unittest.TestCase):
 
         # Silencing the clock device must not silence post-master preview on
         # independently clocked phones, nor leak preview onto the clock device.
-        buffer = native.CueBuffer(str(root / "phones.mmap"), frames, True)
+        buffer = self.native.CueBuffer(str(self.root / "phones.mmap"), self.frames, True)
         engine.attach_cue(buffer)
         engine.set_master_gain(2)  # The remote phones are now louder than that physical peak.
         engine.set_cue(0, 0.5, 1)
         for _ in range(4):
             np.testing.assert_array_equal(render(None, None), 0)
-        remote = buffer.read_block(frames, channels=5, pair=(4, 2))
+        remote = buffer.read_block(self.frames, channels=5, pair=(4, 2))
         np.testing.assert_allclose(remote[:, [3, 1]], reference * 0.5, atol=1e-6)
         self.assertGreater(float(np.abs(remote).max()), physical_peak)
         self.assertAlmostEqual(engine.stats()["output_peak"], physical_peak)
         np.testing.assert_array_equal(remote[:, [0, 2, 4]], 0)
+
+    def test_cue_only_resamples_finished_mix_without_reclocking_tracks(self):
+        transport, runner = self.track(0)
+        engine = self.native.Engine(self.rate, self.frames)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, transport)
+        for _ in range(16):
+            reference = engine.render_block()
+            runner.barrier()
+        self.assertGreater(float(reference[:, 0].min()), 0.1)
+        start = transport.stats()["sequence"]
+        sink_rate = 48000
+        engine.set_cue(0, 0.5, 0.5)
+        with self.assertRaises(ValueError):
+            engine.render_block(output_rate=sink_rate)  # Master still requires the graph rate.
+
+        # Alternate master-preview levels on graph boundaries. Fractional
+        # crossings must interpolate, not restart the phase at each callback.
+        periods = []
+        requested = 0
+        for _ in range(160):
+            engine.set_master_gain(0.25 if requested % 2 else 1)
+            periods.append(engine.render_block(None, (4, 2), output_rate=sink_rate))
+            runner.barrier()
+            requested = transport.stats()["sequence"] - start
+        audio = np.concatenate(periods)
+        self.assertEqual(requested, 1 + (len(audio) - 1) * self.rate // (self.frames * sink_rate))
+        self.assertEqual(transport.stats()["misses"], 0)
+        self.assertAlmostEqual(engine.stats()["block_period_ms"], len(periods[0]) * 1000 / sink_rate)
+        np.testing.assert_array_equal(audio[:, [0, 2]], 0)
+        # The causal interpolator starts with one silent frame of history,
+        # so the first fractional sample blends silence into the graph.
+        graph = np.concatenate([np.zeros((1, 2)), *(
+            reference * (0.3125 if i % 2 else 0.5) for i in range(requested)
+        )])
+        positions = np.arange(len(audio)) * self.rate / sink_rate
+        for source, channel in enumerate((3, 1)):
+            expected = np.interp(positions, np.arange(len(graph)), graph[:, source])
+            np.testing.assert_allclose(audio[:, channel], expected, atol=1e-6)
+
+        engine.set_cue(-1, 0.5, 0.5)
+        np.testing.assert_array_equal(engine.render_block(None, (4, 2), output_rate=sink_rate), 0)
+        runner.barrier()
+        engine.stop()
+        engine.set_master_gain(1)
+        np.testing.assert_allclose(engine.render_block(), reference, atol=1e-6)
+

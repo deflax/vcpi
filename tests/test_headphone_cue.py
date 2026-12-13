@@ -466,11 +466,13 @@ class HeadphoneCueTests(unittest.TestCase):
         pid = self.host.outputs.cue._worker.process.pid
         self.host.outputs.stop_master()
         self.assertIsNone(self.host.outputs.master_route)
+        self.assertEqual(self.engine.audio_output_name, 'Xone K2')
         self.assertIn('Xone K2 (ALSA) ch 4 3 | on (track 1)', self.command('cue'))
         self.assertEqual(self.engine.pairs, (None, (4, 3)))
         self.assertIsNone(self.engine.buffer)
         self.assertNotIn(pid, [p.pid for p in mp.active_children()])
         self.host.outputs.start_master('Pi DAC')
+        self.assertEqual(self.engine.audio_output_name, 'Pi DAC')
         self.assertIn('Xone K2 (ALSA) ch 4 3 | on (track 1)', self.command('cue'))
         self.host.outputs.stop_cue()
         self.assertIn('closed', self.command('cue'))

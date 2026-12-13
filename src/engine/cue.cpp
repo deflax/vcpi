@@ -1,7 +1,6 @@
 #include "cue.hpp"
 #include "transport.hpp"
 #include <algorithm>
-#include <array>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
@@ -192,24 +191,13 @@ void CueOutput::start(int /*deviceIndex*/, const std::string& expectedName, Chan
     try {
         PaStreamParameters output{};
         output.device = namedOutput(expectedName, backend);
-        PaError last = paInvalidSampleRate;
-        const std::array<double, 3> rates{masterRate, 48000.0, 44100.0};
-        for (auto rate = rates.begin(); rate != rates.end(); ++rate) {
-            if (std::find(rates.begin(), rate, *rate) != rate) continue;
-            const auto period = static_cast<unsigned long>(std::max(1L, std::lround(frames * *rate / masterRate)));
-            last = openOutput(&stream, output, std::max(pair[0], pair[1]), *rate, period, &CueOutput::callback, this);
-            if (last != paNoError) continue;
-            const auto* info = Pa_GetStreamInfo(stream);
-            if (!info || !std::isfinite(info->sampleRate) || info->sampleRate <= 0)
-                throw std::runtime_error("Cue stream has no valid sample rate");
-            sampleRate = info->sampleRate;
-            ratio = masterRate / sampleRate;
-            channels = output.channelCount;
-            callbacks.store(0, std::memory_order_relaxed);
-            checkCuePa(Pa_StartStream(stream), "Start cue output");
-            return;
-        }
-        checkCuePa(last, "No compatible cue output format");
+        const auto format = openOutput(&stream, output, std::max(pair[0], pair[1]), masterRate, frames,
+                                       true, &CueOutput::callback, this);
+        sampleRate = format.rate;
+        ratio = masterRate / sampleRate;
+        channels = output.channelCount;
+        callbacks.store(0, std::memory_order_relaxed);
+        checkCuePa(Pa_StartStream(stream), "Start cue output");
     } catch (...) {
         stopUnlocked();
         throw;

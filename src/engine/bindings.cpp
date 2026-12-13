@@ -369,12 +369,15 @@ PYBIND11_MODULE(_vcpi_native, module) {
             { py::gil_scoped_release release; result = engine.stats(); }
             return engineDict(result);
         })
-        .def("render_block", [](Engine& engine, std::optional<ChannelPair> master, std::optional<ChannelPair> cue) {
+        .def("render_block", [](Engine& engine, std::optional<ChannelPair> master,
+                                std::optional<ChannelPair> cue, std::optional<double> outputRate) {
             const auto routes = OutputRouting::from(master, cue);
             std::vector<float> result;
-            { py::gil_scoped_release release; result = engine.renderBlock(routes); }
+            { py::gil_scoped_release release; result = engine.renderBlock(routes, outputRate); }
             return audioArray(std::move(result), routes.minimumWidth());
-        }, py::arg("master_channels") = py::make_tuple(1, 2), py::arg("cue_channels") = py::none());
+        }, py::arg("master_channels") = py::make_tuple(1, 2), py::arg("cue_channels") = py::none(),
+           py::arg("output_rate") = py::none(),
+           "Render one output period offline; cue-only output may use a different device rate.");
     module.def("devices", [] {
         std::vector<DeviceInfo> result;
         { py::gil_scoped_release release; result = devices(); }

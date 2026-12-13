@@ -20,6 +20,7 @@ struct StereoChannels {
 };
 struct OutputRouting {
     StereoChannels master{0, 1}, cue{};
+    bool cueOnly() const noexcept { return !master.active() && cue.active(); }
     int minimumWidth() const noexcept { return 1 + std::max({1, master.left, master.right, cue.left, cue.right}); }
     static OutputRouting from(std::optional<ChannelPair> master, std::optional<ChannelPair> cue) {
         OutputRouting routing{master ? StereoChannels::from(*master) : StereoChannels{},
@@ -42,10 +43,14 @@ public:
 private:
     bool active = true;
 };
+struct OutputFormat {
+    double rate;
+    unsigned long period;
+};
 // PortAudio must be initialized by the caller in its own process.
 int namedOutput(const std::string& name, const std::string& backend);
-PaError openOutput(PaStream** stream, PaStreamParameters& output, int minimumWidth,
-                   double rate, unsigned long frames, PaStreamCallback* callback, void* context);
+OutputFormat openOutput(PaStream** stream, PaStreamParameters& output, int minimumWidth,
+                        double graphRate, int frames, bool cueOnly, PaStreamCallback* callback, void* context);
 
 inline float cueSample(float focused, float focusGain, float master, float masterGain) noexcept {
     const float mixed = (std::isfinite(focused) ? focused * focusGain : 0.0f) + master * masterGain;

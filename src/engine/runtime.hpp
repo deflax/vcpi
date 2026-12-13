@@ -84,7 +84,7 @@ public:
     EngineStats stats();
     std::array<float, trackCount> trackPeaks() const noexcept;
     float masterPeak() const noexcept;
-    std::vector<float> renderBlock(OutputRouting routes);
+    std::vector<float> renderBlock(OutputRouting routes, std::optional<double> outputRate);
 private:
     static constexpr std::size_t commandCapacity = 128;
     enum class CommandType { Attach, Track, MasterGain, Mixer, CueBuffer, CueRoute, OutputChannels, Barrier };
@@ -152,6 +152,9 @@ private:
     void resetPeaks() noexcept;
     void resetCue() noexcept;
     void reconcileRetained();
+    void prepareOutput(OutputFormat format);
+    float renderCueOutput(float* output, int channels, StereoChannels pair) noexcept;
+    float renderGraph(float* output, int channels, const OutputRouting& routes) noexcept;
     void render(float* output, int channels, const OutputRouting& routes) noexcept;
     void stopUnlocked();
     void checkOperational() const;
@@ -189,6 +192,10 @@ private:
     std::optional<PortAudioSession> outputSession;
     int outputChannels = 0; // Immutable while the callback is running.
     OutputRouting outputRoutes{};
+    OutputFormat outputFormat;
+    // Alternate-rate cue-only clock: one stereo graph block plus its preceding frame.
+    std::vector<float> cueBlock;
+    double cuePosition = 0;
     std::atomic<bool> running{false};
     RealtimeRecord realtime;
     std::uint64_t realtimeStart = 0;

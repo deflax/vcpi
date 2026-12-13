@@ -20,6 +20,23 @@ void checkPa(PaError error, const char* operation) {
 float finiteOrZero(float sample) noexcept {
     return std::isfinite(sample) ? sample : 0.0f;
 }
+// Both cue sinks negotiate the same rates. Offline rendering supplies the
+// device's accepted rate instead of opening a PortAudio stream.
+template<typename Accept>
+std::optional<OutputFormat> selectOutputFormat(double graphRate, int frames, bool cueOnly, Accept accept) {
+    const OutputFormat native{graphRate, static_cast<unsigned long>(frames)};
+    if (accept(native)) return native;
+    if (cueOnly) {
+        for (const double rate : {48000.0, 44100.0}) {
+            if (rate == graphRate) continue;
+            // Round down: two graph requests in one callback would give
+            // isolated renderers no time to answer the first one.
+            const OutputFormat alternate{rate, std::max(1UL, static_cast<unsigned long>(frames * rate / graphRate))};
+            if (accept(alternate)) return alternate;
+        }
+    }
+    return std::nullopt;
+}
 }
 PortAudioSession::PortAudioSession() {
     std::lock_guard<std::mutex> lock(sessionMutex);
@@ -47,8 +64,8 @@ int namedOutput(const std::string& name, const std::string& backend) {
     if (match == paNoDevice) throw std::invalid_argument("Output device not found: " + name);
     return match;
 }
-PaError openOutput(PaStream** stream, PaStreamParameters& output, int minimumWidth,
-                   double rate, unsigned long frames, PaStreamCallback* callback, void* context) {
+OutputFormat openOutput(PaStream** stream, PaStreamParameters& output, int minimumWidth,
+                        double graphRate, int frames, bool cueOnly, PaStreamCallback* callback, void* context) {
     const auto* device = Pa_GetDeviceInfo(output.device);
     if (!device || minimumWidth > device->maxOutputChannels)
         throw std::invalid_argument("Selected output channels are unavailable on this device");
@@ -57,16 +74,31 @@ PaError openOutput(PaStream** stream, PaStreamParameters& output, int minimumWid
     // Some devices require the full interface width. Prefer the narrowest
     // supported format that includes every requested channel.
     PaError last = paInvalidChannelCount;
-    for (int count = minimumWidth; count <= device->maxOutputChannels; ++count) {
-        output.channelCount = count;
-        last = Pa_IsFormatSupported(nullptr, &output, rate);
-        if (last != paNoError) continue;
-        PaStream* opened = nullptr;
-        last = Pa_OpenStream(&opened, nullptr, &output, rate, frames, paDitherOff | paClipOff, callback, context);
-        if (last == paNoError) *stream = opened;
-        if (last != paInvalidChannelCount) break;
+    auto format = selectOutputFormat(graphRate, frames, cueOnly, [&](OutputFormat candidate) {
+        for (int count = minimumWidth; count <= device->maxOutputChannels; ++count) {
+            output.channelCount = count;
+            last = Pa_IsFormatSupported(nullptr, &output, candidate.rate);
+            if (last != paNoError) continue;
+            PaStream* opened = nullptr;
+            last = Pa_OpenStream(&opened, nullptr, &output, candidate.rate, candidate.period,
+                                 paDitherOff | paClipOff, callback, context);
+            if (last == paInvalidChannelCount) continue;
+            if (last != paNoError) return false;
+            *stream = opened;
+            return true;
+        }
+        return false;
+    });
+    if (!format)
+        throw std::runtime_error(std::string(cueOnly ? "No compatible cue output format: " : "Open output stream: ")
+                                 + Pa_GetErrorText(last));
+    if (cueOnly) {
+        const auto* info = Pa_GetStreamInfo(*stream);
+        if (!info) throw std::runtime_error("Cue stream has no sample rate");
+        validateAudio(info->sampleRate, frames);
+        format->rate = info->sampleRate;
     }
-    return last;
+    return *format;
 }
 std::vector<DeviceInfo> devices() {
     PortAudioSession session;
@@ -85,7 +117,8 @@ std::vector<DeviceInfo> devices() {
 }
 Engine::Engine(double rate, int size)
     : sampleRate(rate), frames((validateAudio(rate, size), size)), peakBucketFrames(static_cast<int>(std::ceil(rate * 0.25))),
-      left(frames), right(frames), trackLeft(frames), trackRight(frames) {
+      left(frames), right(frames), trackLeft(frames), trackRight(frames),
+      outputFormat{rate, static_cast<unsigned long>(frames)} {
     masterMidi.ensureSize(midiStorageBytes);
 }
 Engine::~Engine() {
@@ -203,6 +236,7 @@ void Engine::resetPeaks() noexcept {
 }
 void Engine::resetCue() noexcept {
     if (cueBuffer) cueBuffer->reset();
+    std::fill(cueBlock.begin(), cueBlock.end(), 0.0f);
 }
 void Engine::updateEligibility() noexcept {
     const bool hasSolo = std::any_of(tracks.begin(), tracks.end(), [](const Track& track) {
@@ -394,8 +428,13 @@ void Engine::start(int deviceIndex, const std::string& deviceName, const std::st
     const auto* host = Pa_GetHostApiInfo(device->hostApi);
     PaStreamParameters output{};
     output.device = selected;
-    checkPa(openOutput(&stream, output, routes.minimumWidth(), sampleRate, static_cast<unsigned long>(frames),
-                       &Engine::callback, this), "Open output stream");
+    try {
+        prepareOutput(openOutput(&stream, output, routes.minimumWidth(), sampleRate, frames,
+                                 routes.cueOnly(), &Engine::callback, this));
+    } catch (...) {
+        if (stream) stopUnlocked();
+        throw;
+    }
     outputSession.emplace(std::move(session));
     outputChannels = output.channelCount;
     outputRoutes = routes;
@@ -416,6 +455,8 @@ void Engine::setOutputChannels(OutputRouting routes) {
     checkOperational();
     if (!stream) throw std::runtime_error("Output is not running");
     if (routes.minimumWidth() > outputChannels) throw std::invalid_argument("Reopen output for additional channels");
+    if (!cueBlock.empty() && !routes.cueOnly())
+        throw std::invalid_argument("Master output requires the graph sample rate");
     Command command{CommandType::OutputChannels};
     command.routes = routes;
     submitControl(command);
@@ -438,6 +479,7 @@ void Engine::stopUnlocked() {
         stream = nullptr;
     }
     outputChannels = 0;
+    prepareOutput({sampleRate, static_cast<unsigned long>(frames)});
     outputSession.reset();
     running.store(false, std::memory_order_release);
     realtime.reset();
@@ -474,7 +516,7 @@ int Engine::callback(const void*, void* output, unsigned long count, const PaStr
     }
 #endif
     if (flags & paOutputUnderflow) engine.underruns.fetch_add(1, std::memory_order_relaxed);
-    if (count != static_cast<unsigned long>(engine.frames)) {
+    if (count != engine.outputFormat.period) {
         engine.applyControls();
         engine.resetPeaks();
         engine.resetCue();
@@ -485,18 +527,65 @@ int Engine::callback(const void*, void* output, unsigned long count, const PaStr
     engine.render(static_cast<float*>(output), engine.outputChannels, engine.outputRoutes);
     return paContinue;
 }
+void Engine::prepareOutput(OutputFormat format) {
+    if (format.rate == sampleRate && format.period == static_cast<unsigned long>(frames)) {
+        cueBlock.clear();
+    } else {
+        cueBlock.assign(2 * (frames + 1), 0.0f);
+        cuePosition = frames * format.rate;
+    }
+    outputFormat = format;
+}
+float Engine::renderCueOutput(float* output, int channels, StereoChannels pair) noexcept {
+    const auto period = outputFormat.period;
+    if (channels > 2) std::fill_n(output, period * channels, 0.0f);
+    const double end = frames * outputFormat.rate;
+    float peak = 0.0f;
+    for (unsigned long i = 0; i < period; ++i, output += channels) {
+        // Position in graph frames scaled by device Hz keeps integer-rate
+        // clocks exact. Interpolate one frame behind, never fetching a second
+        // graph block just for lookahead across a block boundary.
+        while (cuePosition >= end) {
+            cueBlock[0] = cueBlock[2 * frames];
+            cueBlock[1] = cueBlock[2 * frames + 1];
+            renderGraph(cueBlock.data() + 2, 2, {{}, {0, 1}});
+            cuePosition -= end;
+        }
+        const double position = cuePosition / outputFormat.rate;
+        const int frame = std::min(frames - 1, static_cast<int>(position));
+        const float fraction = static_cast<float>(position - frame);
+        const auto* a = cueBlock.data() + 2 * frame;
+        const float l = a[0] + fraction * (a[2] - a[0]);
+        const float r = a[1] + fraction * (a[3] - a[1]);
+        output[pair.left] = l;
+        output[pair.right] = r;
+        peak = std::max(peak, std::max(std::abs(l), std::abs(r)));
+        cuePosition += sampleRate;
+    }
+    return peak;
+}
 void Engine::render(float* output, int channels, const OutputRouting& routes) noexcept {
     const auto started = Clock::now();
     applyControls();
-    const auto samples = static_cast<std::size_t>(frames) * channels;
+    float peak = 0.0f;
+    if (failure.load(std::memory_order_acquire) == Failure::None) {
+        peak = cueBlock.empty() ? renderGraph(output, channels, routes)
+                                : renderCueOutput(output, channels, routes.cue);
+    }
+    // A control timeout during third-party DSP must never publish late audio.
     if (failure.load(std::memory_order_acquire) != Failure::None) {
-        std::fill_n(output, samples, 0.0f);
+        std::fill_n(output, outputFormat.period * channels, 0.0f);
         eligibleTracks.store(0, std::memory_order_relaxed);
         resetPeaks();
         resetCue();
-        recordTiming(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count()));
-        return;
+    } else {
+        masterMeter.publish();
+        detail::storePeak(outputPeakBits, peak);
     }
+    recordTiming(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count()));
+}
+float Engine::renderGraph(float* output, int channels, const OutputRouting& routes) noexcept {
+    const auto samples = static_cast<std::size_t>(frames) * channels;
     std::fill(left.begin(), left.end(), 0.0f);
     std::fill(right.begin(), right.end(), 0.0f);
     // On the ordinary stereo master path every sample is overwritten below.
@@ -620,45 +709,41 @@ void Engine::render(float* output, int channels, const OutputRouting& routes) no
                 const auto cueR = cueSample(dest[routes.cue.right], focusGain, finalRight, previewGain);
                 dest[routes.cue.left] = cueL;
                 dest[routes.cue.right] = cueR;
-                outputPeak = std::max(outputPeak, std::max(std::abs(cueL), std::abs(cueR)));
+                if (cueBlock.empty()) outputPeak = std::max(outputPeak, std::max(std::abs(cueL), std::abs(cueR)));
             }
         }
         return peak;
     });
-    // A control timeout may arrive while third-party master DSP is executing.
-    // Its result must never be published as a late audible control success.
-    if (failure.load(std::memory_order_acquire) != Failure::None) {
-        std::fill_n(output, samples, 0.0f);
-        masterMeter.reset();
-        resetCue();
-    } else {
-        if (sendCue && cueBuffer && !cueWritten) {
-            CueBuffer::MasterView master{};
-            if (ringNeedsMaster) {
-                if (routes.master.active())
-                    master = {output + routes.master.left, output + routes.master.right, static_cast<std::size_t>(channels)};
-                else master = {left.data(), right.data(), 1};
-            }
-            cueBuffer->write(frames, cueLeft, cueRight, focusGain, master, previewGain);
+    if (sendCue && cueBuffer && !cueWritten && failure.load(std::memory_order_acquire) == Failure::None) {
+        CueBuffer::MasterView master{};
+        if (ringNeedsMaster) {
+            if (routes.master.active())
+                master = {output + routes.master.left, output + routes.master.right, static_cast<std::size_t>(channels)};
+            else master = {left.data(), right.data(), 1};
         }
-        masterMeter.publish();
-        detail::storePeak(outputPeakBits, outputPeak);
+        cueBuffer->write(frames, cueLeft, cueRight, focusGain, master, previewGain);
     }
-    recordTiming(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count()));
+    return outputPeak;
 }
 void Engine::recordTiming(std::uint64_t elapsed) noexcept {
     callbackCount.fetch_add(1, std::memory_order_relaxed);
     lastCallbackNs.store(elapsed, std::memory_order_relaxed);
     const auto peak = peakCallbackNs.load(std::memory_order_relaxed);
     if (elapsed > peak) peakCallbackNs.store(elapsed, std::memory_order_relaxed);
-    if (static_cast<double>(elapsed) > frames / sampleRate * 1.0e9) deadlineMisses.fetch_add(1, std::memory_order_relaxed);
+    if (static_cast<double>(elapsed) > outputFormat.period / outputFormat.rate * 1.0e9)
+        deadlineMisses.fetch_add(1, std::memory_order_relaxed);
 }
-std::vector<float> Engine::renderBlock(OutputRouting routes) {
+std::vector<float> Engine::renderBlock(OutputRouting routes, std::optional<double> outputRate) {
     std::lock_guard<std::mutex> control(controls);
     checkOperational();
     if (running.load(std::memory_order_acquire)) throw std::runtime_error("Offline rendering requires stopped output");
+    const auto rate = outputRate.value_or(sampleRate);
+    const auto format = selectOutputFormat(sampleRate, frames, routes.cueOnly(),
+                                           [rate](OutputFormat candidate) { return candidate.rate == rate; });
+    if (!format) throw std::invalid_argument("Unsupported sample rate for selected output routes");
+    if (rate != outputFormat.rate) prepareOutput(*format);
     const auto channels = routes.minimumWidth();
-    std::vector<float> result(static_cast<std::size_t>(frames) * channels);
+    std::vector<float> result(outputFormat.period * channels);
     render(result.data(), channels, routes);
     return result;
 }
@@ -683,7 +768,7 @@ EngineStats Engine::stats() {
     result.deadlineMisses = deadlineMisses.load(std::memory_order_relaxed);
     result.lastCallbackMs = lastCallbackNs.load(std::memory_order_relaxed) / 1.0e6;
     result.peakCallbackMs = peakCallbackNs.load(std::memory_order_relaxed) / 1.0e6;
-    result.blockPeriodMs = frames / sampleRate * 1000.0;
+    result.blockPeriodMs = outputFormat.period / outputFormat.rate * 1000.0;
     result.outputPeak = detail::loadPeak(outputPeakBits);
     result.backendLabel = backendLabel;
     result.outputName = outputName;
