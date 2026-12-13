@@ -229,6 +229,21 @@ class MeasurementValidityTests(unittest.TestCase):
         self.assertEqual(result["tracks"][0]["timing"]["count"], 2)
         self.assertEqual(result["tracks"][0]["counters"]["progress"], 100)
 
+    def test_midi_fifo_rollover_preserves_timing_but_other_regressions_fail(self):
+        before = snapshot()
+        after = snapshot(at=2, samples=(1, 2, 4, 8), callbacks=20)
+        before["tracks"][0].update(midi_sent=2**32 - 1, midi_consumed=2**32 - 3)
+        after["tracks"][0].update(midi_sent=2, midi_consumed=1)
+        result = audio_delta(before, after)
+        self.assertEqual(result["issues"], [])
+        track = result["tracks"][0]
+        self.assertEqual(track["counters"]["midi_sent"], 3)
+        self.assertEqual(track["counters"]["midi_consumed"], 4)
+        self.assertEqual(track["timing"]["count"], 1)
+
+        after["tracks"][0]["progress"] = 9
+        self.assertIn("progress counter regressed", " ".join(audio_delta(before, after)["issues"]))
+
     def test_invalid_workloads_are_detected_even_if_visible_config_restored(self):
         before = snapshot()
         cases = [

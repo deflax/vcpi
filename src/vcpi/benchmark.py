@@ -225,7 +225,10 @@ def counter_delta(before: dict, after: dict, fields: tuple[str, ...]) -> dict:
     result = {}
     for field in fields:
         difference = after[field] - before[field]
-        if difference < 0:
+        if field in ("midi_sent", "midi_consumed"):
+            # Native MIDI FIFO cursors are uint32_t on a matched transport.
+            difference %= 1 << 32
+        elif difference < 0:
             raise ValueError(f"{field} counter regressed")
         result[field] = difference
     return result
