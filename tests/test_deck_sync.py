@@ -1467,6 +1467,7 @@ class NativeDeckSyncTests(unittest.TestCase):
                 plugin.set_parameter("nudge", 1)
                 self.render([deck], 0.4)
                 start = plugin.deck_status()["position"]
+                self.assertIs(plugin.deck_command("jog", 16), False)
                 audio = self.render([deck], 0.4)[0]
                 status = plugin.deck_status()
                 self.assertFalse(status["sync_active"])
@@ -1591,6 +1592,20 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertFalse(synced["song_states"]["1"]["sync"])
         self.render([deck], 6)
         self.assertLess(abs(plugin.deck_status()["beat_phase_error"]), 0.015)
+
+    def test_playing_jog_uses_current_clock_even_between_render_blocks(self):
+        deck = self.deck([self.percussion("jog-clock")], bpm_hint=120, play=True)
+        plugin, runner = deck
+        bpm = plugin.deck_status()["bpm"]
+        self.clock([deck], bpm)
+        plugin.deck_command("jog", 16)
+        runner.render_once()
+        self.assertTrue(plugin.deck_status()["sync_active"])
+        self.clock([deck], bpm * 3)
+        self.assertIs(plugin.deck_command("jog", -16), False)
+        status = plugin.deck_status()
+        self.assertEqual(status["phase_offset"], 0.125)
+        self.assertEqual(status["song_states"]["0"]["phase_offset"], 0.125)
 
     def test_unsupported_sync_ratio_is_explicit_and_manual(self):
         deck = self.deck([self.percussion("unsupported")])

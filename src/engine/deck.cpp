@@ -1284,14 +1284,16 @@ std::optional<bool> Deck::command(const std::string& action, double value, doubl
     } else if (action == "jog") {
         if (!std::isfinite(seekScale) || seekScale <= 0)
             throw std::invalid_argument("Deck jog seek scale must be positive and finite");
+        const auto bpm = streams[current].grid.bpm;
         if (!playing.load(std::memory_order_relaxed)) {
             if (value == 0) return false;
-            const auto bpm = streams[current].grid.bpm;
             const auto fineStep = bpm > 0 ? 0.25 * 60 / bpm : 0.1;
             return request(appliedTrack.load(std::memory_order_relaxed),
                            value * seekScale * fineStep, jogSeek);
         }
-        if (!syncEnabled.load(std::memory_order_relaxed)) return false;
+        // A clock or song change can precede the next render's syncActive snapshot.
+        if (!syncEnabled.load(std::memory_order_relaxed) || !clockReceived.load(std::memory_order_relaxed) ||
+            bpm <= 0 || !validSyncSpeed(targetTempo.load(std::memory_order_relaxed) / bpm)) return false;
         setPhase(std::clamp(phaseOffset.load(std::memory_order_relaxed) + value / 128, -0.5, 0.5));
     } else if (action == "reanalyze") {
         setPlaying(false);
