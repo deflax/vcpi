@@ -48,7 +48,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from vcpi.host import VcpiCore
 from vcpi.commands.cli import HostCLI
 from vcpi.commands.completion import complete_line
-from vcpi.paths import DEFAULT_SOCK_PATH
+from vcpi.paths import DEFAULT_SOCK_PATH, socket_directory_owner
 from vcpi.presentation.signal_flow import build_flow_snapshot
 
 if TYPE_CHECKING:
@@ -56,6 +56,8 @@ if TYPE_CHECKING:
 
 # Sentinel that marks the end of a command's output.
 END_OF_RESPONSE = "\x00"
+MAX_CLIENTS = 16
+MAX_REQUEST_BYTES = 64 * 1024  # Includes the terminating newline.
 
 
 logger = logging.getLogger(__name__)
@@ -85,6 +87,7 @@ class VcpiServer:
         self._shutdown_lock = threading.Lock()
         self._shutdown_done = False
         self._server_sock: socket.socket | None = None
+        self._clients: set[socket.socket] = set()
         self._socket_identity: tuple[int, int] | None = None
         self._running = False
         # Commands enqueued by reader threads, executed on the main thread.
@@ -100,26 +103,25 @@ class VcpiServer:
         executing queued commands so that all CLI work (including native
         plugin loading) runs on the main thread.
         """
-        self._remove_stale_socket()
-
+        # Authentication of a per-user directory must precede even a stale
+        # socket probe: never connect to or remove entries in an unsafe one.
         try:
-            self.sock_path.parent.mkdir(parents=True, exist_ok=True)
+            owner = socket_directory_owner(self.sock_path, create=True)
         except PermissionError as exc:
-            fallback = Path("/tmp") / f"vcpi-{os.getuid()}" / "vcpi.sock"
             raise PermissionError(
-                f"cannot create socket directory '{self.sock_path.parent}'. "
-                f"Use --socket with a writable path (for example: {fallback})"
+                f"{exc}. Use --socket with a trusted, writable directory"
             ) from exc
+        self._remove_stale_socket(owner)
 
-        self._server_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._server_sock.bind(str(self.sock_path))
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._server_sock = listener
+        listener.bind(str(self.sock_path))
         bound = self.sock_path.lstat()
         self._socket_identity = (bound.st_dev, bound.st_ino)
-        self._server_sock.listen(4)
-        self._server_sock.settimeout(0.05)
-
-        # Allow non-root users in the same group to connect
-        os.chmod(str(self.sock_path), 0o770)
+        # Keep group access for shared endpoints, including the Pi service.
+        os.chmod(self.sock_path, 0o600 if owner is not None else 0o770)
+        listener.listen(4)
+        listener.settimeout(0.05)
 
         self._running = True
         logger.info("listening on %s", self.sock_path)
@@ -132,10 +134,8 @@ class VcpiServer:
             while self._running:
                 # 1. Accept new connections (non-blocking, short timeout)
                 try:
-                    conn, _ = self._server_sock.accept()
-                    t = threading.Thread(target=self._handle_client,
-                                         args=(conn,), daemon=True)
-                    t.start()
+                    conn, _ = listener.accept()
+                    self._start_client(conn)
                 except socket.timeout:
                     pass
                 except OSError:
@@ -154,13 +154,15 @@ class VcpiServer:
         finally:
             self._close_listener()
 
-    def _remove_stale_socket(self):
+    def _remove_stale_socket(self, owner: int | None):
         try:
             existing = self.sock_path.lstat()
         except FileNotFoundError:
             return
         if not stat.S_ISSOCK(existing.st_mode):
             raise FileExistsError(f"refusing to replace non-socket path '{self.sock_path}'")
+        if owner is not None and existing.st_uid != owner:
+            raise PermissionError(f"unsafe socket owner for '{self.sock_path}'")
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
             peer.settimeout(0.1)
             try:
@@ -204,18 +206,19 @@ class VcpiServer:
                 req.result.set()
 
     def _close_listener(self):
-        self._running = False
+        with self._shutdown_lock:
+            self._running = False
+            listener, self._server_sock = self._server_sock, None
         self._release_benchmark(self._benchmark_owner)
-        if self._server_sock:
+        if listener is not None:
             try:
-                self._server_sock.shutdown(socket.SHUT_RDWR)
+                listener.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
             try:
-                self._server_sock.close()
+                listener.close()
             except OSError:
                 pass
-            self._server_sock = None
         # Keep the socket path until host teardown finishes. New connections
         # fail promptly while the listener is closed.
 
@@ -225,6 +228,13 @@ class VcpiServer:
             if self._shutdown_done:
                 return
             self._shutdown_done = True
+            # Interrupt makefile() reads and blocked writes. The requesting
+            # reader has already flushed the shutdown reply in _drain_commands.
+            for conn in self._clients:
+                try:
+                    conn.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
             while True:
                 try:
                     req = self._cmd_queue.get_nowait()
@@ -274,13 +284,22 @@ class VcpiServer:
             raise RuntimeError("shutdown flag must be a boolean")
         return output, shutdown
 
+    def _start_client(self, conn: socket.socket):
+        """Bound live sessions independently of the listener's pending queue."""
+        with self._shutdown_lock:
+            if self._shutdown_done or len(self._clients) >= MAX_CLIENTS:
+                conn.close()
+                return
+            self._clients.add(conn)
+            threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
+
     def _handle_client(self, conn: socket.socket):
         """Serve one connected CLI client (reader thread — I/O only)."""
         client_id = f"client-{uuid.uuid4().hex}"
         logger.info("%s connected", client_id)
         reply_sent = threading.Event()
         try:
-            rfile = conn.makefile("r", encoding="utf-8", errors="replace")
+            rfile = conn.makefile("rb")
             wfile = conn.makefile("w", encoding="utf-8")
 
             # Send the banner on connect
@@ -289,8 +308,15 @@ class VcpiServer:
             wfile.write(END_OF_RESPONSE + "\n")
             wfile.flush()
 
-            for line in rfile:
-                line = line.rstrip("\n")
+            while frame := rfile.readline(MAX_REQUEST_BYTES):
+                if not frame.endswith(b"\n"):
+                    # Do not dispatch a truncated command or parse its tail as
+                    # a second request. No unbounded drain to find the newline.
+                    wfile.write(f"Error: incomplete or oversized request (limit {MAX_REQUEST_BYTES} bytes).\n")
+                    wfile.write(END_OF_RESPONSE + "\n")
+                    wfile.flush()
+                    break
+                line = frame.rstrip(b"\r\n").decode("utf-8", errors="replace")
 
                 if not line:
                     wfile.write(END_OF_RESPONSE + "\n")
@@ -323,11 +349,6 @@ class VcpiServer:
             logger.warning("%s connection error: %s", client_id, e)
         finally:
             reply_sent.set()
-            # Cleanup must run on the control thread, not this socket reader.
-            with self._shutdown_lock:
-                if not self._shutdown_done:
-                    self._cmd_queue.put(_CommandRequest(
-                        "", client_id, threading.Event(), [None, False], disconnected=True))
             for stream in (locals().get("rfile"), locals().get("wfile")):
                 if stream is not None:
                     try:
@@ -338,6 +359,12 @@ class VcpiServer:
                 conn.close()
             except OSError:
                 pass
+            # Cleanup must run on the control thread, not this socket reader.
+            with self._shutdown_lock:
+                if not self._shutdown_done:
+                    self._cmd_queue.put(_CommandRequest(
+                        "", client_id, threading.Event(), [None, False], disconnected=True))
+                self._clients.discard(conn)
             logger.info("%s disconnected", client_id)
 
     def _release_benchmark(self, client_id):

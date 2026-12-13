@@ -52,6 +52,16 @@ keep their existing display.
 - Redirected input or output uses the plain-text client, without Rich formatting.
 - For direct Python startup, install the package with `.venv/bin/python -m pip install -e .`.
 
+The daemon accepts up to 16 simultaneous clients, including benchmark sessions.
+Disconnect an unused client before retrying if the limit is reached. Each request
+is limited to 64 KiB of UTF-8 including the newline. An incomplete or oversized
+request closes that session without executing the command.
+
+The default per-user socket must be in a directory you own, not a symlink or
+writable by other users. If the daemon rejects the directory, use `--socket`
+on both sides to select a trusted location. Custom sockets and the Raspberry Pi
+service socket support group access.
+
 When connected with `./vcpi` (or `python -m vcpi cli`), press `Tab` after a
 command or partial argument to show matching choices. Suggestions come from the
 daemon's shared command grammar and cached state, not a separate client-side

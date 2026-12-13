@@ -21,7 +21,7 @@ import time
 
 import psutil
 
-from vcpi.paths import DEFAULT_SOCK_PATH
+from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
 from vcpi.presentation.status import format_realtime
 
 OUTPUT_COUNTERS = ("callback_count", "underruns", "render_errors", "deadline_misses")
@@ -267,7 +267,7 @@ class BenchmarkConnection:
         self.reader = self.writer = None
         self.started = False
         try:
-            self.socket.connect(str(path))
+            connect_socket(self.socket, Path(path))
             self.reader = self.socket.makefile("r", encoding="utf-8")
             self.writer = self.socket.makefile("w", encoding="utf-8")
             self._response()  # Existing CLI banner and sentinel.

@@ -1,11 +1,15 @@
-"""Socket startup must preserve files and listeners that it doesn't own."""
+"""Daemon socket trust, session limits and shutdown."""
 
+import os
 import socket
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from vcpi.client import _read_response_lines
+from vcpi.paths import connect_socket
 from vcpi.server import VcpiServer
 
 
@@ -50,3 +54,124 @@ class SocketPathTests(unittest.TestCase):
         self.assertTrue(self.path.is_socket())
         self.server.shutdown()
         self.assertFalse(self.path.exists())
+
+    def test_custom_path_keeps_group_access(self):
+        self.path.parent.chmod(0o770)
+        with patch.object(socket.socket, "accept", side_effect=OSError):
+            self.server.start()
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o770)
+
+
+class PrivateSocketTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.base = root / "runtime"
+        self.base.mkdir()
+        self.directory = self.base / f"vcpi-{os.getuid()}"
+        self.enterContext(patch("vcpi.paths._FALLBACK_DIR", self.directory))
+        self.path = self.directory / "vcpi.sock"
+        self.server = VcpiServer(Mock(), self.path)
+        self.addCleanup(self.server.shutdown)
+        self.enterContext(patch.object(socket.socket, "accept", side_effect=OSError))
+
+    def test_creates_private_directory_and_replaces_owned_stale_socket(self):
+        self.server.start()
+        self.assertEqual(self.directory.stat().st_mode & 0o077, 0)
+        self.assertEqual(self.path.stat().st_mode & 0o077, 0)
+        other = VcpiServer(Mock(), self.path)
+        self.addCleanup(other.shutdown)
+        other.start()
+        self.assertTrue(self.path.is_socket())
+
+    def _assert_refused(self):
+        with socket.socket(socket.AF_UNIX) as stale:
+            stale.bind(str(self.path))
+        with self.assertRaises(PermissionError):
+            self.server.start()
+        self.assertTrue(self.path.is_socket())
+        with socket.socket(socket.AF_UNIX) as client, self.assertRaises(PermissionError):
+            connect_socket(client, self.path)
+
+    def test_refuses_symlink_directory_before_stale_socket_removal(self):
+        target = self.base / "other"
+        target.mkdir()
+        self.directory.symlink_to(target, target_is_directory=True)
+        self._assert_refused()
+
+    def test_refuses_group_writable_directory(self):
+        self.directory.mkdir()
+        self.directory.chmod(0o770)
+        self._assert_refused()
+
+    def test_refuses_replaceable_directory(self):
+        self.directory.mkdir()
+        self.base.chmod(0o777)
+        self._assert_refused()
+
+    def test_refuses_unexpected_directory_or_socket_owner(self):
+        self.directory.mkdir()
+        lstat = Path.lstat
+        for entry in (self.directory, self.path):
+            with self.subTest(entry=entry):
+                def foreign_owner(path):
+                    info = lstat(path)
+                    if path == entry:
+                        return SimpleNamespace(st_mode=info.st_mode, st_uid=info.st_uid + 1)
+                    return info
+
+                with patch.object(Path, "lstat", foreign_owner):
+                    self._assert_refused()
+                self.path.unlink()
+
+    def test_checks_peer_against_socket_owner_before_accepting_banner(self):
+        self.directory.mkdir()
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(self.path))
+            listener.listen(2)
+            with socket.socket(socket.AF_UNIX) as client:
+                connect_socket(client, self.path)
+            with socket.socket(socket.AF_UNIX) as client, \
+                    patch("vcpi.paths._peer_uid", return_value=os.geteuid() + 1), \
+                    self.assertRaisesRegex(PermissionError, "socket peer"):
+                connect_socket(client, self.path)
+
+
+class SocketSessionTests(unittest.TestCase):
+    def setUp(self):
+        self.server = VcpiServer(Mock())
+        self.addCleanup(self.server.shutdown)
+
+    def _connect(self):
+        client, peer = socket.socketpair()
+        self.enterContext(client)
+        client.settimeout(2)
+        self.server._start_client(peer)
+        stream = self.enterContext(client.makefile("r", encoding="utf-8"))
+        return client, stream
+
+    def test_client_limit_preserves_existing_session_and_releases_slot(self):
+        with patch("vcpi.server.MAX_CLIENTS", 1):
+            first, reader = self._connect()
+            self.assertIsNotNone(_read_response_lines(reader))
+            _, rejected = self._connect()
+            self.assertEqual(rejected.readline(), "")
+            first.sendall(b"\n")
+            self.assertEqual(_read_response_lines(reader), [])
+            first.shutdown(socket.SHUT_RDWR)
+            self.server._cmd_queue.get(timeout=2)  # Disconnect cleanup posted by reader.
+            _, replacement = self._connect()
+            self.assertIsNotNone(_read_response_lines(replacement))
+
+    def test_oversized_frame_is_limited_in_bytes_without_waiting_for_newline(self):
+        with patch("vcpi.server.MAX_REQUEST_BYTES", 8):
+            client, stream = self._connect()
+            self.assertIsNotNone(_read_response_lines(stream))
+            client.sendall("éééé".encode())
+            self.assertIn("oversized request", "\n".join(_read_response_lines(stream)))
+            self.assertEqual(stream.readline(), "")
+
+    def test_shutdown_interrupts_idle_reader(self):
+        _, stream = self._connect()
+        self.assertIsNotNone(_read_response_lines(stream))
+        self.server.shutdown()
+        self.assertEqual(stream.readline(), "")

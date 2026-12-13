@@ -31,7 +31,7 @@ from rich.console import Console
 from vcpi.presentation.client_display import display_response
 from vcpi.presentation.flow_display import display_flow
 from vcpi.presentation.show_request import parse_show
-from vcpi.paths import DEFAULT_SOCK_PATH
+from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
 
 # Must match the sentinel used by server.py
 END_OF_RESPONSE = "\x00"
@@ -41,17 +41,15 @@ def connect(sock_path: str | Path | None = None):
     """Connect to the vcpi server and run an interactive REPL."""
     path = Path(sock_path) if sock_path else DEFAULT_SOCK_PATH
 
-    if not path.exists():
-        print(f"Error: socket {path} not found. Is the server running?",
-              file=sys.stderr)
-        sys.exit(1)
-
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        sock.connect(str(path))
+        connect_socket(sock, path)
     except OSError as e:
         sock.close()
-        print(f"Error: cannot connect to {path}: {e}", file=sys.stderr)
+        if isinstance(e, FileNotFoundError):
+            print(f"Error: socket {path} not found. Is the server running?", file=sys.stderr)
+        else:
+            print(f"Error: cannot connect to {path}: {e}", file=sys.stderr)
         if isinstance(e, ConnectionRefusedError):
             print("The daemon may still be shutting down.", file=sys.stderr)
         sys.exit(1)
@@ -65,7 +63,9 @@ def connect(sock_path: str | Path | None = None):
     try:
         # Keep socket cleanup active during banner and completion requests too.
         if not _read_response(rfile, console):
-            return
+            print("Error: daemon closed the connection before its banner. "
+                  "The client limit may be reached.", file=sys.stderr)
+            sys.exit(1)
         if interactive:
             history_path = Path("~/.config/vcpi/history").expanduser()
             history_path.parent.mkdir(parents=True, exist_ok=True)
