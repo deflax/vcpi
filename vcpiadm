@@ -452,13 +452,9 @@ class Deployment:
     def start_and_verify(self):
         with (self.store / "starting").open("a") as permit:
             fcntl.flock(permit, fcntl.LOCK_EX)
-            try:
-                service("start")
-                wait_for_status(self.startup_timeout)
-                os.sync()
-            except BaseException:
-                service("stop")
-                raise
+            service("start")
+            wait_for_status(self.startup_timeout)
+            os.sync()
 
     def mark_pending(self, state):
         tmp = self.pending.with_suffix(".tmp")
@@ -522,7 +518,11 @@ class Deployment:
             sync_python(root)
             sync_native(root, backup)
             self.restore_session(backup)
-        self.start_and_verify()
+        try:
+            self.start_and_verify()
+        except BaseException:
+            service("stop")
+            raise
         self.pending.unlink()
         sync_directory(self.store)
         if state != "preparing":
@@ -553,6 +553,7 @@ class Deployment:
         run("sudo", "-v")
         ensure_service_guard()
         self.mark_pending("preparing")
+        starting = False
         try:
             service("stop")
             backup = self.save(root, current)
@@ -572,11 +573,14 @@ class Deployment:
             sync_native(root, restore, departing=backup, current=current)
             if restore is not None:
                 self.restore_session(restore)
+            # Even a failed or interrupted start may have launched the daemon.
+            # Require a successful stop before touching any installed files.
+            starting = True
             self.start_and_verify()
         except BaseException as exc:
             print("Update failed; restarting the previous installation.", file=sys.stderr)
             try:
-                self.recover(root, stop=False)
+                self.recover(root, stop=starting)
             except Exception as recovery_error:
                 raise RuntimeError(f"Update failed ({exc}); recovery also failed: {recovery_error}") from recovery_error
             raise

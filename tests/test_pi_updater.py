@@ -350,6 +350,52 @@ class PiUpdaterTests(unittest.TestCase):
         self.assert_revision(self.base)
         self.assertEqual(self.session.read_text(), "base session")
 
+    def test_failed_stop_keeps_running_target_intact_until_recovery(self):
+        self.install_checkout()
+        target = self.commit("target")
+
+        def service(action):
+            self.service(action)
+            if self.version() == "target" and action == "stop":
+                raise RuntimeError("stop failed")
+
+        def status(timeout):
+            self.session.write_text("target session")
+            raise RuntimeError("no status response")
+
+        with patch.dict(self.script, service=service, wait_for_status=status):
+            with self.assertRaisesRegex(RuntimeError, "stop failed"):
+                self.install.update(self.remote.as_uri(), target)
+        self.assert_revision(target)
+        self.assertEqual(self.version(), "target")
+        self.assertEqual(self.binary.read_text(), "target")
+        self.assertEqual(self.session.read_text(), "target session")
+        self.assertFalse(self.install.can_start())
+        self.install.rollback()
+        self.assertEqual(self.actions[-2:], [("stop", "target"), ("start", "base")])
+        self.assert_revision(self.base)
+        self.assertEqual(self.session.read_text(), "base session")
+
+    def test_interrupted_stop_after_start_error_does_not_revert_live_files(self):
+        self.install_checkout()
+        target = self.commit("target")
+
+        def service(action):
+            self.service(action)
+            if self.version() == "target":
+                if action == "start":
+                    raise RuntimeError("start failed")
+                raise KeyboardInterrupt
+
+        with patch.dict(self.script, service=service):
+            with self.assertRaises(KeyboardInterrupt):
+                self.install.update(self.remote.as_uri(), target)
+        self.assert_revision(target)
+        self.assertEqual(self.binary.read_text(), "target")
+        self.assertFalse(self.install.can_start())
+        self.install.rollback()
+        self.assert_revision(self.base)
+
     def test_restore_tracked_asset_edits_and_absences(self):
         self.install_checkout()
         voice, drums = self.root / "patches/voice.pd", self.root / "patches/drums.pd"
