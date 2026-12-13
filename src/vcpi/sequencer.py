@@ -211,7 +211,10 @@ class Sequencer:
                 return self.POLL_SECONDS
             beat = sample.beat
             bar = self._host.timeline.BAR
-            if not sample.running:
+            audio_running = self._host.engine.running
+            if not sample.running or not audio_running:
+                # Output stop retains plugin state. Close live gates once,
+                # but never queue new ones for the next stream start.
                 self._silence()
             next_beat = math.inf
             for index, bank in enumerate(self.banks):
@@ -245,6 +248,9 @@ class Sequencer:
                     next_beat = min(next_beat, playback.launch)
                     continue
                 step = math.floor((beat + 1e-9) / quantum)
+                if not audio_running:
+                    playback.last_step = step
+                    continue
                 # Continue retains the cursor: it does not retrigger a note
                 # already played before Stop, or resurrect its canceled gate.
                 if step != playback.last_step:

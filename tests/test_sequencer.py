@@ -15,6 +15,7 @@ class SequencerTimingTests(unittest.TestCase):
         self.events = []
         self.timeline = MusicalTimeline(LinkSync(), clock=lambda: self.now)
         engine = SimpleNamespace(
+            running=True,
             tracks=[SimpleNamespace(generation=index + 10) for index in range(8)],
             enqueue_midi=lambda track, message, generation=None:
                 self.events.append((self.now, track, message, generation)),
@@ -183,6 +184,36 @@ class SequencerTimingTests(unittest.TestCase):
         self.assertEqual(self.ons(), [(0, 60), (0.75, 64)])
         self.tick(0.76)
         self.assertEqual(len(self.ons()), 2)
+
+    def test_stopped_output_skips_elapsed_gates_and_resumes_on_next_step(self):
+        self.seq._host.engine.running = False
+        self.bank(0, ["C4", "E4", "G4", "C5"])
+        self.timeline.start()
+        for when in (0, 0.5, 1, 1.5, 2, 2.5):
+            self.tick(when)
+        self.seq._host.engine.running = True
+        self.tick(2.6)  # The second step already passed without output.
+        self.assertEqual(self.events, [])
+        self.tick(3)
+        self.tick(3.46)
+        self.assertEqual(self.ons(), [(3, 67)])
+        self.assertEqual(self.offs(), [(3.46, 67)])
+
+    def test_output_loss_releases_only_live_gates_once(self):
+        self.bank(0, ["C4", "E4", "G4", "C5"])
+        self.timeline.start()
+        self.tick()
+        engine = self.seq._host.engine
+        engine.running = False
+        engine.tracks[0].generation = 99
+        for when in (0.1, 0.5, 1, 1.2):
+            self.tick(when)
+        engine.running = True
+        self.tick(1.3)
+        self.tick(1.5)
+        self.assertEqual(self.ons(), [(0, 60), (1.5, 72)])
+        self.assertEqual(self.offs(), [(0.1, 60)])
+        self.assertEqual([generation for _, _, _, generation in self.events], [10, 10, 99])
 
     def test_stop_silences_held_note_continue_resumes_without_retrigger(self):
         self.bank(0, ["C4", "E4", "G4", "C5"])
