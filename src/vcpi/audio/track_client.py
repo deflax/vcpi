@@ -8,14 +8,14 @@ import tempfile
 import threading
 import time
 from collections import deque
+from contextlib import ExitStack
 
 from vcpi.audio_state import apply_deck_status
 from vcpi.deck_bank import encode_deck_message
 from vcpi.models import InstrumentTrack, NUM_TRACKS
-from vcpi.native_output import output_destination
 from vcpi.state_transport import encode_native_message, receive_frame
 
-from .protocol import FrameExchange, FrameTransferError, SLOW_OPERATIONS
+from .protocol import FrameExchange, FrameTransferError, SLOW_OPERATIONS, _SpawnFd
 from .track_owner import _track_owner
 from .track_protocol import (
     CONTROL_LIMIT, PARAMETER_TIMEOUT, RENDER_TIMEOUT, REQUEST_TIMEOUT,
@@ -60,32 +60,38 @@ class TrackWorker:
         self._closed = False
         self._rpc_active = False
         context = mp.get_context("spawn")
-        descriptor, self.transport_path = tempfile.mkstemp(prefix="vcpi-track-", suffix=".mmap")
-        os.close(descriptor)
-        try:
-            from .backend import require_native
+        from .backend import require_native
 
+        with ExitStack() as setup:
+            descriptor, self.transport_path = tempfile.mkstemp(prefix="vcpi-track-", suffix=".mmap")
+            self.transport = None
+            setup.callback(self._release_transport)
+            os.close(descriptor)
             self.transport = require_native().Transport(self.transport_path, buffer_size, True)
-        except BaseException:
-            os.unlink(self.transport_path)
-            raise
-        self._control, child_control = context.Pipe(duplex=True)
-        child_lifeline, self._lifeline = context.Pipe(duplex=False)
-        self._status, child_status = (context.Pipe(duplex=False) if operation == "load_deck"
-                                      else (None, None))
-        self._process = context.Process(
-            target=_track_owner,
-            args=(sample_rate, buffer_size, track_index, operation,
-                  {} if operation == "load_deck" else arguments,
-                  self.transport_path, child_control, child_lifeline,
-                  output_destination(), child_status),
-            name=f"vcpi-track-{track_index + 1}", daemon=False,
-        )
-        self._io_thread = FrameExchange(self._control, CONTROL_LIMIT, STATE_LIMIT,
-                                        f"vcpi-track-io-{track_index + 1}")
-        self._status_thread = None
-        try:
+
+            def pipe(duplex):
+                ends = context.Pipe(duplex=duplex)
+                for connection in ends:
+                    setup.callback(connection.close)
+                return ends
+
+            self._control, child_control = pipe(True)
+            child_lifeline, self._lifeline = pipe(False)
+            self._status, child_status = pipe(False) if operation == "load_deck" else (None, None)
+            self._process = context.Process(
+                target=_track_owner,
+                args=(sample_rate, buffer_size, track_index, operation,
+                      {} if operation == "load_deck" else arguments,
+                      self.transport_path, child_control, child_lifeline,
+                      _SpawnFd(), child_status),
+                name=f"vcpi-track-{track_index + 1}", daemon=False,
+            )
+            self._io_thread = FrameExchange(self._control, CONTROL_LIMIT, STATE_LIMIT,
+                                            f"vcpi-track-io-{track_index + 1}")
+            self._status_thread = None
             self._process.start()
+            setup.pop_all()  # From here, shutdown must reap the child before unmapping.
+        try:
             child_control.close()
             child_lifeline.close()
             self._io_thread.start()
@@ -297,6 +303,12 @@ class TrackWorker:
             self._status.close()
         if self._io_thread.is_alive():
             self._io_thread.join(SHUTDOWN_TIMEOUT)
+        self._release_transport()
+        if self.track is not None and self.track.render_owner is self:
+            # Retired tracks must not retain a worker/track reference cycle.
+            self.track.render_owner = None
+
+    def _release_transport(self):
         if hasattr(self.transport, "close"):
             self.transport.close()
         self.transport = None
@@ -304,6 +316,3 @@ class TrackWorker:
             os.unlink(self.transport_path)
         except FileNotFoundError:
             pass
-        if self.track is not None and self.track.render_owner is self:
-            # Retired tracks must not retain a worker/track reference cycle.
-            self.track.render_owner = None

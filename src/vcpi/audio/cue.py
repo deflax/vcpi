@@ -6,7 +6,6 @@ from dataclasses import dataclass, replace
 import json
 import logging
 import multiprocessing as mp
-from multiprocessing.reduction import DupFd
 import os
 from pathlib import Path
 import signal
@@ -14,7 +13,8 @@ import tempfile
 import threading
 from typing import Literal
 
-from vcpi.native_output import native_output, output_destination
+from vcpi.native_output import native_output
+from .protocol import _SpawnFd
 from .routes import AudioRoute
 
 logger = logging.getLogger(__name__)
@@ -99,23 +99,6 @@ def _report_error(pipe, error):
         pipe.send_bytes(message[:_MESSAGE_LIMIT].encode('utf-8', 'replace')[:_MESSAGE_LIMIT])
     except OSError:
         pass  # Parent has closed the endpoint.
-
-
-class _SpawnFd:
-    """Pass the FD at spawn, not through an outstanding resource-sharer ticket.
-
-    A driver child may be killed before Python can redeem such a ticket.
-    """
-
-    def __init__(self, fd=None):
-        self.fd = fd
-
-    def __reduce__(self):
-        handle = output_destination() if self.fd is None else DupFd(self.fd)
-        return _SpawnFd, (handle,)
-
-    def detach(self):
-        return self.fd.detach()
 
 
 def _reap(process):

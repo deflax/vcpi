@@ -672,6 +672,29 @@ class PartialFrameTests(unittest.TestCase):
         engine.shutdown()
         self.assertFalse(any(t.is_alive() for t in engine._threads))
 
+    def test_track_setup_failure_releases_transport_and_partial_pipes(self):
+        context = mp.get_context("spawn")
+        for failure in ("pipe", "output"):
+            with self.subTest(failure=failure):
+                opened = []
+
+                def pipe(duplex):
+                    if failure == "pipe" and len(opened) == 4:
+                        raise OSError("no descriptors")
+                    ends = mp.Pipe(duplex)
+                    opened.extend(ends)
+                    return ends
+
+                with patch("vcpi.audio.backend.require_native") as backend, \
+                     patch.object(context, "Pipe", side_effect=pipe), \
+                     patch("vcpi.audio.protocol.output_destination", side_effect=OSError("no descriptors")):
+                    with self.assertRaisesRegex(OSError, "no descriptors"):
+                        TrackWorker(44100, 64, 0, "load_deck", {"catalog": "{}"})
+                transport = backend.return_value.Transport
+                self.assertFalse(Path(transport.call_args.args[0]).exists())
+                transport.return_value.close.assert_called_once()
+                self.assertTrue(all(connection.closed for connection in opened))
+
     def test_stall_timer_counts_only_outstanding_render_time(self):
         with patch("vcpi.audio.track_client._track_owner", _partial_status), \
              patch("vcpi.audio.backend.require_native"):

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from multiprocessing.reduction import DupFd
 import pickle
 import queue
 import threading
 import time
 
 from vcpi.models import NUM_TRACKS
+from vcpi.native_output import output_destination
 from vcpi.state_transport import receive_frame, send_frame
 
 from .track_protocol import PARAMETER_TIMEOUT, REQUEST_TIMEOUT, SHUTDOWN_TIMEOUT
@@ -69,6 +71,23 @@ def _encode(message, limit):
     if len(data) > limit:
         raise BufferError(f"audio protocol message exceeds {limit} bytes")
     return data
+
+
+class _SpawnFd:
+    """Pass the FD at spawn, not through an outstanding resource-sharer ticket.
+
+    A driver child may be killed before Python can redeem such a ticket.
+    """
+
+    def __init__(self, fd=None):
+        self.fd = fd
+
+    def __reduce__(self):
+        handle = output_destination() if self.fd is None else DupFd(self.fd)
+        return _SpawnFd, (handle,)
+
+    def detach(self):
+        return self.fd.detach()
 
 
 class FrameTransferError(RuntimeError):
