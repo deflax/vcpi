@@ -549,7 +549,7 @@ class ScreenDashboardTests(unittest.TestCase):
             pages = ScreenPages()
             tracks = [deck("both", 2), deck("both", 1)]
             host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
-                                                   engine=SimpleNamespace(tracks=tracks),
+                                                   engine=SimpleNamespace(tracks=tracks), channel_map={},
                                                    timeline=MusicalTimeline(LinkSync())))
             host.midi = SimpleNamespace(xonek2=XoneK2Controller(host.engine, host.timeline, host.track_focus, pages))
             track_display = SvgDashboard()
@@ -642,8 +642,9 @@ class ScreenDashboardTests(unittest.TestCase):
         parameter = ParameterSnapshot(label="Filter Cutoff", string_value="240 Hz")
         synth = PluginSnapshot(12, parameters={"cutoff": parameter}, values={"cutoff": 240.0})
         track = InstrumentTrack("Bass", "bass.pd", synth, midi_channels={0, 5}, source_type="pd", generation=3)
+        routes = {0: 1, 5: 1}
         host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus,
-                                               engine=SimpleNamespace(tracks=[None, track])))
+                                               engine=SimpleNamespace(tracks=[None, track]), channel_map=routes))
         pages.enable_follow()
         pages.activity("track", 1, SourceControl(3, "cutoff"))
         before = screen_state(host)
@@ -661,6 +662,8 @@ class ScreenDashboardTests(unittest.TestCase):
 
         pages.select("track")
         self.assertEqual(screen_state(host), TrackState(1, "Empty track", "NO SOURCE"))
+        routes.update({15: 0, 2: 0})
+        self.assertEqual(screen_state(host), TrackState(1, "Empty track", "NO SOURCE", "3, 16"))
         focus.select(1)
         self.assertEqual(screen_state(host), after)
         track.generation += 1

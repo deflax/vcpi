@@ -84,7 +84,7 @@ class ScreenSvgTests(unittest.TestCase):
     def test_resource_only_changes_refresh_a_stationary_page_at_the_threshold(self):
         pages = ScreenPages()
         pages.select("track")
-        host = SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
+        host = SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(), channel_map={},
                                engine=SimpleNamespace(tracks=(None,), underruns=0))
         sampler = ScreenSampler(host)
         dashboard = SvgDashboard()

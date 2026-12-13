@@ -320,9 +320,10 @@ def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
 
 def _track_state(host: VcpiCore, index: int, control: SourceControl | None) -> TrackState:
     track = host.engine.tracks[index]
+    channel_map = host.channel_map
+    midi = ", ".join(str(ch + 1) for ch in range(16) if channel_map.get(ch) == index)
     if track is None:
-        return TrackState(index + 1, "Empty track", "NO SOURCE")
-    midi = ", ".join(str(channel + 1) for channel in sorted(track.midi_channels))
+        return TrackState(index + 1, "Empty track", "NO SOURCE", midi)
     if track.source_type == "deck":
         return TrackState(index + 1, current_song_label(track.deck, "No song loaded"), "DECK", midi)
     name = " ".join(track.name.split())
