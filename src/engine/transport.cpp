@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <new>
 #include <stdexcept>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <thread>
 #include <sys/stat.h>
@@ -69,14 +70,21 @@ Transport::Transport(const std::string& filePath, int size, bool create) : path(
     // creator's immutable shared selection, never their own environment.
     const auto mode = create ? startupWakeupMode() : WakeupMode::poll;
     mappedBytes = sizeof(SharedHeader) + handoffCells * static_cast<std::size_t>(frames) * 2 * sizeof(float);
-    const auto descriptor = ::open(path.c_str(), O_RDWR | (create ? O_CREAT : 0), S_IRUSR | S_IWUSR);
+    const auto descriptor = ::open(path.c_str(), O_RDWR | O_CLOEXEC | (create ? O_CREAT : 0), S_IRUSR | S_IWUSR);
     if (descriptor < 0) throw systemError("open audio transport");
     try {
-        if (create) reserveMapping(descriptor, static_cast<off_t>(mappedBytes), "Reserve audio transport");
+        // The owner may pass an empty mkstemp file. Serialize the empty-file
+        // check with allocation so even simultaneous creators cannot both win.
+        if (create && ::flock(descriptor, LOCK_EX | LOCK_NB) != 0)
+            throw systemError("lock audio transport");
         struct stat status{};
         if (::fstat(descriptor, &status) != 0) throw systemError("stat audio transport");
-        if (status.st_size != static_cast<off_t>(mappedBytes))
+        if (!S_ISREG(status.st_mode) || status.st_size != (create ? 0 : static_cast<off_t>(mappedBytes)))
             throw std::invalid_argument("Audio transport layout/size mismatch");
+        if (create) {
+            reserveMapping(descriptor, static_cast<off_t>(mappedBytes), "Reserve audio transport");
+            if (::flock(descriptor, LOCK_UN) != 0) throw systemError("unlock audio transport");
+        }
         mapping = ::mmap(nullptr, mappedBytes, PROT_READ | PROT_WRITE, MAP_SHARED, descriptor, 0);
         if (mapping == MAP_FAILED) throw systemError("map audio transport");
     } catch (...) {

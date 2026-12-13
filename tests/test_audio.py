@@ -68,7 +68,8 @@ class NativeAudioTests(unittest.TestCase):
 
     def track(self, index, *, trim_db=0):
         plugin = self.plugin()
-        transport = self.backend.Transport(str(self.root / f"track-{index}.mmap"), 64, True)
+        path = self.root / f"track-{index}-{len(self.runners)}.mmap"
+        transport = self.backend.Transport(str(path), 64, True)
         runner = self.backend.TrackRunner(transport, plugin.native, 44100, 64)
         self.runners.append((index, runner, transport))
         # Settle the deck's click-prevention ramp before testing mixer values.
@@ -91,6 +92,22 @@ class NativeAudioTests(unittest.TestCase):
                     self.fail("native track failed to finish offline block")
                 time.sleep(0.001)
         return result
+
+    def test_recreating_transport_cannot_reset_live_renderer_or_queue(self):
+        fd, path = tempfile.mkstemp(dir=self.root)
+        os.close(fd)
+        transport = self.backend.Transport(path, 64, True)
+        runner = self.backend.TrackRunner(transport, self.plugin().native, 44100, 64)
+        self.addCleanup(runner.shutdown)
+        transport.send_midi(bytes((0x90, 60, 100)))
+        for frames in (64, 128):
+            with self.subTest(frames=frames), self.assertRaises(ValueError):
+                self.backend.Transport(path, frames, True)
+        peer = self.backend.Transport(path, 64, False)
+        self.assertEqual(peer.stats()["renderer_pid"], os.getpid())
+        self.assertEqual(peer.stats()["midi_pending"], 1)
+        runner.render_once()
+        self.assertEqual(peer.stats()["midi_consumed"], 1)
 
     def test_first_block_silent_then_stereo_deck_audio(self):
         self.track(0)
