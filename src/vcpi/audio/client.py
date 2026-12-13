@@ -285,6 +285,14 @@ class RemoteAudioEngine:
                     if receipt is not None:
                         track = self.tracks[index]
                         receipt.applied = applied and track is not None and track.generation == generation
+                elif kind == "deck_jump" and notify_jump is not None:
+                    # Superseding state does not supersede feedback for the same deck.
+                    _, index, generation, _ = update
+                    track = self.tracks[index]
+                    if track is not None and track.generation == generation:
+                        if jumps is None:
+                            jumps = []
+                        jumps.append(update)
                 elif epoch == self._epoch:
                     if kind == "parameter":
                         _, index, fx_index, name, value, raw, display = update
