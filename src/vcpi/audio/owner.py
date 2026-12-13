@@ -118,6 +118,9 @@ class _OwnerRuntime:
             self.engine.enqueue_master_gain(payload)
         elif kind == "cue":
             self.engine.set_cue(*payload)
+            # Each update waits for the callback. Publish its progress before
+            # handling another input; a batch can exceed the watchdog window.
+            self.engine.refresh_health()
         else:
             raise ValueError(f"unknown audio input kind: {kind}")
 

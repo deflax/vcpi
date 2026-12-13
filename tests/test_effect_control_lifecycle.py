@@ -124,6 +124,25 @@ class EffectControlLifecycleTests(unittest.TestCase):
             track.name, track.path, track.plugin, effects=track.effects,
             source_type=track.source_type, generation=track.generation)
 
+    def test_cue_burst_keeps_watchdog_callback_counter_fresh(self):
+        self.output.health_buffer = [0.0] * 9
+        observed = []
+        callbacks = 0
+
+        def set_cue(*_):
+            nonlocal callbacks
+            observed.append(int(self.output.health_buffer[4]))
+            callbacks += 1
+
+        def stats():
+            return {"running": True, "callback_count": callbacks, "realtime": {}}
+
+        for i in range(64):
+            self.client.enqueue_cue(0, i % 2, 0)
+        with patch.object(self.output, "_native", SimpleNamespace(set_cue=set_cue, stats=stats)):
+            self.apply_inputs()
+        self.assertEqual(observed, list(range(64)))
+
     def test_request_barrier_leaves_newer_controls_for_the_next_dispatch(self):
         self.rotary(8, 127)
         self.runtime.receive_input()
