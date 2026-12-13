@@ -8,6 +8,7 @@ from vcpi.processes import render_processes
 from vcpi.presentation.signal_flow import build_flow_snapshot, render_flow_snapshot
 from vcpi.presentation.show_request import parse_show
 from vcpi.presentation.status import format_realtime, render_status
+from vcpi.presentation.terminal_text import terminal_literal
 
 from .help import HELP_TOPICS
 
@@ -35,8 +36,12 @@ def _live_audio(ctx):
         ctx.emit(f"  Live audio diagnostics unavailable: {error}")
         return
     output = diagnosis["output"]
-    ctx.emit(f"  Output: backend={output['backend_label']} | running={output['running']} "
-             f"| master gain={output['master_gain']:.3f}")
+    # Native stats retain the previous endpoint after the stream stops.
+    device = (f"index={output['output_index']} | name={output['output_name'] or 'unknown'}"
+              if output["running"] else "closed")
+    ctx.emit(terminal_literal(
+        f"  Output: backend={output['backend_label']} | running={output['running']} "
+        f"| primary device: {device} | master gain={output['master_gain']:.3f}"))
     ctx.emit(f"  Output realtime: {format_realtime(output['realtime'])}")
     ctx.emit(f"  Callbacks={output['callback_count']} | render errors={output['render_errors']} "
              f"| underruns={output['underruns']} | deadline misses={output['deadline_misses']}")

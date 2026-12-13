@@ -281,6 +281,26 @@ class FlowTests(unittest.TestCase):
                 rows = {row[0]: row[1] for row in self.rows("track1")}
                 self.assertEqual(rows["Grid BPM"], expected)
 
+    def test_show_audio_identifies_live_primary_device_even_with_only_cue_open(self):
+        self.host.outputs.master_route = None
+        self.host.outputs.cue.snapshot = lambda: CueStatus(route=AudioRoute("Phones", "ALSA"))
+        stats = dict(running=True, output_index=7, output_name="USB Phones", backend_label="ALSA",
+                     master_gain=1.0, realtime={}, callback_count=10, render_errors=0,
+                     underruns=0, deadline_misses=0, output_peak=0.0)
+        self.engine.request = Mock(return_value={"output": stats, "tracks": []})
+        for running in (True, False):
+            with self.subTest(running=running):
+                stats["running"] = running
+                output = io.StringIO()
+                HostCLI(self.host, stdout=output, owns_host=False).onecmd("show audio")
+                line = next(line for line in output.getvalue().splitlines() if "Output: backend=" in line)
+                self.assertIn(f"backend=ALSA | running={running}", line)
+                if running:
+                    self.assertIn("index=7 | name=USB Phones", line)
+                else:
+                    self.assertIn("primary device: closed", line)
+                    self.assertNotIn("USB Phones", line)
+
     def test_show_deck_reads_cached_state_and_full_paths_are_opt_in(self):
         self.track.source_type = "deck"
         self.track.path = "session:previous"
