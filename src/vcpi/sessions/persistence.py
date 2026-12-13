@@ -59,8 +59,13 @@ def _make_directory(path: Path):
 def save(host: VcpiCore, path: Optional[Path] = None):
     """Capture the current session and durably replace its JSON file."""
     path = Path(path) if path else DEFAULT_SESSION_PATH
-    host.engine.sync_state()
-    data = _snapshot(host)
+    native_states = host.engine.sync_state()
+    try:
+        data = _snapshot(host, native_states)
+    finally:
+        # A failed snapshot can leave unconsumed chunks in its traceback.
+        if native_states is not None:
+            native_states.clear()
     destination = path.resolve()
     _make_directory(destination.parent)
     temporary = None

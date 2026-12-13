@@ -18,7 +18,7 @@ from vcpi.logging_setup import configure_logging, set_log_level
 from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS
 from vcpi.native_output import native_output
 from vcpi.state_transport import (
-    encode_native_message, receive_frame, send_frame, validate_native_message,
+    NativeStateBudget, encode_native_message, receive_frame, send_frame, validate_native_message,
 )
 
 from .protocol import (
@@ -799,9 +799,13 @@ class _OwnerRuntime:
                 self.engine.flush_controls()
                 self._await_checkpoint_midi()
             try:
+                budget = NativeStateBudget()
                 for index, track in enumerate(self.engine.tracks):
                     if track is not None:
-                        self.track_request(index, "sync_state")
+                        self.track_request(index, "sync_state", state_limit=budget.remaining)
+                        budget.add_plugin(track.plugin)
+                        for effect in track.effects:
+                            budget.add_plugin(effect)
                 if not self.engine.master_effects:
                     return self.state_reply(capture_native_state=True)
                 if self.engine.running:

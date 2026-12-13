@@ -12,24 +12,24 @@ if TYPE_CHECKING:
 SESSION_VERSION = 4
 
 
-def _saved_effect(plugin) -> dict:
+def _saved_effect(plugin, native_states=None) -> dict:
     return {
         "path": plugin.path_to_plugin_file,
         "name": plugin.display_label or None,
-        "native_state": _saved_plugin_state(plugin),
+        "native_state": _saved_plugin_state(plugin, native_states),
     }
 
 
-def snapshot(host: VcpiCore) -> dict:
-    """Copy one coherent cached state; never inspect a live native plugin."""
+def snapshot(host: VcpiCore, native_states: dict[int, bytes] | None = None) -> dict:
+    """Copy coherent cached metadata, consuming any detached checkpoint chunks."""
     # The sequencer can acquire the engine lock when reporting an owner failure.
     sequences = host.sequencer.snapshot()
     bpm = host.timeline.bpm
     with host.engine.state_lock:
-        return _snapshot_cached(host, sequences, bpm)
+        return _snapshot_cached(host, sequences, bpm, native_states)
 
 
-def _snapshot_cached(host: VcpiCore, sequences, bpm: float) -> dict:
+def _snapshot_cached(host: VcpiCore, sequences, bpm: float, native_states) -> dict:
     """Capture the full restorable state of the host as a plain dict."""
     tracks_data = []
     for track in host.engine.tracks:
@@ -48,7 +48,7 @@ def _snapshot_cached(host: VcpiCore, sequences, bpm: float) -> dict:
             "eq_low": track.eq_low,
             "eq_mid": track.eq_mid,
             "eq_high": track.eq_high,
-            "effects": [_saved_effect(fx) for fx in track.effects],
+            "effects": [_saved_effect(fx, native_states) for fx in track.effects],
         }
         if track.source_type == "deck":
             status = track.deck
@@ -82,7 +82,7 @@ def _snapshot_cached(host: VcpiCore, sequences, bpm: float) -> dict:
                 "song_states": song_states,
             }
         else:
-            track_entry["native_state"] = _saved_plugin_state(track.plugin)
+            track_entry["native_state"] = _saved_plugin_state(track.plugin, native_states)
         if track.source_type == "vcv" and track.vcv_patch_path:
             track_entry["vcv_patch_path"] = track.vcv_patch_path
         if track.source_type == "pd" and track.pd_patch_path:
@@ -123,7 +123,7 @@ def _snapshot_cached(host: VcpiCore, sequences, bpm: float) -> dict:
                           "armed": cue.preferred_armed, "level": cue.level, "mix": cue.mix},
         "routing": routing,
         "tracks": tracks_data,
-        "master_effects": [_saved_effect(fx) for fx in host.engine.master_effects],
+        "master_effects": [_saved_effect(fx, native_states) for fx in host.engine.master_effects],
         "connections": connections,
         "sequences": sequences,
     }

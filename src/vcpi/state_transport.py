@@ -5,6 +5,7 @@ separate finite native-state allowance; deck construction validates its own
 smaller catalog budget before reusing framing. Each pipe frame stays bounded.
 """
 
+import io
 import pickle
 from dataclasses import replace
 
@@ -24,20 +25,57 @@ def validate_native_state(state):
     return state
 
 
+class NativeStateBudget:
+    """Charge opaque chunks as they arrive, before capturing the next plugin."""
+
+    def __init__(self, remaining=None):
+        self.remaining = (NATIVE_MESSAGE_LIMIT if remaining is None
+                          else min(remaining, NATIVE_MESSAGE_LIMIT))
+
+    def add_state(self, state):
+        self.remaining -= len(validate_native_state(state))
+        # A nonempty envelope must still fit, even before counting its metadata.
+        if self.remaining <= 0:
+            raise ValueError(f"native state message exceeds {NATIVE_MESSAGE_LIMIT} bytes")
+
+    def add_plugin(self, plugin):
+        if plugin.native_state is not None:
+            self.add_state(plugin.native_state)
+
+
+class _BoundedWriter:
+    """Count metadata without retaining it; bound the final pickle including framing."""
+
+    def __init__(self, limit, label, output=None):
+        self.limit = limit
+        self.label = label
+        self.output = output
+        self.size = 0
+
+    def write(self, data):
+        self.size += len(data)
+        if self.size > self.limit:
+            raise ValueError(f"native state {self.label} exceeds {self.limit} bytes")
+        if self.output is not None:
+            self.output.write(data)
+
+
 def validate_native_message(message, ordinary_limit):
     """Keep native bytes separate from the ordinary metadata safety budget."""
+    budget = NativeStateBudget()
     metadata = dict(message)
     if message.get("operation") == "load_plugin_state":
         arguments = dict(message["arguments"])
-        validate_native_state(arguments["state"])
+        budget.add_state(arguments["state"])
         arguments["state"] = None
         metadata["arguments"] = arguments
     elif "state" in message:
         state = dict(message["state"])
 
         def strip(plugin):
-            if plugin.native_state is not None:
-                validate_native_state(plugin.native_state)
+            if plugin.native_state is None:
+                return plugin
+            budget.add_plugin(plugin)
             return replace(plugin, native_state=None)
 
         # Track-owner replies contain one track record, audio-owner replies all.
@@ -55,16 +93,18 @@ def validate_native_message(message, ordinary_limit):
         metadata["state"] = state
     else:
         raise ValueError("native state transfer requires an explicit capture/load envelope")
-    if len(pickle.dumps(metadata, protocol=pickle.HIGHEST_PROTOCOL)) > ordinary_limit:
-        raise ValueError(f"native state metadata exceeds {ordinary_limit} bytes")
+    counter = _BoundedWriter(ordinary_limit, "metadata")
+    pickle.dump(metadata, counter, protocol=pickle.HIGHEST_PROTOCOL)
+    if counter.size > budget.remaining:
+        raise ValueError(f"native state message exceeds {NATIVE_MESSAGE_LIMIT} bytes")
 
 
 def encode_native_message(message, ordinary_limit):
     validate_native_message(message, ordinary_limit)
-    data = pickle.dumps(message, protocol=pickle.HIGHEST_PROTOCOL)
-    if len(data) > NATIVE_MESSAGE_LIMIT:
-        raise ValueError(f"native state message exceeds {NATIVE_MESSAGE_LIMIT} bytes")
-    return data
+    buffer = io.BytesIO()
+    writer = _BoundedWriter(NATIVE_MESSAGE_LIMIT, "message", buffer)
+    pickle.dump(message, writer, protocol=pickle.HIGHEST_PROTOCOL)
+    return buffer.getvalue()
 
 
 def send_frame(connection, data, ordinary_limit):

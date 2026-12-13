@@ -1,5 +1,6 @@
 """Exercise incomplete IPC frames without native plugins or audio hardware."""
 
+import base64
 import json
 import multiprocessing as mp
 import os
@@ -8,9 +9,11 @@ from multiprocessing.reduction import DupFd
 import pickle
 import signal
 import struct
+import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -19,9 +22,12 @@ from vcpi.audio.control import AudioEngine
 from vcpi.audio.owner import _OwnerRuntime, _audio_owner
 from vcpi.audio.protocol import AudioProcessError, owner_timeout
 from vcpi.audio.track_client import TrackWorker
+from vcpi.audio.track_owner import _execute
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.benchmark import snapshot_issues
+from vcpi.host import VcpiCore
 from vcpi.models import InstrumentTrack, NUM_TRACKS
+from vcpi.state_transport import encode_native_message, validate_native_message
 
 
 def _state():
@@ -269,7 +275,7 @@ class OwnerRuntimeTests(unittest.TestCase):
         track = InstrumentTrack("instrument", "", PluginSnapshot(1), source_type="vcv")
         captures = []
 
-        def capture(operation, *, wait_hook):
+        def capture(operation, *, wait_hook, state_limit):
             captures.append(stats["midi_consumed"])
             return {}
 
@@ -315,6 +321,61 @@ class OwnerRuntimeTests(unittest.TestCase):
         self.assertEqual(list(engine._midi_queue), [(0, message)])
         self.assertEqual(captures, [0])
 
+    def test_checkpoint_stops_inside_the_track_that_exhausts_the_budget(self):
+        runtime = self.runtime
+        self.device.stats.return_value["running"] = False
+        runtime.engine.refresh_health()
+        captured = []
+
+        def plugin(name):
+            def read():
+                captured.append(name)
+                return b"1234"
+
+            return SimpleNamespace(get_state=read)
+
+        def worker(index):
+            native = InstrumentTrack("instrument", "", plugin(f"source {index}"), source_type="vcv",
+                                     effects=[plugin(f"insert {index}"), plugin(f"last {index}")])
+            owner = SimpleNamespace(engine=SimpleNamespace(tracks={index: native}, _applied_updates=[]))
+            track = InstrumentTrack("instrument", "", PluginSnapshot(index), source_type="vcv")
+
+            def request(operation, *, wait_hook, **arguments):
+                reply = _execute(owner, index, operation, arguments)
+                track.plugin = reply["state"]["plugin"]
+                track.effects = reply["state"]["effects"]
+                return reply
+
+            track.render_owner = SimpleNamespace(track=track, request=request)
+            return track
+
+        runtime.engine.tracks[:3] = [worker(i) for i in range(3)]
+        runtime.engine.master_effects = [plugin("master")]
+        with patch("vcpi.state_transport.NATIVE_MESSAGE_LIMIT", 18):
+            with self.assertRaisesRegex(ValueError, "native state message exceeds"):
+                runtime.execute("sync_state", {})
+        self.assertEqual(captured, ["source 0", "insert 0", "last 0", "source 1", "insert 1"])
+        first = runtime.engine.tracks[0]
+        for snapshot in (first.plugin, *first.effects):
+            self.assertIsNone(snapshot.native_state)
+
+    def test_native_validation_counts_chunks_and_metadata_before_encoding(self):
+        chunk = b"x" * 2048
+        message = {"state": {"plugin": PluginSnapshot(1, native_state=chunk),
+                             "effects": [PluginSnapshot(2, native_state=chunk)]}}
+        # Pickle memoizes equal references; both chunks still cost memory on save.
+        with patch("vcpi.state_transport.NATIVE_MESSAGE_LIMIT", 4100):
+            with self.assertRaisesRegex(ValueError, "native state message exceeds"):
+                validate_native_message(message, 4096)
+
+    def test_native_framing_must_fit_the_last_bytes_of_the_budget(self):
+        message = {"operation": "load_plugin_state", "arguments": {"state": b"x" * 70000}}
+        data = encode_native_message(message, 4096)
+        self.assertEqual(pickle.loads(data), message)
+        with patch("vcpi.state_transport.NATIVE_MESSAGE_LIMIT", len(data) - 1):
+            with self.assertRaisesRegex(ValueError, "native state message exceeds"):
+                encode_native_message(message, 4096)
+
     def test_checkpoint_chunks_do_not_stay_in_owner_caches(self):
         runtime = self.runtime
         self.device.stats.return_value["running"] = False
@@ -323,7 +384,7 @@ class OwnerRuntimeTests(unittest.TestCase):
         track = InstrumentTrack("instrument", "", PluginSnapshot(1), source_type="vcv",
                                 effects=[PluginSnapshot(2)])
 
-        def capture(operation, *, wait_hook):
+        def capture(operation, *, wait_hook, state_limit):
             track.plugin.native_state = b"instrument"
             track.effects[0].native_state = b"insert"
             return {}
@@ -341,6 +402,12 @@ class OwnerRuntimeTests(unittest.TestCase):
                 runtime.execute("sync_state", {})
         for plugin in (track.plugin, track.effects[0], runtime.master_snapshots[0]):
             self.assertIsNone(plugin.native_state)
+        later = Mock(return_value=b"later")
+        runtime.engine.master_effects.append(SimpleNamespace(get_state=later))
+        with patch("vcpi.state_transport.NATIVE_MESSAGE_LIMIT", 20):
+            with self.assertRaisesRegex(ValueError, "native state message exceeds"):
+                runtime.execute("sync_state", {})
+        later.assert_not_called()
 
     def test_deck_recovery_preserves_mixer_at_native_attachment(self):
         runtime = self.runtime
@@ -502,6 +569,27 @@ class OwnerDispatchTests(unittest.TestCase):
         engine.request("load_effect", path="small")
         self.assertEqual([fx.name for fx in engine.master_effects], ["original", "small"])
         self.assertEqual(engine.master_effects[0].token, token)
+
+    def test_checkpoint_bytes_are_not_published_or_retained_after_save_failure(self):
+        engine = self.engine
+        engine.request("load_effect", path="echo")
+        published = []
+        engine.add_state_listener(lambda _: published.append(engine.master_effects[0].native_state))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session.json"
+            with patch("vcpi.host.RemoteAudioEngine", return_value=engine), \
+                 patch("vcpi.host.MidiPorts.start_monitor"):
+                host = VcpiCore(session_path=str(path))
+            self.addCleanup(host.shutdown, save=False)
+            host.save_session()
+            saved = json.loads(path.read_text())
+            self.assertEqual(base64.b64decode(saved["master_effects"][0]["native_state"]), b"x")
+            self.assertIsNone(engine.master_effects[0].native_state)
+            with patch.object(host.sequencer, "snapshot", side_effect=ValueError("capture failed")):
+                with self.assertRaisesRegex(ValueError, "capture failed"):
+                    host.save_session()
+            self.assertIsNone(engine.master_effects[0].native_state)
+            self.assertEqual(published, [None, None])
 
     def test_rejected_native_capture_keeps_updates_and_later_snapshots_usable(self):
         engine = self.engine

@@ -15,7 +15,7 @@ from itertools import islice
 from multiprocessing.connection import wait as wait_connections
 from weakref import WeakValueDictionary
 
-from vcpi.audio_state import TrackSnapshot, apply_deck_status, hydrate_tracks
+from vcpi.audio_state import TrackSnapshot, apply_deck_status, detach_native_state, hydrate_tracks
 from vcpi.deck_bank import encode_deck_message, read_song_labels
 from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS, SourceControl
 from vcpi.native_output import output_destination
@@ -516,6 +516,8 @@ class RemoteAudioEngine:
                    if operation in {"load_deck", "update_deck_catalog"} else _encode(request, CONTROL_LIMIT))
         reply = self._transfer(message, operation, deadline)
         if "state" in reply:
+            if operation == "sync_state":
+                reply["result"] = detach_native_state(reply["state"])
             loaded_deck = (arguments["track_index"] if reply.get("ok")
                            and operation in {"load_deck", "update_deck_catalog"} else None)
             self._apply_state(reply["state"], loaded_deck=loaded_deck)
@@ -647,8 +649,9 @@ class RemoteAudioEngine:
         """Hold a coherent control-side snapshot while copying session fields."""
         return self._state_condition
 
-    def sync_state(self):
-        self.request("sync_state")
+    def sync_state(self) -> dict[int, bytes]:
+        """Publish fresh metadata and return the checkpoint chunks to the caller only."""
+        return self.request("sync_state")
 
     def shutdown(self):
         with self._input_lock:

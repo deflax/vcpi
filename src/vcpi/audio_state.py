@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from vcpi.models import TrackFields
+from vcpi.state_transport import NativeStateBudget, validate_native_state
 
 
 PARAMETER_GROUPS = ("controls", "settings", "midi", "unused")
@@ -150,8 +151,6 @@ def capture_plugin(plugin, values, readers, *, capture_native_state=False):
         display_label=str(_attr(plugin, "_vcpi_label", "")),
     )
     if capture_native_state:
-        from vcpi.state_transport import validate_native_state
-
         state = plugin.get_state()
         snapshot.native_state = None if state is None else validate_native_state(state)
     raw_readers = {}
@@ -221,6 +220,15 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
     if engine.running and cached_master_effects is None:
         raise RuntimeError("native metadata capture requires stopped audio")
     values, readers = {}, {}
+    budget = NativeStateBudget() if capture_native_state else None
+
+    def capture(plugin):
+        snapshot = capture_plugin(plugin, values, readers, capture_native_state=capture_native_state)
+        if budget is not None:
+            # Charge the collected track chunks before reading live master FX.
+            budget.add_plugin(snapshot)
+        return snapshot
+
     tracks = []
     for index, track in enumerate(engine.tracks):
         generation = generations[index]
@@ -233,11 +241,8 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
         if engine.running and track.render_owner is None:
             raise RuntimeError("native track metadata capture requires stopped audio")
         record = {
-            "plugin": capture_plugin(track.plugin, values, readers,
-                                     capture_native_state=capture_native_state),
-            "effects": [capture_plugin(effect, values, readers,
-                                       capture_native_state=capture_native_state)
-                        for effect in track.effects],
+            "plugin": capture(track.plugin),
+            "effects": [capture(effect) for effect in track.effects],
             "midi_channels": set(track.midi_channels),
             "gain": float(track.gain),
             "muted": bool(track.muted),
@@ -253,13 +258,8 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
             if name not in record:
                 record[name] = getattr(track, name)
         tracks.append(record)
-    master_effects = (
-        [capture_plugin(effect, values, readers, capture_native_state=capture_native_state)
-         for effect in engine.master_effects]
-        if cached_master_effects is None else
-        [capture_plugin(effect, values, readers, capture_native_state=capture_native_state)
-         for effect in cached_master_effects]
-    )
+    effects = engine.master_effects if cached_master_effects is None else cached_master_effects
+    master_effects = [capture(effect) for effect in effects]
     if cached_master_effects is None:
         engine.parameter_values = values
         engine.parameter_readers = readers
@@ -278,6 +278,25 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
         "audio_devices": devices,
         "native_dependencies": {"native": backend.HAS_NATIVE},
     }
+
+
+def detach_native_state(state) -> dict[int, bytes]:
+    """Take checkpoint bytes out of a reply before publishing its live metadata."""
+    chunks = {}
+
+    def take(plugin):
+        if plugin.native_state is not None:
+            chunks[plugin.token] = plugin.native_state
+            plugin.native_state = None
+
+    for record in state["tracks"]:
+        if record is not None:
+            take(record["plugin"])
+            for effect in record["effects"]:
+                take(effect)
+    for effect in state["master_effects"]:
+        take(effect)
+    return chunks
 
 
 def hydrate_tracks(records) -> list[TrackSnapshot | None]:

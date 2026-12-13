@@ -474,6 +474,7 @@ class AudioProcessTests(unittest.TestCase):
             host.save_session()
             saved = json.loads(host.session_path.read_text())
             entry = saved["tracks"][0]
+            self.assertIsNone(host.engine.tracks[0].plugin.native_state)
             self.assertEqual(saved["version"], 4)
             self.assertNotIn("params", entry)
             main.unlink()
@@ -492,6 +493,7 @@ class AudioProcessTests(unittest.TestCase):
             self.assertEqual((track.eq_low, track.eq_mid, track.eq_high), (-12, 3, -6))
             restored.save_session()
             restored_entry = json.loads(restored.session_path.read_text())["tracks"][0]
+            self.assertIsNone(restored.engine.tracks[0].plugin.native_state)
             restored.engine.shutdown()
 
             # Render the chunk captured after the fresh-process restore. The

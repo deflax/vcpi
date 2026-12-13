@@ -8,11 +8,15 @@ import binascii
 from vcpi.state_transport import NATIVE_STATE_LIMIT, validate_native_state
 
 
-def _saved_plugin_state(plugin) -> str:
+def _saved_plugin_state(plugin, native_states=None) -> str:
     """Encode only a chunk captured by the explicit native save barrier."""
-    if plugin is None or plugin.native_state is None:
+    state = None
+    if plugin is not None:
+        state = (plugin.native_state if native_states is None
+                 else native_states.pop(plugin.token, None))
+    if state is None:
         raise RuntimeError("native plugin state was not captured; refusing parameter-only save")
-    return base64.b64encode(validate_native_state(plugin.native_state)).decode("ascii")
+    return base64.b64encode(validate_native_state(state)).decode("ascii")
 
 
 def _restore_plugin_state(host, track_index, entry, fx_index=None):

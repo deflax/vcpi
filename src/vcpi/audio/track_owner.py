@@ -16,7 +16,7 @@ from vcpi.deck_bank import encode_deck_message, encode_deck_status
 from vcpi.logging_setup import configure_logging, set_log_level
 from vcpi.native_output import native_output
 from vcpi.state_transport import (
-    encode_native_message, receive_frame, send_frame, validate_native_message,
+    NativeStateBudget, encode_native_message, receive_frame, send_frame, validate_native_message,
 )
 
 from .track_protocol import (
@@ -28,16 +28,17 @@ logger = logging.getLogger(__name__)
 _DECK_WRAP_FIELDS = (("song_wraps", "song start"), ("armed_loop_wraps", "armed loop start"))
 
 
-def _capture_native_plugin(plugin, values, readers, *, capture_native_state=False):
-    snapshot = capture_plugin(plugin, values, readers,
-                              capture_native_state=capture_native_state)
+def _capture_native_plugin(plugin, values, readers, *, budget=None):
+    snapshot = capture_plugin(plugin, values, readers, capture_native_state=budget is not None)
+    if budget is not None:
+        budget.add_plugin(snapshot)
     # Native object addresses are unique only within a process. Snapshot
     # identities must not collide with another track or the owner's master FX.
     snapshot.token = (os.getpid() << 64) | snapshot.token
     return snapshot
 
 
-def _track_state(owner, index, *, capture_native_state=False, catalog_only=False):
+def _track_state(owner, index, *, budget=None, catalog_only=False):
     track = owner.engine.tracks[index]
     values, readers = {}, {}
     if track.source_type == "deck":
@@ -46,8 +47,7 @@ def _track_state(owner, index, *, capture_native_state=False, catalog_only=False
     state = {
         "name": track.name,
         "path": track.path,
-        "plugin": _capture_native_plugin(track.plugin, values, readers,
-                                         capture_native_state=capture_native_state),
+        "plugin": _capture_native_plugin(track.plugin, values, readers, budget=budget),
         "midi_channels": set(track.midi_channels),
         "gain": float(track.gain),
         "muted": bool(track.muted),
@@ -63,8 +63,7 @@ def _track_state(owner, index, *, capture_native_state=False, catalog_only=False
     # unchanged. Do not recapture unrelated, variable-size plugin state.
     if catalog_only:
         return state
-    state["effects"] = [_capture_native_plugin(effect, values, readers,
-                                                capture_native_state=capture_native_state)
+    state["effects"] = [_capture_native_plugin(effect, values, readers, budget=budget)
                         for effect in track.effects]
     owner.engine.parameter_values = values
     owner.engine.parameter_readers = readers
@@ -136,6 +135,7 @@ def _execute(owner, index, operation, arguments):
     requested_index = arguments.pop("track_index", index)
     if requested_index != index:
         raise ValueError("control targets a different track")
+    budget = None
     if operation == "set_log_level":
         return {"ok": True, "result": set_log_level(**arguments), "updates": []}
     if operation == "set_parameter":
@@ -161,8 +161,9 @@ def _execute(owner, index, operation, arguments):
                 errors[name] = str(error)
         result = {"values": values, "errors": errors}
     elif operation == "sync_state":
+        budget = NativeStateBudget(arguments.pop("state_limit", None))
         if arguments:
-            raise TypeError("sync_state takes no arguments")
+            raise TypeError("sync_state accepts only state_limit")
         result = None
     elif operation == "deck_command":
         result = owner.engine.deck_command(index, **arguments)
@@ -195,7 +196,7 @@ def _execute(owner, index, operation, arguments):
         reply["deck"]["status_time"] = time.monotonic()
     if operation not in {"set_parameter", "set_parameters", "deck_command", "set_deck_clock"}:
         reply["state"] = _track_state(
-            owner, index, capture_native_state=operation == "sync_state",
+            owner, index, budget=budget,
             catalog_only=operation in {"update_deck_catalog", "sort_deck"})
         if operation == "load_plugin_state":
             fx_index = arguments.get("fx_index")
