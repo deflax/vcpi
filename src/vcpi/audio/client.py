@@ -588,7 +588,7 @@ class RemoteAudioEngine:
         self.request("unroute", midi_channel=midi_channel)
 
     def any_solo(self):
-        return any(track.solo for track in self.tracks if track is not None)
+        return any(track.enabled and track.solo for track in self.tracks if track is not None)
 
     def start(self, output_device=None, master_channels=(1, 2), cue_channels=None):
         self.request("start_audio", output_device=output_device,

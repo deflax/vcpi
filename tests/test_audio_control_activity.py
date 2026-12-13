@@ -34,6 +34,15 @@ class AudioControlActivityTests(unittest.TestCase):
 
         engine.on_control_activity = activity
 
+    def test_only_enabled_strips_participate_in_solo(self):
+        track = self.engine.tracks[0]
+        track.solo = True
+        track.enabled = False
+        self.assertFalse(self.engine.any_solo())
+        track.enabled = True
+        track.muted = True
+        self.assertTrue(self.engine.any_solo())
+
     def test_successful_audio_mixer_and_deck_requests(self):
         engine = self.engine
         engine.start()
