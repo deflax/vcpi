@@ -597,6 +597,27 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(ports["midi_mix_in"], "MIDI Mix")
         self.assertIsNone(ports["midi_mix_out"])
 
+    def test_reassigning_disconnected_midi_inputs_survives_restart(self):
+        self.session(connections={
+            "midi_inputs": ["Saved Keyboard", "Controls 21:0"], "midi_mix_in": "Pads",
+            "midi_mix_out": "MIDI Mix", "beatstep_in": "Keys",
+        })
+        with (patch("vcpi.sessions.restore.time", SimpleNamespace(sleep=lambda _: None)),
+              self.assertLogs("vcpi.sessions.persistence", "WARNING")):
+            host = self.boot()
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "Controls 28:0", "Pads", "Keys")):
+            host.midi.open_xonek2("input", "Pads")
+            host.midi.open_input("Keys")
+            self.assertFalse(host.midi.preferred_beatstep_input)
+            host.midi.open_beatstep("Controls 28:0")
+            host.shutdown()
+            restored = self.boot()
+            self.assertEqual(restored.midi.input_names, ["Saved Keyboard", "Keys"])
+            self.assertIsNone(restored.midi.midimix.input_port_name)
+            self.assertEqual(restored.midi.midimix.output_port_name, "MIDI Mix")
+            self.assertEqual(restored.midi.beatstep.input_port_name, "Controls 28:0")
+            self.assertEqual(restored.midi.xonek2.input_port_name, "Pads")
+
     def test_loading_session_replaces_active_and_pending_midi_ports(self):
         with self.assertLogs("vcpi.main", "WARNING"):
             host = self.boot("--midi-input", "Offline", "Live Keyboard",

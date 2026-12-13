@@ -378,6 +378,42 @@ class MidiIdentityTests(unittest.TestCase):
         ports.close_input("Keys")
         self.assertEqual(ports.preferred_inputs, ["Pads"])
 
+    def test_controller_reassignment_requires_success_and_a_unique_pending_target(self):
+        ports = self.host.midi
+        self.names[:] = ["Keys 21:0", "Keys 21:1"]
+        for name in self.names:
+            ports.open_input(name)
+        with self.assertRaisesRegex(ValueError, "generic"):
+            ports.open_mixer("input", "Keys 21:0")
+        self.names[:] = ["Keys 31:0", "Keys 21:1"]
+        ports.check_generic_inputs()
+        with patch("vcpi.midi.rtmidi.MidiIn.open_port", side_effect=OSError("busy")):
+            with self.assertRaisesRegex(OSError, "busy"):
+                ports.open_mixer("input", "Keys 31:0")
+        self.assertEqual(ports.preferred_inputs, ["Keys 21:0", "Keys 21:1"])
+        self.names.append("Keys 32:0")
+        ports.open_xonek2("input", "Keys 31:0")
+        self.assertEqual(ports.preferred_inputs, ["Keys 21:0", "Keys 21:1"])
+        ports.close_xonek2("input")
+        self.names.pop()
+        ports.open_mixer("input", "Keys 31:0")
+        self.assertEqual(ports.preferred_inputs, ["Keys 21:1"])
+        self.assertEqual(ports.input_names, ["Keys 21:1"])
+
+    def test_reassigning_controller_inputs_preserves_exact_pending_beatstep_selector(self):
+        ports = self.host.midi
+        ports.defer_beatstep("Controls 20:0")
+        self.names[:] = ["Controls 31:0"]
+        ports.open_input("Controls 31:0")
+        self.assertEqual(ports.preferred_beatstep_input, "Controls 20:0")
+        self.assertTrue(ports.beatstep_input_exact)
+        self.names.append("Controls 20:0")
+        ports.open_xonek2("input", "Controls 20:0")
+        self.assertFalse(ports.preferred_beatstep_input)
+        self.assertFalse(ports.beatstep_input_exact)
+        ports.enable_discovery()
+        self.assertIsNone(ports.beatstep.input_port_name)
+
     def test_xone_and_midi_mix_cannot_claim_each_others_inputs(self):
         self.names[:] = ["Controls 28:0", "Mix"]
         ports = self.host.midi
