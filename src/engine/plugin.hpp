@@ -42,7 +42,8 @@ public:
     void loadSavedState(const std::string& data);
     bool isEffect() const noexcept { return effect; }
     DeckStatus deckStatus() const;
-    std::optional<bool> deckCommand(const std::string& action, double value = 0, double seekScale = 1);
+    std::optional<bool> deckCommand(const std::string& action, double value = 0, double seekScale = 1,
+                                    const std::optional<std::string>& expectedSongId = std::nullopt);
     void setDeckClock(double bpm, double beat, double sampledAtSeconds);
     void updateDeckCatalog(const std::string& catalog);
     void reorderDeck(const std::vector<int>& slots);

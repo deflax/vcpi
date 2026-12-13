@@ -263,7 +263,8 @@ class _OwnerRuntime:
                     pending_deck_name = name
                 else:
                     self._queue_parameter_log(index, fx_index, name, actual)
-        elif operation == "deck_command" and deck is not None:
+        elif (operation == "deck_command" and deck is not None
+              and not (arguments.get("expected_song_id") is not None and result is False)):
             action = arguments["action"]
             if action in ("seek", "cue", "cue_jump") or (action == "jog" and result is True):
                 pending_deck_name = "seek"
@@ -335,8 +336,10 @@ class _OwnerRuntime:
                             continue
                     value = slot
                 if kind == "deck":
-                    self.track_request(index, "deck_command", action=name, value=value)
-                    applied = True
+                    command_value, expected_song_id = value
+                    result = self.track_request(index, "deck_command", action=name,
+                                                value=command_value, expected_song_id=expected_song_id)
+                    applied = result is not False
                     continue
                 if kind == "deck_clock":
                     bpm, beat, sampled_at = value
@@ -816,7 +819,8 @@ class _OwnerRuntime:
         elif operation == "deck_command":
             result = self.track_request(arguments["track_index"], operation,
                                         action=arguments["action"],
-                                        value=arguments.get("value", 0))
+                                        value=arguments.get("value", 0),
+                                        expected_song_id=arguments.get("expected_song_id"))
         elif operation == "set_deck_clock":
             result = self.track_request(arguments["track_index"], operation,
                                         bpm=arguments["bpm"], beat=arguments["beat"],

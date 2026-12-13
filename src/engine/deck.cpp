@@ -1201,7 +1201,17 @@ void Deck::setClock(double bpm, double beat, double sampledAtSeconds) {
     clockUpdated = true;
     clockReceived.store(true, std::memory_order_release);
 }
-std::optional<bool> Deck::command(const std::string& action, double value, double seekScale) {
+std::optional<bool> Deck::command(const std::string& action, double value, double seekScale,
+                                  const std::optional<std::string>& expectedSongId) {
+    if (expectedSongId) {
+        // Plugin holds render ownership across this check and the mutation.
+        // A pending switch also cancels the gesture, but a failed one does not.
+        const auto track = appliedTrack.load(std::memory_order_relaxed);
+        if (tracks[static_cast<std::size_t>(track - 1)].id != *expectedSongId ||
+            (requestedTrack.load(std::memory_order_relaxed) != track &&
+             latestRequest.load(std::memory_order_relaxed) != finishedRequest.load(std::memory_order_acquire)))
+            return false;
+    }
     if (!std::isfinite(value)) throw std::invalid_argument("Deck command value must be finite");
     if (action == "slice_press" || action == "slice_release") {
         if (value < 1 || value > deckSliceCount || value != std::floor(value))

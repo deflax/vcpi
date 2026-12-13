@@ -223,7 +223,7 @@ class AudioEngine:
                 plugin = track.plugin
             return self._apply_parameter(index, fx_index, plugin, name, value)
         if operation == "deck":
-            index, action, value, generation = arguments
+            index, action, value, generation, expected_song_id = arguments
             track = self._control_track(index)
             if generation is not None and generation != track.generation:
                 return
@@ -231,11 +231,11 @@ class AudioEngine:
                 raise ValueError(f"track {index + 1} is not a deck")
             if track.render_owner is not None:
                 return track.render_owner.request(
-                    "deck_command", action=action, value=value).get("result")
+                    "deck_command", action=action, value=value, expected_song_id=expected_song_id).get("result")
             plugin = track.plugin
             if action == "jog":
-                return plugin.native.deck_command(action, *value)
-            result = plugin.native.deck_command(action, value)
+                return plugin.native.deck_command(action, *value, expected_song_id=expected_song_id)
+            result = plugin.native.deck_command(action, value, expected_song_id=expected_song_id)
             if action == "pitch_adjust" and result is not None:
                 if result:  # The same native operation disabled Sync.
                     self._publish_parameter(index, None, plugin, "sync")
@@ -430,11 +430,11 @@ class AudioEngine:
     def set_parameter(self, track_index, name, value, fx_index=None):
         return self._submit_control("parameter", (track_index, fx_index, name, value), True)
 
-    def deck_command(self, track_index, action, value=0):
-        return self._submit_control("deck", (track_index, action, value, None), True)
+    def deck_command(self, track_index, action, value=0, *, expected_song_id=None):
+        return self._submit_control("deck", (track_index, action, value, None, expected_song_id), True)
 
-    def enqueue_deck_command(self, track_index, action, value=0, generation=None):
-        self._submit_control("deck", (track_index, action, value, generation), False)
+    def enqueue_deck_command(self, track_index, action, value=0, generation=None, *, expected_song_id=None):
+        self._submit_control("deck", (track_index, action, value, generation, expected_song_id), False)
 
     def set_deck_clock(self, track_index, bpm, beat, sampled_at):
         return self._submit_control(

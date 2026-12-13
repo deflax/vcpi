@@ -300,7 +300,8 @@ class XoneK2Controller:
         if clear or released:
             self._cue_hold = None
             action = "cue_clear" if clear else "cue_set"
-            self._engine.enqueue_deck_command(hold.index, action, generation=hold.generation)
+            self._engine.enqueue_deck_command(hold.index, action, generation=hold.generation,
+                                              expected_song_id=hold.song_id)
 
     def _finish_grid_hold(self, focused, revision, track, now, *, released=False):
         hold = self._grid_hold
@@ -313,10 +314,12 @@ class XoneK2Controller:
         if now >= hold.due_at:
             self._grid_hold = None
             if not deck.get("play") and not deck.get("loading") and deck.get("bpm"):
-                self._engine.enqueue_deck_command(hold.index, "grid_cycle", generation=hold.generation)
+                self._engine.enqueue_deck_command(hold.index, "grid_cycle", generation=hold.generation,
+                                                  expected_song_id=hold.song_id)
         elif released:
             self._grid_hold = None
-            self._engine.enqueue_deck_command(hold.index, "phase_cycle", generation=hold.generation)
+            self._engine.enqueue_deck_command(hold.index, "phase_cycle", generation=hold.generation,
+                                              expected_song_id=hold.song_id)
 
     def refresh_leds(self, indices=None):
         if self.output_port_name is None and self._nudge_target is None:
@@ -492,8 +495,10 @@ class XoneK2Controller:
                 self._nudges.add(note)
                 self._apply_nudge(self._nudge_target, "k2_nudge_start")
         elif note in (CUE_SET, PHASE_CYCLE):
+            if not deck.get("track_id"):
+                return
             hold = _DeckHold(index, revision, track.generation,
-                             deck.get("track_id"), monotonic() + PAD_HOLD_DELAY)
+                             deck["track_id"], monotonic() + PAD_HOLD_DELAY)
             if note == CUE_SET:
                 self._cue_hold = hold
             else:

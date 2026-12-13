@@ -23,6 +23,7 @@ import numpy as np
 
 from vcpi.audio_state import PluginSnapshot
 from vcpi.audio.backend import require_native
+from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.control import AudioEngine
 from vcpi.audio.owner import _OwnerRuntime
 from vcpi.audio.track_client import TrackWorker
@@ -699,6 +700,34 @@ class SpawnedTrackTests(unittest.TestCase):
                                     None, inputs, updates, SimpleNamespace(value=False))
         runtime.refresh_generations()
         return runtime
+
+    def test_queued_song_commands_cannot_change_replacement_in_same_worker(self):
+        engine = RemoteAudioEngine()
+        self.addCleanup(engine.shutdown)
+        songs = [{"id": name, "path": str(self.sample)} for name in ("first", "second")]
+        engine.request("load_deck", track_index=0, name="set",
+                       catalog=make_catalog("set", songs, sync_filter=False))
+        generation = engine.tracks[0].generation
+
+        def send(action, song):
+            engine.enqueue_deck_command(0, action, generation=generation, expected_song_id=song)
+            engine.sync_state()
+            return engine.tracks[0].deck
+
+        # With stopped output, selection is pending until a render commit.
+        engine.set_parameter(0, "index", 2)
+        self.assertFalse(send("cue_set", "first")["cue_set"])
+        # An in-place catalog edit synchronously commits another song without
+        # changing the worker generation or the physical slot number.
+        engine.request("update_deck_catalog", track_index=0,
+                       catalog=make_catalog("set", songs[1:], sync_filter=False))
+        self.assertEqual(engine.tracks[0].generation, generation)
+        self.assertEqual(engine.tracks[0].deck["track_id"], "second")
+        self.assertFalse(send("cue_set", "first")["cue_set"])
+        self.assertEqual(send("phase_cycle", "first")["phase_offset"], 0)
+        self.assertTrue(send("cue_set", "second")["cue_set"])
+        self.assertTrue(send("cue_clear", "first")["cue_set"])
+        self.assertFalse(send("cue_clear", "second")["cue_set"])
 
     def test_rejected_insert_does_not_touch_the_render_chain_or_desync_rpc(self):
         with patch("vcpi.audio.track_client._track_owner", _track_owner_with_large_effect):

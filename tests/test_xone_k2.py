@@ -32,8 +32,10 @@ class XoneK2Tests(unittest.TestCase):
         self.timeline.on_clock_activity = lambda: self.pages.activity("overview")
         self.k2 = XoneK2Controller(self.engine, self.timeline, self.focus, self.pages)
         self.engine.tracks[0] = InstrumentTrack("One", "", None, source_type="deck", generation=2,
-                                                gain=0.5, deck={"loop_bars": 4, "loop_state": "off"})
-        self.engine.tracks[1] = InstrumentTrack("Two", "", None, source_type="deck", generation=3)
+                                                gain=0.5, deck={"track_id": "one", "loop_bars": 4,
+                                                                "loop_state": "off"})
+        self.engine.tracks[1] = InstrumentTrack("Two", "", None, source_type="deck", generation=3,
+                                                deck={"track_id": "two"})
 
     def midi(self, status, number, value):
         self.k2.on_midi(([status, number, value], 0))
@@ -94,7 +96,7 @@ class XoneK2Tests(unittest.TestCase):
         ])
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
             call(0, "loop_toggle", generation=2), call(1, "play_toggle", generation=3),
-            call(1, "cue_jump", generation=3), call(1, "cue_set", generation=3),
+            call(1, "cue_jump", generation=3), call(1, "cue_set", generation=3, expected_song_id="two"),
             call(1, "sync_toggle", generation=3), call(1, "sync_toggle", generation=3),
             call(1, "phase_reset", generation=3),
         ])
@@ -247,7 +249,7 @@ class XoneK2Tests(unittest.TestCase):
             self.k2.poll(0.0)
             commands.assert_not_called()
             self.midi(0x9E, 38, 0)
-            commands.assert_called_once_with(0, "cue_set", generation=2)
+            commands.assert_called_once_with(0, "cue_set", generation=2, expected_song_id="one")
             commands.reset_mock()
 
             clock.return_value = 2.0
@@ -258,17 +260,17 @@ class XoneK2Tests(unittest.TestCase):
             commands.assert_not_called()
             clock.return_value = 2.6
             self.k2.poll(0.0)
-            commands.assert_called_once_with(0, "cue_clear", generation=2)
+            commands.assert_called_once_with(0, "cue_clear", generation=2, expected_song_id="one")
             clock.return_value = 3.0
             self.k2.poll(0.0)
             self.midi(0x8E, 38, 127)
-            commands.assert_called_once_with(0, "cue_clear", generation=2)
+            commands.assert_called_once_with(0, "cue_clear", generation=2, expected_song_id="one")
 
             commands.reset_mock()
             self.midi(0x9E, 38, 127)
             clock.return_value = 3.7
             self.midi(0x8E, 38, 127)  # A release before the next poll still clears.
-            commands.assert_called_once_with(0, "cue_clear", generation=2)
+            commands.assert_called_once_with(0, "cue_clear", generation=2, expected_song_id="one")
 
     def test_cue_hold_never_applies_to_a_new_focus_song_or_track(self):
         track = self.engine.tracks[0]
@@ -303,8 +305,10 @@ class XoneK2Tests(unittest.TestCase):
         self.focus.select(4)
         self.tap(25)
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
-            call(1, "phase_cycle", generation=3), call(1, "phase_cycle", generation=3),
-            call(1, "phase_cycle", generation=3), call(1, "phase_reset", generation=3),
+            call(1, "phase_cycle", generation=3, expected_song_id="two"),
+            call(1, "phase_cycle", generation=3, expected_song_id="two"),
+            call(1, "phase_cycle", generation=3, expected_song_id="two"),
+            call(1, "phase_reset", generation=3),
         ])
         self.engine.enqueue_param_change.assert_not_called()
 
@@ -319,7 +323,7 @@ class XoneK2Tests(unittest.TestCase):
             clock.return_value = 1.0
             self.k2.poll(0.0)
             self.midi(0x8E, 25, 127)
-            commands.assert_called_once_with(0, "grid_cycle", generation=2)
+            commands.assert_called_once_with(0, "grid_cycle", generation=2, expected_song_id="one")
 
             for changes, changed_song in (({"play": True}, False), ({"bpm": 0}, False),
                                           ({"loading": True, "requested_track_id": "two"}, False),

@@ -447,10 +447,10 @@ class RemoteAudioEngine:
         return self._enqueue("parameter", track_index, (name, value, fx_index, fx_token),
                              generation, activity=activity, track_result=track_index is not None)
 
-    def enqueue_deck_command(self, track_index, action, value=0, generation=None):
+    def enqueue_deck_command(self, track_index, action, value=0, generation=None, *, expected_song_id=None):
         activity = ("session" if action == "loop_toggle" else
                     None if action in ("k2_nudge", "k2_nudge_end") else "decks")
-        return self._enqueue("deck", track_index, (action, value), generation,
+        return self._enqueue("deck", track_index, (action, (value, expected_song_id)), generation,
                              activity=activity, track_result=action == "phase_reset")
 
     def enqueue_deck_selection(self, track_index, slot, song_id, *, generation):
@@ -575,9 +575,9 @@ class RemoteAudioEngine:
     def set_parameter(self, track_index, name, value, fx_index=None):
         return self.request("set_parameter", track_index=track_index, name=name, value=value, fx_index=fx_index)
 
-    def deck_command(self, track_index, action, value=0):
+    def deck_command(self, track_index, action, value=0, *, expected_song_id=None):
         return self.request("deck_command", track_index=track_index,
-                            action=action, value=value)
+                            action=action, value=value, expected_song_id=expected_song_id)
 
     def set_deck_clock(self, track_index, bpm, beat, sampled_at):
         return self.request("set_deck_clock", track_index=track_index,
