@@ -24,10 +24,20 @@ class _Request:
     echoes: deque[object] = field(default_factory=deque)
 
     def acknowledge(self, observed):
-        # A rejection leaves the cache unchanged. Only the outcome of the
-        # latest request matters; earlier detents may already be superseded.
-        if self.receipt is not None and self.receipt.applied is False:
-            return False
+        # A completed receipt settles all earlier detents, even when their
+        # echoes were coalesced or an external edit restored the old value.
+        if self.receipt is not None:
+            applied = self.receipt.applied
+            if applied is False:
+                return False
+            if applied is True:
+                expected = self.echoes[-1] if self.echoes else self.observed
+                if not _same(expected, observed):
+                    return False
+                self.observed = observed
+                self.echoes.clear()
+                self.receipt = None
+                return True
         if _same(self.observed, observed):
             return True
         # Snapshots can skip requests. Consume through the first matching

@@ -638,6 +638,28 @@ class BeatStepProTests(unittest.TestCase):
         self.rotary(6, 65)
         self.assertEqual(self.engine.commands, [(0, "loop_bars", 32, None, 7)])
 
+    def test_applied_loop_resize_then_external_reset_releases_encoder_limit(self):
+        self.configure(rotary_modes=("offset",) * 16)
+        receipt = SimpleNamespace(applied=None)
+        with patch.object(self.engine, "enqueue_param_change", return_value=receipt):
+            self.rotary(6, 65)  # 16 -> 32
+        receipt.applied = True
+        # Another controller restored 16 before the next detent.
+        self.engine.tracks[0].deck["loop_bars"] = 16
+        self.rotary(6, 65)
+        self.assertEqual(self.engine.commands, [(0, "loop_bars", 32, None, 7)])
+
+    def test_pending_loop_request_survives_coalesced_earlier_echo(self):
+        self.configure(rotary_modes=("offset",) * 16)
+        receipts = [SimpleNamespace(applied=None) for _ in range(3)]
+        with patch.object(self.engine, "enqueue_param_change", side_effect=receipts):
+            for _ in receipts:
+                self.rotary(6, 63)  # 16 -> 8 -> 4 -> 2
+        receipts[0].applied = receipts[1].applied = True
+        self.engine.tracks[0].deck["loop_bars"] = 4
+        self.rotary(6, 63)
+        self.assertEqual(self.engine.commands, [(0, "loop_bars", 1, None, 7)])
+
     def test_failed_enqueue_does_not_advance_the_rotary(self):
         self.configure(rotary_modes=("offset",) * 16)
         with patch.object(self.engine, "enqueue_param_change", side_effect=BufferError("queue full")):
@@ -804,6 +826,20 @@ class BeatStepProTests(unittest.TestCase):
         self.rotary(7, 10)
         self.rotary(2, 0)
         self.assertEqual(self.engine.commands[-1], (2, "p39", 0, None, 30))
+
+    def test_applied_boolean_retains_fraction_across_threshold(self):
+        self.configure(rotary_modes=("offset",) * 16)
+        plugin = self.engine.tracks[2].plugin = PluginSnapshot(
+            40, parameters={"switch": ParameterSnapshot(kind="bool")})
+        self.press(2)
+        receipt = SimpleNamespace(applied=True)
+        with patch.object(self.engine, "enqueue_param_change", return_value=receipt) as send:
+            self.rotary(2, 127)  # 63/127 is still off.
+            self.rotary(2, 65)
+            self.assertIs(send.call_args.args[2], True)
+        plugin.values["switch"] = True
+        self.rotary(2, 63)
+        self.assertEqual(self.engine.commands, [(2, "switch", False, None, 9)])
 
     def test_relative_plugin_parameters_preserve_types_and_skip_global_volume(self):
         self.configure(rotary_modes=("twos_complement",) * 16)
