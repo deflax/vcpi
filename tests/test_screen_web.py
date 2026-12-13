@@ -206,6 +206,30 @@ class WebDisplayTests(unittest.TestCase):
             display.close()
             self.assertEqual(slow.recv(1), b"")
 
+    def test_header_progress_cannot_hold_the_only_worker_past_its_deadline(self):
+        accepted, released = Event(), Event()
+        handle = screen_web._Server._handle
+
+        def handle_client(server, request, address):
+            accepted.set()
+            handle(server, request, address)
+            released.set()
+
+        with patch.object(screen_web, "_MAX_CLIENTS", 1), \
+             patch.object(screen_web._Server, "_handle", handle_client), \
+             patch.object(screen_web, "time") as clock:
+            clock.monotonic.return_value = 10
+            display = self.start(lambda now: (_FIRST, None))
+            with socket.create_connection(display.address, timeout=1) as client:
+                client.sendall(b"GET / HTTP/1.1\r\n")
+                self.assertTrue(accepted.wait(1))
+                clock.monotonic.return_value = 11
+                client.sendall(b"Host: localhost")
+                clock.monotonic.return_value = 13
+                self.assertEqual(client.recv(1), b"")
+            self.assertTrue(released.wait(1))
+            self.assertEqual(request(display, "/")[0], 200)
+
     def test_bind_failure_is_nonfatal_and_close_is_idempotent(self):
         called = Event()
         with socket.socket() as occupied:

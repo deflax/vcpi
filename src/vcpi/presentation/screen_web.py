@@ -171,7 +171,7 @@ class _Handler(BaseHTTPRequestHandler):
 class _Server(HTTPServer):
     def __init__(self, address: tuple[str, int], snapshot: Callable[[int], _Frame | None]):
         self.snapshot = snapshot
-        self._clients: set[socket.socket] = set()
+        self._clients: dict[socket.socket, float] = {}
         self._lock = Lock()
         self._pool = ThreadPoolExecutor(max_workers=_MAX_CLIENTS, thread_name_prefix="screen-http")
         super().__init__(address, _Handler)
@@ -182,7 +182,7 @@ class _Server(HTTPServer):
             if len(self._clients) == _MAX_CLIENTS:
                 self.shutdown_request(request)
                 return
-            self._clients.add(request)
+            self._clients[request] = time.monotonic() + _Handler.timeout
         self._pool.submit(self._handle, request, client_address)
 
     def _handle(self, request: socket.socket, client_address: tuple[str, int]) -> None:
@@ -195,16 +195,26 @@ class _Server(HTTPServer):
         finally:
             self.shutdown_request(request)
             with self._lock:
-                self._clients.remove(request)
+                del self._clients[request]
 
-    def server_close(self) -> None:
-        super().server_close()
+    def service_actions(self) -> None:
+        # A socket timeout alone restarts on every read. The listener also
+        # bounds total request time, even while a partial header is arriving.
+        self._interrupt_clients(time.monotonic())
+
+    def _interrupt_clients(self, now: float) -> None:
         with self._lock:
-            for client in self._clients:
+            for client, deadline in self._clients.items():
+                if now < deadline:
+                    continue
                 try:
                     client.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass  # Already closed by its handler.
+
+    def server_close(self) -> None:
+        super().server_close()
+        self._interrupt_clients(float("inf"))
         self._pool.shutdown(wait=True)
 
 
