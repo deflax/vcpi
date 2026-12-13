@@ -163,13 +163,18 @@ class OutputRouting:
         if master and cue and master.conflicts(cue):
             raise ValueError("master and cue channels overlap on this output")
         old_master, old_cue = self.master_route, self.cue.snapshot()
+        had_primary = self._primary is not None
         try:
             self._apply_outputs(master, cue, armed)
         except Exception as error:
             # A failed open can have already retired its predecessor. Rebuild
             # the previous configuration, never just put back its cache.
             try:
-                self._apply_outputs(old_master, old_cue.route, old_cue.armed)
+                if had_primary:
+                    self._apply_outputs(old_master, old_cue.route, old_cue.armed)
+                elif self._primary is not None:
+                    # Never promote a surviving secondary worker to a new primary on rollback.
+                    self._apply_outputs(None, None, False)
             except Exception:
                 logger.exception("[Audio] Could not restore previous outputs")
                 try:
@@ -238,12 +243,18 @@ class OutputRouting:
 
     def _restore_available_outputs(self, catalog, *, automatic=False):
         errors = []
+        if self._primary is not None and not self.engine.running:
+            # A failed engine restart leaves cached pairs but no live primary.
+            # Resolve both from preferences, and never roll back to stale ALSA names.
+            if self._primary[2] is not None:
+                self.cue.stop(forget=False)
+            self.master_route = self._primary = None
+
         current_master = master = self.master_route
         cue_state = self.cue.snapshot()
         cue = cue_state.route
         desired_master = self.master_preference
         armed = cue_state.preferred_armed
-        primary_stopped = self._primary is not None and not self.engine.running
         if desired_master != current_master:
             try:
                 if desired_master is None:
@@ -279,7 +290,7 @@ class OutputRouting:
                 errors.append(f"{label}: {exc}")
                 return False
 
-        if master != current_master or (primary_stopped and master is not None):
+        if master != current_master:
             # Keep an already-open cue, or open both pairs on one interface at once.
             if cue and (cue_state.route or (master and master.shares_device(cue))):
                 if apply(master, cue, "audio master" if cue_state.route else "shared audio output"):
@@ -290,8 +301,7 @@ class OutputRouting:
                     cue = None  # Keep the saved cue pending without reopening master this pass.
             else:
                 apply(master, None, "audio master")
-        if cue is not None and (cue != cue_state.route or
-                                (primary_stopped and self.master_route is None and not self.engine.running)):
+        if cue is not None and cue != cue_state.route:
             apply(self.master_route, cue, "audio cue")
         if errors and cue_state.preferred_route and self.cue.snapshot().route is None:
             state = self.cue.snapshot()

@@ -109,6 +109,26 @@ class RouteReplacementTests(unittest.TestCase):
         self.assertEqual(self.engine.request.call_args.kwargs['master_channels'], (2, 1))
         probe.assert_called_once()
 
+    def test_failed_renumbered_master_recovery_never_rolls_back_to_stale_address(self):
+        old, new = 'USB (hw:1,0)', 'USB (hw:3,0)'
+        self.engine.audio_devices.append(endpoint(old, 'ALSA', 8))
+        self.available.add(old)
+        outputs = self.host.outputs
+        outputs.start_master(old, (2, 1))
+        self.engine.running = False
+        self.engine.failure = None
+        self.engine.request.reset_mock()
+        with patch('vcpi.audio.cue._probe_devices', return_value=[endpoint(new, 'ALSA', 4)]):
+            outputs.retry_pending()  # The current address is still busy.
+            self.assertFalse(self.engine.running)
+            self.engine.request.assert_called_once_with(
+                'start_audio', output_device=AudioRoute(new, 'ALSA').endpoint,
+                master_channels=(2, 1), cue_channels=None)
+            self.available.add(new)
+            outputs.retry_pending()
+        self.assertEqual(self.active, new)
+        self.assertEqual(outputs.preferred_master_route, AudioRoute(new, 'ALSA', (2, 1)))
+
     def test_failed_rollback_retains_saved_identity_but_not_an_active_master(self):
         self.available.clear()
         with self.assertLogs('vcpi.audio.outputs', level='ERROR'), self.assertRaises(ValueError):

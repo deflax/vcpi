@@ -443,6 +443,65 @@ class HeadphoneCueTests(unittest.TestCase):
         self.assertEqual(self.engine.pairs, ((1, 2), (4, 3)))
         self.assertEqual(outputs.cue.snapshot().route, saved)
 
+    def test_stopped_shared_pairs_wait_for_unique_alsa_identity_and_reopen_together(self):
+        old, new = 'USB (hw:1,0)', 'USB (hw:3,0)'
+        outputs = self.host.outputs
+        self.engine.audio_devices[:] = [endpoint(1, old)]
+        outputs.start_master(old, (2, 1))
+        outputs.start_cue(old, (4, 3), armed=False)
+        self.engine.running = False
+        self.engine.requests.clear()
+        self.engine.audio_devices.append(endpoint(3, new))
+        with patch.object(cue, '_probe_devices', return_value=self.engine.audio_devices):
+            outputs.retry_pending()
+            self.assertEqual(self.engine.requests, [])
+            self.assertIsNone(outputs.master_name)
+            self.assertIsNone(outputs.cue.snapshot().route)
+            self.assertIn('ambiguous', outputs.cue.snapshot().error)
+            self.engine.audio_devices.pop(0)
+            outputs.retry_pending()
+        self.assertEqual(self.engine.requests, ['start_audio'])
+        self.assertEqual(self.engine.pairs, ((2, 1), (4, 3)))
+        self.assertEqual(outputs.master_name, new)
+        self.assertEqual(outputs.cue.snapshot().route, AudioRoute(new, 'ALSA', (4, 3)))
+        self.assertFalse(outputs.cue.snapshot().armed)
+
+    def test_stopped_cue_only_primary_follows_renumbered_alsa_endpoint(self):
+        old, new = 'Phones (hw:1,0)', 'Phones (hw:3,0)'
+        outputs = self.host.outputs
+        outputs.stop_master()
+        self.engine.audio_devices[:] = [endpoint(1, old)]
+        outputs.start_cue(old, (4, 3))
+        self.engine.running = False
+        self.engine.requests.clear()
+        self.engine.audio_devices[:] = [endpoint(3, new)]
+        with patch.object(cue, '_probe_devices', return_value=self.engine.audio_devices):
+            outputs.retry_pending()
+        self.assertEqual(self.engine.requests, ['start_audio'])
+        self.assertEqual(self.engine.audio_output_name, new)
+        self.assertEqual(self.engine.pairs, (None, (4, 3)))
+        self.assertEqual(outputs.cue.snapshot().preferred_route, AudioRoute(new, 'ALSA', (4, 3)))
+        self.assertTrue(outputs.cue.snapshot().armed)
+
+    def test_failed_primary_recovery_does_not_reopen_a_running_secondary_cue(self):
+        outputs = self.host.outputs
+        outputs.start_cue('Xone K2')
+        worker = outputs.cue._worker
+        self.engine.running = False
+        self.engine.requests.clear()
+        # Discovery sees the master, but the owner cannot open it yet.
+        catalog = self.engine.audio_devices.copy()
+        master = self.engine.audio_devices.pop(0)
+        with patch.object(cue, '_probe_devices', return_value=catalog):
+            outputs.retry_pending()
+            self.assertEqual(self.engine.requests, ['start_audio'])
+            self.assertIs(outputs.cue._worker, worker)
+            self.engine.audio_devices.append(master)
+            outputs.retry_pending()
+        self.assertEqual(outputs.master_name, 'Pi DAC')
+        self.assertIs(outputs.cue._worker, worker)
+        self.assertEqual(outputs.cue.snapshot().route, AudioRoute('Xone K2', 'ALSA'))
+
     def test_renumbered_alsa_master_restores_and_late_cue_recovers_without_restarting_it(self):
         dac = 'RPi DAC Pro: Raspberry Pi DAC Pro HiFi pcm512x-hifi-0 (hw:0,0)'
         phones = 'XONE:K2: USB Audio (hw:2,0)'
