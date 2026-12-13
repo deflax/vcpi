@@ -609,6 +609,31 @@ class NativeDeckTests(unittest.TestCase):
         # between pulses and would otherwise be silent.
         self.assertGreater(np.max(np.abs(self.render(runner, 2))), 0.1)
 
+    def test_replacing_active_song_clears_held_slice_without_a_release_tail(self):
+        song = self.tone("sliced", rate=16000, seconds=16, bpm=120)
+        other = self.tone("other")
+        plugin, runner, _ = self.deck([song, other], rate=16000, frames=256, sync=False,
+                                      position=0.3, loop_state="looping", loop_start=0.115,
+                                      loop_bars=1, active_loop_bars=1)
+        self.await_state(plugin, runner, lambda state: state["slice_count"] > 0)
+        plugin.set_parameter("play", True)
+        runner.render_once()
+
+        # The pad hits a pulse while the underlying playhead is silent.
+        plugin.deck_command("slice_press", 1)
+        runner.render_once()
+        plugin.deck_command("slice_release", 1)
+        release = runner.render_once()
+        self.assertGreater(np.max(np.abs(release[:16])), 0.01)
+        np.testing.assert_array_equal(release[128:], 0)
+
+        plugin.deck_command("slice_press", 1)
+        self.assertGreater(abs(runner.render_once()[-1, 0]), 0.01)
+        plugin.deck_command("slice_press", 1)
+        plugin.update_deck_catalog(self.catalog([other], ids=[2]))
+        self.assertFalse(plugin.deck_status()["play"])
+        np.testing.assert_array_equal(runner.render_once(), 0)
+
     def test_removing_active_entry_chooses_next_then_previous_paused_at_zero(self):
         paths = [self.tone("first", seconds=2), self.tone("middle"), self.tone("last", seconds=6)]
         plugin, runner, _ = self.deck(paths, initial_track=2, cue=0.4, pitch=3, sync=0)

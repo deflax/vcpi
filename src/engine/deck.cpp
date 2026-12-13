@@ -469,6 +469,11 @@ void Deck::updateSliceLoop(bool replaced) noexcept {
         if (sliceBank >= 0) sliceBanks[sliceBank].state.store(free, std::memory_order_release);
         sliceBank = slicePad = -1;
         sliceHeld = false;
+        if (replaced) {
+            sliceMix = sliceLeft = sliceRight = 0;
+            sliceTailLeft = sliceTailRight = 0;
+            sliceRetrigger = 0;
+        }
         availableSlices.store(0, std::memory_order_release);
     }
     if (start < 0 || sliceBank >= 0) return;
