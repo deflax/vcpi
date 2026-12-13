@@ -21,24 +21,29 @@ raise SystemExit(spec is None or spec.origin is None or Path(spec.origin).resolv
 
 def _prepare(root: Path, venv: Path):
     python = venv / "bin" / "python"
+    isolated = [python, "-I"]
+    check_checkout = [*isolated, "-c", _CHECKOUT_CHECK, root]
     stamps = [(root / name, venv / f".vcpi-{name}") for name in _INPUTS]
     needs_venv = not os.access(python, os.X_OK) or not (venv / "pyvenv.cfg").is_file()
     if (not needs_venv
             and all(stamp.is_file() and source.read_bytes() == stamp.read_bytes() for source, stamp in stamps)
-            and subprocess.run([python, "-c", _CHECKOUT_CHECK, root]).returncode == 0):
+            and subprocess.run(check_checkout).returncode == 0):
         return
 
+    pip_install = [*isolated, "-m", "pip", "install"]
     if needs_venv:
-        subprocess.run([sys.executable, "-m", "venv", venv], check=True)
-        subprocess.run([python, "-m", "pip", "install", "--upgrade", "pip"], check=True)
-    elif subprocess.run([python, "-c", "import pip"], capture_output=True).returncode:
+        subprocess.run([sys.executable, "-I", "-m", "venv", venv], check=True)
+        subprocess.run([*pip_install, "--upgrade", "pip"], check=True)
+    elif subprocess.run([*isolated, "-c", "import pip"], capture_output=True).returncode:
         # An interrupted first launcher may have created Python but not pip.
-        subprocess.run([python, "-m", "ensurepip", "--upgrade"], check=True)
-        subprocess.run([python, "-m", "pip", "install", "--upgrade", "pip"], check=True)
+        subprocess.run([*isolated, "-m", "ensurepip", "--upgrade"], check=True)
+        subprocess.run([*pip_install, "--upgrade", "pip"], check=True)
 
     for _, stamp in stamps:
         stamp.unlink(missing_ok=True)
-    subprocess.run([python, "-m", "pip", "install", "-e", root], check=True)
+    subprocess.run([*pip_install, "-e", root], check=True)
+    if subprocess.run(check_checkout).returncode:
+        sys.exit(f"After installation, {python} still cannot find vcpi in {root / 'src'}")
     for source, stamp in stamps:
         shutil.copyfile(source, stamp)
 

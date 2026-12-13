@@ -8,12 +8,68 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from venv import EnvBuilder
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class LauncherBootstrapTests(unittest.TestCase):
+    def _launcher_env(self):
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        venv = work / "shared env"
+        EnvBuilder(with_pip=False).create(venv)
+        site = next((venv / "lib").glob("python*/site-packages"))
+        # Exercise real import resolution with an offline editable install.
+        (site / "pip.py").write_text('''\
+if __name__ == "__main__":
+    import sys
+    from pathlib import Path
+    checkout = Path(sys.argv[-1])
+    Path(__file__).with_name("vcpi.pth").write_text(str(checkout / "src") + "\\n")
+''')
+        env = {**os.environ, "VENV_DIR": str(venv),
+               "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]}
+        return work, site, env
+
+    def test_client_help_ignores_cwd_and_pythonpath(self):
+        work, site, env = self._launcher_env()
+        extra = work / "extra"
+        extra.mkdir()
+        env["PYTHONPATH"] = str(extra)
+        for directory in (work, extra):
+            for name in ("vcpi.py", "pip.py", "sitecustomize.py"):
+                (directory / name).write_text("raise SystemExit('shadow module executed')")
+
+        result = subprocess.run([ROOT / "vcpi", "--help"], cwd=work, env=env,
+                                capture_output=True, text=True, timeout=5)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--socket", result.stdout)
+        self.assertTrue((site / "vcpi.pth").exists())
+
+    def test_wrong_origin_after_install_stops_launch_and_clears_stamps(self):
+        work, site, env = self._launcher_env()
+        # PYTHONPATH suggests a good checkout, but a stale module in the venv
+        # still takes precedence over the editable install's .pth entry.
+        env["PYTHONPATH"] = str(ROOT / "src")
+        (site / "vcpi.py").write_text("print('wrong checkout launched')")
+        stamps = []
+        for name in ("requirements.txt", "pyproject.toml"):
+            stamp = Path(env["VENV_DIR"]) / f".vcpi-{name}"
+            shutil.copyfile(ROOT / name, stamp)
+            stamps.append(stamp)
+
+        result = subprocess.run([ROOT / "vcpi", "--help"], cwd=work, env=env,
+                                capture_output=True, text=True, timeout=5)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(ROOT / "src"), result.stderr)
+        self.assertNotIn("wrong checkout launched", result.stdout)
+        self.assertTrue((site / "vcpi.pth").exists())
+        for stamp in stamps:
+            self.assertFalse(stamp.exists())
+
     def test_client_waits_for_daemon_bootstrap_of_incomplete_venv(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         package = root / "src" / "vcpi"
@@ -32,6 +88,8 @@ import time
 from pathlib import Path
 root = Path(__file__).parents[2]
 args = sys.argv[1:]
+if args.pop(0) != '-I':
+    raise SystemExit('expected isolated Python')
 pip_ready = root / 'pip-ready'
 installed = root / 'installed'
 if args[:1] == ['-c']:

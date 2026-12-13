@@ -17,12 +17,14 @@ shows the daemon’s project information when it connects.
 
 Both launchers install the application in editable mode when the environment is
 new, `requirements.txt` or `pyproject.toml` changes, or imports point to another
-checkout. Successful installs are recorded in `$VENV_DIR/.vcpi-requirements.txt`
+checkout. They ignore the working directory and `PYTHONPATH` when resolving
+Python imports. After installation, the launcher checks that `vcpi` resolves to
+this checkout before recording success in `$VENV_DIR/.vcpi-requirements.txt`
 and `$VENV_DIR/.vcpi-pyproject.toml` (`VENV_DIR` defaults to the repo `.venv`).
-Unchanged metadata and a matching import location skip installation; failed
-installs stop startup and are retried on the next launch. Direct Python startup
-requires the [manual setup](#manual-setup) below. `./vcpid` builds the native
-extension incrementally before starting the daemon.
+Unchanged metadata and a matching import location skip installation. Failed
+installs or mismatched imports stop startup and are retried on the next launch.
+Direct Python startup requires the [manual setup](#manual-setup) below.
+`./vcpid` builds the native extension incrementally before starting the daemon.
 
 Default socket path (server and client):
 
