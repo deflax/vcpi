@@ -559,7 +559,16 @@ class Deployment:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise RuntimeError("Another vcpi update is already running") from None
-            yield self.live.resolve()
+            root = self.live.resolve()
+            venv = root / ".venv"
+            if not venv.is_dir():
+                raise RuntimeError(f"No provisioned vcpi installation at {self.live}")
+            # Share the launchers' lock from before checkout publication
+            # through dependency installation and any rollback. The service
+            # starts Python directly and never needs this lock for readiness.
+            with (venv / ".vcpi-bootstrap.lock").open("a") as bootstrap:
+                fcntl.flock(bootstrap, fcntl.LOCK_EX)
+                yield root
 
     def can_start(self):
         if not self.pending.exists():

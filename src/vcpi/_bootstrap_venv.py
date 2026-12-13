@@ -19,7 +19,11 @@ def _matches_checkout(root: Path) -> bool:
     return spec is not None and spec.origin is not None and Path(spec.origin).resolve() == expected
 
 
-def _prepare(root: Path, venv: Path):
+def _prepare(root: Path, venv: Path, lock_fd: int):
+    def install(command):
+        # A terminated launcher must not let another writer overtake pip.
+        subprocess.run(command, check=True, pass_fds=(lock_fd,))
+
     python = venv / "bin" / "python"
     isolated = [python, "-I"]
     check_checkout = [*isolated, __file__, "check"]
@@ -32,16 +36,16 @@ def _prepare(root: Path, venv: Path):
 
     pip_install = [*isolated, "-m", "pip", "install"]
     if needs_venv:
-        subprocess.run([sys.executable, "-I", "-m", "venv", venv], check=True)
-        subprocess.run([*pip_install, "--upgrade", "pip"], check=True)
+        install([sys.executable, "-I", "-m", "venv", venv])
+        install([*pip_install, "--upgrade", "pip"])
     elif subprocess.run([*isolated, "-c", "import pip"], capture_output=True).returncode:
         # An interrupted first launcher may have created Python but not pip.
-        subprocess.run([*isolated, "-m", "ensurepip", "--upgrade"], check=True)
-        subprocess.run([*pip_install, "--upgrade", "pip"], check=True)
+        install([*isolated, "-m", "ensurepip", "--upgrade"])
+        install([*pip_install, "--upgrade", "pip"])
 
     for _, stamp in stamps:
         stamp.unlink(missing_ok=True)
-    subprocess.run([*pip_install, "-e", root], check=True)
+    install([*pip_install, "-e", root])
     if subprocess.run(check_checkout).returncode:
         sys.exit(f"After installation, {python} still cannot find vcpi in {root / 'src'}")
     for source, stamp in stamps:
@@ -71,7 +75,7 @@ def main():
     with (venv / ".vcpi-bootstrap.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            _prepare(root, venv)
+            _prepare(root, venv, lock.fileno())
         except subprocess.CalledProcessError as error:
             return error.returncode if error.returncode > 0 else 1
     return 0

@@ -388,6 +388,52 @@ Path("src/vcpi/_vcpi_native_probe.so").write_text("late write")
         self.assertEqual(self.install.previous.read_text().strip(), working)
 
 
+    def test_client_waits_for_failed_checkout_and_dependency_recovery(self):
+        bootstrap = Path("src/vcpi/_bootstrap_venv.py")
+        shutil.copyfile(SCRIPT.parent / bootstrap, self.remote / bootstrap)
+        self.base = self.commit("provisioned")
+        self.install_checkout(legacy=True)
+        self.write(self.remote / "requirements.txt", "target-deps\n")
+        broken = self.commit("broken")
+        self.fail_build = "broken"
+        venv = self.root / ".venv"
+        (venv / "pyvenv.cfg").touch()
+        python = venv / "bin/python"
+        python.unlink()
+        python.write_text(f"#!{sys.executable}\n" + """\
+from pathlib import Path
+import sys
+root = Path(__file__).parents[2]
+if sys.argv[-1] != "check":
+    sys.exit("client tried to install during update")
+print((root / "src/vcpi/version").read_text())
+""")
+        python.chmod(0o755)
+        checkout = self.script["Checkout"]
+        publish = checkout.install
+
+        def install(state, *, reverse=False):
+            nonlocal client
+            publish(state, reverse=reverse)
+            if not reverse:
+                client = subprocess.Popen(
+                    [sys.executable, "-I", self.install.live / bootstrap, "prepare", venv],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                )
+                self.addCleanup(client.wait)
+                self.addCleanup(lambda: client.poll() is None and client.kill())
+            with self.assertRaises(subprocess.TimeoutExpired):
+                client.communicate(timeout=0.25)
+
+        client = None
+        with patch.object(checkout, "install", install):
+            with self.assertRaisesRegex(RuntimeError, "native build failed"):
+                self.install.update(self.remote.as_uri(), broken)
+        output, _ = client.communicate(timeout=5)
+        self.assertEqual(client.returncode, 0, output)
+        self.assertEqual(output.strip(), "provisioned")
+        self.assertEqual(self.installs, ["target-deps\n", "base-deps\n"])
+
     def test_failed_build_restores_checkout_binary_and_changed_dependencies(self):
         self.install_checkout()
         self.write(self.remote / "requirements.txt", "target-deps\n")
