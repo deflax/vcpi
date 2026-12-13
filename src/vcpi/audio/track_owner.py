@@ -115,6 +115,20 @@ def _watch_parent(lifeline, transport_path, stopping):
             watched.remove(lifeline)
 
 
+def _stage_effect(owner, index, arguments, control):
+    # Keep the candidate on the call stack until the parent admits the
+    # combined snapshot. Rejection or disconnection releases it here.
+    def admit(plugin):
+        proposal = _capture_native_plugin(plugin, {}, {})
+        try:
+            data = _encode({"proposed_effect": proposal}, STATE_LIMIT)
+        except TrackProcessError as error:
+            raise ValueError(f"effect metadata exceeds {STATE_LIMIT} bytes") from error
+        send_frame(control, data, STATE_LIMIT)
+        return receive_frame(control, CONTROL_LIMIT) is True
+
+    owner.load_effect(track_index=index, admit=admit, **arguments)
+    return {"ok": True}
 
 
 def _execute(owner, index, operation, arguments):
@@ -298,7 +312,10 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
                 owner.engine.runner.barrier()
                 runner = owner.engine.runner
                 try:
-                    reply = _execute(owner, index, operation, request["arguments"])
+                    if operation == "stage_effect":
+                        reply = _stage_effect(owner, index, request["arguments"], control)
+                    else:
+                        reply = _execute(owner, index, operation, request["arguments"])
                 finally:
                     # Resume a request deferred by native plugin/control ownership,
                     # even when a setter or state capture raises.

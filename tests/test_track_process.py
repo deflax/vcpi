@@ -45,6 +45,25 @@ class _TrackedFrame(dict):
     """Weak-referenceable protocol envelope."""
 
 
+def _track_owner_with_large_effect(*args):
+    from vcpi.audio.plugin_host import NativePlugin
+
+    def plugin(path, rate, frames, kind):
+        if kind == "effect":
+            return SimpleNamespace(name="large", descriptive_name="x" * 150000, parameters={},
+                                   get_state=lambda: b"state")
+        return NativePlugin(path, rate, frames, kind)
+
+    # Stand in for VST publication only. The spawned owner, RPC, catalog
+    # and underlying deck renderer still use their actual paths.
+    def publish(engine, effects, index):
+        engine.tracks[index].effects = list(effects)
+
+    with patch("vcpi.audio.plugin_host.NativePlugin", plugin), \
+         patch.object(AudioEngine, "set_effects", publish):
+        _track_owner(*args)
+
+
 def _track_owner_with_state_probe(*args):
     from vcpi.audio import track_owner
 
@@ -670,12 +689,7 @@ class SpawnedTrackTests(unittest.TestCase):
         second = worker.request("sync_state")
         self.assertEqual(second["state"]["plugin"].token, first["state"]["plugin"].token)
 
-    def test_in_place_catalog_overflow_keeps_the_live_renderer_and_old_playlist(self):
-        worker = self.worker()
-        engine = worker.test_engine
-        engine.set_track_state(2, gain=0.375, solo=True, eq_low=-2)
-        self.settled_audio(worker)
-        before = worker.request("sync_state")["state"]
+    def owner_runtime(self, engine):
         inputs, sender = mp.Pipe(False)
         reader, updates = mp.Pipe(False)
         for connection in (inputs, sender, reader, updates):
@@ -684,18 +698,45 @@ class SpawnedTrackTests(unittest.TestCase):
             runtime = _OwnerRuntime(SimpleNamespace(engine=engine, audio_output_name=None),
                                     None, inputs, updates, SimpleNamespace(value=False))
         runtime.refresh_generations()
-        runtime.master_snapshots = [PluginSnapshot(42, descriptive_name="x" * 150000)]
+        return runtime
+
+    def test_rejected_insert_does_not_touch_the_render_chain_or_desync_rpc(self):
+        with patch("vcpi.audio.track_client._track_owner", _track_owner_with_large_effect):
+            worker = self.worker()
+        runtime = self.owner_runtime(worker.test_engine)
+        effect = dict(track_index=2, path="large", name="first")
+        runtime.execute("load_effect", effect)
+        token = worker.track.effects[0].token
+        with patch("vcpi.audio.owner.STATE_LIMIT", 256 * 1024):
+            with self.assertRaisesRegex(ValueError, "combined audio state exceeds"):
+                runtime.execute("load_effect", dict(effect, name="second"))
+        self.assertEqual(runtime.epoch, 1)
+        effects = worker.request("sync_state")["state"]["effects"]
+        self.assertEqual([fx.token for fx in effects], [token])
+        self.assertEqual(effects[0].display_label, "first")
+        self.assertGreater(float(self.settled_audio(worker).max()), 0)
+
+    def test_in_place_catalog_overflow_keeps_the_live_renderer_and_old_playlist(self):
+        with patch("vcpi.audio.track_client._track_owner", _track_owner_with_large_effect):
+            worker = self.worker()
+        engine = worker.test_engine
+        engine.set_track_state(2, gain=0.375, solo=True, eq_low=-2)
+        self.settled_audio(worker)
+        runtime = self.owner_runtime(engine)
+        runtime.execute("load_effect", dict(track_index=2, path="large"))
+        before = worker.request("sync_state")["state"]
         entries = [{"id": str(i), "path": str(self.sample), "title": f"{i}" + "Y" * 900}
                    for i in range(150)]
         catalog = make_catalog("new", entries, sync_filter=False)
         with patch("vcpi.audio.owner.STATE_LIMIT", 256 * 1024):
             with self.assertRaisesRegex(ValueError, "combined audio state exceeds"):
                 runtime.execute("update_deck_catalog", dict(track_index=2, catalog=catalog, name="new"))
-            self.assertEqual(runtime.epoch, 0)
+            self.assertEqual(runtime.epoch, 1)
             after = worker.request("sync_state")["state"]
             for key in ("position", "play", "bank_id", "tracks", "request_id"):
                 self.assertEqual(after["deck"][key], before["deck"][key])
             self.assertEqual(after["plugin"].token, before["plugin"].token)
+            self.assertEqual(after["effects"][0].token, before["effects"][0].token)
             self.assertEqual(worker.track.name, "remote")
             self.assertGreater(float(self.render(worker).max()), 0)
             small = make_catalog("new", entries[:1], sync_filter=False)
@@ -704,6 +745,7 @@ class SpawnedTrackTests(unittest.TestCase):
         updated = reply["state"]["tracks"][2]
         self.assertEqual(updated["deck"]["bank_id"], "new")
         self.assertEqual(updated["plugin"].token, before["plugin"].token)
+        self.assertEqual(updated["effects"][0].token, before["effects"][0].token)
         self.assertEqual((updated["gain"], updated["solo"], updated["eq_low"]), (0.375, True, -2))
 
     def test_snapshot_refresh_preserves_parent_mixer_state(self):

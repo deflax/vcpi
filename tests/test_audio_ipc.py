@@ -82,6 +82,7 @@ def _device_owner(rate, frames, health, control, inputs, updates, cancelled, out
 
     def effect(path, *args):
         return SimpleNamespace(name=path, native=object(), amount=0.25,
+                               descriptive_name="x" * 140000 if path == "huge" else path,
                                parameters={"amount": ParameterSnapshot()},
                                get_state=lambda: b"x" * (8192 if path == "large" else 1))
 
@@ -89,6 +90,7 @@ def _device_owner(rate, frames, health, control, inputs, updates, cancelled, out
          patch("vcpi.audio.backend.discover_devices", return_value=[]) as discover, \
          patch("vcpi.audio.plugin_host.NativePlugin", side_effect=effect), \
          patch("vcpi.state_transport.NATIVE_MESSAGE_LIMIT", 4096), \
+         patch("vcpi.audio.owner.STATE_LIMIT", 128 * 1024), \
          patch("vcpi.audio.owner.INPUT_BARRIER_TIMEOUT", 0.1):
         backend.return_value.OwnershipError = OSError
         device = backend.return_value.Engine.return_value
@@ -344,6 +346,18 @@ class OwnerDispatchTests(unittest.TestCase):
         with self.assertRaises(AudioProcessError):
             self.engine.stop()
         self.assertIsNotNone(self.engine.failure)
+
+    def test_oversized_master_insert_rejects_without_replacing_the_chain(self):
+        engine = self.engine
+        engine.request("load_effect", path="original")
+        token = engine.master_effects[0].token
+        engine.start()
+        with self.assertRaisesRegex(ValueError, "combined audio state exceeds"):
+            engine.request("load_effect", path="huge")
+        self.assertTrue(engine.running)
+        engine.request("load_effect", path="small")
+        self.assertEqual([fx.name for fx in engine.master_effects], ["original", "small"])
+        self.assertEqual(engine.master_effects[0].token, token)
 
     def test_rejected_native_capture_keeps_updates_and_later_snapshots_usable(self):
         engine = self.engine

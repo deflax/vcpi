@@ -165,13 +165,15 @@ class TrackWorker:
                         descriptor.raw_value = raw
                     descriptor.string_value = str(value) if display is None else display
 
-    def request(self, operation, *, wait_hook=None, **arguments):
+    def request(self, operation, *, wait_hook=None, admit_effect=None, **arguments):
         self._assert_main()
         if self._closed or self.failure is not None:
             raise TrackProcessError(self.failure or "track process is shut down")
         if self._rpc_active:
             raise RuntimeError("track requests cannot be nested")
         message = {"operation": operation, "arguments": arguments}
+        if admit_effect is not None:
+            message["operation"] = "stage_effect"
         data = (encode_native_message(message, CONTROL_LIMIT)
                 if operation == "load_plugin_state" else
                 encode_deck_message(message, CONTROL_LIMIT)
@@ -181,6 +183,20 @@ class TrackWorker:
         try:
             reply = self._exchange(data, timeout,
                                    self._wait_hook if wait_hook is None else wait_hook)
+            if "proposed_effect" in reply:
+                proposal = reply["proposed_effect"]
+                commit = False
+                try:
+                    admit_effect(proposal)
+                    commit = True
+                finally:
+                    # Even a rejected proposal needs an ACK so the worker
+                    # releases it and the channel stays in sync. No updates
+                    # can overtake the exact snapshot just admitted.
+                    reply = self._exchange(_encode(commit, CONTROL_LIMIT), PARAMETER_TIMEOUT, None)
+                self._accept(reply)
+                self.track.effects.append(proposal)
+                return reply
             self._accept(reply)
             return reply
         finally:

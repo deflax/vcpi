@@ -387,7 +387,7 @@ class PluginHost:
         return track
 
     def load_effect(self, path: str, track_index: Optional[int] = None,
-                    name: Optional[str] = None):
+                    name: Optional[str] = None, *, admit=None):
         """Publish a native insert/master chain; warmup happens in Plugin."""
         if track_index is not None:
             if not 0 <= track_index < NUM_TRACKS:
@@ -398,6 +398,10 @@ class PluginHost:
         plugin = NativePlugin(path, self.sample_rate, self.buffer_size, "effect")
         object.__setattr__(plugin, "_vcpi_label", name or "")
         self._set_plugin_info_type(plugin, "Effect")
+        # Inspect the candidate while it is still private. A rejected
+        # proposal dies here without ever entering the render chain.
+        if admit is not None and not admit(plugin):
+            return
         label = name or Path(path).stem
         with self.engine.edit_effects():
             track = None

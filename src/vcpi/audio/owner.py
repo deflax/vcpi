@@ -12,7 +12,7 @@ import threading
 import time
 from collections import deque
 
-from vcpi.audio_state import apply_deck_status, capture_state
+from vcpi.audio_state import apply_deck_status, capture_plugin, capture_state
 from vcpi.deck_bank import encode_deck_message, encode_deck_update, validate_catalog
 from vcpi.logging_setup import configure_logging, set_log_level
 from vcpi.models import NUM_TRACKS
@@ -470,6 +470,15 @@ class _OwnerRuntime:
         return (encode_native_message(reply, STATE_LIMIT) if capture_native_state
                 else _encode(reply, STATE_LIMIT))
 
+    def _admit_state(self, state, result=None, *, reserve=0):
+        try:
+            reply = self._encode_state_reply(state, result)
+        except BufferError as error:
+            raise ValueError(f"combined audio state exceeds {STATE_LIMIT} bytes") from error
+        if len(reply) + reserve > STATE_LIMIT:
+            raise ValueError(f"combined audio state exceeds {STATE_LIMIT} bytes")
+        return reply
+
     def shutdown_tracks(self):
         self._flush_parameter_logs(force=True)
         self.engine._flush_mixer_logs(force=True)
@@ -598,18 +607,43 @@ class _OwnerRuntime:
         deck = record["deck"]
         reserve = CONTROL_LIMIT + 3 * len(deck["bank_id"].encode())
         reserve += sum(384 + 2 * len(entry["id"].encode()) for entry in deck["tracks"])
-        try:
-            size = len(self._encode_state_reply(state, len(deck["tracks"])))
-            if size + reserve > STATE_LIMIT:
-                raise BufferError
-        except BufferError as error:
-            raise ValueError(f"combined audio state exceeds {STATE_LIMIT} bytes") from error
+        self._admit_state(state, len(deck["tracks"]), reserve=reserve)
 
         result = worker.request(operation, wait_hook=self._service_inputs, **arguments).get("result")
         record.update(name=track.name, plugin=track.plugin, deck=track.deck)
         reply = self._encode_state_reply(state, result)
         self.epoch = state["epoch"]
         return reply
+
+    def _load_insert(self, track_index, **arguments):
+        worker = self._track_worker(track_index)
+        reply = None
+
+        def admit(effect):
+            nonlocal reply
+            self.engine.apply_pending_controls()
+            self.send_updates()
+            state = self.snapshot()
+            state["tracks"][track_index]["effects"].append(effect)
+            reply = self._admit_state(state)
+
+        worker.request("load_effect", wait_hook=self.service_wait, admit_effect=admit, **arguments)
+        self.epoch += 1
+        return reply
+
+    def _load_master_effect(self, arguments):
+        state = self.snapshot(inspect_master=True)
+
+        def admit(effect):
+            # Do not publish the new list to the cache until native commit.
+            state["master_effects"] = [*self.master_snapshots, capture_plugin(effect, {}, {})]
+            # Restart can change the device metadata or add an error.
+            self._admit_state(state, reserve=CONTROL_LIMIT)
+            return True
+
+        self.owner.load_effect(admit=admit, **arguments)
+        self.master_snapshots = state["master_effects"]
+        return state
 
     def _master_request(self, operation, arguments):
         # Only native master-bus inspection/chain edits still need the
@@ -620,11 +654,14 @@ class _OwnerRuntime:
             with self.engine.edit_effects():
                 self.engine.apply_pending_controls()
                 self.send_updates()
-                if operation == "load_plugin_state":
-                    self.engine.load_plugin_state(**arguments)
-                elif not capture:
-                    getattr(self.owner, operation)(**arguments)
-                state = self.snapshot(inspect_master=True, capture_native_state=capture)
+                if operation == "load_effect":
+                    state = self._load_master_effect(arguments)
+                else:
+                    if operation == "load_plugin_state":
+                        self.engine.load_plugin_state(**arguments)
+                    elif not capture:
+                        getattr(self.owner, operation)(**arguments)
+                    state = self.snapshot(inspect_master=True, capture_native_state=capture)
         except Exception as error:
             if state is None or capture or self.engine.stream_error is not None:
                 raise
@@ -668,10 +705,7 @@ class _OwnerRuntime:
                 self.engine.apply_pending_controls()
                 self.send_updates()
                 state = self.snapshot(replacement=(index, staged.track))
-                try:
-                    reply = self._encode_state_reply(state, staged.result)
-                except BufferError as error:
-                    raise ValueError(f"combined audio state exceeds {STATE_LIMIT} bytes") from error
+                reply = self._admit_state(state, staged.result)
                 retired = self.engine.publish_track(index, staged.track)
                 published = True
                 self.refresh_generations()
@@ -689,7 +723,9 @@ class _OwnerRuntime:
             self.refresh_generations()
             retired.render_owner.shutdown()
             return self.state_reply()
-        if operation in {"load_effect", "remove_effect"} and arguments.get("track_index") is not None:
+        if operation == "load_effect" and arguments.get("track_index") is not None:
+            return self._load_insert(**arguments)
+        if operation == "remove_effect" and arguments.get("track_index") is not None:
             index = arguments["track_index"]
             forwarded = {key: value for key, value in arguments.items() if key != "track_index"}
             self.track_request(index, operation, **forwarded)
