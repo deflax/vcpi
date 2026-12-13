@@ -66,10 +66,11 @@ class Engine {
     static constexpr std::size_t trackCount = 16;
 public:
     using EqGains = std::array<double, 3>; // low, mid, high in dB
-    using MixerSettings = std::tuple<double, bool, bool, EqGains>;
+    using MixerSettings = std::tuple<double, bool, bool, EqGains, bool>;
     Engine(double sampleRate, int frames);
     ~Engine();
-    void attach(int index, std::shared_ptr<Transport> transport, double gain, bool muted, bool solo, const EqGains& eq);
+    void attach(int index, std::shared_ptr<Transport> transport, double gain, bool muted, bool solo,
+                const EqGains& eq, bool enabled);
     void setTrack(int index, double gain, bool muted, bool solo);
     void setMasterGain(double gain);
     void setMixer(const std::array<MixerSettings, trackCount>& mixing, double masterGain);
@@ -107,7 +108,7 @@ private:
     };
     struct MixerTrack {
         float gain = 1.0f;
-        bool muted = false, solo = false;
+        bool muted = false, solo = false, enabled = true;
         Eq eq{};
     };
     struct Command {
@@ -115,7 +116,7 @@ private:
         int index = 0;
         Transport* transport = nullptr;
         float gain = 1.0f;
-        bool muted = false, solo = false;
+        bool muted = false, solo = false, enabled = true;
         std::uint64_t ticket = 0;
         std::array<MixerTrack, trackCount> mixerTracks{};
         Eq attachEq{};
@@ -136,7 +137,7 @@ private:
     struct Track {
         Transport* transport = nullptr;
         float gain = 1.0f;
-        bool muted = false, solo = false;
+        bool muted = false, solo = false, enabled = true;
         bool failureReported = false;
         bool eligible = false;
         bool filterInterrupted = false;

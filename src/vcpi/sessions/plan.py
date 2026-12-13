@@ -85,6 +85,9 @@ def parse_session(data, skip_settings=()) -> RestorePlan:
     for i, track in enumerate(tracks, 1):
         if track is None:
             continue
+        for field in ("enabled", "muted", "solo"):
+            if field in track and type(track[field]) is not bool:
+                raise ValueError(f"track {i} {field} must be a boolean")
         _array(track.get("effects", []), f"track {i} effects", entries=dict)
         if track.get("kind") == "deck":
             deck = track.get("deck")

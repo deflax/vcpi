@@ -4,11 +4,14 @@ import tempfile
 import unittest
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
 from vcpi.audio.backend import require_native
+from vcpi.audio.control import AudioEngine
 from vcpi.deck_bank import make_catalog
+from vcpi.models import InstrumentTrack
 
 
 class NativeOutputRoutingTests(unittest.TestCase):
@@ -132,3 +135,42 @@ class NativeOutputRoutingTests(unittest.TestCase):
         engine.set_master_gain(1)
         np.testing.assert_allclose(engine.render_block(), reference, atol=1e-6)
 
+    def test_disabled_solo_is_silent_on_attach_and_live_mixer_updates(self):
+        engine = AudioEngine(self.rate, self.frames)
+        runners = []
+        for index in (0, 1):
+            transport, runner = self.track(index)
+            runners.append(runner)
+            engine.publish_track(index, InstrumentTrack(
+                "deck", "", None, source_type="deck", gain=1 if index == 0 else 0.25,
+                enabled=index == 0, solo=index == 1, render_owner=SimpleNamespace(transport=transport)))
+        self.addCleanup(engine.shutdown)
+        engine.set_cue(1, 1, 0)
+
+        def listen():
+            block = engine._native.render_block((1, 2), (3, 4))
+            for runner in runners:
+                runner.barrier()
+            return block[:, :2], block[:, 2:]
+
+        for _ in range(16):
+            master, phones = listen()
+        self.assertGreater(float(master[:, 0].min()), 0.1)
+        np.testing.assert_array_equal(phones, 0)
+        self.assertFalse(engine.any_solo())
+        self.assertEqual(engine._native.track_peaks()[1], 0)
+        self.assertEqual(engine.tracks[1].render_owner.transport.stats()["submitted"], 16)
+
+        engine.set_track_state(1, enabled=True)
+        solo, phones = listen()
+        np.testing.assert_allclose(solo, master * 0.25, atol=1e-6)
+        np.testing.assert_allclose(phones, master, atol=1e-6)
+        engine.enqueue_track_change(1, enabled=False)
+        engine.enqueue_track_change(1, gain=0.5)
+        engine.flush_controls()
+        restored, phones = listen()
+        np.testing.assert_allclose(restored, master, atol=1e-6)
+        np.testing.assert_array_equal(phones, 0)
+        self.assertEqual(engine._native.track_peaks()[1], 0)
+        engine.set_track_state(1, enabled=True)
+        np.testing.assert_allclose(listen()[0], master * 0.5, atol=1e-6)

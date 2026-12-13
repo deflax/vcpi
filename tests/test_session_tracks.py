@@ -86,7 +86,10 @@ class TrackSessionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "session.json"
             for fields in ({"routing": []}, {"routing": {"17": 1}}, {"routing": {"1": True}},
-                           {"master_gain": "bad"}, {"tracks": ["bad"]}, {"sequences": {}}):
+                           {"master_gain": "bad"}, {"tracks": ["bad"]}, {"sequences": {}},
+                           *({"tracks": [{field: value}]}
+                             for field in ("enabled", "muted", "solo")
+                             for value in ("false", 0, None))):
                 with self.subTest(fields=fields):
                     path.write_text(json.dumps({"version": 4, **fields}))
                     host = Mock()

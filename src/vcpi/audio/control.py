@@ -26,6 +26,11 @@ def _trimmed_gain(gain, trim_db):
     return gain * 10 ** (trim_db / 20) if trim_db else gain
 
 
+def _mixer_state(track):
+    return (_trimmed_gain(track.gain, track.trim_db), track.muted, track.solo,
+            (track.eq_low, track.eq_mid, track.eq_high), track.enabled)
+
+
 class _Control:
     __slots__ = ("operation", "arguments", "done", "result", "error", "cancelled")
 
@@ -179,13 +184,10 @@ class AudioEngine:
         if operation == "publish_track":
             index, track = arguments
             if self._native is not None:
-                transport = track.render_owner.transport if track is not None else None
                 if track is None:
                     self._native.attach(index, None)
                 else:
-                    self._native.attach(index, transport, _trimmed_gain(track.gain, track.trim_db),
-                                        track.muted, track.solo,
-                                        (track.eq_low, track.eq_mid, track.eq_high))
+                    self._native.attach(index, track.render_owner.transport, *_mixer_state(track))
             with self._control_lock:
                 retired = self.tracks[index]
                 self.tracks[index] = track
@@ -283,9 +285,7 @@ class AudioEngine:
 
     def _apply_mixer_controls(self, controls):
         """Publish adjacent mixer edits with one callback acknowledgment."""
-        states = [(_trimmed_gain(track.gain, track.trim_db), track.muted, track.solo,
-                   (track.eq_low, track.eq_mid, track.eq_high))
-                  if track is not None else (1.0, False, False, (0.0, 0.0, 0.0))
+        states = [_mixer_state(track) if track is not None else (1.0, False, False, (0.0, 0.0, 0.0), True)
                   for track in self.tracks]
         master = self.master_gain
         updates = {}
@@ -322,14 +322,15 @@ class AudioEngine:
                                if name == "trim_db" else bool(value)
                                if name in ("muted", "solo", "enabled") else str(value))
                                for name, value in fields.items()}
-                    effective_gain, muted, solo, eq = states[index]
+                    effective_gain, muted, solo, eq, enabled = states[index]
                     if "gain" in applied or "trim_db" in applied:
                         previous = updates.get(index, {})
                         fader = applied.get("gain", previous.get("gain", track.gain))
                         trim = applied.get("trim_db", previous.get("trim_db", track.trim_db))
                         effective_gain = gain(_trimmed_gain(fader, trim))
                     states[index] = (effective_gain, applied.get("muted", muted), applied.get("solo", solo),
-                                     tuple(applied.get(band, db) for band, db in zip(MIXER_EQ_BANDS, eq)))
+                                     tuple(applied.get(band, db) for band, db in zip(MIXER_EQ_BANDS, eq)),
+                                     applied.get("enabled", enabled))
                     updates.setdefault(index, {}).update(applied)
                 else:
                     value = gain(control.arguments[0])
@@ -480,7 +481,7 @@ class AudioEngine:
         return self._submit_control("barrier", (), True)
 
     def any_solo(self):
-        return any(track.solo for track in self.tracks if track is not None)
+        return any(track.enabled and track.solo for track in self.tracks if track is not None)
 
     def set_effects(self, effects, track_index=None):
         plugins = [effect.native for effect in effects]

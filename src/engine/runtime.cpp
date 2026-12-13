@@ -240,10 +240,10 @@ void Engine::resetCue() noexcept {
 }
 void Engine::updateEligibility() noexcept {
     const bool hasSolo = std::any_of(tracks.begin(), tracks.end(), [](const Track& track) {
-        return track.transport && track.solo;
+        return track.transport && track.enabled && track.solo;
     });
     for (auto& track : tracks) {
-        const bool eligible = track.transport && !track.muted && (!hasSolo || track.solo);
+        const bool eligible = track.transport && track.enabled && !track.muted && (!hasSolo || track.solo);
         if (track.eligible && !eligible) track.meter.reset();
         track.eligible = eligible;
     }
@@ -283,6 +283,7 @@ void Engine::applyControls() noexcept {
             case CommandType::Attach:
                 if (cueIndex == command.index && cueMix < 1.0f) resetCue();
                 tracks[command.index].transport = command.transport;
+                tracks[command.index].enabled = command.enabled;
                 tracks[command.index].failureReported = false;
                 tracks[command.index].eqMemory = {};
                 tracks[command.index].applyEq(command.attachEq);
@@ -297,6 +298,9 @@ void Engine::applyControls() noexcept {
             case CommandType::MasterGain: masterGain = command.gain; break;
             case CommandType::Mixer:
                 for (std::size_t i = 0; i < tracks.size(); ++i) {
+                    if (tracks[i].enabled && !command.mixerTracks[i].enabled &&
+                        (cueMix > 0.0f || static_cast<int>(i) == cueIndex)) resetCue();
+                    tracks[i].enabled = command.mixerTracks[i].enabled;
                     tracks[i].gain = command.mixerTracks[i].gain;
                     tracks[i].muted = command.mixerTracks[i].muted;
                     tracks[i].solo = command.mixerTracks[i].solo;
@@ -341,13 +345,14 @@ void Engine::reconcileRetained() {
     retained.swap(active);
     pendingRetirement.clear();
 }
-void Engine::attach(int index, std::shared_ptr<Transport> transport, double gain, bool muted, bool solo, const EqGains& eq) {
+void Engine::attach(int index, std::shared_ptr<Transport> transport, double gain, bool muted, bool solo,
+                    const EqGains& eq, bool enabled) {
     validateTrack(index);
     const auto scalar = validateGain(gain);
     if (transport && transport->frameCount() != frames) throw std::invalid_argument("Transport block size differs from engine");
     std::lock_guard<std::mutex> control(controls);
     checkOperational();
-    Command command{CommandType::Attach, index, transport.get(), scalar, muted, solo, 0};
+    Command command{CommandType::Attach, index, transport.get(), scalar, muted, solo, enabled};
     command.attachEq = prepareEq(eq, tracks[index].eq);
     if (transport) {
         for (std::size_t i = 0; i < retained.size(); ++i)
@@ -361,12 +366,12 @@ void Engine::setTrack(int index, double gain, bool muted, bool solo) {
     validateTrack(index);
     const auto scalar = validateGain(gain);
     std::lock_guard<std::mutex> control(controls);
-    submitControl({CommandType::Track, index, nullptr, scalar, muted, solo, 0});
+    submitControl({CommandType::Track, index, nullptr, scalar, muted, solo});
 }
 void Engine::setMasterGain(double gain) {
     const auto scalar = validateGain(gain);
     std::lock_guard<std::mutex> control(controls);
-    submitControl({CommandType::MasterGain, 0, nullptr, scalar, false, false, 0});
+    submitControl({CommandType::MasterGain, 0, nullptr, scalar});
 }
 void Engine::setMixer(const std::array<MixerSettings, trackCount>& mixing, double gain) {
     Command command;
@@ -376,8 +381,8 @@ void Engine::setMixer(const std::array<MixerSettings, trackCount>& mixing, doubl
     checkOperational();
     // The previous command was acknowledged; render only reads coefficients.
     for (std::size_t i = 0; i < mixing.size(); ++i) {
-        const auto& [trackGain, muted, solo, eq] = mixing[i];
-        command.mixerTracks[i] = {validateGain(trackGain), muted, solo, prepareEq(eq, tracks[i].eq)};
+        const auto& [trackGain, muted, solo, eq, enabled] = mixing[i];
+        command.mixerTracks[i] = {validateGain(trackGain), muted, solo, enabled, prepareEq(eq, tracks[i].eq)};
     }
     submitControl(command);
 }
@@ -607,7 +612,7 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
         }
         track.transport->consumePrevious(trackLeft.data(), trackRight.data());
         track.transport->request();
-        const bool cueThisTrack = &track == cued && !track.failureReported;
+        const bool cueThisTrack = &track == cued && track.enabled && !track.failureReported;
         if (!track.eligible && !cueThisTrack) {
             track.filterInterrupted = true;
             continue;
