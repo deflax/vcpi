@@ -890,9 +890,14 @@ Deck::LoopStep Deck::processLoop(double beat, double phase, double tempo, double
     auto target = anchor + (downbeat ? 0 : cursor - loopEnd);
     if (downbeat && synced) {
         const auto period = loopPhasePeriod(bars);
-        const auto sourceBeat = stream.beatAt(cursor);
-        const auto matchingBeat = period > oldPeriod
-            ? beat + phase - std::remainder(beat + phase - sourceBeat, oldPeriod) : sourceBeat;
+        // The shared clock keeps advancing after the source stalls at EOF.
+        // Only a moving head has a subdivision phase worth preserving.
+        auto matchingBeat = beat + phase;
+        if (cursor < stream.length) {
+            const auto sourceBeat = stream.beatAt(cursor);
+            matchingBeat = period > oldPeriod
+                ? matchingBeat - std::remainder(matchingBeat - sourceBeat, oldPeriod) : sourceBeat;
+        }
         auto offset = std::remainder(matchingBeat - stream.beatAt(anchor), period);
         if (offset < 0) offset += period;
         target += offset * 60 * stream.rate / stream.grid.bpm;

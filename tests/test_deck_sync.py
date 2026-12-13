@@ -372,6 +372,28 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertAlmostEqual(status["position"], 14.35, delta=0.06)
         self.assertGreater(np.max(np.abs(audio)), 0.2)
 
+    def test_synced_shrink_after_eof_returns_at_shared_phase(self):
+        song = self.percussion("synced-resize-eof", seconds=16)
+        for bars in (0.5, 0.125):
+            with self.subTest(bars=bars):
+                deck = self.deck([song], bpm_hint=120, play=True, sync=True, phase_offset=0.125,
+                                 position=15.5, loop_state="looping", loop_start=13.6,
+                                 loop_bars=1, active_loop_bars=1)
+                plugin, _ = deck
+                self.clock([deck], plugin.deck_status()["bpm"], beat=2)
+                plugin.set_parameter("loop_bars", bars)
+                self.render([deck], 0.7)
+                waiting = plugin.deck_status()
+                self.assertEqual(waiting["loop_state"], "resize queued")
+                self.assertGreaterEqual(waiting["position"], waiting["duration"])
+
+                self.render([deck], 0.35)
+                status = plugin.deck_status()
+                self.assertEqual((status["loop_state"], status["active_loop_bars"]), ("looping", bars))
+                self.assertEqual((status["armed_loop_wraps"], status["song_wraps"]), (1, 0))
+                self.assertAlmostEqual(status["beat_phase_error"], 0, delta=0.003)
+                self.assertAlmostEqual(status["playback_speed"], 1, delta=0.005)
+
     def test_playing_shrink_at_eof_waits_for_downbeat_on_restore_and_song_recall(self):
         song = self.percussion("saved-resize-eof", seconds=16)
         saved = dict(play=True, sync=False, position=16,
