@@ -43,11 +43,30 @@ def _track_owner_with_wakeup_env(mode, *args):
     _track_owner(*args)
 
 
-def _own_track_for_orphan_test(connection, catalog):
-    worker = TrackWorker(44100, 64, 2, "load_deck", {"catalog": catalog})
+def _track_owner_with_blocked_shutdown(connection, *args):
+    def blocked_shutdown(owner):
+        connection.send("in shutdown")
+        threading.Event().wait(30)
+
+    with patch("vcpi.audio.plugin_host.PluginHost.shutdown", blocked_shutdown):
+        _track_owner(*args)
+
+
+def _own_track_for_orphan_test(connection, catalog, teardown):
+    target = (partial(_track_owner_with_blocked_shutdown, connection)
+              if teardown else _track_owner)
+    with patch("vcpi.audio.track_client._track_owner", target):
+        worker = TrackWorker(44100, 64, 2, "load_deck", {"catalog": catalog})
     try:
-        connection.send((worker.pid, DupFd(worker._process.sentinel)))
+        connection.send((worker.pid, DupFd(worker._process.sentinel), worker.transport_path))
         connection.recv()
+        if teardown == "shutdown":
+            # Don't let the client's deadline kill the child before the test does.
+            with patch("vcpi.audio.track_client.SHUTDOWN_TIMEOUT", 30):
+                worker.shutdown()
+        elif teardown == "eof":
+            worker._control.close()
+            connection.recv()
     finally:
         worker.shutdown()
         connection.close()
@@ -530,24 +549,40 @@ class SpawnedTrackTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "requires POSIX descriptor transfer")
     def test_child_exits_when_output_owner_is_killed(self):
+        self.assert_track_exits_with_owner(None)
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX descriptor transfer")
+    def test_child_exits_when_output_owner_dies_during_native_shutdown(self):
+        for teardown in ("shutdown", "eof"):
+            with self.subTest(teardown=teardown):
+                self.assert_track_exits_with_owner(teardown)
+
+    def assert_track_exits_with_owner(self, teardown):
         context = mp.get_context("spawn")
         connection, child_connection = context.Pipe()
         owner = context.Process(target=_own_track_for_orphan_test,
-                                args=(child_connection, self.catalog),
+                                args=(child_connection, self.catalog, teardown),
                                 daemon=False)
         owner.start()
         child_connection.close()
         pid = None
         sentinel = None
+        transport = None
         try:
             self.assertTrue(connection.poll(15), "intermediate owner did not start")
-            pid, handle = connection.recv()
+            pid, handle, transport = connection.recv()
             sentinel = handle.detach()
+            if teardown:
+                connection.send("start teardown")
+                self.assertTrue(connection.poll(5), "track did not enter shutdown")
+                self.assertEqual(connection.recv(), "in shutdown")
             owner.terminate()
             owner.join(2)
             self.assertFalse(owner.is_alive())
             self.assertTrue(wait_connections([sentinel], timeout=5),
                             "track survived the output owner's death")
+            if teardown:
+                self.assertFalse(Path(transport).exists())
         finally:
             if sentinel is not None:
                 if not wait_connections([sentinel], timeout=0):
@@ -557,6 +592,8 @@ class SpawnedTrackTests(unittest.TestCase):
                 owner.kill()
                 owner.join(2)
             connection.close()
+            if transport is not None:
+                Path(transport).unlink(missing_ok=True)
 
     def test_rpc_is_main_thread_only(self):
         worker = self.worker()

@@ -289,8 +289,6 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
                 # DSP/control ownership is serialized by the native Plugin.
                 # The barrier also orders snapshots after already-issued MIDI.
                 owner.engine.runner.barrier()
-                if operation == "shutdown":
-                    stopping.set()
                 runner = owner.engine.runner
                 try:
                     reply = _execute(owner, index, operation, request["arguments"])
@@ -324,9 +322,6 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
         except (OSError, TrackProcessError):
             pass
     finally:
-        # Normal teardown must run native cleanup and Python finalizers; a
-        # closed lifeline must not make the watchdog short-circuit either.
-        stopping.set()
         if status_sender is not None and status_sender.is_alive():
             # Only the producer adds items; discard any unsent snapshot rather
             # than letting a full queue delay native teardown.
@@ -345,4 +340,7 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
             if transport is not None and hasattr(transport, "close"):
                 transport.close()
         finally:
+            # Lifeline EOF alone is harmless, but a dead parent cannot reap
+            # a track blocked in native shutdown. Watch until cleanup finishes.
+            stopping.set()
             lifeline.close()
