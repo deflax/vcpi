@@ -135,7 +135,7 @@ Plugin::Plugin(const std::string& path, double rate, int size, const std::string
     if (!file.exists()) throw std::runtime_error("Plugin file not found: " + path);
     description.path = file.getFullPathName().toStdString();
     effect = kind == "effect";
-    juce::VST3PluginFormat format;
+    juce::VST3PluginFormatHeadless format;
     juce::OwnedArray<juce::PluginDescription> types;
     format.findAllTypesForFile(types, file.getFullPathName());
     const juce::PluginDescription* selected = nullptr;
@@ -412,14 +412,8 @@ void Plugin::loadPreset(const std::string& path) {
     if (!file.loadFileAsData(data)) throw std::runtime_error("Cannot read preset: " + path);
     if (data.getSize() == 0) throw std::invalid_argument("Empty preset file");
     if (file.hasFileExtension("vstpreset")) {
-        struct PresetVisitor final : juce::ExtensionsVisitor {
-            explicit PresetVisitor(const juce::MemoryBlock& bytes) : data(bytes) {}
-            void visitVST3Client(const VST3Client& client) override { accepted = client.setPreset(data); }
-            const juce::MemoryBlock& data;
-            bool accepted = false;
-        } visitor(data);
-        instance->getExtensions(visitor);
-        if (!visitor.accepted)
+        auto* client = instance->getVST3Client();
+        if (!client || !client->setPreset(data))
             throw std::runtime_error("VST3 rejected preset: " + path);
     } else if (file.hasFileExtension("vcv")) {
         // Cardinal stores standard-base64 project data in DPF's "patch"

@@ -13,7 +13,7 @@
 namespace vcpi {
 namespace {
 using Clock = std::chrono::steady_clock;
-// JUCE 8.0.6's VST3 input conversion stops after 2048 messages. Even a
+// JUCE's VST3 input conversion stops after 2048 messages. Even a
 // deck can pass the transport MIDI through to a VST3 insert.
 constexpr std::uint32_t midiBlockLimit = 2048;
 bool threadCpuNanoseconds(std::uint64_t& result) noexcept {
@@ -37,10 +37,10 @@ void checkFailure(const Transport& transport) {
         throw std::runtime_error(shared.failure.data());
 }
 void appendMidi(juce::MidiBuffer& buffer, const MidiCell& cell) {
-    // JUCE 8.0.6 MidiBuffer's documented-public raw storage: native int32 time,
+    // JUCE MidiBuffer's public raw storage: native int32 time,
     // uint16 length, bytes. Every event is time zero and already FIFO ordered.
     // Appending avoids MidiBuffer::addEvent's quadratic ordered-insertion scan.
-    static_assert(JUCE_MAJOR_VERSION == 8 && JUCE_MINOR_VERSION == 0 && JUCE_BUILDNUMBER == 6,
+    static_assert(JUCE_MAJOR_VERSION == 9 && JUCE_MINOR_VERSION == 0 && JUCE_BUILDNUMBER == 7,
                   "Recheck MidiBuffer raw encoding when upgrading JUCE");
     const std::int32_t time = 0;
     const auto length = static_cast<std::uint16_t>(cell.size);

@@ -432,7 +432,8 @@ PYBIND11_MODULE(_vcpi_native, module) {
     module.def("backend_info", [] {
         py::dict result;
         result["engine"] = "native C++17 / PortAudio";
-        result["plugin_host"] = "JUCE 8.0.6 VST3";
+        result["plugin_host"] = "JUCE " JUCE_STRINGIFY(JUCE_MAJOR_VERSION) "."
+            JUCE_STRINGIFY(JUCE_MINOR_VERSION) "." JUCE_STRINGIFY(JUCE_BUILDNUMBER) " VST3";
         result["transport_version"] = transportVersion;
         return result;
     });

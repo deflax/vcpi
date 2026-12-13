@@ -9,14 +9,14 @@ Pro + Akai MIDI Mix).
 
 Linux and macOS are supported. Install the native build prerequisites before
 starting the daemon. The first build requires network access to download pinned
-JUCE, pybind11, PortAudio and Queen Mary DSP sources, plus Git, CMake 3.22+, a
-C++17 compiler, and Python development headers.
+JUCE, pybind11, PortAudio and Queen Mary DSP sources, plus Git, `patch`,
+CMake 3.22+, a C++17 compiler, and Python development headers.
 
 On Debian/Ubuntu:
 
 ```bash
-sudo apt install build-essential cmake pkg-config git python3-dev python3-venv \
-  libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxext-dev
+sudo apt install build-essential cmake pkg-config git patch python3-dev python3-venv \
+  libasound2-dev
 ```
 
 On macOS, install Python 3, Git, Apple's command-line tools, and CMake
@@ -76,9 +76,9 @@ Use [`vcpiadm`](rpi-build/README.md#updating) to update or roll back an installe
 ## License
 
 vcpi is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0),
-including the native JUCE 8 audio engine. See [LICENSE](LICENSE) for the full text.
+including the native audio engine. See [LICENSE](LICENSE) for the full text.
 
-The native engine uses JUCE 8.0.6 under AGPL-3.0, pybind11 under BSD-3-Clause,
+The native engine uses JUCE 9.0.7 under AGPL-3.0, pybind11 under BSD-3-Clause,
 PortAudio under its permissive license, and [Queen Mary DSP](https://github.com/c4dm/qm-dsp)
 under GPL-2.0-or-later (pinned to `e34a3cc188332ed7c33cd9257ef164de5b587191`).
 Queen Mary DSP's original notices and its bundled KissFFT license are retained in

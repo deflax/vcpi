@@ -1,0 +1,375 @@
+--- a/format_types/juce_VST3Common.h
++++ b/format_types/juce_VST3Common.h
+@@ -33,6 +33,8 @@
+ */
+ 
+ #pragma once
++
++#include "midi_limits.hpp"
+ 
+ #include <juce_audio_processors_headless/utilities/juce_FlagCache.h>
+ 
+@@ -1140,7 +1142,15 @@
+ class MidiEventList  : public Steinberg::Vst::IEventList
+ {
+ public:
+-    MidiEventList() = default;
++    // Steinberg's Host Checker limits a block to 2048 events.
++    static constexpr int maxNumEvents = 2048;
++
++    explicit MidiEventList (bool output = false)
++    {
++        events.ensureStorageAllocated (maxNumEvents);
++        if (output)
++            outputData.malloc (maxNumEvents * vcpi::midiMaxBytes);
++    }
+     virtual ~MidiEventList() = default;
+ 
+     JUCE_DECLARE_VST3_COM_REF_METHODS
+@@ -1171,7 +1181,26 @@
+ 
+     Steinberg::tresult PLUGIN_API addEvent (Steinberg::Vst::Event& e) override
+     {
+-        events.add (e);
++        if (events.size() >= maxNumEvents)
++            return Steinberg::kResultFalse;
++
++        // A plug-in can echo a view into the input buffer, which is reused
++        // before output events are read. Keep each output payload alive.
++        if (outputData.getData() != nullptr && e.type == Steinberg::Vst::Event::kDataEvent)
++        {
++            const auto& d = e.data;
++            if (d.type != Steinberg::Vst::DataEvent::kMidiSysEx || d.bytes == nullptr
++                || d.size < 2 || d.size > vcpi::midiMaxBytes || d.bytes[0] != 0xf0 || d.bytes[d.size - 1] != 0xf7)
++                return Steinberg::kResultFalse;
++
++            auto* slot = outputData.getData() + events.size() * vcpi::midiMaxBytes;
++            std::memcpy (slot, d.bytes, d.size);
++            auto stored = e;
++            stored.data.bytes = slot;
++            events.add (stored);
++        }
++        else
++            events.add (e);
+         return Steinberg::kResultTrue;
+     }
+ 
+@@ -1187,7 +1216,9 @@
+             if (eventList.getEvent (i, e) != Steinberg::kResultOk)
+                 continue;
+ 
+-            if (const auto message = toMidiMessage (e))
++            if (e.type == Steinberg::Vst::Event::kDataEvent)
++                result.addEvent (e.data.bytes, (int) e.data.size, e.sampleOffset);
++            else if (const auto message = toMidiMessage (e))
+                 result.addEvent (*message, e.sampleOffset);
+         }
+     }
+@@ -1247,6 +1278,22 @@
+                                     StoredMidiMapping* midiMapping,
+                                     Callback&& callback)
+     {
++        // Borrow long SysEx for process() instead of allocating a MidiMessage.
++        if (metadata.numBytes > 3)
++        {
++            if (metadata.data[0] == 0xf0)
++            {
++                Steinberg::Vst::Event e{};
++                e.type = Steinberg::Vst::Event::kDataEvent;
++                e.sampleOffset = metadata.samplePosition;
++                e.data.type = Steinberg::Vst::DataEvent::kMidiSysEx;
++                e.data.bytes = metadata.data;
++                e.data.size = (uint32) metadata.numBytes;
++                result.addEvent (e);
++            }
++            return;
++        }
++
+         const auto msg = metadata.getMessage();
+ 
+         if (sendMappedParameter (msg, midiMapping, std::forward<Callback> (callback)))
+@@ -1274,7 +1321,6 @@
+                              StoredMidiMapping* midiMapping,
+                              Callback&& callback)
+     {
+-        enum { maxNumEvents = 2048 }; // Steinberg's Host Checker states that no more than 2048 events are allowed at once
+         int numEvents = 0;
+ 
+         for (const auto metadata : midiBuffer)
+@@ -1286,6 +1332,7 @@
+         }
+     }
+ 
++    HeapBlock<uint8, true> outputData;
+     Array<Steinberg::Vst::Event, CriticalSection> events;
+     Atomic<int> refCount;
+ 
+--- a/format_types/juce_VST3PluginFormatImpl.h
++++ b/format_types/juce_VST3PluginFormatImpl.h
+@@ -35,6 +35,8 @@
+ #pragma once
+ 
+ #if JUCE_INTERNAL_HAS_VST3
++
++#include <stdexcept>
+ 
+ #if (JUCE_LINUX || JUCE_BSD)
+  #include <sys/utsname.h>
+@@ -138,7 +140,10 @@
+         if (MessageManager::getInstance()->isThisTheMessageThread())
+             controller->setParamNormalized (cache.getParamID (index), value);
+         else
++        {
+             cache.set (index, value);
++            pending.store (true, std::memory_order_release);
++        }
+     }
+ 
+     void start (Vst::IEditController& controllerIn)
+@@ -148,8 +153,18 @@
+         startTimerHz (60);
+     }
+ 
++    std::atomic<bool> pending { false };
++
++    // Headless owners do not service the timer between control commands.
++    void flushForParameterAccess()
++    {
++        if (pending.load (std::memory_order_acquire) && MessageManager::getInstance()->isThisTheMessageThread())
++            flush();
++    }
++
+     void flush()
+     {
++        pending.store (false, std::memory_order_relaxed);
+         cache.ifSet ([this] (Steinberg::int32 index, float value)
+         {
+             controller->setParamNormalized (cache.getParamID (index), value);
+@@ -312,7 +327,7 @@
+     return numChannels;
+ }
+ 
+-static void setStateForAllEventBuses (Vst::IComponent* component,
++static bool setStateForAllEventBuses (Vst::IComponent* component,
+                                       bool state,
+                                       Direction busDirection)
+ {
+@@ -322,8 +337,11 @@
+     const auto direction = toVstType (busDirection);
+     const Steinberg::int32 numBuses = component->getBusCount (Vst::kEvent, direction);
+ 
++    bool ok = true;
+     for (Steinberg::int32 i = numBuses; --i >= 0;)
+-        warnOnFailure (component->activateBus (Vst::kEvent, direction, i, state));
++        if (component->activateBus (Vst::kEvent, direction, i, state) != kResultOk)
++            ok = false;
++    return ok;
+ }
+ 
+ //==============================================================================
+@@ -2033,6 +2051,7 @@
+ 
+         float getValue() const override
+         {
++            pluginInstance.parameterDispatcher.flushForParameterAccess();
+             return pluginInstance.cachedParamValues.get (vstParamIndex);
+         }
+ 
+@@ -2040,6 +2059,7 @@
+         */
+         void setValue (float newValue) override
+         {
++            pluginInstance.parameterDispatcher.flushForParameterAccess();
+             pluginInstance.cachedParamValues.set (vstParamIndex, newValue);
+             pluginInstance.parameterDispatcher.push (vstParamIndex, newValue);
+         }
+@@ -2344,7 +2364,9 @@
+         setup.sampleRate            = newSampleRate;
+         setup.processMode           = isNonRealtime() ? kOffline : kRealtime;
+ 
+-        warnOnFailure (processor->setupProcessing (setup));
++        // Unlike the discovery probe, the selected setup is binding.
++        if (processor->setupProcessing (setup) != kResultOk)
++            return rejectSetup ("VST3 rejected setupProcessing");
+ 
+         holder->initialise();
+ 
+@@ -2356,8 +2378,9 @@
+         auto* inData  = inArrangements .empty() ? &nullArrangement : inArrangements .data();
+         auto* outData = outArrangements.empty() ? &nullArrangement : outArrangements.data();
+ 
+-        warnOnFailure (processor->setBusArrangements (inData,  static_cast<int32> (inArrangements .size()),
+-                                                      outData, static_cast<int32> (outArrangements.size())));
++        if (processor->setBusArrangements (inData,  static_cast<int32> (inArrangements .size()),
++                                           outData, static_cast<int32> (outArrangements.size())) != kResultOk)
++            return rejectSetup ("VST3 rejected setBusArrangements");
+ 
+         const auto inArrActual  = getActualArrangements (true);
+         const auto outArrActual = getActualArrangements (false);
+@@ -2371,22 +2394,45 @@
+         auto numOutputBuses = getBusCount (false);
+ 
+         for (int i = 0; i < numInputBuses; ++i)
+-            warnOnFailure (holder->component->activateBus (Vst::kAudio, Vst::kInput,  i, getBus (true,  i)->isEnabled() ? 1 : 0));
++            if (holder->component->activateBus (Vst::kAudio, Vst::kInput, i, getBus (true, i)->isEnabled()) != kResultOk)
++                return rejectSetup ("VST3 rejected input bus activation");
+ 
+         for (int i = 0; i < numOutputBuses; ++i)
+-            warnOnFailure (holder->component->activateBus (Vst::kAudio, Vst::kOutput, i, getBus (false, i)->isEnabled() ? 1 : 0));
++            if (holder->component->activateBus (Vst::kAudio, Vst::kOutput, i, getBus (false, i)->isEnabled()) != kResultOk)
++                return rejectSetup ("VST3 rejected output bus activation");
+ 
+         setLatencySamples (jmax (0, (int) processor->getLatencySamples()));
+ 
+         inputBusMap .prepare (createChannelMappings (true));
+         outputBusMap.prepare (createChannelMappings (false));
+ 
+-        setStateForAllMidiBuses (true);
+-
+-        warnOnFailure (holder->component->setActive (true));
+-        warnOnFailureIfImplemented (processor->setProcessing (true));
+-
++        activate();
++    }
++
++    const char* setupError = nullptr;
++
++    void rejectSetup (const char* error)
++    {
++        setupError = error;
++        if (isActive)
++            deactivate();
++        else
++            setStateForAllMidiBuses (false);
++    }
++
++    void activate()
++    {
++        if (! setStateForAllMidiBuses (true))
++            return rejectSetup ("VST3 rejected MIDI bus activation");
++        if (holder->component->setActive (true) != kResultOk)
++            return rejectSetup ("VST3 rejected setActive");
++
++        // JUCE's deactivate() must now run even if setProcessing fails.
+         isActive = true;
++        const auto result = processor->setProcessing (true);
++        if (result != kResultOk && result != kNotImplemented)
++            return rejectSetup ("VST3 rejected setProcessing");
++        setupError = nullptr;
+     }
+ 
+     void releaseResources() override
+@@ -2418,12 +2464,18 @@
+     //==============================================================================
+     void processBlock (AudioBuffer<float>& buffer, MidiBuffer& midiMessages) override
+     {
++        processChecked (buffer, midiMessages);
++    }
++
++    const char* processChecked (AudioBuffer<float>& buffer, MidiBuffer& midiMessages)
++    {
+         jassert (! isUsingDoublePrecision());
+ 
+         const SpinLock::ScopedLockType processLock (processMutex);
+ 
+-        if (isActive && processor != nullptr)
+-            processAudio (buffer, midiMessages, Vst::kSample32, false);
++        if (! isActive || processor == nullptr)
++            return setupError != nullptr ? setupError : "VST3 processor inactive";
++        return processAudio (buffer, midiMessages, Vst::kSample32, false);
+     }
+ 
+     void processBlock (AudioBuffer<double>& buffer, MidiBuffer& midiMessages) override
+@@ -2472,7 +2524,7 @@
+ 
+     //==============================================================================
+     template <typename FloatType>
+-    void processAudio (AudioBuffer<FloatType>& buffer, MidiBuffer& midiMessages,
++    const char* processAudio (AudioBuffer<FloatType>& buffer, MidiBuffer& midiMessages,
+                        Vst::SymbolicSampleSizes sampleSize, bool isProcessBlockBypassedCall)
+     {
+         using namespace Vst;
+@@ -2508,7 +2560,8 @@
+             inputParameterChanges->set (cachedParamValues.getParamID (index), value, 0);
+         });
+ 
+-        processor->process (data);
++        if (processor->process (data) != kResultOk)
++            return "VST3 process failed";
+ 
+         outputParameterChanges->forEach ([&] (Steinberg::int32 vstParamIndex, Vst::ParamID id, float value)
+         {
+@@ -2522,6 +2575,7 @@
+ 
+         midiMessages.clear();
+         MidiEventList::toMidiBuffer (midiMessages, *midiOutputs);
++        return nullptr;
+     }
+ 
+     //==============================================================================
+@@ -2815,11 +2869,11 @@
+ 
+         if (holder->component != nullptr && processor != nullptr)
+         {
+-            processor->setProcessing (false);
+-            holder->component->setActive (false);
+-
+-            holder->component->setActive (true);
+-            processor->setProcessing (true);
++            if (isActive)
++            {
++                deactivate();
++                activate();
++            }
+         }
+     }
+ 
+@@ -2860,8 +2914,9 @@
+         {
+             auto componentStream (createMemoryStreamForState (*head, "IComponent"));
+ 
+-            if (componentStream != nullptr && holder->component != nullptr)
+-                holder->component->setState (componentStream.get());
++            if (componentStream == nullptr || holder->component == nullptr
++                || holder->component->setState (componentStream.get()) != kResultOk)
++                throw std::runtime_error ("VST3 rejected component state");
+ 
+             if (editController != nullptr)
+             {
+@@ -3075,7 +3130,7 @@
+     };
+ 
+     VSTComSmartPtr<MidiEventList> midiInputs { new MidiEventList, IncrementRef::yes };
+-    VSTComSmartPtr<MidiEventList> midiOutputs { new MidiEventList, IncrementRef::yes };
++    VSTComSmartPtr<MidiEventList> midiOutputs { new MidiEventList (true), IncrementRef::yes };
+     Vst::ProcessContext timingInfo; //< Only use this in processBlock()!
+     bool isControllerInitialised = false, isActive = false, lastProcessBlockCallWasBypass = false;
+     const bool hasMidiInput  = getNumSingleDirectionBusesFor (holder->component.get(), MediaKind::event, Direction::input) > 0,
+@@ -3211,10 +3266,11 @@
+         if (trackInfoListener == nullptr)   trackInfoListener.loadFrom (editController.get());
+     }
+ 
+-    void setStateForAllMidiBuses (bool newState)
+-    {
+-        setStateForAllEventBuses (holder->component.get(), newState, Direction::input);
+-        setStateForAllEventBuses (holder->component.get(), newState, Direction::output);
++    bool setStateForAllMidiBuses (bool newState)
++    {
++        const auto inputs = setStateForAllEventBuses (holder->component.get(), newState, Direction::input);
++        const auto outputs = setStateForAllEventBuses (holder->component.get(), newState, Direction::output);
++        return inputs && outputs;
+     }
+ 
+     std::vector<ChannelMapping> createChannelMappings (bool isInput) const
+@@ -3665,6 +3721,11 @@
+ 
+ JUCE_END_NO_SANITIZE
+ 
++const char* processVST3Block (AudioPluginInstance& plugin, AudioBuffer<float>& buffer, MidiBuffer& midi)
++{
++    return static_cast<VST3PluginInstanceHeadless&> (plugin).processChecked (buffer, midi);
++}
++
+ } // namespace juce
+ 
+ #endif

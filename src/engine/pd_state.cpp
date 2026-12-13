@@ -1,5 +1,5 @@
 #include "pd_state.hpp"
-#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 #include <charconv>
 #include <cmath>
 #include <cstring>

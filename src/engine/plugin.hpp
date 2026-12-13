@@ -1,6 +1,7 @@
 #pragma once
-#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 #include "deck.hpp"
+#include "midi_limits.hpp"
 #include "ownership.hpp"
 #include <atomic>
 #include <map>
@@ -11,7 +12,6 @@
 
 namespace vcpi {
 constexpr std::size_t midiCapacity = 4096;
-constexpr std::size_t midiMaxBytes = 1024;
 constexpr std::size_t midiStorageBytes = midiCapacity * (midiMaxBytes + 32);
 constexpr std::size_t maxEffects = 64;
 using Scalar = std::variant<double, bool, std::string>;

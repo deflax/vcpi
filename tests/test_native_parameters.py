@@ -38,7 +38,7 @@ class NativeVST3RejectionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.native = require_native()
         build = native_build_directory(Path(__file__).resolve().parents[1])
-        sdk = build / "_deps/juce-src/modules/juce_audio_processors/format_types/VST3_SDK"
+        sdk = build / "_deps/juce-src/modules/juce_audio_processors_headless/format_types/VST3_SDK"
         if not sdk.is_dir() or not shutil.which("c++"):
             raise unittest.SkipTest("requires the native build's JUCE SDK and a C++ compiler")
         temp = tempfile.TemporaryDirectory()
