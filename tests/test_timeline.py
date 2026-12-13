@@ -457,6 +457,21 @@ class TimelineTests(unittest.TestCase):
             self.timeline.midi_message([0xF8])
         self.assertEqual(self.timeline.active_source, "internal")
 
+    def test_inactive_midi_pulses_do_not_report_clock_holdover(self):
+        for source, expected in (("internal", "internal"), ("link", "link"),
+                                 ("auto", "internal"), ("beatstep", "waiting for clock")):
+            with self.subTest(source=source):
+                clock = Clock()
+                link = PeerLink(clock)
+                timeline = MusicalTimeline(link, clock=clock)
+                if source == "link":
+                    link.enabled = True
+                    link.num_peers = 1
+                timeline.select_source(source)
+                timeline.midi_message([0xF8])
+                clock.now += 3
+                self.assertEqual(timeline.snapshot().status, expected)
+
     def test_clock_loss_and_disconnect_preserve_tempo_and_transport(self):
         self.pulse(100, bpm=100)
         # Acquisition waits for the original 120 BPM bar, then follows MIDI.

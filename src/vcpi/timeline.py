@@ -63,6 +63,7 @@ class MusicalTimeline:
         self._source = "auto"
         self._active = "internal"
         self._pending = None
+        self._midi_holdover = False
         self._tempo_taps = deque(maxlen=5)  # Four most recent tap intervals.
         self._intervals = deque(maxlen=self.CLOCK_WINDOW)
         self._last_pulse = None
@@ -130,6 +131,10 @@ class MusicalTimeline:
     def _acquire(self, source, now):
         old = self._position(now)
         self._anchor(now)
+        self._midi_holdover = (
+            self._active == "beatstep" and source == "internal"
+            and self._source in ("auto", "beatstep") and not self._midi_valid(now)
+        )
         self._active = source
         self._tempo_taps.clear()
         self._pending = None
@@ -224,8 +229,10 @@ class MusicalTimeline:
     def _make_snapshot(self, now):
         if self._active == "beatstep":
             status = "locked" if self._confirmed else "clock locked; position unconfirmed"
-        elif self._source == "beatstep" or (self._last_pulse is not None and not self._midi_valid(now)):
-            status = "holdover" if self._last_pulse is not None else "waiting for clock"
+        elif self._midi_holdover:
+            status = "holdover"
+        elif self._source == "beatstep":
+            status = "waiting for clock"
         else:
             status = self._active
         if self._pending:
@@ -362,6 +369,7 @@ class MusicalTimeline:
         with self._lock:
             if name != self._source:
                 self._tempo_taps.clear()
+                self._midi_holdover = False
             self._source = name
             self._pending = None
             now = self._clock()
