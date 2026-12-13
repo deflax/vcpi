@@ -148,6 +148,7 @@ private:
         int head = 0;
         double rate = 0, target = 0;
         BeatAnalysis grid;
+        bool primeHead(int index, double position, std::uint64_t ahead) noexcept;
         double beatAt(double frame) const noexcept {
             return (frame / rate - grid.offset) * grid.bpm / 60;
         }
@@ -207,6 +208,7 @@ private:
     void logLoopTrace() noexcept;
     void work() noexcept;
     void rememberSong(double phase) noexcept;
+    void switchStream(int index, double speed, bool crossfade) noexcept;
     void commit(int index, double& phase, bool live = true) noexcept;
     void retirePending() noexcept;
     void retireSeekTail() noexcept;

@@ -11,6 +11,10 @@ public:
     StereoSinc();
     void reset(const float* left, const float* right, double fraction) noexcept;
 
+    // process() consumes the phase accumulated by the previous call, before
+    // applying the new ratio. A speed change can make the two differ sharply.
+    unsigned inputFrames() const noexcept { return static_cast<unsigned>(position); }
+
     int process(double ratio, const float* left, const float* right,
                 float& outputLeft, float& outputRight) noexcept {
         int used = 0;

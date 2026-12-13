@@ -536,22 +536,15 @@ void Deck::rememberSong(double phase) noexcept {
         syncEnabled.load(std::memory_order_relaxed), playing.load(std::memory_order_relaxed), savedLoop(),
         pitchBase.load(std::memory_order_relaxed), gridOctave.load(std::memory_order_relaxed)});
 }
-void Deck::commit(int index, double& phase, bool live) noexcept {
-    commitSequence.fetch_add(1, std::memory_order_acq_rel);
-    auto& stream = streams[index];
+void Deck::switchStream(int index, double speed, bool crossfade) noexcept {
     auto& outgoing = streams[current];
-    const auto mode = stream.request.mode;
-    if (live && mode == selection) rememberSong(phase);
-    // A cached seek can supersede reanalysis after it erased the old grid.
-    const bool gridChanged = mode == reanalysis || mode == gridChange ||
-        (live && mode != selection && stream.grid.bpm != outgoing.grid.bpm);
-    const auto previousLoop = gridChanged ? savedLoop() : DeckLoopState{};
     retireSeekTail();
     fadeRemaining = 0;
-    if (live && liveSeek(mode) && gain > 0) {
-        seekTailRatio = outgoing.rate / outputRate * syncSpeed;
-        const auto available = outgoing.written.load(std::memory_order_acquire) - outgoing.read[outgoing.head];
-        if (available >= seekTailRatio * (fadeFrames + 1) + 2) {
+    if (crossfade) {
+        seekTailRatio = outgoing.rate / outputRate * speed;
+        const auto written = outgoing.written.load(std::memory_order_acquire);
+        const auto read = outgoing.read[outgoing.head];
+        if (written >= read && written - read >= seekTailRatio * (fadeFrames + 1) + 2) {
             // Keep the old reader/render head alive until both sides have
             // contributed to the fade; the worker can't recycle it meanwhile.
             seekTail = current;
@@ -560,6 +553,29 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
     }
     if (seekTail < 0) outgoing.state.store(retired, std::memory_order_release);
     current = index;
+}
+void Deck::commit(int index, double& phase, bool live) noexcept {
+    auto& stream = streams[index];
+    const auto mode = stream.request.mode;
+    // A cached seek can supersede reanalysis after it erased the old grid.
+    const bool gridChanged = mode == reanalysis || mode == gridChange ||
+        (live && mode != selection && stream.grid.bpm != streams[current].grid.bpm);
+    const auto previousLoop = live && mode != selection ? savedLoop() : DeckLoopState{};
+    if ((previousLoop.state == looping || previousLoop.state == loopResizing) && stream.grid.bpm > 0) {
+        // The loop can start or shrink while a seek is being decoded or
+        // waiting for phase. Keep the current head if the seek no longer fits.
+        const auto start = previousLoop.start * stream.rate;
+        const auto end = gridChanged ? start + previousLoop.activeBars * 240.0 * stream.rate / stream.grid.bpm
+                                     : loopEnd;
+        if (end <= stream.length && (stream.target < start || stream.target >= end)) {
+            finishedRequest.store(stream.request.id, std::memory_order_release);
+            retirePending();
+            return;
+        }
+    }
+    commitSequence.fetch_add(1, std::memory_order_acq_rel);
+    if (live && mode == selection) rememberSong(phase);
+    switchStream(index, syncSpeed, live && liveSeek(mode) && gain > 0);
     pending = -1;
     cursor = stream.target;
     snapPending = false;
@@ -646,23 +662,27 @@ void Deck::setPhase(double value) noexcept {
     if (change != 0) queueSnap(change);
     phaseOffset.store(value, std::memory_order_release);
 }
+bool Deck::Stream::primeHead(int index, double position, std::uint64_t ahead) noexcept {
+    if (position < 0 || position >= length) return false;
+    const auto frame = static_cast<std::int64_t>(std::floor(position));
+    const auto prime = sourceZero + frame - history / 2;
+    if (prime < 0 || static_cast<std::uint64_t>(prime) < released.load(std::memory_order_relaxed) ||
+        static_cast<std::uint64_t>(prime) + history + ahead > written.load(std::memory_order_acquire))
+        return false;
+    const auto offset = static_cast<std::size_t>(prime) & (capacity - 1);
+    sinc[index].reset(ring[0].data() + offset, ring[1].data() + offset, position - frame);
+    read[index] = static_cast<std::uint64_t>(prime) + history;
+    return true;
+}
 bool Deck::snap(Stream& stream, double error) noexcept {
     const auto target = cursor + error * 60 * stream.rate / stream.grid.bpm;
     if (std::abs(target - cursor) < 1 || std::abs(error) < 0.002) return true;
     // A loop boundary need not be beat-aligned. Retry at the next beat rather
     // than wrapping the target onto the wrong phase or emitting a silent fade.
-    if (target < 0 || target >= stream.length) return false;
-    const auto frame = static_cast<std::int64_t>(std::floor(target));
-    const auto prime = stream.sourceZero + frame - history / 2;
-    const auto written = stream.written.load(std::memory_order_acquire);
     const auto fadeInput = mirror + static_cast<std::uint64_t>(0.012 * stream.rate);
-    if (prime < 0 || static_cast<std::uint64_t>(prime) < stream.released.load(std::memory_order_relaxed) ||
-        static_cast<std::uint64_t>(prime) + history + fadeInput > written ||
-        stream.read[stream.head] + fadeInput > written) return false;
-    const auto offset = static_cast<std::size_t>(prime) & (stream.capacity - 1);
+    if (stream.read[stream.head] + fadeInput > stream.written.load(std::memory_order_acquire) ||
+        !stream.primeHead(stream.head ^ 1, target, fadeInput)) return false;
     stream.head ^= 1;
-    stream.sinc[stream.head].reset(stream.ring[0].data() + offset, stream.ring[1].data() + offset, target - frame);
-    stream.read[stream.head] = static_cast<std::uint64_t>(prime) + history;
     cursor = target;
     fadeRemaining = fadeFrames;
     return true;
@@ -766,25 +786,11 @@ Deck::LoopStep Deck::wrapLoop(double target, double speed, double& sourceBefore)
             return loopUnchanged;
         }
         // Carry normal wrap overshoot into the new head so repeats don't drift
-        // by a fractional source frame every pass.
-        const auto frame = static_cast<std::int64_t>(std::floor(target));
-        const auto prime = static_cast<std::uint64_t>(next.sourceZero + frame - history / 2);
-        const auto offset = static_cast<std::size_t>(prime) & (next.capacity - 1);
-        next.sinc[0].reset(next.ring[0].data() + offset, next.ring[1].data() + offset, target - frame);
-        next.read[0] = prime + history;
-        retireSeekTail();
+        // by a fractional source frame every pass. The worker's original
+        // anchor remains primed if the requested history isn't published.
+        if (target != anchor && !next.primeHead(0, target, mirror)) target = anchor;
         sourceBefore = outgoing.beatAt(cursor);
-        seekTailRatio = outgoing.rate / outputRate * speed;
-        const auto available = outgoing.written.load(std::memory_order_acquire) - outgoing.read[outgoing.head];
-        if (available >= seekTailRatio * (fadeFrames + 1) + 2) {
-            seekTail = current;
-            fadeRemaining = fadeFrames;
-        } else {
-            outgoing.state.store(retired, std::memory_order_release);
-            fadeRemaining = 0;
-            gain = 0;
-        }
-        current = index;
+        switchStream(index, speed, true);
         cursor = target;
         next.state.store(active, std::memory_order_release);
         armedLoopWraps.fetch_add(1, std::memory_order_relaxed);
@@ -855,6 +861,7 @@ Deck::LoopStep Deck::processLoop(double beat, double phase, double tempo, double
         if (offset < 0) offset += period;
         target += offset * 60 * stream.rate / stream.grid.bpm;
     }
+    if (target >= (downbeat ? loopEndFor(bars) : loopEnd)) target = anchor;
     const auto step = wrapLoop(target, speed, sourceBefore);
     if (step == loopWaiting) ++loopWaitFrames;
     if (downbeat && step == loopWrapped) {
@@ -985,11 +992,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
         const auto ratio = stream.rate / outputRate * speed;
         const auto consumed = stream.read[stream.head];
         const auto written = stream.written.load(std::memory_order_acquire);
-        const auto available = written - consumed;
-        // The sinc retains its own fractional phase; ceil(ratio)+1 covers the
-        // exact next input consumption without mutating history on starvation.
-        const auto needed = static_cast<std::uint64_t>(std::ceil(ratio) + 1);
-        const bool hasData = available >= needed;
+        const bool hasData = consumed + stream.sinc[stream.head].inputFrames() <= written;
         if (launchPending && runRequested && hasData &&
             (!activeSync || (phaseError >= 0 && phaseError <= (frame == 0 ? blockStartWindow : beatStep))) &&
             latestRequest.load(std::memory_order_relaxed) == finishedRequest.load(std::memory_order_acquire)) {
@@ -1044,7 +1047,7 @@ void Deck::render(float* left, float* right, int frames) noexcept {
                 const auto tailWritten = seekTail >= 0 ? tailStream.written.load(std::memory_order_acquire) : written;
                 auto& tailRead = tailStream.read[tail];
                 const auto oldOffset = static_cast<std::size_t>(tailRead) & (tailStream.capacity - 1);
-                if (tailWritten - tailRead >= tailRatio + 1) {
+                if (tailRead + tailStream.sinc[tail].inputFrames() <= tailWritten) {
                     float oldLeft, oldRight;
                     tailRead += tailStream.sinc[tail].process(
                         tailRatio, tailStream.ring[0].data() + oldOffset, tailStream.ring[1].data() + oldOffset,

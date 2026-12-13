@@ -370,6 +370,29 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertEqual((restored["loop_state"], restored["loop_bars"]), ("armed", 2))
         self.assertFalse(restored["play"])
 
+    def test_loop_shrink_retires_pending_seek_outside_new_bounds(self):
+        start = 0.1
+        deck = self.deck([self.percussion("shrink-seek", seconds=20)], bpm_hint=120,
+                         sync=False, position=start, loop_state="looping", loop_start=start,
+                         loop_bars=8, active_loop_bars=8)
+        plugin, _ = deck
+        # No render between commands: the old target is valid when issued but
+        # far beyond both the new seam and the return reader's primed audio.
+        plugin.deck_command("seek", 12)
+        plugin.set_parameter("loop_bars", 1/8)
+        status = self.settle_request(deck)
+        self.assertEqual(status["error"], "")
+        self.assertEqual((status["loop_state"], status["active_loop_bars"]), ("looping", 1/8))
+        self.assertAlmostEqual(status["position"], start)
+
+        plugin.set_parameter("play", True)
+        duration = 30 / status["bpm"]
+        audio, = self.render([deck], duration + 0.1)
+        after = plugin.deck_status()
+        self.assertEqual(after["armed_loop_wraps"], 1)
+        self.assertAlmostEqual(after["position"], start + 0.1, delta=self.frames / self.rate)
+        self.assertGreater(np.max(np.abs(audio[round(duration * self.rate):])), 0.2)
+
     def test_fractional_loop_wraps_at_source_length_without_bending_sync_pitch(self):
         self.frames = 128  # Sample the shortest loop on both sides of its first seam.
         song = self.percussion("short-loop")
