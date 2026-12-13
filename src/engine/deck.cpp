@@ -409,7 +409,10 @@ bool Deck::request(int track, double seconds, Mode mode) {
         const auto loop = savedLoop();
         if (loop.state == looping || loop.state == loopResizing) {
             const auto& stream = streams[current];
-            if (seconds < loop.start || seconds >= loopEnd / stream.rate) seconds = loop.start;
+            // A grid edit preserves the head waiting for a resize downbeat,
+            // even if playback has already crossed the old seam.
+            const bool resizingGrid = loop.state == loopResizing && (mode == gridChange || mode == reanalysis);
+            if (seconds < loop.start || (!resizingGrid && seconds >= loopEnd / stream.rate)) seconds = loop.start;
         }
     }
     if (mode == jogSeek && seconds == origin) return false;
@@ -572,7 +575,8 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
         const auto start = previousLoop.start * stream.rate;
         const auto end = gridChanged ? start + previousLoop.activeBars * 240.0 * stream.rate / stream.grid.bpm
                                      : loopEnd;
-        if (end <= stream.length && (stream.target < start || stream.target >= end)) {
+        const bool resizingGrid = previousLoop.state == loopResizing && stream.request.song.loop.state == loopResizing;
+        if (end <= stream.length && (stream.target < start || (!resizingGrid && stream.target >= end))) {
             finishedRequest.store(stream.request.id, std::memory_order_release);
             retirePending();
             return;

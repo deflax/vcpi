@@ -374,6 +374,29 @@ class NativeDeckSyncTests(unittest.TestCase):
                 self.assertAlmostEqual(status["position"], 14.35, delta=0.06)
                 self.assertGreater(np.max(np.abs(audio)), 0.2)
 
+    def test_grid_cycle_preserves_queued_shrink_cursor_across_the_new_seam(self):
+        song = self.percussion("grid-resize", seconds=16)
+        # A two-bar loop at 120 BPM ends at 5s, then at 3s after doubling.
+        for position in (4, 5.5):
+            with self.subTest(position=position):
+                deck = self.deck([song], bpm_hint=120, sync=False, position=position,
+                                 loop_state="resize queued", loop_start=1,
+                                 active_loop_bars=2, loop_bars=1)
+                plugin, _ = deck
+                bpm = plugin.deck_status()["bpm"]
+                self.assertIs(plugin.deck_command("grid_cycle"), True)
+                corrected = self.settle_request(deck)
+                self.assertEqual((corrected["grid_octave"], corrected["bpm"]), (1, 2 * bpm))
+                self.assertEqual((corrected["position"], corrected["loop_state"], corrected["active_loop_bars"]),
+                                 (position, "resize queued", 2))
+                self.clock([deck], 120, beat=3)
+                plugin.set_parameter("play", True)
+                self.render([deck], 0.75)
+                status = plugin.deck_status()
+                self.assertEqual((status["loop_state"], status["active_loop_bars"]), ("looping", 1))
+                self.assertEqual(status["armed_loop_wraps"], 1)
+                self.assertAlmostEqual(status["position"], 1.25, delta=0.05)
+
     def test_restored_loop_wraps_or_exits_using_saved_source_anchor(self):
         path = self.percussion("restored-loop")
         for state in ("looping", "exit queued"):
