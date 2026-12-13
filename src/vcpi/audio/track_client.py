@@ -152,6 +152,7 @@ class TrackWorker:
                 if "effects" in state:
                     self.track.effects = state["effects"]
                 self.track.name = state["name"]
+                self.track.path = state["path"]
                 self.track.deck = state.get("deck", {})
         if reply.get("deck") is not None:
             apply_deck_status(self.track, reply["deck"])

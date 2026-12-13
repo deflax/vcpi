@@ -749,11 +749,16 @@ class SpawnedTrackTests(unittest.TestCase):
 
         with patch.object(engine, "_apply_state", delayed_publication):
             engine.request("update_deck_catalog", track_index=0,
-                           catalog=make_catalog("new", songs, sync_filter=False))
+                           catalog=make_catalog("new", songs, bank_path="new.m3u", sync_filter=False))
+        self.assertEqual(engine.tracks[0].path, "new.m3u")
+        self.assertEqual(engine.tracks[0].plugin.path_to_plugin_file, "new.m3u")
         engine.sync_state()
         track = engine.tracks[0]
         self.assertEqual(track.generation, generation)
         self.assertEqual(track.deck["bank_id"], "new")
+        self.assertEqual(track.deck["bank_path"], "new.m3u")
+        self.assertEqual(track.path, "new.m3u")
+        self.assertEqual(track.plugin.path_to_plugin_file, "new.m3u")
         self.assertFalse(track.deck["play"])
         self.assertFalse(track.deck["loading"])
         self.assertEqual([receipt.applied for receipt in receipts], [False, False])

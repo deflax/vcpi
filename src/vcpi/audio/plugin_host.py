@@ -343,6 +343,8 @@ class PluginHost:
             raise ValueError(f"track {track_index + 1} is not a deck")
         bank = json.loads(validate_catalog(catalog))
         track.plugin.native.update_deck_catalog(catalog)
+        track.path = bank["bank_path"]
+        object.__setattr__(track.plugin, "_vcpi_path", track.path)
         track.plugin._refresh_metadata()
         track.deck.update(track.plugin.native.deck_status())
         track.deck.update(bank_path=bank["bank_path"], bank_id=bank["id"],

@@ -608,6 +608,7 @@ class _OwnerRuntime:
         record = state["tracks"][track_index]
         if operation == "update_deck_catalog":
             bank = json.loads(validate_catalog(arguments["catalog"]))
+            record["path"] = bank["bank_path"]
             record["deck"] = {"tracks": bank["tracks"], "bank_id": bank["id"],
                               "bank_path": bank["bank_path"]}
             if arguments.get("name") is not None:
@@ -629,7 +630,7 @@ class _OwnerRuntime:
         result = worker.request(operation, wait_hook=self._service_inputs, **arguments).get("result")
         if operation == "update_deck_catalog":
             self.engine.benchmark_revision += 1
-        record.update(name=track.name, plugin=track.plugin, deck=track.deck)
+        record.update(name=track.name, path=track.path, plugin=track.plugin, deck=track.deck)
         reply = self._encode_state_reply(state, result)
         self.epoch = state["epoch"]
         return reply
