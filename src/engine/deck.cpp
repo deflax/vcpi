@@ -554,6 +554,7 @@ void Deck::switchStream(int index, double speed, bool crossfade) noexcept {
     }
     if (seekTail < 0) outgoing.state.store(retired, std::memory_order_release);
     current = index;
+    publishedStream.store(index, std::memory_order_release);
 }
 void Deck::commit(int index, double& phase, bool live) noexcept {
     auto& stream = streams[index];

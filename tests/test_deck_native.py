@@ -1072,6 +1072,24 @@ class NativeDeckTests(unittest.TestCase):
         self.assertTrue(failed["play"])
         self.assertEqual(failed["song_bpms"]["track-2"], 0)
 
+    def test_loop_return_rejects_replaced_audio_and_keeps_playing_original(self):
+        for rate, seconds in ((16000, 1.25), (32000, 8), (16000, 16)):
+            with self.subTest(rate=rate, seconds=seconds):
+                song = self.tone(f"loop-{rate}-{seconds}", rate=16000, seconds=16, bpm=120)
+                plugin, runner, _ = self.deck([song], rate=16000, sync=False, play=True,
+                                              position=1, loop_state="looping", loop_start=1,
+                                              loop_bars=0.25, active_loop_bars=0.25)
+                # The first return is already primed. The next open sees a
+                # shorter file, a changed rate or unrelated audio of the same size.
+                self.tone("replacement", rate=rate, seconds=seconds, frequency=300).replace(song)
+                status = self.await_state(plugin, runner, lambda s: s["loop_error"] or
+                                          s["armed_loop_wraps"] >= 2)
+                self.assertEqual(status["armed_loop_wraps"], 1)
+                self.assertEqual(status["loop_state"], "armed")
+                self.assertIn("Could not buffer", status["loop_error"])
+                self.render(runner, 4)
+                self.assertGreater(plugin.deck_status()["position"], 1.6)
+
     def test_background_analysis_keeps_repeated_loop_returns_ready(self):
         song = self.tone("loop", rate=16000, seconds=20, bpm=120)
         other = self.sparse_wav("background.wav", 48000, 20000)

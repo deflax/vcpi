@@ -138,6 +138,7 @@ private:
         std::atomic<int> state{free};
         Request request;
         std::unique_ptr<juce::AudioFormatReader> reader;
+        std::shared_ptr<const BeatAnalysisCache> gridSource;
         std::array<std::vector<float>, 2> ring;
         std::array<StereoSinc, 2> sinc;
         std::array<std::uint64_t, 2> read{};
@@ -236,6 +237,7 @@ private:
     GridLoad playlistGridLoad = GridLoad::analyzeMissing;
     std::size_t nextPlaylistEntry = 0;
     std::array<Stream, 3> streams;
+    std::atomic<int> publishedStream{0}; // Worker must distinguish the current reader from a fading tail.
     juce::AudioBuffer<float> decode{2, decodeFrames};
     juce::AudioFormatManager formats;
     mutable std::mutex controlMutex, errorMutex;

@@ -352,6 +352,7 @@ bool Deck::prepare(Stream& stream, const Request& wanted, Track& track, bool req
     stream.rate = stream.reader->sampleRate;
     stream.length = stream.reader->lengthInSamples;
     if (!ensureGrid(track, wanted.id, load, stream.reader.get())) return false;
+    stream.gridSource = track.gridSource;
     stream.grid = track.grid.value_or(BeatAnalysis{});
     stream.grid.bpm = std::ldexp(stream.grid.bpm, wanted.song.gridOctave);
     if (requireGrid && stream.grid.bpm <= 0)
@@ -413,7 +414,9 @@ bool Deck::prepareAudio(Stream& stream, double target, bool loopReturn) {
 bool Deck::prepareLoop() {
     const auto id = finishedRequest.load(std::memory_order_acquire);
     const auto start = loopStart.load(std::memory_order_acquire);
-    const auto track = appliedTrack.load(std::memory_order_acquire);
+    const auto& source = streams[publishedStream.load(std::memory_order_acquire)];
+    if (source.state.load(std::memory_order_acquire) != active) return false;
+    const auto track = source.request.track;
     Stream* slot = nullptr;
     for (auto& stream : streams) {
         const auto state = stream.state.load(std::memory_order_acquire);
@@ -432,10 +435,14 @@ bool Deck::prepareLoop() {
         slot->reader = openReader(entry);
         slot->rate = slot->reader->sampleRate;
         slot->length = slot->reader->lengthInSamples;
-        if (!entry.grid || start >= slot->length)
+        // A pending seek may already have refreshed the catalog's grid. The
+        // seam and anchor still belong to the reader actually playing.
+        if (start >= slot->length || slot->rate != source.rate || slot->length != source.length ||
+            slot->reader->numChannels != source.reader->numChannels ||
+            !BeatAnalysisCache(entry.path, entry.bpmHint).matches(*source.gridSource))
             throw std::runtime_error("Deck loop source changed");
-        slot->grid = *entry.grid;
-        slot->grid.bpm = detectedBpm.load(std::memory_order_acquire);
+        slot->gridSource = source.gridSource;
+        slot->grid = source.grid;
         if (!prepareAudio(*slot, start, true)) {
             slot->state.store(retired, std::memory_order_release);
             return true;
