@@ -376,6 +376,12 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const
             requested = {id, newTrack, 0, selection};
             requestedTrack.store(newTrack, std::memory_order_release);
             if (prepared >= 0) {
+                // Analysis kept the outgoing loop fed under this catalog's
+                // request ID. With the worker joined and render excluded,
+                // discard those returns even if the new slot and anchor match.
+                for (auto& stream : streams)
+                    if (stream.state.load(std::memory_order_relaxed) == loopReady)
+                        stream.state.store(retired, std::memory_order_release);
                 auto phase = phaseOffset.load(std::memory_order_relaxed);
                 commit(prepared, phase, false);
                 // Output can be stopped with the last old block still due on

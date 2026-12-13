@@ -1059,6 +1059,33 @@ class NativeDeckSyncTests(unittest.TestCase):
                 self.assertTrue(status["sync_active"], status)
                 self.assertAlmostEqual(status["playback_speed"], 1, delta=0.01)
 
+    def test_loop_return_after_catalog_analysis_uses_the_new_grid(self):
+        path = self.groove(166, "two-step")
+        deck = self.deck([path], bpm_hint=83, position=1, loop_state="looping",
+                         loop_start=1, loop_bars=0.25, active_loop_bars=0.25)
+        plugin, runner = deck
+        self.assertAlmostEqual(plugin.deck_status()["bpm"], 83, delta=0.2)
+        # The uncached hint triggers analysis while the old loop remains
+        # eligible for read-ahead at exactly the same track and anchor.
+        plugin.update_deck_catalog(json.dumps(self.catalog([path], bpm_hint=174)))
+        bpm = plugin.deck_status()["bpm"]
+        self.assertAlmostEqual(bpm, 166, delta=0.2)
+        plugin.set_parameter("play", True)
+        deadline = time.monotonic() + 5
+        while not plugin.deck_status()["armed_loop_wraps"]:
+            self.assertLess(time.monotonic(), deadline, plugin.deck_status())
+            runner.render_once()
+            time.sleep(0.001)
+
+        # The paused tempo match uses the actual reader, not the last BPM
+        # published to status. An old return would play at twice the speed.
+        plugin.set_parameter("play", False)
+        self.clock([deck], bpm)
+        runner.render_once()
+        status = plugin.deck_status()
+        self.assertTrue(status["sync_active"])
+        self.assertAlmostEqual(status["playback_speed"], 1)
+
     def test_catalog_hint_change_refreshes_active_and_inactive_grids(self):
         path = self.groove(166, "two-step")
         plugin, runner = self.deck([path, path], bpm_hint=83)
