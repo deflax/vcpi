@@ -6,7 +6,7 @@ from contextlib import contextmanager
 import logging
 import math
 import re
-from threading import Event, Lock, Thread
+from threading import Condition, Event, Thread
 from time import monotonic
 from typing import Callable, Optional
 
@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 _BATCH_LIMIT = 1024
 _MAX_TIMESTAMP_LAG = 0.5  # A larger persistent lag costs BeatStep clock authority.
+_DRAINING = object()
 
 
 def _port_names(port):
@@ -111,7 +112,7 @@ class MidiInPort:
         self._receive_sysex = receive_sysex
         self._stop = Event()
         self._reader: Optional[Thread] = None
-        self._dispatch_lock = Lock()
+        self._dispatch_lock = Condition()
         self._dispatch_epoch = object()
 
     @staticmethod
@@ -161,7 +162,17 @@ class MidiInPort:
         finally:
             if resume:
                 with self._dispatch_lock:
-                    self._dispatch_epoch = object()
+                    if self.is_open:
+                        self._dispatch_epoch = _DRAINING
+                        self._dispatch_lock.wait_for(lambda: self._dispatch_epoch is not _DRAINING)
+                    else:
+                        self._dispatch_epoch = object()
+
+    def _finish_drain(self):
+        with self._dispatch_lock:
+            if self._dispatch_epoch is _DRAINING:
+                self._dispatch_epoch = object()
+                self._dispatch_lock.notify_all()
 
     def _start_reader(self, callback: Callable, opened):
         # python-rtmidi closes a port with the GIL held. ALSA joins its
@@ -185,7 +196,15 @@ class MidiInPort:
                 # A clock batch captured before suspension must not cross it.
                 epoch = self._dispatch_epoch
                 event = port.get_message()
+                if event is not None and (epoch is None or epoch is _DRAINING):
+                    continue
                 if event is None:
+                    # The empty poll must have started *after* resume was
+                    # requested; an earlier poll could miss suspended input.
+                    if epoch is _DRAINING:
+                        previous = None
+                        self._finish_drain()
+                        continue
                     self._stop.wait(0.001)
                     continue
                 if self._receive_clock:
@@ -203,6 +222,8 @@ class MidiInPort:
                 # Only the owner can join this thread and release controller holds.
                 self._stop.set()
                 logger.exception("MIDI input reader failed for %r", self._name)
+            finally:
+                self._finish_drain()  # A close or read failure also ends a pending drain.
 
         self._reader = Thread(target=run, name="vcpi-midi-input", daemon=True)
         self._reader.start()

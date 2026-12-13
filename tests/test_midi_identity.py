@@ -105,6 +105,33 @@ class MidiIdentityTests(unittest.TestCase):
                     worker.join(2)
         self.assertEqual(order, [1.0, "restore"])
 
+    def test_resume_discards_input_still_in_the_hardware_queue(self):
+        self.names[:] = ["Mix"]
+        ports = self.host.midi
+        gains = []
+        self.engine.enqueue_master_gain = gains.append
+        ports.open_mixer("input", "Mix")
+        polling, release, empty = Event(), Event(), Event()
+        queue = []
+
+        def read():
+            if not polling.is_set():
+                polling.set()
+                release.wait(1)
+            elif queue:
+                return queue.pop()
+            else:
+                empty.set()
+
+        with patch.object(self.handles["Mix"], "get_message", read):
+            with ports.suspend_dispatch():
+                self.assertTrue(polling.wait(1))
+                queue.append(([0xB0, 62, 127], 0))
+                release.set()
+            self.assertTrue(empty.wait(1))
+        self.send("Mix", [0xB0, 62, 0])
+        self.assertEqual(gains, [0.0])
+
     @unittest.skipUnless(HAS_MIDO, "mido required for raw MIDI dispatch")
     def test_suspend_dispatch_releases_holds_drops_events_and_resumes_after_error(self):
         self.names[:] = ["Keys", "Mix", "BSP", "K2"]
