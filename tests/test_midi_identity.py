@@ -1,5 +1,6 @@
 """MIDI selectors must identify one port, not an enumeration slot or pattern."""
 
+from threading import Event, Thread
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -57,6 +58,91 @@ class MidiIdentityTests(unittest.TestCase):
         lines = []
         midi(CommandContext(self.host, lines.append), args)
         return '\n'.join(lines)
+
+    def send(self, name, raw):
+        # Fresh poll, message, end of any clock batch, then acknowledge the
+        # next poll only after dispatch (or a deliberate drop) has finished.
+        replies = iter((None, (raw, 0.0), None))
+        done = Event()
+
+        def read():
+            try:
+                return next(replies)
+            except StopIteration:
+                done.set()
+
+        with patch.object(self.handles[name], "get_message", read):
+            self.assertTrue(done.wait(1))
+
+    def test_suspend_dispatch_drains_running_callback_before_restore(self):
+        self.names[:] = ["Mix"]
+        ports = self.host.midi
+        entered, release, replacing = Event(), Event(), Event()
+        order = []
+
+        def gain(value):
+            entered.set()
+            release.wait(2)
+            order.append(value)
+
+        def replace():
+            replacing.set()
+            with ports.suspend_dispatch():
+                order.append("restore")
+
+        self.engine.enqueue_master_gain = gain
+        ports.open_mixer("input", "Mix")
+        worker = Thread(target=replace, daemon=True)
+        events = iter([([0xB0, 62, 127], 0.0)])
+        with patch.object(self.handles["Mix"], "get_message", lambda: next(events, None)):
+            try:
+                self.assertTrue(entered.wait(1))
+                worker.start()
+                self.assertTrue(replacing.wait(1))
+            finally:
+                release.set()
+                if worker.ident is not None:
+                    worker.join(2)
+        self.assertEqual(order, [1.0, "restore"])
+
+    @unittest.skipUnless(HAS_MIDO, "mido required for raw MIDI dispatch")
+    def test_suspend_dispatch_releases_holds_drops_events_and_resumes_after_error(self):
+        self.names[:] = ["Keys", "Mix", "BSP", "K2"]
+        ports = self.host.midi
+        messages, gains = [], []
+        self.engine.tracks = [SimpleNamespace(source_type="pd", generation=3)]
+        self.engine.channel_map = {0: 0}
+        self.engine.enqueue_midi = lambda i, msg, generation: messages.append((msg.type, msg.note))
+        self.engine.enqueue_master_gain = gains.append
+        ports.open_input("Keys")
+        ports.open_mixer("input", "Mix")
+        ports.open_beatstep("BSP")
+        ports.open_xonek2("input", "K2")
+        with (patch.object(ports.beatstep._screen_pages, "step") as step,
+              patch.object(ports.xonek2._timeline, "adjust_bpm") as tempo):
+            self.send("Keys", [0x90, 60, 127])
+            self.send("BSP", [0x9F, 49, 127])
+            self.send("K2", [0x9E, 31, 127])  # encoder shift
+            with self.assertRaisesRegex(RuntimeError, "apply failed"):
+                with ports.suspend_dispatch():
+                    self.assertEqual(messages, [("note_on", 60), ("note_off", 60)])
+                    self.send("Keys", [0x90, 61, 127])
+                    self.send("Mix", [0xB0, 62, 127])
+                    self.send("BSP", [0x9F, 48, 127])
+                    self.send("K2", [0x9E, 31, 127])
+                    ports.retire_for_restore({"midi_mix_in": None}, {"beatstep_input"})
+                    raise RuntimeError("apply failed")
+            self.assertTrue(self.handles["Mix"].deleted)
+            self.assertFalse(gains)
+            self.send("Keys", [0x90, 62, 127])
+            self.assertEqual(messages, [("note_on", 60), ("note_off", 60), ("note_on", 62)])
+            self.send("BSP", [0x9F, 49, 127])
+            self.assertEqual([call.args for call in step.call_args_list], [(1,), (1,)])
+            self.send("K2", [0xBE, 21, 1])
+            tempo.assert_not_called()
+            self.send("K2", [0x9E, 31, 127])
+            self.send("K2", [0xBE, 21, 1])
+            tempo.assert_called_once_with(0.1)
 
     def test_failed_output_close_retires_handle_and_allows_reopen(self):
         self.names[:] = ["LEDs"]

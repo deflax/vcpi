@@ -281,9 +281,13 @@ class BeatStepProController:
         try:
             self._port.close()
         finally:
+            self.release_input_holds()
+            self._timeline.disconnect_midi()
+
+    def release_input_holds(self):
+        with self._lock:
             self.clear_deck_holds()
             self._held_page_pads.clear()
-            self._timeline.disconnect_midi()
 
     def clear_deck_holds(self, track_index=None, channel=None, *, generation=None):
         """Release held controls and notes for the selected route or instance."""

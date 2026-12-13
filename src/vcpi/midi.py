@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import logging
 import math
 import re
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from time import monotonic
 from typing import Callable, Optional
 
@@ -102,6 +103,8 @@ class MidiInPort:
         self._receive_sysex = receive_sysex
         self._stop = Event()
         self._reader: Optional[Thread] = None
+        self._dispatch_lock = Lock()
+        self._dispatch_epoch = object()
 
     @staticmethod
     def list_ports() -> list[str]:
@@ -138,6 +141,20 @@ class MidiInPort:
         self._start_reader(callback, opened)
         return str(self._name)
 
+    @contextmanager
+    def suspend_dispatch(self):
+        # Drain the current callback, but don't hold its lock across a close:
+        # the owner may join this reader while retiring the old session.
+        with self._dispatch_lock:
+            resume = self._dispatch_epoch is not None
+            self._dispatch_epoch = None
+        try:
+            yield
+        finally:
+            if resume:
+                with self._dispatch_lock:
+                    self._dispatch_epoch = object()
+
     def _start_reader(self, callback: Callable, opened):
         # python-rtmidi closes a port with the GIL held. ALSA joins its
         # native reader there, so a native callback waiting for the GIL
@@ -145,15 +162,20 @@ class MidiInPort:
         port = self._port
         self._stop.clear()
 
-        def dispatch(*args):
-            try:
-                callback(*args)
-            except Exception:
-                logger.exception("MIDI input callback failed")
+        def dispatch(epoch, *args):
+            with self._dispatch_lock:
+                if epoch is None or epoch is not self._dispatch_epoch:
+                    return
+                try:
+                    callback(*args)
+                except Exception:
+                    logger.exception("MIDI input callback failed")
 
         def read():
             previous = None  # Each open starts a new RtMidi delta stream.
             while not self._stop.is_set():
+                # A clock batch captured before suspension must not cross it.
+                epoch = self._dispatch_epoch
                 event = port.get_message()
                 if event is None:
                     self._stop.wait(0.001)
@@ -162,9 +184,9 @@ class MidiInPort:
                     for item, previous in _clock_batch(port, event, previous, opened):
                         if self._stop.is_set():
                             break
-                        dispatch(item, previous)
+                        dispatch(epoch, item, previous)
                 else:
-                    dispatch(event)
+                    dispatch(epoch, event)
 
         self._reader = Thread(target=read, name="vcpi-midi-input", daemon=True)
         self._reader.start()

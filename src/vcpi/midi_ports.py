@@ -49,6 +49,21 @@ class MidiPorts:
                 logger.warning("[MIDI] Port monitoring failed", exc_info=True)
 
     @contextmanager
+    def suspend_dispatch(self):
+        """Drain callbacks and discard input while replacing the live set."""
+        with self._lock, ExitStack() as stack:
+            for reader in (self.beatstep._port, self.midimix._in_port, self.xonek2._input):
+                stack.enter_context(reader.suspend_dispatch())
+            for ctrl in self.inputs:
+                stack.enter_context(ctrl._port.suspend_dispatch())
+            # Releases may arrive during the gap, including on retained ports.
+            for ctrl in self.inputs:
+                ctrl.clear_deck_holds()
+            self.beatstep.release_input_holds()
+            self.xonek2.release_input_holds()
+            yield
+
+    @contextmanager
     def route_change(self, channel):
         # Freeze the set of inputs and exclude callbacks until the new map is published.
         with self._lock, ExitStack() as stack:

@@ -38,36 +38,37 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
     try:
         # Retire the old bank's gates before any replacement becomes visible.
         host.sequencer.stop()
-        # Retire an outgoing BeatStep clock before it can override the saved BPM.
-        pending_inputs = host.midi.retire_for_restore(plan.connections, plan.skip_settings)
-        # A local tempo must never be published to the outgoing Link session.
-        restore_link = "link" not in plan.skip_settings
-        if restore_link and not plan.link_enabled:
-            host.stop_link()
-        if plan.bpm is not None:
-            host.timeline.bpm = plan.bpm
-        if restore_link and plan.link_enabled:
-            try:
-                host.start_link()
-            except Exception as exc:
-                warnings.append(f"link state: {exc}")
-        if "clock_source" not in plan.skip_settings:
-            host.timeline.select_source(plan.clock_source)
-        if plan.master_gain is not None:
-            host.engine.set_master_gain(plan.master_gain)
-        if not plan.keep_master:
-            host.outputs.master_preference = plan.master
-        host.outputs.cue.restore_settings(level=plan.cue_level, mix=plan.cue_mix,
-                                  route=plan.cue, armed=plan.cue_armed)
+        with host.midi.suspend_dispatch():
+            # Retire an outgoing BeatStep clock before it can override the saved BPM.
+            pending_inputs = host.midi.retire_for_restore(plan.connections, plan.skip_settings)
+            # A local tempo must never be published to the outgoing Link session.
+            restore_link = "link" not in plan.skip_settings
+            if restore_link and not plan.link_enabled:
+                host.stop_link()
+            if plan.bpm is not None:
+                host.timeline.bpm = plan.bpm
+            if restore_link and plan.link_enabled:
+                try:
+                    host.start_link()
+                except Exception as exc:
+                    warnings.append(f"link state: {exc}")
+            if "clock_source" not in plan.skip_settings:
+                host.timeline.select_source(plan.clock_source)
+            if plan.master_gain is not None:
+                host.engine.set_master_gain(plan.master_gain)
+            if not plan.keep_master:
+                host.outputs.master_preference = plan.master
+            host.outputs.cue.restore_settings(level=plan.cue_level, mix=plan.cue_mix,
+                                      route=plan.cue, armed=plan.cue_armed)
 
-        for index, track in enumerate(host.engine.tracks):
-            if track is not None and (index >= len(plan.tracks) or plan.tracks[index] is None):
-                host.remove_instrument(index)
-        _restore_tracks(host, plan.tracks, errors)
-        _restore_master_effects(host, plan.master_effects, errors)
-        _restore_routing(host, plan.routing)
-        errors.extend(host.sequencer.restore(plan.sequences))
-        host.track_focus.select(plan.focus)
+            for index, track in enumerate(host.engine.tracks):
+                if track is not None and (index >= len(plan.tracks) or plan.tracks[index] is None):
+                    host.remove_instrument(index)
+            _restore_tracks(host, plan.tracks, errors)
+            _restore_master_effects(host, plan.master_effects, errors)
+            _restore_routing(host, plan.routing)
+            errors.extend(host.sequencer.restore(plan.sequences))
+            host.track_focus.select(plan.focus)
         if start_audio and "output" not in plan.skip_settings:
             warnings.extend(host.outputs.resume())
     except Exception as exc:

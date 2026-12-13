@@ -618,6 +618,45 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(host.midi.beatstep.input_port_name, "Replacement BeatStep")
 
     @unittest.skipUnless(HAS_MIDO, "requires MIDI messages")
+    def test_retained_midi_port_cannot_play_a_track_during_session_replacement(self):
+        host = self.boot("--no-restore", "--midi-input", "Saved Keyboard")
+        host.route(0, 0)
+        controller, = host.midi.inputs
+        hardware = controller._port._port
+        pending, drained = threading.Event(), threading.Event()
+        sent = False
+
+        def poll():
+            nonlocal sent
+            if pending.is_set():
+                pending.clear()
+                sent = True
+                return [0x90, 60, 100], 0
+            if sent:
+                sent = False
+                drained.set()
+            return None
+
+        def play_note():
+            drained.clear()
+            pending.set()
+            self.assertTrue(drained.wait(2))
+
+        def publish_replacement(*args):
+            host.engine.tracks[0] = InstrumentTrack("New", "new.vst3", None, source_type="vcv")
+            play_note()
+
+        self.session(tracks=[{"kind": "vcv"}], routing={"1": 1},
+                     connections={"midi_inputs": ["Saved Keyboard"]})
+        with (patch.object(hardware, "get_message", side_effect=poll),
+              patch.object(host.engine, "enqueue_midi") as midi,
+              patch("vcpi.sessions.restore._restore_tracks", side_effect=publish_replacement)):
+            self.assertEqual(host.restore_session(start_audio=False).errors, ())
+            midi.assert_not_called()
+            play_note()
+            midi.assert_called_once()
+
+    @unittest.skipUnless(HAS_MIDO, "requires MIDI messages")
     def test_loading_releases_previous_sequence_gate_before_retiring_its_track(self):
         from vcpi.deps import mido
 
