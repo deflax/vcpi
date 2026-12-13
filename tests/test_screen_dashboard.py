@@ -573,7 +573,7 @@ class ScreenDashboardTests(unittest.TestCase):
             self.assertEqual([row.title for row in playlist.rows], list(expected.values()))
 
     def test_playlist_follows_the_requested_window_without_marking_it_loaded(self):
-        songs = [{"id": str(i), "title": f"Song {i}", "path": f"/missing/{i}.wav"} for i in range(1, 13)]
+        songs = [{"id": str(i), "title": f"Song {i}", "path": f"/missing/{i}.wav"} for i in range(1, 14)]
         bpms = {str(i): 140 - i for i in range(1, 13)}
         bpms["11"] = 0  # The hardware index control skips this song under the sync filter.
         deck = {"tracks": songs, "song_bpms": bpms, "track_id": "1", "index": 1}
@@ -616,6 +616,18 @@ class ScreenDashboardTests(unittest.TestCase):
         applied = screen_state(host)
         assert isinstance(applied, PlaylistState)
         self.assertEqual((applied.loaded, applied.rows[1].status), (10, "LOADED"))
+
+        # A direct request for an ungridded song still moves to its page.
+        # Song 11 is also ungridded, but has not been requested.
+        deck.update(loading=True, requested_track_id="13")
+        waiting = screen_state(host)
+        assert isinstance(waiting, PlaylistState)
+        self.assertEqual(waiting.loaded, 10)
+        self.assertEqual([row.slot for row in waiting.rows], [4, 3, 2, 1, 13])
+        self.assertEqual(waiting.rows[-1], (13, "Song 13", None, "LOADING"))
+        deck["loading"] = False
+        self.assertEqual(screen_state(host), applied)
+
         pages.select("playlist")
         pages.activity("playlist", 1)
         pinned = screen_state(host)

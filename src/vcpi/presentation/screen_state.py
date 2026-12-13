@@ -289,11 +289,18 @@ def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
     pending = deck.get("requested_track_id") if deck.get("loading") else None
     browsed = host.midi.xonek2.browsed_song_id(index, track)
     songs = playlist_by_bpm(deck, selectable_only=True)
-    target = browsed or pending or current
+    target = pending or browsed or current
     position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == target), None)
+    if position is None and pending:
+        # A direct index request can load an unanalyzed song the controller skips.
+        # Unknown tempos sort last; keep the exception local to this display.
+        for slot, entry in enumerate(deck.get("tracks", ()), 1):
+            if entry["id"] == pending:
+                position = len(songs)
+                songs.append((slot, entry, None))
+                break
     if position is None:
-        target = pending or current
-        position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == target), 0)
+        position = next((i for i, (_, entry, _) in enumerate(songs) if entry["id"] == current), 0)
     start = position // _PLAYLIST_ROWS * _PLAYLIST_ROWS
     labels = deck.get("song_labels", {})
     rows = []
