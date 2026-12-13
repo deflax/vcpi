@@ -493,7 +493,7 @@ class CompletionTests(unittest.TestCase):
     def test_completed_session_names_resolve_to_the_discovered_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("Mix.json", "Mix.JSON.json", "Mix.json.json"):
+            for name in ("Mix.json", "Mix.JSON.json", "Mix.json.json", "Stage.JSON"):
                 (root / name).touch()
             with patch.object(assets, "sessions_root", return_value=root):
                 choices = self.matches("save Mix")
@@ -501,6 +501,7 @@ class CompletionTests(unittest.TestCase):
                     [assets.resolve_session_path(shlex.split(choice)[0]).name for choice in choices],
                     ["Mix.json", "Mix.JSON.json", "Mix.json.json"],
                 )
+                self.assertEqual(self.matches("load Stage"), ["Stage.JSON"])
 
     def test_invalid_structural_prefixes_do_not_discover_assets(self):
         with patch.object(assets, "vst_names") as vst, \

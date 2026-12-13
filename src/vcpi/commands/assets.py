@@ -140,9 +140,8 @@ def sessions_root() -> Path:
 
 def resolve_session_path(name: str) -> Path:
     """Resolve a session name to a full path in the sessions directory."""
-    if name.lower().endswith(".json"):
-        name = name[:-5]
-    return sessions_root() / f"{name}.json"
+    filename = name if name.lower().endswith(".json") else f"{name}.json"
+    return sessions_root() / filename
 
 
 def session_names() -> list[str]:
@@ -151,7 +150,7 @@ def session_names() -> list[str]:
     if not root.exists() or not root.is_dir():
         return []
     return sorted(
-        f.name if f.stem.lower().endswith(".json") else f.stem
-        for f in root.glob("*.json")
-        if f.is_file() and not f.name.startswith(".")
+        f.stem if f.suffix == ".json" and not f.stem.lower().endswith(".json") else f.name
+        for f in root.iterdir()
+        if f.suffix.lower() == ".json" and not f.name.startswith(".") and f.is_file()
     )

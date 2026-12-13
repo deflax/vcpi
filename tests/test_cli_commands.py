@@ -408,6 +408,17 @@ class CLICommandTests(unittest.TestCase):
                 self.assertEqual(json.loads(automatic.read_text()), {"label": "initial"})
                 self.assertEqual(json.loads(legacy.read_text()), {"label": "legacy"})
 
+    def test_save_and_load_preserve_explicit_session_path_case(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Live Set.JSON"
+            self.host.save_session = lambda destination=path: Path(destination).write_text("{}")
+            self.host.restore_session = Mock(return_value=RestoreResult())
+            argument = shlex.quote(str(path))
+            self.assertIn(f"Saved to {path}", self.execute(f"save {argument}")[1])
+            self.assertEqual(list(path.parent.iterdir()), [path])
+            self.assertIn(f"Loaded from {path}", self.execute(f"load {argument}")[1])
+            self.host.restore_session.assert_called_once_with(str(path))
+
 
 
 if __name__ == "__main__":
