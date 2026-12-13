@@ -160,7 +160,8 @@ TransportStats Transport::stats() const {
     result.midiSent = write;
     result.midiConsumed = read;
     result.midiPending = std::min<std::uint32_t>(write - read, midiCapacity);
-    if (header->failureState.load(std::memory_order_acquire) == 2) result.failure = header->failure.data();
+    if (header->failureState.load(std::memory_order_acquire) >= TransportFailure::render)
+        result.failure = header->failure.data();
     return result;
 }
 void Transport::setTimingEnabled(bool enabled) noexcept {
@@ -283,12 +284,14 @@ bool Transport::submit(std::uint64_t sequence, const float* left, const float* r
     header->submitted.store(sequence, std::memory_order_release);
     return published;
 }
-void Transport::setFailure(const char* error) noexcept {
-    std::uint32_t empty = 0;
-    if (!header->failureState.compare_exchange_strong(empty, 1, std::memory_order_acquire, std::memory_order_relaxed)) return;
+void Transport::setFailure(const char* error, bool renderError) noexcept {
+    auto empty = TransportFailure::none;
+    if (!header->failureState.compare_exchange_strong(
+            empty, TransportFailure::writing, std::memory_order_acquire, std::memory_order_relaxed)) return;
     const auto length = std::min(std::strlen(error), header->failure.size() - 1);
     std::memcpy(header->failure.data(), error, length);
     header->failure[length] = '\0';
-    header->failureState.store(2, std::memory_order_release);
+    header->failureState.store(renderError ? TransportFailure::render : TransportFailure::midiAdmission,
+                               std::memory_order_release);
 }
 } // namespace vcpi

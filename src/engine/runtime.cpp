@@ -624,8 +624,10 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
     int eligible = 0;
     for (auto& track : tracks) {
         if (!track.transport) continue;
-        if (!track.failureReported && track.transport->shared().failureState.load(std::memory_order_acquire) == 2) {
-            renderErrors.fetch_add(1, std::memory_order_relaxed);
+        const auto failure = track.transport->shared().failureState.load(std::memory_order_acquire);
+        if (!track.failureReported && failure >= TransportFailure::render) {
+            if (failure == TransportFailure::render)
+                renderErrors.fetch_add(1, std::memory_order_relaxed);
             track.failureReported = true;
             track.meter.reset();
             if (&track == cued) resetCue();

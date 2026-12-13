@@ -33,7 +33,7 @@ struct WakeAfterControl {
 };
 void checkFailure(const Transport& transport) {
     const auto& shared = transport.shared();
-    if (shared.failureState.load(std::memory_order_acquire) == 2)
+    if (shared.failureState.load(std::memory_order_acquire) >= TransportFailure::render)
         throw std::runtime_error(shared.failure.data());
 }
 void appendMidi(juce::MidiBuffer& buffer, const MidiCell& cell) {

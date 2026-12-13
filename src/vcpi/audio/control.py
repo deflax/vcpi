@@ -136,7 +136,7 @@ class AudioEngine:
             # not the device or other tracks. Retain its visible failure snapshot.
             worker.failure = f"track MIDI admission failed: {error}"
             # Keep the strip (and its solo policy) until explicit removal.
-            worker.transport.set_failure(worker.failure)
+            worker.transport.set_failure(worker.failure, render_error=False)
 
     def enqueue_midi(self, track_index, msg, generation=None):
         if not isinstance(track_index, int) or not 0 <= track_index < NUM_TRACKS:

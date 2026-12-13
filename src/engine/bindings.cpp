@@ -273,7 +273,8 @@ PYBIND11_MODULE(_vcpi_native, module) {
     py::class_<Transport, std::shared_ptr<Transport>>(module, "Transport")
         .def(py::init<const std::string&, int, bool>(), py::arg("path"), py::arg("frames"), py::arg("create"), py::call_guard<py::gil_scoped_release>())
         .def("set_timing_enabled", &Transport::setTimingEnabled, py::arg("enabled"))
-        .def("set_failure", &Transport::setFailure, py::arg("error"))
+        .def("set_failure", &Transport::setFailure, py::arg("error"), py::kw_only(),
+             py::arg("render_error") = true)
         .def("send_midi", [](Transport& transport, const py::bytes& bytes) {
             const std::string message = bytes;
             py::gil_scoped_release release;

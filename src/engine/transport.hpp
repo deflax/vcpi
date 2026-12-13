@@ -72,6 +72,7 @@ struct MidiCell {
     std::uint32_t size = 0;
     std::array<std::uint8_t, midiMaxBytes> bytes{};
 };
+enum class TransportFailure : std::uint32_t { none, writing, render, midiAdmission };
 struct alignas(64) SharedHeader {
     std::uint64_t magic = 0;
     std::uint32_t version = 0, frames = 0;
@@ -88,7 +89,7 @@ struct alignas(64) SharedHeader {
     WakeupState wakeup;
     alignas(64) RealtimeRecord realtime;
     TimingRecord timing;
-    alignas(64) std::atomic<std::uint32_t> failureState{0};
+    alignas(64) std::atomic<TransportFailure> failureState{TransportFailure::none};
     std::array<char, 512> failure{};
     std::array<RequestCell, handoffCells> requests{};
     std::array<AudioCell, handoffCells> audio{};
@@ -131,7 +132,7 @@ public:
     bool takeRequest(std::uint64_t& sequence, std::uint32_t& midiEnd,
                      std::uint64_t& timingState, std::uint64_t& requestedNs) noexcept;
     bool submit(std::uint64_t sequence, const float* left, const float* right) noexcept;
-    void setFailure(const char* error) noexcept;
+    void setFailure(const char* error, bool renderError = true) noexcept;
 private:
     float* cellAudio(std::size_t index) noexcept;
     std::string path;
