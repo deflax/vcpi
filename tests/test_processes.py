@@ -1,6 +1,8 @@
 """Process totals and render visibility survive idle-thread display filtering."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 from typing import TYPE_CHECKING, cast
@@ -8,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
 
-from vcpi.processes import _Snapshot, render_processes
+from vcpi.processes import _Snapshot, _thread_name, render_processes
 
 
 class ProcessDisplayTests(unittest.TestCase):
@@ -31,6 +33,13 @@ class ProcessDisplayTests(unittest.TestCase):
         return {int(parts[1]) for line in output.splitlines()
                 if len(parts := line.split()) >= 2 and parts[0] == "100"
                 and parts[1].isdecimal()}
+
+    def test_truncated_utf8_thread_name_keeps_its_readable_prefix(self):
+        with TemporaryDirectory() as directory:
+            comm = Path(directory) / "comm"
+            comm.write_bytes(b"worker\t\xe2\x82\n")
+            with patch("vcpi.processes.Path", return_value=comm):
+                self.assertEqual(_thread_name(100, 101, {}), "worker?\ufffd")
 
     def test_default_hides_only_idle_generic_nonessential_rows(self):
         output = self.render()

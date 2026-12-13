@@ -50,7 +50,8 @@ def _thread_name(pid: int, tid: int, local_names: dict[int | None, str]) -> str:
     if pid == os.getpid() and tid in local_names:
         return _clean(local_names[tid])
     try:
-        return _clean(Path(f"/proc/{pid}/task/{tid}/comm").read_text().strip())
+        comm = Path(f"/proc/{pid}/task/{tid}/comm")
+        return _clean(comm.read_text(encoding="utf-8", errors="replace").strip())
     except OSError:
         return "thread"
 
