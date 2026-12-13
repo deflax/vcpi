@@ -6,16 +6,17 @@ import shlex
 import socket
 import threading
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace
 from typing import cast
+from unittest.mock import Mock, call, patch
 
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
-from vcpi.client import CommandCompleter, _read_response_lines
+from vcpi.client import CommandCompleter, _read_response_lines, connect
 from vcpi.host import VcpiCore
 from vcpi.server import VcpiServer
 
@@ -158,6 +159,31 @@ class CompletionProtocolTests(unittest.TestCase):
                 self.assertIn("mode = Quiet Mode", "\n".join(self._request("get 1 mode")))
         self.assertEqual(self._request("quit"), ["[Host] Disconnected."])
         self.assertIsNone(_read_response_lines(self.rfile))
+
+
+class ClientSubmissionTests(unittest.TestCase):
+    def prepare_client(self, replies):
+        self.output = self.enterContext(redirect_stdout(io.StringIO()))
+        self.errors = self.enterContext(redirect_stderr(io.StringIO()))
+        self.enterContext(patch("vcpi.client.connect_socket"))
+        sock = self.enterContext(patch("vcpi.client.socket.socket")).return_value
+        self.writer = Mock()
+        sock.makefile.side_effect = [io.StringIO("Ready\n\x00\n" + replies), self.writer]
+
+    def prompt(self, *commands):
+        self.enterContext(patch("sys.stdin.isatty", return_value=True))
+        self.enterContext(patch.object(self.output, "isatty", return_value=True))
+        self.enterContext(patch("vcpi.client.Path.mkdir"))
+        session = self.enterContext(patch("vcpi.client.PromptSession")).return_value
+        session.prompt.side_effect = (*commands, EOFError)
+
+    def test_multiline_prompt_is_rejected_before_command_or_show_dispatch(self):
+        self.prepare_client("Still aligned\n\x00\n")
+        self.prompt("status\nshutdown", "show\n1", "save\rquit", "status")
+        connect()
+        self.assertEqual(self.writer.write.call_args_list, [call("status\n")])
+        self.assertEqual(self.errors.getvalue().count("embedded newlines"), 3)
+        self.assertIn("Still aligned", self.output.getvalue())
 
 
 class CompletionReplyBoundaryTests(unittest.TestCase):

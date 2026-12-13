@@ -89,6 +89,11 @@ def connect(sock_path: str | Path | None = None):
                 print()
                 break
 
+            if "\n" in line or "\r" in line:
+                print("Error: submit one command at a time; embedded newlines are not allowed.",
+                      file=sys.stderr)
+                continue
+
             # Explicit audio diagnostics use the daemon's command response.
             command = line.strip().split(maxsplit=1)
             if console is not None and command and command[0] == "show":
