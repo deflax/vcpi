@@ -1,6 +1,6 @@
 """Real VST3 controller conversions and opaque native-state restoration."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import ctypes
 import math
 import os
@@ -81,6 +81,34 @@ class NativeVST3RejectionTests(unittest.TestCase):
         engine.set_master_effects([self.effect(66)])
         self.assertEqual(self.library.activeComponents(), 1)
         np.testing.assert_array_equal(engine.render_block(), 0.25)
+
+    def test_master_parameter_edit_bypasses_only_the_busy_insert(self):
+        engine = self.native.Engine(48000, 70)
+        self.addCleanup(engine.shutdown)
+        middle = self.effect(70)
+        engine.set_master_effects([self.effect(70), middle, self.effect(70)])
+        np.testing.assert_array_equal(engine.render_block(), 0.75)
+
+        # Enter from the VST3 controller, while the setter owns the middle
+        # insert. Only the control thread waits for the concurrent render.
+        completed = []
+        with ThreadPoolExecutor(max_workers=1) as renderer:
+            @ctypes.CFUNCTYPE(None)
+            def during_edit():
+                done, _ = wait([renderer.submit(engine.render_block)], timeout=5)
+                completed.extend(done)
+
+            self.library.setEditHook.restype = None
+            self.library.setEditHook(during_edit)
+            try:
+                middle.set_parameter("boost", True)
+            finally:
+                self.library.setEditHook(None)
+
+        self.assertEqual(len(completed), 1, "render did not finish during the edit")
+        np.testing.assert_array_equal(completed[0].result(), 0.5)
+        self.assertEqual(engine.stats()["render_errors"], 0)
+        np.testing.assert_array_equal(engine.render_block(), 1.0)
 
     def test_master_process_failure_discards_partial_output_and_recovers(self):
         engine = self.native.Engine(48000, 65)

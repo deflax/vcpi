@@ -7,9 +7,14 @@ namespace vcpi {
 // Stack-only guard shared by track rendering and the master-effects callback.
 class PluginOwnership {
 public:
+    bool tryAcquire(Plugin* plugin) noexcept {
+        if (!plugin->tryAcquire()) { release(); return false; }
+        plugins[count++] = plugin;
+        return true;
+    }
     bool tryAcquire(Plugin* instrument, const std::vector<std::shared_ptr<Plugin>>& effects) noexcept {
-        if (instrument && !acquireOne(instrument)) return false;
-        for (const auto& effect : effects) if (!acquireOne(effect.get())) return false;
+        if (instrument && !tryAcquire(instrument)) return false;
+        for (const auto& effect : effects) if (!tryAcquire(effect.get())) return false;
         return true;
     }
     void acquire(Plugin* instrument, const std::vector<std::shared_ptr<Plugin>>& effects) {
@@ -20,13 +25,8 @@ public:
     }
     ~PluginOwnership() { release(); }
 private:
-    bool acquireOne(Plugin* plugin) noexcept {
-        if (!plugin->tryAcquire()) { release(); return false; }
-        plugins[count++] = plugin;
-        return true;
-    }
     void release() noexcept { while (count) plugins[--count]->release(); }
-    std::array<Plugin*, maxEffects + 1> plugins{};
+    std::array<Plugin*, maxEffects + 1> plugins; // Only the first count entries are live.
     std::size_t count = 0;
 };
 } // namespace vcpi

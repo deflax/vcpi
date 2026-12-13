@@ -12,9 +12,11 @@ using namespace Steinberg::Vst;
 namespace {
 constexpr TUID cid = INLINE_UID(0x5C23C6B1, 0x7EF848BA, 0x81DF4EA4, 0xAC10E40D);
 int active = 0;
+void (*editHook)() = nullptr;
 
 struct RejectionEffect final : U::Implements<U::Directly<IComponent, IAudioProcessor, IEditController>> {
     int frames = 0, calls = 0;
+    ParamValue boost = 0;
     tresult initialize(FUnknown*) override { return kResultOk; }
     tresult terminate() override { return kResultOk; }
     tresult getControllerClassId(TUID) override { return kResultFalse; }
@@ -64,22 +66,46 @@ struct RejectionEffect final : U::Implements<U::Directly<IComponent, IAudioProce
         return enable && frames == 63 ? kResultFalse : kResultOk;
     }
     tresult process(ProcessData& data) override {
-        for (int channel = 0; channel < data.outputs[0].numChannels; ++channel)
-            std::fill_n(data.outputs[0].channelBuffers32[channel], data.numSamples, 0.25f);
+        for (int channel = 0; channel < data.outputs[0].numChannels; ++channel) {
+            auto* output = data.outputs[0].channelBuffers32[channel];
+            if (frames == 70) {
+                // Every available insert contributes to the final sample.
+                const auto* input = data.inputs[0].channelBuffers32[channel];
+                for (int i = 0; i < data.numSamples; ++i)
+                    output[i] = input[i] + (boost ? 0.5f : 0.25f);
+            } else {
+                std::fill_n(output, data.numSamples, 0.25f);
+            }
+        }
         ++calls;
         return (frames == 64 && calls == 2) || (frames == 65 && calls == 3) ? kInternalError : kResultOk;
     }
     tresult setState(IBStream*) override { return kNotImplemented; }
     tresult getState(IBStream*) override { return kNotImplemented; }
     tresult setComponentState(IBStream*) override { return kNotImplemented; }
-    int32 getParameterCount() override { return 0; }
-    tresult getParameterInfo(int32, ParameterInfo&) override { return kInvalidArgument; }
-    tresult getParamStringByValue(ParamID, ParamValue, String128) override { return kInvalidArgument; }
+    int32 getParameterCount() override { return 1; }
+    tresult getParameterInfo(int32 index, ParameterInfo& info) override {
+        if (index != 0) return kInvalidArgument;
+        info = {};
+        std::copy_n(u"Boost", 6, info.title);
+        info.stepCount = 1;
+        info.flags = ParameterInfo::kCanAutomate;
+        return kResultOk;
+    }
+    tresult getParamStringByValue(ParamID, ParamValue value, String128 text) override {
+        if (value >= 0.5) std::copy_n(u"On", 3, text);
+        else std::copy_n(u"Off", 4, text);
+        return kResultOk;
+    }
     tresult getParamValueByString(ParamID, TChar*, ParamValue&) override { return kInvalidArgument; }
     ParamValue normalizedParamToPlain(ParamID, ParamValue v) override { return v; }
     ParamValue plainParamToNormalized(ParamID, ParamValue v) override { return v; }
-    ParamValue getParamNormalized(ParamID) override { return 0; }
-    tresult setParamNormalized(ParamID, ParamValue) override { return kInvalidArgument; }
+    ParamValue getParamNormalized(ParamID) override { return boost; }
+    tresult setParamNormalized(ParamID, ParamValue value) override {
+        if (editHook) editHook();
+        boost = value;
+        return kResultOk;
+    }
     tresult setComponentHandler(IComponentHandler*) override { return kResultOk; }
     IPlugView* createView(FIDString) override { return nullptr; }
 };
@@ -107,6 +133,7 @@ struct Factory final : U::Implements<U::Directly<IPluginFactory>> {
 
 extern "C" SMTG_EXPORT_SYMBOL IPluginFactory* GetPluginFactory() { return new Factory; }
 extern "C" SMTG_EXPORT_SYMBOL int activeComponents() { return active; }
+extern "C" SMTG_EXPORT_SYMBOL void setEditHook(void (*hook)()) { editHook = hook; }
 #if defined(__APPLE__)
 extern "C" SMTG_EXPORT_SYMBOL bool bundleEntry(void*) { return true; }
 extern "C" SMTG_EXPORT_SYMBOL bool bundleExit() { return true; }

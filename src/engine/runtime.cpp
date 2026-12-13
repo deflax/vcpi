@@ -706,26 +706,28 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
     eligibleTracks.store(eligible, std::memory_order_relaxed);
     masterMidi.clear();
     if (!masterEffects.empty()) {
-        PluginOwnership ownership;
-        bool failed = !ownership.tryAcquire(nullptr, masterEffects);
-        if (!failed) {
-            try {
-                for (std::size_t i = 0; i < masterEffects.size(); ++i) {
-                    if (i != 0) {
-                        // The mix is finite, but the preceding insert may not be.
-                        for (int frame = 0; frame < frames; ++frame) {
-                            left[frame] = finiteOrZero(left[frame]);
-                            right[frame] = finiteOrZero(right[frame]);
-                        }
-                    }
-                    if (masterEffects[i]->process(left.data(), right.data(), masterMidi)) {
-                        failed = true;
-                        break;
+        bool processed = false, failed = false;
+        try {
+            for (const auto& effect : masterEffects) {
+                // A live edit owns just this insert. Pass its input through
+                // for this block without waiting or dropping the rest of the chain.
+                PluginOwnership ownership;
+                if (!ownership.tryAcquire(effect.get())) continue;
+                if (processed) {
+                    // The mix is finite, but the preceding insert may not be.
+                    for (int frame = 0; frame < frames; ++frame) {
+                        left[frame] = finiteOrZero(left[frame]);
+                        right[frame] = finiteOrZero(right[frame]);
                     }
                 }
-            } catch (...) {
-                failed = true;
+                if (effect->process(left.data(), right.data(), masterMidi)) {
+                    failed = true;
+                    break;
+                }
+                processed = true;
             }
+        } catch (...) {
+            failed = true;
         }
         if (failed) {
             renderErrors.fetch_add(1, std::memory_order_relaxed);
