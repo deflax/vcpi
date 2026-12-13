@@ -33,6 +33,10 @@ retains the track's mixer settings, routing, inserts and existing name unless
 A new list starts paused at zero on its first sync-ready entry by default,
 or its first entry with `--no-sync-filter`.
 
+If the deck worker has failed, loading a playlist starts a new worker. The
+track keeps its name, mixer settings and MIDI routes, but the failed worker's
+inserts are not carried over. Load a saved session to restore their saved state.
+
 Use `track 1 deck "/music/Live Set"` to load a directory's supported WAV, AIFF,
 MP3 and FLAC files in filename order. A deck path can contain spaces without
 quotes; use straight quotes to preserve repeated spaces or shell characters.

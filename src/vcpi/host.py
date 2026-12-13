@@ -140,7 +140,7 @@ class VcpiCore:
     def load_deck(self, track_index: int, audio_path: str,
                   name: Optional[str] = None, *, bpm_hint=None,
                   sync_filter=True) -> TrackSnapshot:
-        """Replace the playlist and its song memory, retaining mixer and inserts."""
+        """Replace the playlist in place unless its deck worker has failed."""
         from uuid import uuid4
         from vcpi.deck_bank import AUDIO_SUFFIXES, audio_entry, make_catalog
 
@@ -171,12 +171,20 @@ class VcpiCore:
         catalog = make_catalog(uuid4().hex, entries, sync_filter=sync_filter)
         track = self.engine.tracks[track_index]
         self.midi.clear_track_holds(track_index)
-        if track is not None and track.source_type == "deck":
+        previous_deck = track if track is not None and track.source_type == "deck" else None
+        if previous_deck is not None and previous_deck.worker_failure is None:
             self.engine.request("update_deck_catalog", track_index=track_index,
                                 catalog=catalog, name=name)
         else:
-            self.engine.request("load_deck", track_index=track_index, catalog=catalog,
-                                name=name if name is not None else f"Deck {track_index + 1}")
+            if name is None:
+                name = previous_deck.name if previous_deck is not None else f"Deck {track_index + 1}"
+            self.engine.request("load_deck", track_index=track_index, catalog=catalog, name=name)
+            if previous_deck is not None:
+                self.engine.set_track_state(
+                    track_index, gain=previous_deck.gain, trim_db=previous_deck.trim_db,
+                    enabled=previous_deck.enabled, muted=previous_deck.muted, solo=previous_deck.solo,
+                    eq_low=previous_deck.eq_low, eq_mid=previous_deck.eq_mid, eq_high=previous_deck.eq_high,
+                )
         return self._loaded_track(track_index)
 
     def restore_deck(self, track_index: int, deck: dict,

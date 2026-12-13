@@ -2,7 +2,9 @@
 
 import io
 import json
+import os
 import pickle
+import signal
 from pathlib import Path
 import socket
 import struct
@@ -77,6 +79,32 @@ class DeckSessionTests(unittest.TestCase):
                 return status
             time.sleep(0.01)
         self.fail(f"deck status did not converge: {host.engine.tracks[index].deck}")
+
+    @unittest.skipUnless(hasattr(signal, "SIGKILL"), "requires POSIX process termination")
+    def test_cli_reloads_a_failed_deck_in_its_existing_slot(self):
+        host = self.host()
+        track = host.load_deck(0, self.entries[0]["path"], "Lead Deck", sync_filter=False)
+        host.engine.set_track_state(0, gain=0.4, eq_mid=3, muted=True)
+        host.route(4, 0)
+        os.kill(track.worker_pid, signal.SIGKILL)
+        deadline = time.monotonic() + 3
+        while host.engine.tracks[0].worker_failure is None:
+            if time.monotonic() >= deadline:
+                self.fail("failed deck worker was not reported")
+            time.sleep(0.01)
+
+        output = io.StringIO()
+        cli = HostCLI(host, stdout=output, owns_host=False)
+        cli.onecmd(f'track 1 deck "{self.entries[1]["path"]}" --no-sync-filter')
+        replacement = host.engine.tracks[0]
+        self.assertIn("track 1 = Lead Deck", output.getvalue())
+        self.assertIsNone(replacement.worker_failure)
+        self.assertNotEqual(replacement.generation, track.generation)
+        self.assertEqual(replacement.deck["tracks"][0]["path"], self.entries[1]["path"])
+        self.assertAlmostEqual(replacement.gain, 0.4)
+        self.assertEqual(replacement.eq_mid, 3)
+        self.assertTrue(replacement.muted)
+        self.assertEqual(replacement.midi_channels, {4})
 
     def test_deck_titles_come_from_tags_after_load_and_restore(self):
         song = self.root / "first.wav"
