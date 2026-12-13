@@ -457,6 +457,41 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(host.engine.opened_outputs, [])
         self.assertIsNone(host.outputs.preferred_master_route)
 
+    def test_loading_resumes_the_new_set_before_waiting_for_missing_midi(self):
+        host = self.boot("--no-restore", "--output", "Built-in")
+        self.session(focus=3, master_gain=0.4, connections={
+            "audio_output": route_data("Studio Output"), "midi_inputs": ["Offline"]})
+        during_retry = []
+
+        def wait_for_port(_):
+            during_retry.append((host.engine.running, host.outputs.master_name,
+                                 host.engine.master_gain, host.track_focus.snapshot()[0]))
+
+        with (patch("vcpi.sessions.restore.time", SimpleNamespace(sleep=wait_for_port)),
+              self.assertLogs("vcpi.sessions.persistence", "WARNING")):
+            result = host.restore_session()
+        self.assertIn("Offline", "; ".join(result.warnings))
+        self.assertTrue(during_retry)
+        self.assertEqual(set(during_retry), {(True, "Studio Output", 0.4, 2)})
+        self.assertEqual(host.engine.opened_outputs, ["Built-in", "Studio Output"])
+
+    def test_aborted_midi_retry_does_not_roll_back_live_audio(self):
+        host = self.boot("--no-restore", "--output", "Built-in")
+        self.session(connections={
+            "audio_output": route_data("Studio Output"), "midi_inputs": ["Offline"]})
+        original = self.path.read_bytes()
+
+        def interrupted(_):
+            raise RuntimeError("MIDI retry interrupted")
+
+        with (patch("vcpi.sessions.restore.time", SimpleNamespace(sleep=interrupted)),
+              self.assertRaisesRegex(RuntimeError, "MIDI retry interrupted")):
+            host.restore_session(str(self.path))
+        self.assertEqual(host.outputs.master_name, "Studio Output")
+        self.assertEqual(host.outputs.preferred_master_route, AudioRoute("Studio Output", "Test", (1, 2)))
+        host.shutdown()
+        self.assertEqual(self.path.read_bytes(), original)
+
     def test_periodic_scan_respects_a_session_loaded_without_audio(self):
         self.session(connections={"audio_output": route_data("Studio Output")})
         host = self.boot("--no-restore")

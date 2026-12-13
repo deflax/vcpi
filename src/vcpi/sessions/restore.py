@@ -66,9 +66,9 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
         _restore_routing(host, plan.routing)
         errors.extend(host.sequencer.restore(plan.sequences))
         host.track_focus.select(plan.focus)
-        _restore_connections(host, plan.connections, warnings,
-                             start_audio=start_audio and "output" not in plan.skip_settings,
-                             skip_settings=plan.skip_settings)
+        pending_inputs = host.midi.retire_for_restore(plan.connections, plan.skip_settings)
+        if start_audio and "output" not in plan.skip_settings:
+            warnings.extend(host.outputs.resume())
     except Exception as exc:
         # A late application failure must not strand a previously active output.
         host.outputs.master_preference = previous_master
@@ -81,6 +81,13 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
                     logger.warning("[Session] Could not restore previous output: %s", issue)
             except Exception:
                 logger.exception("[Session] Could not restore previous outputs")
+        raise RestoreApplyError(str(exc)) from exc
+
+    # MIDI retries can take seconds per port. The new set is already live;
+    # a failure here must not overwrite the preferences of its active sinks.
+    try:
+        _restore_connections(host, plan, pending_inputs, warnings)
+    except Exception as exc:
         raise RestoreApplyError(str(exc)) from exc
     return RestoreResult(tuple(errors), tuple(warnings))
 
@@ -177,12 +184,11 @@ def _restore_routing(host: VcpiCore, routing: dict[int, int]):
 
 def _restore_connections(
     host: VcpiCore,
-    connections: dict,
-    errors: list[str],
-    *,
-    start_audio: bool,
-    skip_settings,
+    plan: RestorePlan,
+    pending_inputs: list[str],
+    warnings: list[str],
 ):
+    connections, skip_settings = plan.connections, plan.skip_settings
     # Maximum retries and delay for USB devices that may not be ready at boot.
     max_retries = 3
     retry_delay = 2.0  # seconds
@@ -207,9 +213,9 @@ def _restore_connections(
                         label, attempt + 1, exc, retry_delay,
                     )
                     time.sleep(retry_delay)
-        errors.append(f"{label} '{value}': {last_exc}")
+        warnings.append(f"{label} '{value}': {last_exc}")
 
-    for port_name in host.midi.retire_for_restore(connections, skip_settings):
+    for port_name in pending_inputs:
         _restore_port(f"MIDI in '{port_name}'", port_name, host.midi.open_input)
 
     for option, field, label, direction, active in (
@@ -234,5 +240,3 @@ def _restore_connections(
         target = connections[key]
         if target and target != active:
             _restore_port(f"Xone:K2 {direction}", target, partial(host.midi.open_xonek2, direction))
-    if start_audio:
-        errors.extend(host.outputs.resume())
