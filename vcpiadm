@@ -29,6 +29,7 @@ SNAPSHOT_SOURCE = (
 SOCKET = "/run/vcpi/vcpi.sock"
 STARTUP_TIMEOUT = 900
 PROBE_TIMEOUT = 2
+SERVICE_GUARD = "/usr/bin/python3 -I /usr/local/bin/vcpiadm --can-start"
 
 
 def run(*args, cwd=None):
@@ -37,6 +38,28 @@ def run(*args, cwd=None):
 
 def service(action):
     run("sudo", "systemctl", action, "payload.service")
+
+
+def ensure_service_guard(*, recovering=False):
+    # Older images upgrade vcpiadm independently of both the checkout and
+    # the system unit. Keep any local unit customizations in place.
+    def active():
+        return SERVICE_GUARD in subprocess.check_output(
+            ("systemctl", "show", "-p", "ExecCondition", "--value", "payload.service"), text=True,
+        )
+
+    if not recovering:
+        # A checkout-local invocation must not install a condition that an
+        # old or absent standalone updater cannot evaluate on the next boot.
+        run(*SERVICE_GUARD.split())
+    if not active():
+        with tempfile.TemporaryDirectory() as tmp:
+            drop_in = Path(tmp) / "vcpiadm.conf"
+            drop_in.write_text(f"[Service]\nExecCondition={SERVICE_GUARD}\n")
+            run("sudo", "install", "-Dm0644", drop_in, "/etc/systemd/system/payload.service.d/vcpiadm.conf")
+        run("sudo", "systemctl", "daemon-reload")
+        if not active():
+            raise RuntimeError("Cannot enable the payload.service update guard")
 
 
 def git(root, *args):
@@ -125,7 +148,7 @@ def asset_changes(root):
 
 def check_parents(root, path):
     if any((root / parent).is_symlink() for parent in path.parents):
-        raise RuntimeError(f"Asset conflict: {path} (parent is a symlink)")
+        raise RuntimeError(f"Checkout conflict: {path} (parent is a symlink)")
 
 
 def save_assets(root, backup):
@@ -143,39 +166,145 @@ def save_assets(root, backup):
     (backup / "assets.json").write_text(json.dumps(list(map(str, paths))))
 
 
-def clear_assets(root):
-    tracked, untracked = asset_changes(root)
-    for path in untracked:
-        check_parents(root, path)
-        (root / path).unlink()
-    if tracked:
-        run("git", "--literal-pathspecs", "restore", "--worktree", "--source=HEAD", "--",
-            *tracked, cwd=root)
-
-
-def apply_assets(root, backup, *, carry_from=None):
+def saved_assets(backup):
+    assets = {}
     for name in json.loads((backup / "assets.json").read_text()):
-        path = Path(name)
-        check_parents(root, path)
-        saved, destination = backup / "assets" / path, root / path
-        if not os.path.lexists(saved):
-            if carry_from is None:
-                destination.unlink(missing_ok=True)
-            continue  # Local deletions don't hide stock files in a new revision.
-        if os.path.lexists(destination):
-            if carry_from is not None:
-                if saved.is_symlink() and destination.is_symlink() and saved.readlink() == destination.readlink():
-                    continue
-                if (not saved.is_symlink() and not destination.is_symlink()
-                        and destination.is_file() and filecmp.cmp(saved, destination, shallow=False)):
-                    continue
-                # Keep an edit to a bundled asset if the new revision ships the same stock file.
-                if git_paths(root, "--literal-pathspecs", "diff", "--name-only", "-z",
-                             carry_from, "HEAD", "--", path):
-                    raise RuntimeError(f"Asset conflict: {path}; back up or rename your copy before updating")
-            destination.unlink()
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(saved, destination, follow_symlinks=False)
+        saved = backup / "assets" / name
+        assets[Path(name)] = saved if os.path.lexists(saved) else None
+    return assets
+
+
+def matches(path, expected):
+    if expected is None:
+        return not os.path.lexists(path)
+    if path.is_symlink() or expected.is_symlink():
+        return path.is_symlink() and expected.is_symlink() and path.readlink() == expected.readlink()
+    return (path.is_file() and (path.stat().st_mode ^ expected.stat().st_mode) & 0o111 == 0
+            and filecmp.cmp(path, expected, shallow=False))
+
+
+def conflict(path):
+    kind = "Asset" if path.parts[0] in ASSET_DIRS else "Checkout"
+    raise RuntimeError(f"{kind} conflict: {path}; back up or rename your copy before updating")
+
+
+class Checkout:
+    """Stage only the files being switched. Keep both endpoints until commit."""
+
+    def __init__(self, root, backup):
+        self.root = root
+        self.gitdir = Path(os.fsdecode(git(root, "rev-parse", "--absolute-git-dir").rstrip(b"\n")))
+        # A legacy ~/vcpi symlink may put the worktree on a different
+        # filesystem from the backups. Keep atomic renames and links local.
+        self.stage = self.gitdir / f"vcpi-{backup.name}"
+
+    def tree(self, side, commit, paths, assets):
+        directory = self.stage / side
+        directory.mkdir(parents=True)
+        (directory / "HEAD").write_text(commit + "\n")
+        # Git never writes the live worktree or locks its index. Even an
+        # interrupted read-tree can leave a lock only in the private snapshot.
+        env = dict(os.environ, GIT_INDEX_FILE=str(directory / "index"))
+        subprocess.run(("git", "read-tree", commit), env=env, cwd=self.root, check=True)
+        stock = paths.intersection(git_paths(self.root, "ls-tree", "-rz", "--name-only", commit))
+        stock.difference_update(assets)
+        files = directory / "files"
+        if stock:
+            subprocess.run(
+                ("git", "checkout-index", f"--prefix={files}/", "--stdin", "-z"),
+                input=b"".join(os.fsencode(path) + b"\0" for path in stock),
+                env=env, cwd=self.root, check=True,
+            )
+        return {path: files / path for path in stock} | assets
+
+    def prepare(self, current, target, backup, restore):
+        changed = set(git_paths(self.root, "diff", "--no-renames", "--name-only", "-z", current, target))
+        departing = saved_assets(backup)
+        returning = saved_assets(restore) if restore else {}
+        paths = changed.union(departing, returning)
+        before = self.tree("before", current, paths, departing)
+        after = self.tree("after", target, paths, returning)
+        plan = []
+        for path in sorted(paths):
+            old, new = before.get(path), after.get(path)
+            if not restore and path in departing and old is not None:
+                # Carry local files on first visit, unless bundled content
+                # changed too. Local deletions don't hide new stock files.
+                if path in changed and new and not matches(old, new):
+                    conflict(path)
+                continue
+            if old == new or (old and new and matches(old, new)):
+                continue
+            check_parents(self.root, path)
+            if new:
+                # Keep the original as an immutable reference. The hard link
+                # published in the worktree can be edited before recovery.
+                incoming = self.stage / "incoming" / path
+                incoming.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(new, incoming, follow_symlinks=False)
+            plan.append((str(path), old and str(old), new and str(new)))
+        (self.stage / "plan").write_text(json.dumps(plan))
+
+    def install(self, *, reverse=False):
+        side = self.stage / ("before" if reverse else "after")
+        other = self.stage / ("after" if reverse else "before")
+        # Own both Git locks before touching the worktree. A surviving lock
+        # is ours only when it is a hard link to one of these exact files.
+        locks = []
+        try:
+            for name in ("index", "HEAD"):
+                lock = self.gitdir / f"{name}.lock"
+                if reverse and lock.is_file() and not lock.is_symlink() and (
+                    lock.samefile(side / name) or lock.samefile(other / name)
+                ):
+                    lock.unlink()
+                os.link(side / name, lock)
+                locks.append(lock)
+            revisions = [(d / "HEAD").read_text().strip() for d in (side, other)]
+            if head(self.root) not in revisions or all(
+                git(self.root, "diff", "--cached", "--name-only", "-z", rev) for rev in revisions
+            ):
+                raise RuntimeError("Checkout changed outside vcpiadm; save your Git changes before recovery")
+            for name, old, new in json.loads((self.stage / "plan").read_text()):
+                self.replace(Path(name), old and Path(old), new and Path(new), reverse)
+            for lock in locks:
+                lock.replace(lock.with_suffix(""))
+        finally:
+            for lock in locks:
+                if lock.is_file() and lock.samefile(side / lock.stem):
+                    lock.unlink()
+
+    def replace(self, path, old, new, reverse):
+        check_parents(self.root, path)
+        destination = self.root / path
+        removed = self.stage / "removed" / path
+        incoming = self.stage / "incoming" / path
+        if reverse:
+            if old and not os.path.lexists(removed):
+                return  # The forward switch never moved this file.
+            if os.path.lexists(destination):
+                if old and matches(destination, removed):
+                    return  # Already restored on a previous recovery attempt.
+                if not new or not os.path.lexists(incoming) or not os.path.samestat(
+                    destination.lstat(), incoming.lstat()
+                ):
+                    if not old:
+                        return  # Unrelated addition, not an installed file.
+                    conflict(path)
+                if not matches(destination, new):
+                    conflict(path)
+                destination.unlink()
+            source = removed if old else None
+        else:
+            if old:
+                removed.parent.mkdir(parents=True, exist_ok=True)
+                destination.rename(removed)
+            source = incoming if new else None
+        if source:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            # Exclusive publication: never replace a file created since the
+            # snapshot, even between removal and installation.
+            os.link(source, destination, follow_symlinks=False)
 
 
 def native_build_dir(root):
@@ -299,6 +428,29 @@ class Deployment:
         self.previous = self.store / "previous"
         self.pending = self.store / "pending"
 
+    def can_start(self):
+        if not self.pending.exists():
+            return True
+        # A file is durable, an advisory lock isn't. Only the updater's live
+        # readiness window can override a pending journal, never a later boot.
+        with (self.store / "starting").open("a") as permit:
+            try:
+                fcntl.flock(permit, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+        return False
+
+    def start_and_verify(self):
+        with (self.store / "starting").open("a") as permit:
+            fcntl.flock(permit, fcntl.LOCK_EX)
+            try:
+                service("start")
+                wait_for_status(self.startup_timeout)
+                os.sync()
+            except BaseException:
+                service("stop")
+                raise
+
     def mark_pending(self, state):
         tmp = self.pending.with_suffix(".tmp")
         with tmp.open("w") as stream:
@@ -356,23 +508,23 @@ class Deployment:
             if stop:
                 service("stop")
             backup = (self.backups / state / "latest").resolve(strict=True)
-            clear_assets(root)
-            checkout(root, state)
-            apply_assets(root, backup)
+            checkout_state = Checkout(root, backup)
+            checkout_state.install(reverse=True)
             sync_python(root)
             sync_native(root, backup)
             self.restore_session(backup)
-        service("start")
-        wait_for_status(self.startup_timeout)
-        os.sync()
+        self.start_and_verify()
         self.pending.unlink()
         sync_directory(self.store)
+        if state != "preparing":
+            shutil.rmtree(checkout_state.stage)
 
     def recover_pending(self, root):
         if not self.pending.exists():
             return False
         print("Restoring the installation from an interrupted update.", file=sys.stderr)
         run("sudo", "-v")
+        ensure_service_guard(recovering=True)
         self.recover(root)
         return True
 
@@ -390,30 +542,32 @@ class Deployment:
         latest = self.backups / target / "latest"
         restore = latest.resolve(strict=True) if latest.is_symlink() else None
         run("sudo", "-v")
-        starting = False
+        ensure_service_guard()
         self.mark_pending("preparing")
         try:
             service("stop")
             backup = self.save(root, current)
+            checkout_state = Checkout(root, backup)
+            checkout_state.stage.mkdir(mode=0o700)
+            try:
+                checkout_state.prepare(current, target, backup, restore)
+            except BaseException:
+                shutil.rmtree(checkout_state.stage)
+                raise
             # Persist the Git state, assets, session and native binary before
             # authorizing any changes to the checkout or runtime.
             os.sync()
             self.mark_pending(current)
-            clear_assets(root)
-            checkout(root, target)
-            apply_assets(root, restore or backup, carry_from=None if restore else current)
+            checkout_state.install()
             sync_python(root)
             sync_native(root, restore, departing=backup, current=current)
             if restore is not None:
                 self.restore_session(restore)
-            starting = True
-            service("start")
-            wait_for_status(self.startup_timeout)
-            os.sync()
+            self.start_and_verify()
         except BaseException as exc:
             print("Update failed; restarting the previous installation.", file=sys.stderr)
             try:
-                self.recover(root, stop=starting)
+                self.recover(root, stop=False)
             except Exception as recovery_error:
                 raise RuntimeError(f"Update failed ({exc}); recovery also failed: {recovery_error}") from recovery_error
             raise
@@ -422,6 +576,7 @@ class Deployment:
         # leaves either a recoverable switch or a complete, verified deployment.
         self.pending.replace(self.previous)
         sync_directory(self.store)
+        shutil.rmtree(checkout_state.stage)
         print(f"vcpi now runs at {target}" + (" (restored saved files)" if restore else ""))
 
     def update(self, repo, revision):
@@ -446,11 +601,14 @@ def main():
     parser.add_argument("revision", nargs="?", help="Git tag or commit to deploy")
     parser.add_argument("--repo", default=DEFAULT_REPO, help="Git remote (default: %(default)s)")
     parser.add_argument("--rollback", action="store_true", help="restore the previously running revision")
+    parser.add_argument("--can-start", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--startup-timeout", type=int, default=STARTUP_TIMEOUT, metavar="SECONDS",
                         help="readiness deadline after each restart (1–3600 seconds; default: %(default)s)")
     args = parser.parse_args()
     if not 1 <= args.startup_timeout <= 3600:
         parser.error("--startup-timeout must be between 1 and 3600 seconds")
+    if args.can_start:
+        return 0 if Deployment(Path("/home/pi")).can_start() else 1
     if args.rollback == bool(args.revision):
         parser.error("specify either a tag or commit, or --rollback")
     if pwd.getpwuid(os.geteuid()).pw_name != "pi":

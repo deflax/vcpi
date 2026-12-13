@@ -26,6 +26,18 @@ script, home, target, action = sys.argv[1:]
 ns = runpy.run_path(script)["main"].__globals__
 deployment = ns["Deployment"](Path(home))
 run = ns["run"]
+replace = ns["Checkout"].replace
+def switch_file(self, path, old, new, reverse):
+    replace(self, path, old, new, reverse)
+    if action == "checkout" and not reverse and path == Path("src/vcpi/version"):
+        os._exit(74)
+    if action == "recover" and reverse and path == Path("patches/voice.pd"):
+        os._exit(75)
+ns["Checkout"].replace = switch_file
+def status(timeout):
+    assert deployment.pending.exists() and deployment.can_start()
+    if action == "readiness":
+        os._exit(76)
 def command(*args, cwd=None):
     if args == ("sudo", "-v"):
         return
@@ -40,8 +52,11 @@ def command(*args, cwd=None):
         binary.write_text((cwd / "src/vcpi/version").read_text())
     else:
         run(*args, cwd=cwd)
-ns.update(run=command, service=lambda action: None, wait_for_status=lambda timeout: None)
-deployment.update((Path(home) / "remote").as_uri(), target)
+ns.update(run=command, service=lambda action: None, wait_for_status=status, ensure_service_guard=lambda **kw: None)
+if action == "recover":
+    deployment.rollback()
+else:
+    deployment.update((Path(home) / "remote").as_uri(), target)
 """
 
 
@@ -78,7 +93,7 @@ class PiUpdaterTests(unittest.TestCase):
         self.fail_build = None
         self.real_build = False
         services = patch.dict(self.script, run=self.run_command, service=self.service,
-                              wait_for_status=lambda timeout: None)
+                              wait_for_status=lambda timeout: None, ensure_service_guard=lambda **kw: None)
         services.start()
         self.addCleanup(services.stop)
 
@@ -123,7 +138,11 @@ class PiUpdaterTests(unittest.TestCase):
         return (self.root / "src/vcpi/version").read_text()
 
     def service(self, action):
-        self.actions.append((action, self.version()))
+        if action == "start":
+            self.assertTrue(self.install.pending.is_file())
+            self.assertTrue(self.install.can_start())
+        version = self.root / "src/vcpi/version"
+        self.actions.append((action, version.read_text() if version.exists() else None))
 
     def run_command(self, *args, cwd=None):
         if args == ("sudo", "-v"):
@@ -193,6 +212,77 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertEqual(self.install.live.resolve(), self.root)
         self.assertEqual(cache.stat().st_ino, inode)
 
+    def interrupt(self, target, action):
+        return subprocess.run(
+            (sys.executable, "-c", CRASH_DRIVER, str(SCRIPT), str(self.home), target, action),
+            capture_output=True, text=True,
+        )
+
+    def test_interrupted_checkout_replays_mixed_tree_and_own_git_locks(self):
+        self.install_checkout()
+        self.write(self.remote / "patches/voice.pd", "new stock patch")
+        self.write(self.remote / "src/vcpi/added", "new source")
+        self.write(self.remote / "zzz", "not installed yet")
+        target = self.commit("target")
+        failed = self.interrupt(target, "checkout")
+        self.assertEqual(failed.returncode, 74, failed.stderr)
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.base)
+        self.assertEqual(self.version(), "target")
+        self.assertFalse((self.root / "zzz").exists())
+        self.assertTrue((self.root / ".git/index.lock").exists())
+        self.assertFalse(self.install.can_start())
+        self.write(self.root / "src/local", "new local source")
+        retry = self.interrupt(target, "recover")
+        self.assertEqual(retry.returncode, 75, retry.stderr)
+        self.assertFalse(self.install.can_start())
+        self.install.rollback()
+        self.assert_revision(self.base)
+        self.assertEqual(self.version(), "base")
+        self.assertEqual((self.root / "patches/voice.pd").read_text(), "stock patch")
+        self.assertFalse((self.root / "src/vcpi/added").exists())
+        self.assertEqual((self.root / "src/local").read_text(), "new local source")
+        self.assertFalse((self.root / ".git/index.lock").exists())
+        self.assertFalse((self.root / ".git/HEAD.lock").exists())
+        self.assertTrue(self.install.can_start())
+
+    def test_recovery_refuses_foreign_index_lock_and_unsaved_tracked_edit(self):
+        self.install_checkout()
+        target = self.commit("target")
+        failed = self.interrupt(target, "crash")
+        self.assertEqual(failed.returncode, 73, failed.stderr)
+        lock = self.root / ".git/index.lock"
+        lock.write_text("someone else's Git operation")
+        with self.assertRaises(FileExistsError):
+            self.install.rollback()
+        self.assertEqual(lock.read_text(), "someone else's Git operation")
+        lock.unlink()
+        source = self.root / "src/vcpi/version"
+        source.write_text("user change")
+        with self.assertRaisesRegex(RuntimeError, "Checkout conflict"):
+            self.install.rollback()
+        self.assertEqual(source.read_text(), "user change")
+        self.assertFalse(self.install.can_start())
+        source.rename(self.root / "saved-version")
+        self.install.rollback()
+        self.assertEqual(self.version(), "base")
+
+    def test_readiness_permit_does_not_survive_killed_updater(self):
+        self.install_checkout()
+        target = self.commit("target")
+        failed = self.interrupt(target, "readiness")
+        self.assertEqual(failed.returncode, 76, failed.stderr)
+        self.assert_revision(target)
+        self.assertFalse(self.install.can_start())
+        self.assertFalse(self.install.previous.exists())
+        with patch.dict(self.script, wait_for_status=lambda timeout: self.fail("no status")):
+            with self.assertRaisesRegex(AssertionError, "no status"):
+                self.install.rollback()
+        self.assertEqual(self.actions[-1], ("stop", "base"))
+        self.assertFalse(self.install.can_start())
+        self.install.rollback()
+        self.assertTrue(self.install.can_start())
+        self.assert_revision(self.base)
+
     def test_interrupted_checkout_repaired_by_fresh_same_target_updater(self):
         self.install_checkout()
         working = self.commit("working")
@@ -200,18 +290,12 @@ class PiUpdaterTests(unittest.TestCase):
         self.install.update(self.remote.as_uri(), working)
         self.session.write_text("working session")
 
-        def update(action):
-            return subprocess.run(
-                (sys.executable, "-c", CRASH_DRIVER, str(SCRIPT), str(self.home), target, action),
-                capture_output=True, text=True,
-            )
-
-        crash = update("crash")
+        crash = self.interrupt(target, "crash")
         self.assertEqual(crash.returncode, 73, crash.stderr)
         self.assert_revision(target)
         self.assertEqual(self.binary.read_text(), "partial")
         self.assertEqual(self.install.previous.read_text().strip(), self.base)
-        failed_retry = update("fail")
+        failed_retry = self.interrupt(target, "fail")
         self.assertNotEqual(failed_retry.returncode, 0)
         self.assertIn("broken build", failed_retry.stderr)
         self.assert_revision(working)
@@ -219,8 +303,8 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertEqual(self.session.read_text(), "working session")
         self.assertEqual(self.install.previous.read_text().strip(), self.base)
 
-        self.assertEqual(update("crash").returncode, 73)
-        success = update("succeed")
+        self.assertEqual(self.interrupt(target, "crash").returncode, 73)
+        success = self.interrupt(target, "succeed")
         self.assertEqual(success.returncode, 0, success.stderr)
         self.assert_revision(target)
         self.assertEqual(self.binary.read_text(), "target")
@@ -285,6 +369,7 @@ class PiUpdaterTests(unittest.TestCase):
 
     def test_asset_conflict_leaves_checkout_and_local_file_unchanged(self):
         self.install_checkout()
+        branch = self.git(self.root, "rev-parse", "--abbrev-ref", "HEAD")
         local = self.root / "patches/voice.pd"
         local.write_text("my patch")
         self.write(self.remote / "patches/voice.pd", "new stock patch")
@@ -293,7 +378,8 @@ class PiUpdaterTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Asset conflict: patches/voice.pd"):
             self.install.update(self.remote.as_uri(), release)
 
-        self.assert_revision(self.base)
+        self.assertEqual(self.git(self.root, "rev-parse", "HEAD"), self.base)
+        self.assertEqual(self.git(self.root, "rev-parse", "--abbrev-ref", "HEAD"), branch)
         self.assertEqual(local.read_text(), "my patch")
         self.assertEqual(self.git(self.remote, "show", f"{release}:patches/voice.pd"), "new stock patch")
         self.assertEqual(self.actions, [("stop", "base"), ("start", "base")])

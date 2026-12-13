@@ -263,6 +263,11 @@ vcpiadm --repo https://github.com/<owner>/vcpi.git <tag-or-commit>
 vcpiadm --rollback
 ```
 
+On older images, the installed updater adds a systemd drop-in before the first
+switch to protect startup during updates. Keep `/usr/local/bin/vcpiadm` installed:
+`payload.service` uses it to check the update journal without loading the
+application or its virtual environment.
+
 The first visit to a revision fetches it if needed, stops `payload.service`,
 and checks it out in place with a detached HEAD. The updater reuses the
 existing virtual environment and CMake build directory, so an update only
@@ -290,8 +295,10 @@ so restoring tracks and loading plugins need not finish within one socket
 probe. Override the deadline for both deployment and recovery with, for example,
 `vcpiadm --startup-timeout 1800 <tag-or-commit>` (1–3600 seconds).
 A failed build or restart attempts to restore the previous revision and its
-files automatically. After a power loss, rerun the same update: `vcpiadm`
-first restores the last running installation before trying the target again.
+files automatically. After a power loss, the service stays stopped while an
+update is pending, even if power failed during the startup check. SSH in and
+rerun the same update: `vcpiadm` first restores the last running installation
+before trying the target again.
 Use `--rollback` instead to recover without retrying. An interrupted or failed
 switch does not replace the previous rollback pointer. The `status` check
 confirms the daemon is serving
@@ -307,6 +314,8 @@ is restored. Named sessions in `~/.config/vcpi/sessions/` are shared across
 revisions and are not backed up or rolled back by the updater. Revision backups
 are kept until you remove them, so budget disk space for local samples and
 one native binary backup per revision.
+If another Git command holds a lock, let it finish before retrying. Do not
+delete the pending journal or backups to force a restart.
 
 The first update from a Git-less image records the actual installed source
 as a local commit, since it may differ from the image's reported source SHA.
