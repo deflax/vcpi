@@ -150,10 +150,11 @@ class OutputRouting:
                     try:
                         self.engine.request("start_audio", output_device=primary, **pairs)
                     except (ValueError, RuntimeError, OSError):
-                        if master and shared and width > max(master_pair):
+                        if master and shared:
                             self._rejected_shared = self._shared_format(master, cue, self.devices("output"))
                         raise
-                if shared:
+                # Restoring either pair alone says nothing about the combined format.
+                if master and shared:
                     self._rejected_shared = None
                 self._primary = target
                 self.master_route = master
@@ -289,7 +290,7 @@ class OutputRouting:
                     # Another failed wider open would interrupt the working master.
                     return errors
                 if current_master is None and cue == cue_state.route:
-                    # Changing pairs cannot change the live cue's sample rate.
+                    # Preserve cue-only playback after a rejected rate or width upgrade.
                     return errors
 
         def apply(master, cue, label):

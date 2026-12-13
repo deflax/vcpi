@@ -443,6 +443,38 @@ class HeadphoneCueTests(unittest.TestCase):
         self.assertEqual(self.engine.pairs, ((1, 2), (4, 3)))
         self.assertEqual(outputs.cue.snapshot().route, saved)
 
+    def test_rejected_wider_master_keeps_cue_only_rollback_until_format_changes(self):
+        outputs = self.host.outputs
+        outputs.stop_master()
+        outputs.start_cue('Pi DAC')
+        master = AudioRoute('Pi DAC', 'ALSA', (3, 4))
+        request = self.engine.request
+
+        def reject_wide(operation, **kwargs):
+            if operation == 'start_audio' and kwargs['master_channels']:
+                self.engine.running = False
+                raise RuntimeError('unsupported stream width')
+            request(operation, **kwargs)
+
+        with patch.object(cue, '_probe_devices', return_value=self.engine.audio_devices), \
+                patch.object(self.engine, 'request', side_effect=reject_wide) as attempts:
+            self.assertIn('unsupported stream width', '; '.join(outputs.resume(master_override=master)))
+            self.assertEqual(self.engine.pairs, (None, (1, 2)))
+            self.assertTrue(self.engine.running)
+            self.assertTrue(outputs.cue.snapshot().armed)
+            attempts.reset_mock()
+            outputs.retry_pending()
+            outputs.retry_pending()
+            attempts.assert_not_called()
+            self.engine.audio_devices[0]['max_output_channels'] = 6
+            outputs.retry_pending()
+            outputs.retry_pending()
+            self.assertEqual(attempts.call_count, 2)  # Combined open, then cue-only rollback.
+            self.assertEqual(self.engine.pairs, (None, (1, 2)))
+
+        outputs.start_master('Pi DAC', (3, 4))
+        self.assertEqual(self.engine.pairs, ((3, 4), (1, 2)))
+
     def test_rejected_master_upgrade_keeps_live_cue_without_reopening_or_retrying(self):
         outputs = self.host.outputs
         outputs.stop_master()
