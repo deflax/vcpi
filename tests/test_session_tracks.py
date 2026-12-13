@@ -11,12 +11,14 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from vcpi.audio.cue import HeadphoneCue
+from vcpi.audio.protocol import _encode
 from vcpi.audio_state import PluginSnapshot
 from vcpi.host import VcpiCore
 from vcpi.models import InstrumentTrack, NUM_TRACKS, TrackFocus
 from vcpi.audio.plugin_host import PluginHost
 from vcpi.sessions.persistence import restore
-from vcpi.sessions.restore import _restore_master_effects, _restore_tracks
+from vcpi.sessions.plan import parse_session
+from vcpi.sessions.restore import _restore_master_effects, _restore_tracks, apply_session
 from vcpi.sessions.snapshot import snapshot
 
 
@@ -82,6 +84,40 @@ class TrackSessionTests(unittest.TestCase):
             self.assertEqual(host.channel_map, {1: 0})
             self.assertIsNone(host.sequencer.banks[0])
 
+    def test_loading_fits_without_outgoing_master_and_pending_replacements(self):
+        host = Mock()
+        host.channel_map = {}
+        host.midi.suspend_dispatch.return_value = nullcontext()
+        host.midi.retire_for_restore.return_value = []
+        host.sequencer.restore.return_value = []
+        host.outputs.resume.return_value = []
+        old = InstrumentTrack("a" * 6000, "old.vst3", None, source_type="pd")
+        tracks = host.engine.tracks = [None, old]
+        master = host.engine.master_effects = [PluginSnapshot(1, name="b" * 6000)]
+        host.remove_instrument.side_effect = lambda index: tracks.__setitem__(index, None)
+        host.remove_effect.side_effect = lambda index, slot: master.pop(slot)
+        host.engine.set_track_state.side_effect = lambda index, **fields: tracks[index]
+
+        def admit(index, path, kind, name):
+            # Scale down the owner frame: either old item would overflow it.
+            candidate = tracks.copy()
+            candidate[index] = InstrumentTrack(name, path, None, source_type=kind)
+            _encode((candidate, master), 16 * 1024)
+            tracks[index] = candidate[index]
+            return tracks[index]
+
+        host.restore_patch.side_effect = admit
+        names = ["c" * 12000, "Small"]
+        plan = parse_session({"version": 4, "tracks": [
+            {"kind": "pd", "path": "new.vst3", "name": name, "native_state": "YQ=="}
+            for name in names
+        ]})
+        result = apply_session(host, plan, start_audio=True)
+        self.assertEqual(result.errors, ())
+        self.assertEqual([track.name for track in tracks], names)
+        self.assertEqual(master, [])
+        host.outputs.resume.assert_called_once_with()
+
     def test_malformed_structure_fails_before_pausing_live_outputs(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "session.json"
@@ -102,7 +138,7 @@ class TrackSessionTests(unittest.TestCase):
         track = InstrumentTrack("Source", "source.vst3", None, source_type="pd")
         host = Mock()
         host.engine.tracks = [track]
-        host.engine.master_effects = ["old.vst3"]
+        host.engine.master_effects = []
         host.engine.set_track_state.return_value = track
 
         def chain(index):

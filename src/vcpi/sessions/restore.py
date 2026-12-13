@@ -61,9 +61,13 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
             host.outputs.cue.restore_settings(level=plan.cue_level, mix=plan.cue_mix,
                                       route=plan.cue, armed=plan.cue_armed)
 
+            # Each admission includes every other track and the master bus.
+            # Never charge the incoming set for any of the outgoing metadata.
             for index, track in enumerate(host.engine.tracks):
-                if track is not None and (index >= len(plan.tracks) or plan.tracks[index] is None):
+                if track is not None:
                     host.remove_instrument(index)
+            for effect_index in reversed(range(len(host.engine.master_effects))):
+                host.remove_effect(None, effect_index)
             _restore_tracks(host, plan.tracks, errors)
             _restore_master_effects(host, plan.master_effects, errors)
             _restore_routing(host, plan.routing)
@@ -152,15 +156,12 @@ def _restore_tracks(host: VcpiCore, tracks, errors: list[str]):
 
         except Exception as e:
             errors.append(f"track {idx + 1} ({track_kind}) '{plugin_path}': {e}")
-            # A failed replacement must not leave the old session's source live.
+            # Discard a source if restoring its mixer or plugin state failed.
             if host.engine.tracks[idx] is not None:
                 host.remove_instrument(idx)
 
 
 def _restore_master_effects(host: VcpiCore, effects, errors: list[str]):
-    # A loaded session replaces the bus; retaining it doubles effects on reload.
-    for effect_index in reversed(range(len(host.engine.master_effects))):
-        host.remove_effect(None, effect_index)
     for fx_data in effects:
         try:
             _restore_effect(host, None, fx_data)
