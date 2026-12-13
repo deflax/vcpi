@@ -151,6 +151,7 @@ def session_names() -> list[str]:
     if not root.exists() or not root.is_dir():
         return []
     return sorted(
-        f.stem for f in root.glob("*.json")
+        f.name if f.stem.lower().endswith(".json") else f.stem
+        for f in root.glob("*.json")
         if f.is_file() and not f.name.startswith(".")
     )
