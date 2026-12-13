@@ -240,6 +240,56 @@ class OwnerRuntimeTests(unittest.TestCase):
         self.assertEqual(self.receiver.recv()[3], [("parameter", None, 0, "name", 0.4, 0.4, "40%")])
         self.assertEqual(plugin.name, "Instrument")
 
+    def _checkpoint_track(self, stats):
+        track = InstrumentTrack("instrument", "", PluginSnapshot(1), source_type="vcv")
+        captures = []
+
+        def capture(operation, *, wait_hook):
+            captures.append(stats["midi_consumed"])
+            return {}
+
+        track.render_owner = SimpleNamespace(
+            track=track, request=capture, transport=SimpleNamespace(stats=lambda: stats))
+        self.runtime.engine.tracks[0] = track
+        return captures
+
+    def test_checkpoint_waits_for_rendered_midi_prefix_not_newer_input(self):
+        stats = dict(midi_sent=1, midi_consumed=0xffffffff, failure="")
+        captures = self._checkpoint_track(stats)
+        consumed = iter((0, 2))
+
+        def render():
+            stats.update(midi_consumed=next(consumed), midi_sent=3)
+
+        with patch.object(self.runtime, "service_wait", render):
+            self.runtime.execute("sync_state", {})
+        self.assertEqual(captures, [2])
+
+    def test_midi_capture_timeout_does_not_stop_audio_or_poison_next_checkpoint(self):
+        stats = dict(midi_sent=2049, midi_consumed=2048, failure="")
+        captures = self._checkpoint_track(stats)
+        with patch("vcpi.audio.owner.time") as clock:
+            clock.monotonic.side_effect = (0, 10)
+            with self.assertRaisesRegex(RuntimeError, "MIDI state capture barrier timed out"):
+                self.runtime.execute("sync_state", {})
+        self.assertEqual(captures, [])
+        self.device.stop.assert_not_called()
+        stats["midi_consumed"] = 2049
+        self.runtime.execute("sync_state", {})
+        self.assertEqual(captures, [2049])
+
+    def test_stopped_checkpoint_preserves_undelivered_midi(self):
+        engine = self.runtime.engine
+        self.device.stats.return_value["running"] = False
+        engine.refresh_health()
+        stats = dict(midi_sent=1, midi_consumed=0, failure="")
+        captures = self._checkpoint_track(stats)
+        message = self.runtime.mido.Message("note_off")
+        engine.enqueue_midi(0, message)
+        self.runtime.execute("sync_state", {})
+        self.assertEqual(list(engine._midi_queue), [(0, message)])
+        self.assertEqual(captures, [0])
+
     def test_checkpoint_chunks_do_not_stay_in_owner_caches(self):
         runtime = self.runtime
         self.device.stats.return_value["running"] = False

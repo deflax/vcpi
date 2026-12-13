@@ -88,7 +88,10 @@ instruments are under `tracks` and sequencer destinations under
 versions are rejected before changing live state. Session formats have no
 backward-compatibility guarantee: future changes may require recreating sessions.
 
-Saving waits for prior controls/MIDI and captures each track between render jobs.
+Saving waits for prior controls and captures each track between render jobs.
+While audio is running, it also waits for each track to process previously
+submitted MIDI. If that wait times out, the save fails without stopping audio.
+While output is stopped, saving leaves queued MIDI for the next playback.
 Pending VST3 parameter edits require one MIDI-free processing block before
 serialization; ordinary captures without pending edits do not advance DSP.
 Capture can delay the inspected track.

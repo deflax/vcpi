@@ -25,6 +25,7 @@ from .protocol import (
     CONTROL_LIMIT, INPUT_BARRIER_TIMEOUT, INPUT_CAPACITY, INPUT_LIMIT, LIFECYCLE_OPERATIONS,
     STATE_LIMIT, UPDATE_LIMIT, _encode,
 )
+from .track_protocol import MIDI_CAPACITY
 
 logger = logging.getLogger(__name__)
 
@@ -671,6 +672,33 @@ class _OwnerRuntime:
             result = state["master_effects"][arguments["fx_index"]]
         return self.state_reply(result, state=state, capture_native_state=capture)
 
+    def _await_checkpoint_midi(self):
+        # All tracks share one deadline. service_wait can admit newer events;
+        # freeze the prefix before waiting, rather than waiting for an empty FIFO.
+        pending = []
+        for track in self.engine.tracks:
+            if track is not None:
+                transport = track.render_owner.transport
+                stats = transport.stats()
+                if stats["midi_consumed"] != stats["midi_sent"]:
+                    pending.append((transport, stats["midi_sent"]))
+
+        deadline = time.monotonic() + max(2.0, 3 * self.engine.block_period_ms / 1000)
+        for transport, target in pending:
+            while True:
+                stats = transport.stats()
+                if stats["failure"]:
+                    raise RuntimeError(stats["failure"])
+                # Both counters wrap at 32 bits. Only a positive distance
+                # within the FIFO capacity can still be outstanding.
+                if not 0 < (target - stats["midi_consumed"]) % (1 << 32) <= MIDI_CAPACITY:
+                    break
+                self.check_cancelled()
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("MIDI state capture barrier timed out")
+                self.service_wait()
+                time.sleep(0.001)
+
     def execute(self, operation, arguments):
         if operation in LIFECYCLE_OPERATIONS or operation in {
             "start_audio", "stop_audio", "set_output_channels", "load_plugin_state",
@@ -741,13 +769,7 @@ class _OwnerRuntime:
         if operation == "sync_state":
             if self.engine.running:
                 self.engine.flush_controls()
-                deadline = time.monotonic() + 2
-                while self.engine._midi_queue:
-                    self.check_cancelled()
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError("MIDI state capture barrier timed out")
-                    self.send_updates()
-                    time.sleep(0.001)
+                self._await_checkpoint_midi()
             try:
                 for index, track in enumerate(self.engine.tracks):
                     if track is not None:

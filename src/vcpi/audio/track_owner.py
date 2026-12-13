@@ -308,7 +308,8 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
                 _encode(request, CONTROL_LIMIT)
             try:
                 # DSP/control ownership is serialized by the native Plugin.
-                # The barrier also orders snapshots after already-issued MIDI.
+                # Order against issued render jobs. The output owner waits
+                # for live MIDI consumption before requesting a checkpoint.
                 owner.engine.runner.barrier()
                 runner = owner.engine.runner
                 try:
