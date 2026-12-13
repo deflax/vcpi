@@ -127,7 +127,10 @@ mismatch leaves the previous cache entry intact.
   snapshot can include local changes that aren’t part of that commit.
 - Host `.venv`, native extension, build cache, Git metadata and image credential
   files are not copied. Target-native binaries are rebuilt using the image's Python.
-- A `pi` account is created using `userconf.txt`, with audio/plugdev/sudo access.
+- A `pi` account is created using `userconf.txt`, with audio/plugdev/sudo access
+  and `dialout` membership for the [USB dashboard](../docs/startup.md#usb-startup-screen).
+  On older images, run `sudo usermod -aG dialout pi` and restart `payload.service`
+  to grant the daemon serial access.
 - Python venv is created at `/home/pi/vcpi/.venv`, including the launcher dependency
   stamp so `./vcpi` does not run pip on first use.
 - The `vcpi` client command is installed in `/usr/local/bin` and uses the

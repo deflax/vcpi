@@ -120,14 +120,14 @@ apt-get install -y --no-install-recommends \
   libasound2-dev libreadline-dev libportaudio2 portaudio19-dev jackd2 \
   libgl1 libegl1 libgles2 libglu1-mesa libsdl2-2.0-0 liblo7 libdbus-1-3
 
-for group in audio plugdev sudo; do
+for group in audio plugdev dialout sudo; do
   groupadd --force "$group"
 done
 if ! id pi >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash pi
 fi
 # Raspberry Pi OS can ship an existing pi account with a disabled login shell.
-usermod --shell /bin/bash -aG audio,plugdev,sudo pi
+usermod --shell /bin/bash -aG audio,plugdev,dialout,sudo pi
 printf '%s\n' "$VCPI_USERCONF" | chpasswd --encrypted
 unset VCPI_USERCONF
 
@@ -181,7 +181,9 @@ EOF
 # Exercise the installed native extension, MIDI, mmap handoff and engine mixer.
 runuser -u pi -- env -u DISPLAY -u WAYLAND_DISPLAY "$PYTHON" - <<'PY'
 from pathlib import Path
+import grp
 import json
+import os
 import struct
 import tempfile
 import wave
@@ -194,6 +196,9 @@ import rich
 import rtmidi
 from vcpi.audio.backend import require_native
 from vcpi.audio.plugin_host import NativePlugin
+
+if grp.getgrnam("dialout").gr_gid not in os.getgroups():
+    raise RuntimeError("The pi service account lacks dialout access for the USB dashboard")
 
 native = require_native()
 with tempfile.TemporaryDirectory(prefix="vcpi-image-smoke-") as directory:
