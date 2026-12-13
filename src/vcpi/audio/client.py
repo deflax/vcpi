@@ -34,6 +34,11 @@ logger = logging.getLogger(__name__)
 _MIXER_FIELDS = frozenset(("gain", "trim_db", "muted", "solo", *MIXER_EQ_BANDS))
 
 
+def validate_track_index(index):
+    if type(index) is not int or not 0 <= index < NUM_TRACKS:
+        raise ValueError(f"track index must be 0-{NUM_TRACKS - 1}")
+
+
 class _ControlReceipt:
     """Local result of one queued control, not a prediction of cached state."""
 
@@ -419,7 +424,7 @@ class RemoteAudioEngine:
         if activity is not None and (notify := self.on_control_activity) is not None:
             if kind == "master_gain":
                 notify(activity, None, None)
-            elif index is not None and 0 <= index < len(self.tracks):
+            elif index is not None:
                 track = self.tracks[index]
                 if track is not None and track.generation == generation:
                     if activity == "mixer":
@@ -437,10 +442,16 @@ class RemoteAudioEngine:
             notify("track", index, SourceControl(track.generation, name))
 
     def enqueue_midi(self, track_index, message, generation=None):
+        validate_track_index(track_index)
         self._enqueue("midi", track_index, message.dict(), generation)
 
     def _enqueue_control(self, kind, index, name, value, generation, *, activity,
                          track_result, fx_index=None, fx_token=None):
+        if index is None and kind == "parameter":
+            if type(fx_index) is not int or not 0 <= fx_index < len(self.master_effects):
+                raise ValueError("master parameter requires a valid effect index")
+        else:
+            validate_track_index(index)
         # A deck can replace its playlist without replacing its worker or
         # inserts. Bind only source gestures to the playlist visible now.
         token = fx_token
@@ -473,6 +484,7 @@ class RemoteAudioEngine:
                                      generation, activity="playlist", track_result=True)
 
     def enqueue_deck_clock(self, track_index, bpm, beat, sampled_at, generation=None):
+        validate_track_index(track_index)
         return self._enqueue("deck_clock", track_index, (bpm, beat, sampled_at), generation)
 
     def disarm_cue(self):
@@ -491,6 +503,7 @@ class RemoteAudioEngine:
         self._enqueue("cue", None, (index, gain, mix))
 
     def enqueue_track_change(self, track_index, generation=None, **fields):
+        validate_track_index(track_index)
         return self._enqueue("track", track_index, fields, generation,
                              activity=None if _MIXER_FIELDS.isdisjoint(fields) else "mixer",
                              track_result="muted" in fields or "solo" in fields)

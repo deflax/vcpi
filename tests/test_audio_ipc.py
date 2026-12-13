@@ -569,6 +569,41 @@ class OwnerDispatchTests(unittest.TestCase):
             self.engine = RemoteAudioEngine()
         self.addCleanup(self.engine.shutdown)
 
+    def test_invalid_track_inputs_are_rejected_before_timers_and_ipc(self):
+        engine = self.engine
+        last = NUM_TRACKS - 1
+        engine.request("restore_patch", track_index=last, path="variable", source_type="vcv")
+        generation = engine.tracks[last].generation
+        host = VcpiCore.__new__(VcpiCore)
+        host.engine = engine
+        message = SimpleNamespace(dict=lambda: {"type": "note_on", "note": 60})
+        with patch("vcpi.host.threading.Timer") as timer:
+            for index in (-1, NUM_TRACKS, True, 0.0, "0", None):
+                with self.subTest(index=index):
+                    with self.assertRaises(ValueError):
+                        host.send_note(index, 60)
+                    with self.assertRaises(ValueError):
+                        engine.enqueue_midi(index, message, generation=generation)
+                    with self.assertRaises(ValueError):
+                        engine.enqueue_track_change(index, muted=True)
+                    with self.assertRaises(ValueError):
+                        engine.enqueue_deck_clock(index, 120, 0, 0, generation=generation)
+                    with self.assertRaises(ValueError):
+                        engine.enqueue_deck_command(index, "play_toggle")
+                    with self.assertRaises(ValueError):
+                        engine.enqueue_deck_selection(index, 1, "song", generation=generation)
+                    with self.assertRaises(ValueError):
+                        engine.enqueue_param_change(index, "pitch", 1)
+            timer.assert_not_called()
+        engine.request("load_effect", path="original")
+        engine.enqueue_param_change(None, "amount", 0.75, fx_index=0)
+        engine.enqueue_master_gain(0.5)
+        engine.enqueue_track_change(last, muted=True)
+        engine.sync_state()
+        self.assertEqual(engine.master_effects[0].values["amount"], 0.75)
+        self.assertEqual(engine.master_gain, 0.5)
+        self.assertTrue(engine.tracks[last].muted)
+
     def test_abort_and_close_recover_without_replacing_owner(self):
         engine = self.engine
         engine.start("abort")

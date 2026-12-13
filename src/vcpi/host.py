@@ -11,7 +11,7 @@ from typing import Literal, Optional
 
 from vcpi import deps
 from vcpi.midi_ports import MidiPorts
-from vcpi.audio.client import RemoteAudioEngine
+from vcpi.audio.client import RemoteAudioEngine, validate_track_index
 from vcpi.audio.outputs import OutputRouting
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.link import LinkSync
@@ -312,6 +312,7 @@ class VcpiCore:
 
     def send_note(self, track_index: int, note: int, velocity: int = 100,
                   duration: float = 0.3):
+        validate_track_index(track_index)
         if not 0 < duration <= threading.TIMEOUT_MAX:
             raise ValueError("note duration is outside the system timer range")
         if not deps.HAS_MIDO or deps.mido is None:
