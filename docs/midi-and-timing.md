@@ -424,6 +424,8 @@ device disconnects. Merely connecting USB never resets or starts transport.
 
 MIDI Clock supplies 24 pulses per quarter note, not a downbeat. Connecting to
 an already-playing device can acquire tempo with **position unconfirmed**.
+The same applies when a running clock drops out before acquisition and later
+returns without a fresh position. A stopped cursor survives the gap.
 Received MIDI Start resets to beat one; Continue resumes; Song Position Pointer
 sets location in sixteenth-note units. `clock align` supplies a manual
 downbeat when no position message is available. MMC Play/Deferred Play resumes

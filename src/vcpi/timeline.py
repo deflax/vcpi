@@ -131,9 +131,6 @@ class MusicalTimeline:
 
     def _acquire(self, source, now):
         old = self._position(now)
-        if self._active == "beatstep" and source == "internal" and self._midi_stopped_beat is None:
-            self._midi_confirmed = False
-            self._first_pulse = True
         self._anchor(now)
         self._active = source
         self._tempo_taps.clear()
@@ -444,8 +441,13 @@ class MusicalTimeline:
                     if interval > max(0.5, 8 * 60 / self._midi_bpm / 24):
                         self._intervals.clear()
                         self._stable = False
-                        if not self._midi_confirmed:
+                        # A gap can precede the first handover. Only a stopped
+                        # cursor or a fresh position awaiting its first tick
+                        # survives losing count of a running clock.
+                        if self._midi_stopped_beat is None and not self._first_pulse:
+                            self._midi_confirmed = False
                             self._midi_beat = self._position(now)
+                        self._first_pulse = True
                     self._intervals.append(interval)
                     if len(self._intervals) >= self.CLOCK_MINIMUM:
                         median = statistics.median(self._intervals)
@@ -510,12 +512,10 @@ class MusicalTimeline:
                 # Link can stop transport without a MIDI Stop. In either case
                 # an authoritative Continue resumes the cursor, not the clock
                 # phase accumulated while stopped.
-                if authority and (not self._running or self._midi_stopped_beat is not None):
-                    self._midi_beat = self._position(now)
-                elif self._midi_stopped_beat is not None:
-                    self._midi_beat = self._midi_stopped_beat
-                self._midi_stopped_beat = None
-                self._first_pulse = True
+                if self._midi_stopped_beat is not None or (authority and not self._running):
+                    self._midi_beat = self._position(now) if authority else self._midi_stopped_beat
+                    self._midi_stopped_beat = None
+                    self._first_pulse = True
                 if authority:
                     self._transport(running=True, midi=True, timestamp=now)
             self._midi_time = now

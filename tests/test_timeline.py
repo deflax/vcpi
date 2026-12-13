@@ -450,6 +450,41 @@ class TimelineTests(unittest.TestCase):
         self.timeline.disconnect_midi()
         self.assertEqual(self.timeline.snapshot().beat, lost.beat)
 
+    def test_clock_gap_before_first_handover_reanchors_to_free_running_position(self):
+        self.timeline.midi_message([0xFA])
+        self.pulse(16)
+        self.assertIn("acquiring beatstep", self.timeline.status)
+        self.clock.now += 3
+        self.timeline.midi_message([0xFB])  # Continue supplies no new position.
+        self.pulse(100)
+        sample = self.timeline.snapshot()
+        self.assertEqual(sample.active_source, "beatstep")
+        self.assertFalse(sample.position_confirmed)
+        self.assertAlmostEqual(sample.beat, self.clock.now * 2)
+
+    def test_clock_gap_preserves_stopped_cursor_on_continue(self):
+        self.timeline.midi_message([0xFA])
+        self.pulse(16)
+        self.timeline.midi_message([0xFC])
+        stopped = self.timeline.snapshot().beat
+        self.clock.now += 3
+        self.timeline.midi_message([0xFB])
+        self.pulse(100)
+        sample = self.timeline.snapshot()
+        self.assertEqual(sample.active_source, "beatstep")
+        self.assertTrue(sample.position_confirmed)
+        self.assertAlmostEqual(sample.beat, stopped + 99 / 24)
+
+    def test_song_position_during_clock_gap_seeds_reacquisition(self):
+        self.pulse(100)
+        self.clock.now += 3
+        self.timeline.midi_message([0xF2, 48, 0])
+        self.pulse(100)
+        sample = self.timeline.snapshot()
+        self.assertEqual(sample.active_source, "beatstep")
+        self.assertTrue(sample.position_confirmed)
+        self.assertAlmostEqual(sample.beat, 12 + 99 / 24)
+
     def test_reconnected_clock_requires_reacquisition_without_inventing_position(self):
         self.timeline.midi_message([0xFA])
         self.pulse(100)
