@@ -198,10 +198,10 @@ void TrackRunner::barrier() {
     }
 }
 void TrackRunner::setEffects(const std::vector<std::shared_ptr<Plugin>>& chain) {
-    validateEffects(chain, sampleRate, frames, instrument.get());
     std::lock_guard<std::mutex> control(controls);
     checkFailure(*transport);
     if (stopping.load(std::memory_order_acquire)) throw std::runtime_error("TrackRunner is shut down");
+    validateEffects(chain, sampleRate, frames, instrument.get());
     WakeAfterControl wake{*transport};
     ControlOwnership ownership(gate);
     effects = chain;
@@ -235,5 +235,9 @@ void TrackRunner::shutdown() {
     thread.join();
     instrument->detachDeckTransport(*transport);
     transport->shared().rendererPid.store(0, std::memory_order_release);
+    // A retired runner can outlive its owner. Drop the chain while shutdown
+    // is still supervised, after the render thread has stopped using it.
+    effects.clear();
+    instrument.reset();
 }
 } // namespace vcpi

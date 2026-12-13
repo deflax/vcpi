@@ -5,10 +5,26 @@
 #include <pybind11/stl.h>
 #include <chrono>
 #include <type_traits>
+#include <utility>
 
 namespace py = pybind11;
 namespace vcpi {
 namespace {
+// The last reference can belong to a Python wrapper (GIL held) or to a
+// native owner already running without it. Keep destruction on that thread
+// but let the parent watcher run during joins and third-party destructors.
+template <typename T, typename... Args>
+std::shared_ptr<T> makeAudioOwner(Args... args) {
+    py::gil_scoped_release release;
+    return {new T(std::forward<Args>(args)...), [](T* value) {
+        if (PyGILState_Check()) {
+            py::gil_scoped_release release;
+            delete value;
+        } else {
+            delete value;
+        }
+    }};
+}
 py::object pythonScalar(const Scalar& value) {
     return std::visit([](const auto& item) -> py::object { return py::cast(item); }, value);
 }
@@ -206,9 +222,8 @@ PYBIND11_MODULE(_vcpi_native, module) {
     py::register_exception<NativeTimeout>(module, "NativeTimeout", PyExc_TimeoutError);
     py::register_exception<NativeOwnershipFailure>(module, "OwnershipError", PyExc_RuntimeError);
     py::class_<Plugin, std::shared_ptr<Plugin>>(module, "Plugin")
-        .def(py::init<const std::string&, double, int, const std::string&>(),
-             py::arg("path"), py::arg("sample_rate"), py::arg("frames"), py::arg("kind") = "instrument",
-             py::call_guard<py::gil_scoped_release>())
+        .def(py::init(&makeAudioOwner<Plugin, const std::string&, double, int, const std::string&>),
+             py::arg("path"), py::arg("sample_rate"), py::arg("frames"), py::arg("kind") = "instrument")
         .def("metadata", [](Plugin& plugin) {
             PluginMetadata result;
             { py::gil_scoped_release release; result = plugin.metadata(); }
@@ -290,8 +305,8 @@ PYBIND11_MODULE(_vcpi_native, module) {
             return transportDict(result);
         });
     py::class_<TrackRunner, std::shared_ptr<TrackRunner>>(module, "TrackRunner")
-        .def(py::init<std::shared_ptr<Transport>, std::shared_ptr<Plugin>, double, int>(),
-             py::arg("transport"), py::arg("plugin"), py::arg("sample_rate"), py::arg("frames"), py::call_guard<py::gil_scoped_release>())
+        .def(py::init(&makeAudioOwner<TrackRunner, std::shared_ptr<Transport>, std::shared_ptr<Plugin>, double, int>),
+             py::arg("transport"), py::arg("plugin"), py::arg("sample_rate"), py::arg("frames"))
         .def("set_effects", &TrackRunner::setEffects, py::arg("effects"), py::call_guard<py::gil_scoped_release>())
         .def("barrier", &TrackRunner::barrier, py::call_guard<py::gil_scoped_release>())
         .def("wake", &TrackRunner::wake)

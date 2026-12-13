@@ -226,15 +226,27 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
                      transport_path, control, lifeline, status):
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     configure_logging()
-    owner = None
-    transport = None
-    ready = False
-    status_sender = None
     stopping = threading.Event()
     parent_watch = threading.Thread(
         target=_watch_parent, args=(lifeline, transport_path, stopping),
         name="vcpi-track-parent", daemon=True)
     parent_watch.start()
+    try:
+        # Keep supervision outside the frame that owns the track, runner and
+        # load result. Its last plugin references can outlive owner.shutdown().
+        _serve_track(sample_rate, frames, index, operation, arguments,
+                     transport_path, control, status)
+    finally:
+        stopping.set()
+        lifeline.close()
+
+
+def _serve_track(sample_rate, frames, index, operation, arguments,
+                 transport_path, control, status):
+    owner = None
+    transport = None
+    ready = False
+    status_sender = None
     try:
         from .backend import require_native
         from .plugin_host import PluginHost
@@ -363,13 +375,7 @@ def _run_track_owner(sample_rate, frames, index, operation, arguments,
         elif status is not None:
             status.close()
         control.close()
-        try:
-            if owner is not None:
-                owner.shutdown()
-            if transport is not None and hasattr(transport, "close"):
-                transport.close()
-        finally:
-            # Lifeline EOF alone is harmless, but a dead parent cannot reap
-            # a track blocked in native shutdown. Watch until cleanup finishes.
-            stopping.set()
-            lifeline.close()
+        if owner is not None:
+            owner.shutdown()
+        if transport is not None and hasattr(transport, "close"):
+            transport.close()
