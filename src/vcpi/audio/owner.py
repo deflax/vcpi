@@ -897,6 +897,10 @@ class _OwnerRuntime:
             else:
                 self.engine.apply_pending_controls()
             self.send_updates()
+            if self.engine.running:
+                # Detaching the last soloed track would otherwise make the
+                # remaining strips audible while their workers are retired.
+                self.engine.stop()
             self.shutdown_tracks()
             self.previous_tracks = [None] * NUM_TRACKS
             self.owner.shutdown()

@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from vcpi import deps
 from vcpi.audio.client import RemoteAudioEngine
+from vcpi.audio.owner import _OwnerRuntime
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.audio.control import AudioEngine
 from vcpi.client import _read_response_lines
@@ -405,6 +406,29 @@ class HostShutdownTests(unittest.TestCase):
 
 
 class ShutdownLifecycleTests(unittest.TestCase):
+    def test_retiring_solo_during_shutdown_cannot_open_another_strip(self):
+        worker = SimpleNamespace(shutdown=lambda: None)
+        tracks = [SimpleNamespace(solo=True, render_owner=worker),
+                  SimpleNamespace(solo=False, render_owner=worker)]
+        engine = SimpleNamespace(running=True, tracks=tracks, flush_controls=lambda: None,
+                                 _flush_mixer_logs=lambda **kwargs: None)
+        engine.stop = lambda: setattr(engine, "running", False)
+        audible = []
+
+        def detach(index):
+            tracks[index] = None
+            if engine.running and tracks[1] is not None and tracks[0] is None:
+                audible.append(2)
+
+        engine.clear_track = detach
+        owner = SimpleNamespace(engine=engine, shutdown=engine.stop)
+        with patch("vcpi.audio.backend.discover_devices", return_value=[]):
+            runtime = _OwnerRuntime(owner, None, None, None, None)
+        with patch.object(runtime, "send_updates"):
+            runtime.execute("shutdown", {})
+        self.assertEqual(audible, [])
+        self.assertEqual(tracks, [None, None])
+
     def test_audio_owner_applies_queued_input_before_shutdown(self):
         engine = RemoteAudioEngine()
         self.addCleanup(engine.shutdown)
