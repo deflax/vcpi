@@ -92,6 +92,7 @@ foreach(module IN ITEMS juce_core juce_events juce_data_structures juce_graphics
     endif()
     list(APPEND juce_sources ${sources})
 endforeach()
+include(juce_vst3.cmake)
 add_library(vcpi_juce STATIC ${juce_sources})
 set_target_properties(vcpi_juce PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 target_include_directories(vcpi_juce PUBLIC
