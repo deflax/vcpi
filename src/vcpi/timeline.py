@@ -131,6 +131,10 @@ class MusicalTimeline:
     def _acquire(self, source, now):
         old = self._position(now)
         self._anchor(now)
+        if source == "beatstep" and self._midi_holdover and not self._running:
+            # Stop preserves a sequence cursor, not a phase reference across
+            # missing ticks. Keep the recovered tick rate and arrival filter.
+            self._midi_beat += self._phase_position(now) - self._midi_position(now)
         self._midi_holdover = (
             self._active == "beatstep" and source == "internal"
             and self._source in ("auto", "beatstep") and not self._midi_valid(now)
@@ -464,12 +468,15 @@ class MusicalTimeline:
                     if interval > max(0.5, 8 * 60 / self._midi_bpm / 24):
                         self._intervals.clear()
                         self._stable = False
-                        # A gap can precede the first handover. Only a stopped
-                        # cursor or a fresh position awaiting its first tick
-                        # survives losing count of a running clock.
-                        if self._midi_stopped_beat is None and not self._first_pulse:
-                            self._midi_confirmed = False
-                            self._midi_beat = self._position(now)
+                        # A gap can also precede the first handover. Preserve a
+                        # fresh position awaiting its first tick, or the stopped
+                        # cursor independently of the freewheeling pulse phase.
+                        if not self._first_pulse:
+                            if self._midi_stopped_beat is not None:
+                                self._midi_beat = self._phase_position(now)
+                            else:
+                                self._midi_confirmed = False
+                                self._midi_beat = self._position(now)
                         self._first_pulse = True
                     self._intervals.append(interval)
                     if len(self._intervals) >= self.CLOCK_MINIMUM:

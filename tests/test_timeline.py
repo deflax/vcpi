@@ -499,6 +499,29 @@ class TimelineTests(unittest.TestCase):
         self.assertFalse(sample.position_confirmed)
         self.assertAlmostEqual(sample.beat, self.clock.now * 2)
 
+    def test_stopped_clock_recovery_keeps_deck_phase_and_sequence_cursor_separate(self):
+        self.timeline.midi_message([0xFA])
+        self.pulse(120)
+        self.timeline.midi_message([0xFC])
+        frozen = self.timeline.snapshot().beat
+        self.pulse(24)
+        _, phase, start = self.timeline.clock_timeline()
+        self.clock.now += 3.25
+        self.assertEqual(self.timeline.active_source, "internal")
+        for _ in range(24):
+            self.pulse(bpm=144)
+            if self.timeline.active_source == "beatstep":
+                break
+        self.assertEqual(self.timeline.active_source, "beatstep")
+        expected = phase + 2 * (self.clock.now - start)
+        self.assertAlmostEqual(self.timeline.clock_timeline()[1], expected)
+        self.pulse(24, bpm=144)
+        self.assertAlmostEqual(self.timeline.clock_timeline()[1], expected + 1)
+        self.assertEqual(self.timeline.snapshot().beat, frozen)
+        self.timeline.midi_message([0xFB])
+        self.assertEqual(self.timeline.snapshot().beat, frozen)
+        self.assertAlmostEqual(self.timeline.clock_timeline()[1], expected + 1)
+
     def test_clock_gap_preserves_stopped_cursor_on_continue(self):
         self.timeline.midi_message([0xFA])
         self.pulse(16)
