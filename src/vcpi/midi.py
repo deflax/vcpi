@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 _BATCH_LIMIT = 1024
 _MAX_TIMESTAMP_LAG = 0.5  # A larger persistent lag costs BeatStep clock authority.
+_RESUME_DRAIN_TIMEOUT = 0.25  # Seconds per retained input during session restore.
 _DRAINING = object()
 
 
@@ -166,7 +167,14 @@ class MidiInPort:
                 with self._dispatch_lock:
                     if self.is_open:
                         self._dispatch_epoch = _DRAINING
-                        self._dispatch_lock.wait_for(lambda: self._dispatch_epoch is not _DRAINING)
+                        if not self._dispatch_lock.wait_for(
+                            lambda: self._dispatch_epoch is not _DRAINING, timeout=_RESUME_DRAIN_TIMEOUT
+                        ):
+                            # No safe boundary between sessions. Fail this reader
+                            # rather than replaying old input or blocking restore.
+                            # The port owner joins it outside the dispatch lock.
+                            self._stop.set()
+                            logger.warning("MIDI input %r did not drain; stopping reader", self._name)
                     else:
                         self._dispatch_epoch = object()
 

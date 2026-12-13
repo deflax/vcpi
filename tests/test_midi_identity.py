@@ -132,6 +132,40 @@ class MidiIdentityTests(unittest.TestCase):
         self.send("Mix", [0xB0, 62, 0])
         self.assertEqual(gains, [0.0])
 
+    def test_restore_retires_a_flooded_reader_without_dispatching_stale_input(self):
+        self.names[:] = ["Mix"]
+        ports = self.host.midi
+        gains = []
+        self.engine.enqueue_master_gain = gains.append
+        ports.open_mixer("input", "Mix")
+        handle = self.handles["Mix"]
+        release = Event()
+        queued = ([0xB0, 62, 127], 0)
+
+        def flood():
+            return None if release.is_set() else queued
+
+        def replace():
+            with ports.suspend_dispatch():
+                handle.get_message = flood
+
+        worker = Thread(target=replace, daemon=True)
+        with self.assertLogs("vcpi.midi", "WARNING"):
+            worker.start()
+            try:
+                worker.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertIsNone(ports.midimix.input_port_name)
+            finally:
+                release.set()
+                worker.join(1)
+        ports.check_midimix_ports()
+        self.assertTrue(handle.deleted)
+        self.assertEqual(ports.preferred_midimix_ports["input"], "Mix")
+        ports.open_mixer("input", "Mix")
+        self.send("Mix", [0xB0, 62, 0])
+        self.assertEqual(gains, [0.0])
+
     @unittest.skipUnless(HAS_MIDO, "mido required for raw MIDI dispatch")
     def test_suspend_dispatch_releases_holds_drops_events_and_resumes_after_error(self):
         self.names[:] = ["Keys", "Mix", "BSP", "K2"]
