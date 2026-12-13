@@ -45,6 +45,7 @@ class MidiPorts:
                 self.check_generic_inputs()
                 self.discover_beatstep()
                 self.check_xonek2_ports()
+                self.check_midimix_ports()
             except Exception:
                 logger.warning("[MIDI] Port monitoring failed", exc_info=True)
 

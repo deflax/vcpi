@@ -176,6 +176,29 @@ class MidiIdentityTests(unittest.TestCase):
         self.assertTrue(self.handles["LEDs"].deleted)
         self.assertIsNone(mix.output_port_name)
 
+    def test_midimix_monitor_retires_each_direction_and_keeps_preferences(self):
+        self.names[:] = ["Mix", "LEDs"]
+        self.engine.tracks = [None] * 16
+        ports = self.host.midi
+        ports.open_mixer("input", "Mix")
+        with patch("vcpi.midi.rtmidi.MidiOut.send_message", create=True):
+            ports.open_mixer("output", "LEDs")
+        self.names.clear()
+        with (patch("vcpi.midi_ports.list_midi_input_ports", side_effect=OSError("busy")),
+              patch.object(ports._stop, "wait", side_effect=[False, True])):
+            ports._monitor_ports()
+        self.assertTrue(self.handles["LEDs"].deleted)
+        self.assertIsNone(ports.midimix.output_port_name)
+        self.assertEqual(ports.midimix.input_port_name, "Mix")
+        with patch.object(ports._stop, "wait", side_effect=[False, True]):
+            ports._monitor_ports()
+        self.assertTrue(self.handles["Mix"].deleted)
+        self.assertIsNone(ports.midimix.input_port_name)
+        self.assertEqual(ports.preferred_midimix_ports, {"input": "Mix", "output": "LEDs"})
+        self.names.append("Mix")
+        ports.open_mixer("input", "Mix", restoring=True)
+        self.assertEqual(ports.midimix.input_port_name, "Mix")
+
     def test_numeric_and_reserved_names_select_real_endpoints_and_stop_after_unplug(self):
         self.names[:] = ['Other', '0', 'stop']
         self.command('generic 0')
