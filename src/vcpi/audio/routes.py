@@ -38,6 +38,13 @@ class AudioRoute:
     def shares_device(self, other):
         return self.name == other.name and self.hostapi_name == other.hostapi_name
 
+    def ambiguous_with(self, other):
+        """Distinct saved ALSA cards that cannot be told apart after renumbering."""
+        if self.hostapi_name != 'ALSA' or other.hostapi_name != 'ALSA' or self.name == other.name:
+            return False
+        identity = _alsa_hardware_identity(self.name)
+        return identity is not None and identity == _alsa_hardware_identity(other.name)
+
     def conflicts(self, other):
         return (self.shares_device(other) and
                 (self.channels[0] in other.channels or self.channels[1] in other.channels))

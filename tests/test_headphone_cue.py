@@ -508,6 +508,52 @@ class HeadphoneCueTests(unittest.TestCase):
         self.assertEqual(self.engine.pairs, ((1, 2), (4, 3)))
         self.assertEqual(outputs.master_route, master)
 
+    def test_distinct_saved_alsa_cards_cannot_collapse_onto_one_output(self):
+        outputs = self.host.outputs
+        outputs.pause()
+        master = AudioRoute('USB (hw:1,0)', 'ALSA')
+        phones = 'USB (hw:2,0)'
+        self.engine.audio_devices[:] = [endpoint(2, phones)]
+        self.engine.requests.clear()
+        with patch.object(cue, '_probe_devices', return_value=self.engine.audio_devices):
+            for channels in ((1, 2), (4, 3)):
+                with self.subTest(channels=channels):
+                    saved = AudioRoute(phones, 'ALSA', channels)
+                    outputs.cue.restore_settings(level=0.25, mix=0.5, route=saved, armed=True)
+                    self.assertIn('ambiguous', '; '.join(outputs.resume(master_override=master)))
+                    outputs.retry_pending()
+                    self.assertFalse(self.engine.running)
+                    self.assertEqual(self.engine.requests, [])
+                    self.assertEqual(outputs.master_preference, master)
+                    self.assertEqual(outputs.cue.snapshot().preferred_route, saved)
+                    self.assertIn('ambiguous', outputs.cue.snapshot().error)
+
+            # Explicitly selecting the remaining card for cue must not allow
+            # the next scan to add the pending master to it.
+            outputs.start_cue(phones, (4, 3))
+            outputs.retry_pending()
+            self.assertEqual(self.engine.pairs, (None, (4, 3)))
+            self.assertEqual(outputs.master_preference, master)
+
+    def test_renumbered_shared_alsa_device_keeps_both_preferences_when_one_pair_is_unavailable(self):
+        outputs = self.host.outputs
+        old, new = 'USB (hw:1,0)', 'USB (hw:3,0)'
+        self.engine.audio_devices[:] = [endpoint(3, new, outputs=2)]
+        with patch.object(cue, '_probe_devices', return_value=self.engine.audio_devices):
+            for master, phones in (((1, 2), (3, 4)), ((3, 4), (1, 2))):
+                with self.subTest(master=master):
+                    outputs.pause()
+                    self.engine.audio_devices[0]['max_output_channels'] = 2
+                    outputs.cue.restore_settings(level=0.25, mix=0.5, route=AudioRoute(old, 'ALSA', phones),
+                                                 armed=True)
+                    errors = outputs.resume(master_override=AudioRoute(old, 'ALSA', master))
+                    self.assertIn('only 2', '; '.join(errors))
+                    self.assertEqual(outputs.master_preference, AudioRoute(new, 'ALSA', master))
+                    self.assertEqual(outputs.cue.snapshot().preferred_route, AudioRoute(new, 'ALSA', phones))
+                    self.engine.audio_devices[0]['max_output_channels'] = 4
+                    outputs.retry_pending()
+                    self.assertEqual(self.engine.pairs, (master, phones))
+
     def test_stopped_shared_pairs_wait_for_unique_alsa_identity_and_reopen_together(self):
         old, new = 'USB (hw:1,0)', 'USB (hw:3,0)'
         outputs = self.host.outputs

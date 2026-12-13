@@ -262,8 +262,16 @@ class OutputRouting:
         cue_state = self.cue.snapshot()
         cue = cue_state.route
         desired_master = self.master_preference
+        saved_cue = cue_state.preferred_route
         armed = cue_state.preferred_armed
-        if desired_master != current_master:
+        # A unique match in today's catalog can still stand for two different
+        # saved cards. Never guess which one survived, even for disjoint pairs.
+        saved_pair = isinstance(desired_master, AudioRoute) and saved_cue is not None
+        ambiguous = saved_pair and desired_master.ambiguous_with(saved_cue)
+        if ambiguous:
+            errors.append("audio master and cue: ambiguous ALSA outputs "
+                          f"{desired_master.name!r} and {saved_cue.name!r}; select outputs explicitly")
+        elif desired_master != current_master:
             try:
                 if desired_master is None:
                     master = None
@@ -273,11 +281,18 @@ class OutputRouting:
                     self.master_preference = master
             except ValueError as exc:
                 errors.append(f"audio master: {exc}")
-        if cue is None and (saved := cue_state.preferred_route) is not None:
+        if not ambiguous and cue is None and saved_cue is not None:
             try:
-                cue = resolve_output(catalog, saved, saved.channels)
+                cue = resolve_output(catalog, saved_cue, saved_cue.channels)
             except ValueError as exc:
                 errors.append(f"audio cue: {exc}")
+        if saved_pair and desired_master.shares_device(saved_cue):
+            # Keep shared preferences together if only one pair can open at
+            # the new address. Otherwise the next scan would see two cards.
+            if master and master != current_master and master.name != desired_master.name:
+                saved_cue = cue or AudioRoute(master.name, master.hostapi_name, saved_cue.channels)
+            elif cue and cue.name != saved_cue.name:
+                self.master_preference = AudioRoute(cue.name, cue.hostapi_name, desired_master.channels)
         if master and cue and master.conflicts(cue):
             errors.append("audio cue: master and cue channels overlap on this output")
             cue = None
@@ -315,9 +330,9 @@ class OutputRouting:
         # A surviving secondary still needs a primary to clock the graph.
         if cue is not None and (cue != cue_state.route or self._primary is None):
             apply(self.master_route, cue, "audio cue")
-        if errors and cue_state.preferred_route and self.cue.snapshot().route is None:
+        if errors and saved_cue and self.cue.snapshot().route is None:
             state = self.cue.snapshot()
             self.cue.restore_settings(level=state.level, mix=state.mix,
-                                      route=cue_state.preferred_route, armed=armed,
+                                      route=saved_cue, armed=armed,
                                       error="; ".join(errors))
         return errors
