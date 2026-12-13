@@ -940,6 +940,7 @@ void Deck::render(float* left, float* right) noexcept {
         const bool playingSeek = pending >= 0 && liveSeek(streams[pending].request.mode) &&
                                  !launchPending && playing.load(std::memory_order_relaxed) &&
                                  cursor < streams[current].length;
+        const auto phaseWindow = frame == 0 ? blockStartWindow : beatStep;
         if (pending >= 0) {
             const auto& next = streams[pending];
             bool phaseReady = true;
@@ -950,7 +951,7 @@ void Deck::render(float* left, float* right) noexcept {
                 const auto target = next.target < next.length ? next.target : 0;
                 const auto period = loopPhasePeriod(activeLoopBars.load(std::memory_order_relaxed));
                 const auto error = std::remainder(globalBeat + phase - next.beatAt(target), period);
-                phaseReady = error >= 0 && error <= (frame == 0 ? blockStartWindow : beatStep);
+                phaseReady = error >= 0 && error <= phaseWindow;
             }
             if (phaseReady && (gain <= 0 || (playingSeek && fadeRemaining == 0))) commit(pending, phase);
         }
@@ -1018,11 +1019,17 @@ void Deck::render(float* left, float* right) noexcept {
         const auto written = stream.written.load(std::memory_order_acquire);
         const bool hasData = consumed + stream.sinc[stream.head].inputFrames() <= written;
         if (launchPending && runRequested && hasData &&
-            (!activeSync || (phaseError >= 0 && phaseError <= (frame == 0 ? blockStartWindow : beatStep))) &&
+            (!activeSync || (phaseError >= 0 && phaseError <= phaseWindow)) &&
             latestRequest.load(std::memory_order_relaxed) == finishedRequest.load(std::memory_order_acquire)) {
             // Leave the cursor untouched (including off-beat cues). Use the
             // first sample at or after the matching shared beat phase.
             launchPending = false;
+            if (clockValid && loopState.load(std::memory_order_relaxed) == loopArmed) {
+                // Include the downbeat crossed by this launch sample. The earlier
+                // loop pass could not capture a cursor still waiting for Play.
+                loopDownbeat = std::ceil((globalBeat - phaseWindow) / 4) * 4;
+                processLoop(globalBeat, phase, tempo, speed, sourceBefore);
+            }
         }
         const bool audible = runRequested && !launchPending && hasData && !loopWaiting;
         const bool isBuffering = loopWaiting || (runRequested && !hasData);

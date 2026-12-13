@@ -208,6 +208,32 @@ class NativeDeckSyncTests(unittest.TestCase):
         runner.render_once()
         self.assertEqual(plugin.deck_status()["slice_count"], 0)
 
+    def test_armed_loop_captures_the_launch_downbeat_but_not_a_silent_one(self):
+        song = self.percussion("armed-launch")
+        for fraction in (0, 0.25):
+            with self.subTest(fraction=fraction):
+                deck = self.deck([song], sync=True, loop_bars=1)
+                plugin, _ = deck
+                grid = plugin.deck_status()
+                position = grid["beat_offset"] + fraction * 60 / grid["bpm"]
+                plugin.deck_command("seek", position)
+                cue = self.settle_request(deck)["position"]
+                self.clock([deck], 120, beat=3.5)
+                plugin.set_parameter("loop", True)
+                plugin.set_parameter("play", True)
+
+                np.testing.assert_array_equal(self.render([deck], 0.1)[0], 0)
+                self.assertEqual(plugin.deck_status()["position"], cue)
+                audio, = self.render([deck], 0.8)
+                self.assertGreater(np.max(np.abs(audio)), 0.2)
+                status = plugin.deck_status()
+                self.assertGreater(status["position"], cue)
+                if fraction:
+                    self.assertEqual(status["loop_state"], "armed")
+                else:
+                    self.assertEqual(status["loop_state"], "looping")
+                    self.assertEqual(status["loop_start"], cue)
+
     def test_loop_arms_on_downbeat_wraps_resizes_and_exits_at_source_end(self):
         deck = self.deck([self.percussion("loop")], bpm_hint=120, play=True, sync=False)
         plugin, runner = deck

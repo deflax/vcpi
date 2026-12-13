@@ -181,8 +181,10 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 
 A loop starts on the next shared downbeat while the deck is playing. A bar is
 four beats: 1/32 bar repeats every eighth of a beat and 1/16 every quarter beat.
-You can arm a loop while paused. The deck needs a reliable source beat grid
-and shared clock; rejected requests are logged.
+You can arm a loop while paused. If playback launches on a downbeat, the loop
+starts at the launch position. Downbeats while Play is still waiting for the
+cue's phase don't count. The deck needs a reliable source beat grid and shared
+clock; rejected requests are logged.
 A loop cannot extend past the end of the song. Press the same button again before
 the start to cancel, or during the loop to play straight through the current
 loop end. `set <track> loop false` does the same without toggling back on if
