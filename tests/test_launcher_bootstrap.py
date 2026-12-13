@@ -1,5 +1,6 @@
 """Both launchers wait for a usable checkout when preparing a shared venv."""
 
+from importlib.machinery import EXTENSION_SUFFIXES
 import os
 import shutil
 import subprocess
@@ -70,13 +71,57 @@ if __name__ == "__main__":
         for stamp in stamps:
             self.assertFalse(stamp.exists())
 
-    def test_client_waits_for_daemon_bootstrap_of_incomplete_venv(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    def _checkout(self, root):
         package = root / "src" / "vcpi"
         package.mkdir(parents=True)
         shutil.copy2(ROOT / "src/vcpi/_bootstrap_venv.py", package)
         for name in ("vcpi", "vcpid", "requirements.txt", "pyproject.toml"):
             shutil.copy2(ROOT / name, root)
+        return package
+
+    def test_editable_install_switched_during_build_does_not_redirect_daemon_or_worker(self):
+        work, _, env = self._launcher_env()
+        daemon = self._checkout(work / "daemon")
+        client = self._checkout(work / "client")
+        for package in (daemon, client):
+            (package / "__init__.py").write_text('''\
+def report_native():
+    from importlib.util import find_spec
+    print(find_spec("vcpi._vcpi_native").origin)
+''')
+            (package / "__main__.py").write_text('''\
+import multiprocessing
+import sys
+import vcpi
+print(*sys.argv[1:], vcpi.__file__, flush=True)
+if sys.argv[1] == "serve":
+    worker = multiprocessing.get_context("spawn").Process(target=vcpi.report_native)
+    worker.start()
+    worker.join()
+    sys.exit(worker.exitcode)
+''')
+        # The second launcher completes its editable install before the first
+        # one execs Python. Only resolve the extension; do not load native code.
+        (work / "daemon/build_native.py").write_text('''\
+from importlib.machinery import EXTENSION_SUFFIXES
+from pathlib import Path
+import subprocess
+root = Path(__file__).parent
+(root / "src/vcpi" / ("_vcpi_native" + EXTENSION_SUFFIXES[0])).touch()
+subprocess.run([root.parent / "client/vcpi", "second"], check=True)
+''')
+        result = subprocess.run([work / "daemon/vcpid", "first"], cwd=work, env=env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            f"cli second {client.resolve() / '__init__.py'}",
+            f"serve first {daemon.resolve() / '__init__.py'}",
+            str(daemon.resolve() / ("_vcpi_native" + EXTENSION_SUFFIXES[0])),
+        ])
+
+    def test_client_waits_for_daemon_bootstrap_of_incomplete_venv(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self._checkout(root)
 
         venv = root / "shared env"
         python = venv / "bin" / "python"
@@ -92,8 +137,10 @@ if args.pop(0) != '-I':
     raise SystemExit('expected isolated Python')
 pip_ready = root / 'pip-ready'
 installed = root / 'installed'
-if args[:1] == ['-c']:
-    raise SystemExit(not (pip_ready if args[1] == 'import pip' else installed).exists())
+if args[:2] == ['-c', 'import pip']:
+    raise SystemExit(not pip_ready.exists())
+if args[0].endswith('_bootstrap_venv.py') and args[1] == 'check':
+    raise SystemExit(not installed.exists())
 if args[:2] == ['-m', 'ensurepip']:
     (root / 'preparing').touch()
     deadline = time.monotonic() + 5
@@ -112,7 +159,7 @@ elif args[0].endswith('build_native.py'):
     if not installed.exists():
         raise SystemExit('build raced ahead of installation')
     (root / 'built').touch()
-elif args[:2] == ['-m', 'vcpi'] and installed.exists():
+elif args[0].endswith('_bootstrap_venv.py') and args[1] == 'run' and installed.exists():
     print(args[2])
 else:
     raise SystemExit(f'unexpected call: {args}')

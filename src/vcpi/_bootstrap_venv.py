@@ -1,7 +1,9 @@
-"""Prepare the checkout's virtual environment before either launcher uses it."""
+"""Prepare a shared virtual environment and run vcpi from this checkout."""
 
 import fcntl
+import importlib.util
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -9,20 +11,18 @@ from pathlib import Path
 
 
 _INPUTS = ("requirements.txt", "pyproject.toml")
-_CHECKOUT_CHECK = """
-import importlib.util
-from pathlib import Path
-import sys
-spec = importlib.util.find_spec('vcpi')
-expected = Path(sys.argv[1]) / 'src' / 'vcpi' / '__init__.py'
-raise SystemExit(spec is None or spec.origin is None or Path(spec.origin).resolve() != expected)
-"""
+
+
+def _matches_checkout(root: Path) -> bool:
+    spec = importlib.util.find_spec("vcpi")
+    expected = root / "src" / "vcpi" / "__init__.py"
+    return spec is not None and spec.origin is not None and Path(spec.origin).resolve() == expected
 
 
 def _prepare(root: Path, venv: Path):
     python = venv / "bin" / "python"
     isolated = [python, "-I"]
-    check_checkout = [*isolated, "-c", _CHECKOUT_CHECK, root]
+    check_checkout = [*isolated, __file__, "check"]
     stamps = [(root / name, venv / f".vcpi-{name}") for name in _INPUTS]
     needs_venv = not os.access(python, os.X_OK) or not (venv / "pyvenv.cfg").is_file()
     if (not needs_venv
@@ -50,6 +50,21 @@ def _prepare(root: Path, venv: Path):
 
 def main():
     root = Path(__file__).resolve().parents[2]
+    action = sys.argv.pop(1)
+    if action == "check":
+        return int(not _matches_checkout(root))
+    if action == "run":
+        # Another checkout can replace the editable install after preparation,
+        # especially during the native build. Spawned audio owners inherit this
+        # search path and resolve vcpi._vcpi_native in the same package.
+        sys.path.insert(0, str(root / "src"))
+        if not _matches_checkout(root):
+            sys.exit(f"Cannot launch vcpi from {root / 'src'}")
+        runpy.run_module("vcpi", run_name="__main__", alter_sys=True)
+        return 0
+    if action != "prepare":
+        sys.exit(f"Unknown launcher action: {action}")
+
     venv = Path(sys.argv[1]).resolve()
     venv.mkdir(parents=True, exist_ok=True)
     # Keep one inode for both launchers, even across a failed preparation.

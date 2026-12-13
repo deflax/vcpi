@@ -5,6 +5,7 @@ set -euo pipefail
 ROOT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 VENV_DIR="${VENV_DIR:-$ROOT_DIR/.venv}"
 PYTHON_BIN="$VENV_DIR/bin/python"
-python3 -I "$ROOT_DIR/src/vcpi/_bootstrap_venv.py" "$VENV_DIR"
+BOOTSTRAP="$ROOT_DIR/src/vcpi/_bootstrap_venv.py"
+python3 -I "$BOOTSTRAP" prepare "$VENV_DIR"
 
-exec "$PYTHON_BIN" -I -m vcpi cli "$@"
+exec "$PYTHON_BIN" -I "$BOOTSTRAP" run cli "$@"

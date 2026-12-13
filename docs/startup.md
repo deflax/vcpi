@@ -23,6 +23,10 @@ this checkout before recording success in `$VENV_DIR/.vcpi-requirements.txt`
 and `$VENV_DIR/.vcpi-pyproject.toml` (`VENV_DIR` defaults to the repo `.venv`).
 Unchanged metadata and a matching import location skip installation. Failed
 installs or mismatched imports stop startup and are retried on the next launch.
+If two checkouts share `VENV_DIR`, each launcher runs its own source even if the
+other checkout reinstalls the package during startup. The daemon’s audio workers
+also load the native extension from that checkout. Use separate environments for
+checkouts that require different versions of dependencies.
 Direct Python startup requires the [manual setup](#manual-setup) below.
 `./vcpid` builds the native extension incrementally before starting the daemon.
 
