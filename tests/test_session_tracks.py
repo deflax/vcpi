@@ -98,6 +98,8 @@ class TrackSessionTests(unittest.TestCase):
         host = Mock()
         host.channel_map = {}
         host.outputs.preferred_master_route = None
+        host.midi.preferred_inputs = []
+        host.midi.preferred_midimix_ports = {"input": None, "output": None}
         host.midi.preferred_xonek2_ports = {"input": None, "output": None}
         host.engine.state_lock = nullcontext()
         host.engine.master_effects = []

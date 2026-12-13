@@ -348,6 +348,74 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(host.midi.midimix.output_port_name, "MIDI Mix")
         self.assertEqual(LinkHardware.created_tempos, [151])
 
+    def test_unavailable_midi_inputs_and_mix_survive_checkpoint_and_restart(self):
+        self.session(connections={"midi_inputs": ["Keys 21:0", "Live Keyboard"],
+                                  "midi_mix_in": "Mix 21:1", "midi_mix_out": "Mix 21:2"})
+        with (patch("vcpi.sessions.restore.time", SimpleNamespace(sleep=lambda _: None)),
+              self.assertLogs("vcpi.sessions.persistence", "WARNING")):
+            host = self.boot()
+        self.assertEqual(host.midi.input_names, ["Live Keyboard"])
+        self.assertIsNone(host.midi.midimix.input_port_name)
+        self.assertIsNone(host.midi.midimix.output_port_name)
+        host.timeline.bpm = 117
+        host.save_session()
+        saved = json.loads(self.path.read_text())
+        self.assertEqual(saved["bpm"], 117)
+        self.assertEqual(saved["connections"]["midi_inputs"], ["Keys 21:0", "Live Keyboard"])
+        host.shutdown()
+
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "Mix 28:2", "Keys 28:0", "Mix 28:1")):
+            restored = self.boot()
+            self.assertEqual(restored.midi.input_names, ["Keys 28:0", "Live Keyboard"])
+            self.assertEqual(restored.midi.midimix.input_port_name, "Mix 28:1")
+            self.assertEqual(restored.midi.midimix.output_port_name, "Mix 28:2")
+            restored.shutdown()
+        ports = json.loads(self.path.read_text())["connections"]
+        self.assertEqual(ports["midi_inputs"], ["Keys 28:0", "Live Keyboard"])
+        self.assertEqual(ports["midi_mix_in"], "Mix 28:1")
+        self.assertEqual(ports["midi_mix_out"], "Mix 28:2")
+
+    def test_unavailable_midi_overrides_can_be_stopped_or_reassigned(self):
+        self.session(connections={"midi_inputs": ["Saved Keyboard"],
+                                  "midi_mix_in": "Saved Keyboard", "midi_mix_out": "Saved Keyboard"})
+        with self.assertLogs("vcpi.main", "WARNING"):
+            host = self.boot("--midi-input", "Keys 21:0", "Offline", "--midimix-input", "Mix In",
+                             "--midimix-output", "Mix Out")
+        host.save_session()
+        ports = json.loads(self.path.read_text())["connections"]
+        self.assertEqual(ports["midi_inputs"], ["Keys 21:0", "Offline"])
+        self.assertEqual(ports["midi_mix_in"], "Mix In")
+        self.assertEqual(ports["midi_mix_out"], "Mix Out")
+        host.midi.close_input("Offline")
+        host.midi.close_mixer("output")
+        host.midi.open_mixer("input", "MIDI Mix")
+        with patch.object(MidiHardware, "names", ("Keys 28:0", "Keys 28:1")):
+            host.midi.open_input("Keys 28:0")
+            host.midi.open_input("Keys 28:1")
+            host.midi.close_input("Keys 28:1")
+        host.shutdown()
+        ports = json.loads(self.path.read_text())["connections"]
+        self.assertEqual(ports["midi_inputs"], ["Keys 28:0"])
+        self.assertEqual(ports["midi_mix_in"], "MIDI Mix")
+        self.assertIsNone(ports["midi_mix_out"])
+
+    def test_loading_session_replaces_active_and_pending_midi_ports(self):
+        with self.assertLogs("vcpi.main", "WARNING"):
+            host = self.boot("--midi-input", "Offline", "Live Keyboard",
+                             "--midimix-input", "MIDI Mix", "--midimix-output", "Offline")
+        self.session(connections={"midi_inputs": ["Saved Keyboard"],
+                                  "midi_mix_in": "Offline Mix", "midi_mix_out": None})
+        with (patch("vcpi.sessions.restore.time", SimpleNamespace(sleep=lambda _: None)),
+              self.assertLogs("vcpi.sessions.persistence", "WARNING")):
+            host.restore_session()
+        self.assertEqual(host.midi.input_names, ["Saved Keyboard"])
+        self.assertIsNone(host.midi.midimix.input_port_name)
+        host.shutdown()
+        ports = json.loads(self.path.read_text())["connections"]
+        self.assertEqual(ports["midi_inputs"], ["Saved Keyboard"])
+        self.assertEqual(ports["midi_mix_in"], "Offline Mix")
+        self.assertIsNone(ports["midi_mix_out"])
+
     def test_unrestorable_sequence_bank_preserves_checkpoint_and_valid_banks(self):
         self.session(sequences=[{"notes": ["C4"]}, {"notes": ["not a note"]}])
         original = self.path.read_bytes()

@@ -202,24 +202,21 @@ def _restore_connections(
 
     midi_inputs = connections.get("midi_inputs") if "midi_input" not in skip_settings else None
     if isinstance(midi_inputs, list):
-        for port_name in host.midi.input_names:
-            if port_name not in midi_inputs:
-                host.midi.close_input(port_name)
-        already_open = set(host.midi.input_names)
-        for port_name in dict.fromkeys(midi_inputs):
-            if port_name not in already_open:
-                _restore_port(f"MIDI in '{port_name}'", port_name, host.midi.open_input)
+        for port_name in host.midi.select_inputs(midi_inputs):
+            _restore_port(f"MIDI in '{port_name}'", port_name, host.midi.open_input)
 
     for option, field, label, direction, active in (
         ("midimix_input", "midi_mix_in", "MIDI mix in", "input", host.midi.midimix.input_port_name),
         ("midimix_output", "midi_mix_out", "MIDI mix out", "output", host.midi.midimix.output_port_name),
     ):
-        if option not in skip_settings and field in connections and connections[field] != active:
-            value = connections[field]
-            if value is None:
-                host.midi.close_mixer(direction)
-            else:
-                _restore_port(label, value, partial(host.midi.open_mixer, direction))
+        if option in skip_settings or field not in connections:
+            continue
+        value = connections[field]
+        if value != active:
+            host.midi.close_mixer(direction)
+        host.midi.preferred_midimix_ports[direction] = value
+        if value and value != active:
+            _restore_port(label, value, partial(host.midi.open_mixer, direction))
     if "beatstep_input" not in skip_settings:
         target = connections.get("beatstep_in")
         host.midi.preferred_beatstep_input = target

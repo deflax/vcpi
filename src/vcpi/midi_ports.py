@@ -24,6 +24,8 @@ class MidiPorts:
         self._monitor: threading.Thread | None = None
         self._nudges = HeldNudges(engine)
         self.inputs: list[MidiInputController] = []
+        self.preferred_inputs: list[str] = []
+        self.preferred_midimix_ports: dict[str, str | None] = {"input": None, "output": None}
         self.preferred_beatstep_input: str | None = None
         self.preferred_xonek2_ports: dict[str, str | None] = {"input": None, "output": None}
         self._auto_beatstep = False
@@ -83,28 +85,72 @@ class MidiPorts:
         names = list_midi_input_ports() if direction == "input" else list_midi_output_ports()
         return names[resolve_midi_index(names, port, direction, restoring=restoring)]
 
+    def select_inputs(self, ports: list[str]) -> list[str]:
+        """Replace the generic selection and return the targets still to open."""
+        with self._lock:
+            selected = dict.fromkeys(ports)
+            active = self.input_names
+            for name in active:
+                if name not in selected:
+                    self.close_input(name)
+            self.preferred_inputs = list(selected)
+            return [name for name in selected if name not in active]
+
     def open_input(self, port: str, *, restoring=False) -> MidiInputController:
         """Add one uniquely named hardware input to the generic MIDI map."""
         with self._lock:
-            name = self._midi_name(port, "input", restoring)
-            if name in self.input_names:
-                raise ValueError(f"Generic MIDI input {name!r} is already open")
+            names = list_midi_input_ports()
+            name = names[resolve_midi_index(names, port, "input", restoring=restoring)]
+            for ctrl in self.inputs:
+                if ctrl.port_name == name:
+                    if not restoring:
+                        raise ValueError(f"Generic MIDI input {name!r} is already open")
+                    self._remember_input(port, name, names)
+                    return ctrl
             if self.beatstep.input_port_name == name:
                 raise ValueError("BeatStep Pro input is already owned by its controller integration")
             if self.xonek2.input_port_name == name:
                 raise ValueError("Xone:K2 input is already owned by its controller integration")
             ctrl = MidiInputController(self.engine, nudges=self._nudges)
             ctrl.open(name)
+            self._remember_input(port, name, names)
             self.inputs.append(ctrl)
             logger.info("[MIDI IN] Opened: %s", name)
             return ctrl
 
+    def _remember_input(self, port, name, available):
+        targets = self.preferred_inputs
+        if port in targets:
+            if name != port:
+                if name in targets:
+                    targets.remove(port)
+                else:
+                    targets[targets.index(port)] = name
+            return
+        # A manual open after a missed restore may use a new ALSA client
+        # number. Replace a pending selection only if the match is unique.
+        if len(targets) > len(self.inputs):
+            try:
+                index = resolve_midi_index(targets, name, "input", restoring=True)
+                resolve_midi_index(available, targets[index], "input", restoring=True)
+            except ValueError:
+                pass
+            else:
+                if targets[index] not in self.input_names:
+                    targets[index] = name
+                    return
+        targets.append(name)
+
     def close_input(self, name: str):
-        """Close a generic input by its active name even after it is unplugged."""
+        """Forget an exact selection even if its port never became available."""
         with self._lock:
-            index = resolve_midi_index((ctrl.port_name for ctrl in self.inputs), name, "input")
-            ctrl = self.inputs.pop(index)
-            ctrl.close()
+            index = resolve_midi_index(self.preferred_inputs, name, "input")
+            for ctrl in self.inputs:
+                if ctrl.port_name == name:
+                    self.inputs.remove(ctrl)
+                    ctrl.close()
+                    break
+            self.preferred_inputs.pop(index)
             logger.info("[MIDI IN] Closed: %s", name)
 
     def open_mixer(self, direction, port: str, *, restoring=False):
@@ -112,12 +158,14 @@ class MidiPorts:
             name = self._midi_name(port, direction, restoring)
             opener = self.midimix.open_input if direction == "input" else self.midimix.open_output
             opener(name)
+            self.preferred_midimix_ports[direction] = name
             logger.info("[MIDI Mix %s] Opened: %s", direction, name)
 
     def close_mixer(self, direction):
         with self._lock:
             close = self.midimix.close_input if direction == "input" else self.midimix.close_output
             close()
+            self.preferred_midimix_ports[direction] = None
 
     def open_xonek2(self, direction, port: str, *, restoring=False):
         with self._lock:

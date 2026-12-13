@@ -131,19 +131,22 @@ def _boot_host(args) -> "VcpiCore":
             except Exception as e:
                 logger.warning("link startup failed: %s", e)
 
-        for port in args.midi_input or ():
-            try:
-                host.midi.open_input(port)
-            except Exception as e:
-                logger.warning("MIDI input startup failed for '%s': %s", port, e)
+        if args.midi_input is not None:
+            for port in host.midi.select_inputs(args.midi_input):
+                try:
+                    host.midi.open_input(port)
+                except Exception as e:
+                    logger.warning("MIDI input startup failed for '%s': %s", port, e)
 
         if args.midimix_input is not None:
+            host.midi.preferred_midimix_ports["input"] = args.midimix_input
             try:
                 host.midi.open_mixer("input", args.midimix_input)
             except Exception as e:
                 logger.warning("MIDI Mix startup failed: %s", e)
 
         if args.midimix_output is not None:
+            host.midi.preferred_midimix_ports["output"] = args.midimix_output
             try:
                 host.midi.open_mixer("output", args.midimix_output)
             except Exception as e:
