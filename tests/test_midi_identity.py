@@ -74,6 +74,20 @@ class MidiIdentityTests(unittest.TestCase):
             close.assert_called_once_with()
         self.assertIsNot(self.handles["LEDs"], handle)
 
+    def test_midimix_input_close_failure_still_closes_led_output(self):
+        self.names[:] = ["Mix", "LEDs"]
+        self.engine.tracks = [None] * 16
+        mix = self.host.midi.midimix
+        mix.open_input("Mix")
+        with patch("vcpi.midi.rtmidi.MidiOut.send_message", create=True):
+            mix.open_output("LEDs")
+        with patch.object(self.handles["Mix"], "close_port", side_effect=OSError("unplugged")):
+            with self.assertRaisesRegex(OSError, "unplugged"):
+                self.host.midi.close()
+        self.assertTrue(self.handles["Mix"].deleted)
+        self.assertTrue(self.handles["LEDs"].deleted)
+        self.assertIsNone(mix.output_port_name)
+
     def test_numeric_and_reserved_names_select_real_endpoints_and_stop_after_unplug(self):
         self.names[:] = ['Other', '0', 'stop']
         self.command('generic 0')

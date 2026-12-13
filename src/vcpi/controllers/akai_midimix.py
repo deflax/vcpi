@@ -187,13 +187,15 @@ class MidiMixController:
 
     def close_output(self):
         with self._led_lock:
-            self._out_port.close()
             self._sent_leds.clear()
+            self._out_port.close()
 
     def close(self):
         self._track_focus.remove_listener(self._refresh_focus_leds)
-        self.close_input()
-        self.close_output()
+        try:
+            self.close_input()
+        finally:
+            self.close_output()
 
     def _send_led_note(self, note: int, enabled: bool):
         if not self._out_port.is_open or self._sent_leds.get(note) == enabled:
