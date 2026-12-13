@@ -2,6 +2,7 @@
 #include "plugin_ownership.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -98,7 +99,14 @@ void TrackRunner::process() {
     std::fill(left.begin(), left.end(), 0.0f);
     std::fill(right.begin(), right.end(), 0.0f);
     instrument->process(left.data(), right.data(), midi);
-    for (const auto& effect : effects) effect->process(left.data(), right.data(), midi);
+    for (const auto& effect : effects) {
+        // Clear bad input before it can poison an insert's feedback state.
+        for (int frame = 0; frame < frames; ++frame) {
+            if (!std::isfinite(left[frame])) left[frame] = 0.0f;
+            if (!std::isfinite(right[frame])) right[frame] = 0.0f;
+        }
+        effect->process(left.data(), right.data(), midi);
+    }
     midi.clear();
     // Release only this block's prefix. The remaining FIFO cells stay reserved.
     transport->shared().midiRead.store(observedMidi, std::memory_order_release);
