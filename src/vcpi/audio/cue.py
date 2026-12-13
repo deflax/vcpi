@@ -68,10 +68,14 @@ def _cue_child(path, rate, frames, route, reports, stop, destination):
             try:
                 output.start(-1, route.name, route.channels, route.hostapi_name)
                 previous = 0
+                announced = False
                 while True:
                     stats = output.stats()
                     if not stats['active']:
                         raise RuntimeError("cue device disconnected or stream stopped")
+                    if not announced:
+                        reports.send_bytes(b'\0' + str(stats['block_period_ms']).encode('ascii'))
+                        announced = True
                     if stats['callbacks'] != previous:
                         previous = stats['callbacks']
                         reports.send_bytes(b'')  # Ready/heartbeat only on real device progress.
@@ -183,19 +187,26 @@ class _CueProcess:
                 self.stop.close()
                 self.reports.close()
         try:
-            self.heartbeat(_START_TIMEOUT, 'cue output did not start in time')
+            # Opening and receiving the first callback are separate deadlines.
+            # A negotiated long period is not evidence that the driver hung.
+            startup = 'cue output did not start in time'
+            period = self._report(max(_START_TIMEOUT, 2 * frames / rate), startup)
+            self.stall_timeout = max(_STALL_TIMEOUT, 2 * float(period) / 1000)
+            self._report(max(_START_TIMEOUT, self.stall_timeout), startup)
         except BaseException:
             self.close()
             self.reports.close()
             raise
 
-    def heartbeat(self, timeout, timeout_message):
+    def _report(self, timeout, timeout_message):
         if not self.reports.poll(timeout):
             raise RuntimeError(timeout_message)
         try:
             message = self.reports.recv_bytes(_MESSAGE_LIMIT)
         except EOFError as error:
             raise RuntimeError('cue process exited') from error
+        if message.startswith(b'\0'):
+            return message[1:]
         if message:
             raise RuntimeError(message.decode('utf-8', 'replace'))
 
@@ -260,7 +271,7 @@ class HeadphoneCue:
     def _watch(self, worker):
         try:
             while True:
-                worker.heartbeat(_STALL_TIMEOUT, 'cue device callbacks stalled')
+                worker._report(worker.stall_timeout, 'cue device callbacks stalled')
         except (RuntimeError, OSError) as error:
             failure = str(error)
         finally:

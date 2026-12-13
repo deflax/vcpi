@@ -325,6 +325,7 @@ PYBIND11_MODULE(_vcpi_native, module) {
             result["active"] = info.active;
             result["callbacks"] = info.callbacks;
             result["sample_rate"] = info.sampleRate;
+            result["block_period_ms"] = info.blockPeriodMs;
             result["channels"] = info.channels;
             return result;
         });

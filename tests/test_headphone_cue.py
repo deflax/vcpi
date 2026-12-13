@@ -42,7 +42,8 @@ class DeviceOutput:
             threading.Event().wait()
         self.callbacks += 1
         return {'active': not (self.callbacks > 1 and self.name == 'Unplugged K2'),
-                'callbacks': self.callbacks, 'sample_rate': 48000, 'channels': 4}
+                'callbacks': self.callbacks, 'sample_rate': 48000, 'channels': 4,
+                'block_period_ms': 8000 if self.name == 'Slow K2' else 10}
 
     def stop(self):
         if self.name == 'Stalled K2':
@@ -164,6 +165,36 @@ def _abandon_cue(connection):
             worker.close()
             worker.reports.close()
             del buffer
+
+
+class CuePeriodTests(unittest.TestCase):
+    def test_negotiated_period_allows_slow_first_and_later_callbacks(self):
+        from vcpi.audio.backend import require_native
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'ring')
+            buffer = require_native().CueBuffer(path, 512, True)
+            report = cue._CueProcess._report
+            timeouts = []
+
+            def slow_report(worker, timeout, message):
+                # The format arrives immediately; subsequent callbacks
+                # consume the negotiated eight seconds, without sleeping.
+                if timeouts and timeout <= 8:
+                    raise RuntimeError(message)
+                timeouts.append(timeout)
+                return report(worker, timeout, message)
+
+            with patch.object(cue, '_cue_child', _device_child), \
+                 patch.object(cue._CueProcess, '_report', slow_report):
+                worker = cue._CueProcess(path, 44100, 512, AudioRoute('Slow K2', 'ALSA'))
+                try:
+                    worker._report(worker.stall_timeout, 'callbacks stalled')
+                    self.assertTrue(worker.process.is_alive())
+                finally:
+                    worker.close()
+                    worker.reports.close()
+                    del buffer
 
 
 class HeadphoneCueTests(unittest.TestCase):

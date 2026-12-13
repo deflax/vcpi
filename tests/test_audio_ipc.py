@@ -16,7 +16,7 @@ from unittest.mock import patch
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.control import AudioEngine
 from vcpi.audio.owner import _OwnerRuntime, _audio_owner
-from vcpi.audio.protocol import AudioProcessError
+from vcpi.audio.protocol import AudioProcessError, owner_timeout
 from vcpi.audio.track_client import TrackWorker
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.benchmark import snapshot_issues
@@ -199,6 +199,25 @@ class OwnerRuntimeTests(unittest.TestCase):
         owner = SimpleNamespace(engine=engine, audio_output_name=None)
         with patch("vcpi.audio.backend.discover_devices", return_value=[]):
             self.runtime = _OwnerRuntime(owner, None, inputs, updates, SimpleNamespace(value=0))
+
+    def test_long_callback_period_bounds_cue_bursts_before_rpc_deadline(self):
+        runtime = self.runtime
+        period = 8.192
+        runtime.engine.block_period_ms = period * 1000
+        for sequence in range(1, 9):
+            self.sender.send((sequence, "cue", None, None, (1, 0.1, 0)))
+        with patch("vcpi.audio.owner.time") as clock:
+            clock.monotonic.return_value = 0.0
+
+            def wait_for_callback(*args):
+                clock.monotonic.return_value += period
+
+            self.device.set_cue.side_effect = wait_for_callback
+            with self.assertRaisesRegex(RuntimeError, "ordering barrier timed out"):
+                runtime.await_inputs(8)
+            self.assertLess(clock.monotonic(), owner_timeout("diagnose", period * 1000))
+            self.assertLess(runtime.received_input, 8)
+            self.assertGreater(owner_timeout("shutdown", period * 1000), NUM_TRACKS * period)
 
     def test_native_parameter_readback_does_not_publish_adapter_metadata(self):
         from vcpi.audio.plugin_host import NativePlugin

@@ -37,14 +37,19 @@ SLOW_OPERATIONS = LIFECYCLE_OPERATIONS | {
 OWNER_STARTUP_TIMEOUT = REQUEST_TIMEOUT + 30
 
 
-def owner_timeout(operation):
+def owner_timeout(operation, block_period_ms):
     # The dispatcher yields between gestures. One may already be in flight,
     # and the last one started inside the barrier can finish past its budget.
     # Both may require terminating and then killing an unresponsive worker.
     gesture = PARAMETER_TIMEOUT + 2 * SHUTDOWN_TIMEOUT
-    dispatch_margin = 2 * gesture + INPUT_BARRIER_TIMEOUT + 5
+    # Allow for callback waits during dispatch, the ordering barrier and
+    # the operation itself. Native controls allow two negotiated periods.
+    period = block_period_ms / 1000
+    if operation == "shutdown":
+        return OWNER_SHUTDOWN_TIMEOUT + (NUM_TRACKS + 8) * period
+    dispatch_margin = 2 * gesture + INPUT_BARRIER_TIMEOUT + 5 + 8 * period
     if operation in {"sync_state", "set_log_level"}:
-        return NUM_TRACKS * PARAMETER_TIMEOUT + dispatch_margin
+        return NUM_TRACKS * (PARAMETER_TIMEOUT + 2 * period) + dispatch_margin
     return (REQUEST_TIMEOUT if operation in SLOW_OPERATIONS else PARAMETER_TIMEOUT) + dispatch_margin
 
 
@@ -98,7 +103,9 @@ class FrameExchange(threading.Thread):
     def exchange(self, data, deadline, *, native_state=False, wait_hook=None):
         done, outcome = threading.Event(), []
         self._jobs.put((data, native_state, done, outcome))
-        while True:
+        # A wait hook can itself wait on a long output period. Do not time
+        # out a complete worker response on returning from that hook.
+        while not done.is_set():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise FrameTransferError("control transfer timed out")

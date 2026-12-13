@@ -194,6 +194,7 @@ void CueOutput::start(int /*deviceIndex*/, const std::string& expectedName, Chan
         const auto format = openOutput(&stream, output, std::max(pair[0], pair[1]), masterRate, frames,
                                        true, &CueOutput::callback, this);
         sampleRate = format.rate;
+        blockPeriodMs = format.period * 1000.0 / sampleRate;
         ratio = masterRate / sampleRate;
         channels = output.channelCount;
         callbacks.store(0, std::memory_order_relaxed);
@@ -220,6 +221,7 @@ void CueOutput::stopUnlocked() {
     }
     channels = 0;
     sampleRate = 0;
+    blockPeriodMs = 0;
     if (outputSession) {
         const auto error = outputSession->close();
         outputSession.reset();
@@ -232,7 +234,7 @@ CueOutputStats CueOutput::stats() {
     checkOwnership();
     const auto active = stream ? Pa_IsStreamActive(stream) : 0;
     if (active < 0) checkCuePa(active, "Query cue output");
-    return {active == 1, callbacks.load(std::memory_order_relaxed), sampleRate, channels};
+    return {active == 1, callbacks.load(std::memory_order_relaxed), sampleRate, channels, blockPeriodMs};
 }
 int CueOutput::callback(const void*, void* output, unsigned long frames, const PaStreamCallbackTimeInfo*,
                         PaStreamCallbackFlags, void* context) noexcept {

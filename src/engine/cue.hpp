@@ -46,6 +46,7 @@ struct CueOutputStats {
     std::uint64_t callbacks = 0;
     double sampleRate = 0;
     int channels = 0;
+    double blockPeriodMs = 0;
 };
 // Owns the PortAudio session in the dedicated cue process, never in the master.
 class CueOutput {
@@ -70,6 +71,7 @@ private:
     int channels = 0;
     StereoChannels outputPair{0, 1};
     double sampleRate = 0, ratio = 1;
+    double blockPeriodMs = 0;
     std::atomic<std::uint64_t> callbacks{0};
 };
 } // namespace vcpi

@@ -265,7 +265,8 @@ void Engine::submitControl(const Command& command) {
     commands[write % commandCapacity].ticket = ticket;
     commandWrite.store(write + 1, std::memory_order_release);
     if (!running.load(std::memory_order_acquire)) applyControls();
-    const auto deadline = Clock::now() + std::chrono::seconds(5);
+    const auto period = outputFormat.period / outputFormat.rate;
+    const auto deadline = Clock::now() + std::chrono::duration<double>(std::max(5.0, 2 * period));
     while (acknowledged.load(std::memory_order_acquire) < ticket) {
         if (Clock::now() >= deadline) {
             failure.store(Failure::Timeout, std::memory_order_release);

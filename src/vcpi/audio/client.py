@@ -543,7 +543,7 @@ class RemoteAudioEngine:
         return reply.get("result")
 
     def request(self, operation, **arguments):
-        result = self._rpc(operation, arguments, owner_timeout(operation))
+        result = self._rpc(operation, arguments, owner_timeout(operation, self.block_period_ms))
         if operation in {"route", "unroute"}:
             with self._state_condition:
                 self.channel_map = result
@@ -658,7 +658,7 @@ class RemoteAudioEngine:
         try:
             if self._ready and self._failure is None and self._process.is_alive():
                 try:
-                    self._rpc("shutdown", {}, OWNER_SHUTDOWN_TIMEOUT)
+                    self._rpc("shutdown", {}, owner_timeout("shutdown", self.block_period_ms))
                 except Exception:
                     logger.warning("audio owner did not shut down gracefully", exc_info=True)
         finally:

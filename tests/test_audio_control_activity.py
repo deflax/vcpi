@@ -20,6 +20,7 @@ class AudioControlActivityTests(unittest.TestCase):
                          TrackSnapshot("Patch", "", PluginSnapshot(2), source_type="pd", generation=3), None]
         engine._closed = engine._closing = False
         engine._failure = None
+        engine._health = [0.0] * 8 + [10.0]
         engine._process = SimpleNamespace(exitcode=None, pid=None)
         engine._rpc_lock = threading.Lock()
         engine._input_lock = threading.Lock()

@@ -129,10 +129,17 @@ class _OwnerRuntime:
         else:
             raise ValueError(f"unknown audio input kind: {kind}")
 
+    def _input_batch(self):
+        # Each cue or non-adjacent mixer change can wait a whole period.
+        # Yield to RPCs and worker deadlines even on slow device clocks.
+        if not self.engine.running:
+            return range(64)
+        return range(max(1, min(64, int(1000 / self.engine.block_period_ms))))
+
     def await_inputs(self, sequence):
         # A worker wait can admit newer inputs. Only the prefix accepted before
         # this request belongs to its barrier, including already queued RPCs.
-        deadline = time.monotonic() + INPUT_BARRIER_TIMEOUT
+        deadline = time.monotonic() + max(INPUT_BARRIER_TIMEOUT, 2 * self.engine.block_period_ms / 1000)
         while (self.received_input < sequence or
                (self.pending_parameters and self.pending_parameters[0][0] <= sequence)):
             self.check_cancelled()
@@ -149,7 +156,7 @@ class _OwnerRuntime:
             if self.pending() >= INPUT_CAPACITY:
                 time.sleep(0.001)
             elif self.inputs.poll(0.01):
-                for _ in range(64):
+                for _ in self._input_batch():
                     self.receive_input()
                     if (self.received_input >= sequence
                             or self.pending() >= INPUT_CAPACITY
@@ -222,7 +229,7 @@ class _OwnerRuntime:
         self.engine.apply_pending_controls()
         self.engine.refresh_health()
         self.send_updates()
-        for _ in range(64):
+        for _ in self._input_batch():
             if self.pending() >= INPUT_CAPACITY or not self.inputs.poll():
                 break
             self.receive_input()
@@ -818,7 +825,7 @@ class _OwnerRuntime:
                 finally:
                     # Do not keep a restore chunk or encoded checkpoint while idle.
                     request = reply = None
-            for _ in range(64):
+            for _ in self._input_batch():
                 if self.pending() >= INPUT_CAPACITY or not self.inputs.poll():
                     break
                 self.receive_input()
