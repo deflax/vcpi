@@ -316,7 +316,7 @@ class VcpiServer:
         reply_sent = threading.Event()
         try:
             rfile = conn.makefile("rb")
-            wfile = conn.makefile("w", encoding="utf-8")
+            wfile = conn.makefile("w", encoding="utf-8", errors="backslashreplace")
 
             # Send the banner on connect
             banner = (HostCLI.intro or "").lstrip("\n")
