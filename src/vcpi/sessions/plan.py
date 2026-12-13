@@ -85,6 +85,9 @@ def parse_session(data, skip_settings=()) -> RestorePlan:
     for i, track in enumerate(tracks, 1):
         if track is None:
             continue
+        name = track.get("name")
+        if name is not None and not isinstance(name, str):
+            raise ValueError(f"track {i} name must be a string or null")
         for field in ("enabled", "muted", "solo"):
             if field in track and type(track[field]) is not bool:
                 raise ValueError(f"track {i} {field} must be a boolean")

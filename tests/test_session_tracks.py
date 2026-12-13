@@ -87,6 +87,7 @@ class TrackSessionTests(unittest.TestCase):
             path = Path(directory) / "session.json"
             for fields in ({"routing": []}, {"routing": {"17": 1}}, {"routing": {"1": True}},
                            {"master_gain": "bad"}, {"tracks": ["bad"]}, {"sequences": {}},
+                           *({"tracks": [{"name": value}]} for value in (0, True, [], {})),
                            *({"tracks": [{field: value}]}
                              for field in ("enabled", "muted", "solo")
                              for value in ("false", 0, None))):
