@@ -196,14 +196,15 @@ class PiUpdaterTests(unittest.TestCase):
         self.assertEqual(self.installs, ["base-deps\n"])
         self.assertEqual(Path(self.editable.read_text().strip()), self.root / "src")
 
-    def test_shadowed_install_is_not_marked_current(self):
+    def test_shadowed_install_leaves_original_environment_intact(self):
         self.install_checkout()
         self.write(self.site / "vcpi/__init__.py", "")
+        target = self.commit("target")
         with self.assertRaisesRegex(RuntimeError, "still cannot find vcpi"):
-            self.script["sync_python"](self.root)
+            self.install.update(self.remote.as_uri(), target)
         self.assertEqual(self.installs, ["base-deps\n"])
         for name in self.script["PACKAGE_INPUTS"]:
-            self.assertFalse((self.root / ".venv" / f".vcpi-{name}").exists())
+            self.assertEqual((self.root / ".venv" / f".vcpi-{name}").read_bytes(), (self.root / name).read_bytes())
 
     def test_select_tag_and_sha_then_restore_each_revision_offline(self):
         self.install_checkout(legacy=True)
@@ -372,10 +373,19 @@ Path("src/vcpi/_vcpi_native_probe.so").write_text("late write")
 
     def test_readiness_permit_does_not_survive_killed_updater(self):
         self.install_checkout()
+        self.write(self.remote / "requirements.txt", "target-deps\n")
+        self.write(self.site / "pip.py", """\
+from pathlib import Path
+import sys
+Path(sys.prefix, "installed").write_text("target")
+""")
+        package = self.root / ".venv/installed"
+        package.write_text("base")
         target = self.commit("target")
         failed = self.interrupt(target, "readiness")
         self.assertEqual(failed.returncode, 76, failed.stderr)
         self.assert_revision(target)
+        self.assertEqual(package.read_text(), "target")
         self.assertFalse(self.install.can_start())
         self.assertFalse(self.install.previous.exists())
         with patch.dict(self.script, wait_for_status=lambda timeout: self.fail("no status")):
@@ -383,9 +393,11 @@ Path("src/vcpi/_vcpi_native_probe.so").write_text("late write")
                 self.install.rollback()
         self.assertEqual(self.actions[-1], ("stop", "base"))
         self.assertFalse(self.install.can_start())
+        self.assertEqual(package.read_text(), "base")
         self.install.rollback()
         self.assertTrue(self.install.can_start())
         self.assert_revision(self.base)
+        self.assertEqual(package.read_text(), "base")
 
     def test_interrupted_checkout_repaired_by_fresh_same_target_updater(self):
         self.install_checkout()
@@ -454,7 +466,55 @@ print(bootstrap.with_name("version").read_text())
         output, _ = client.communicate(timeout=5)
         self.assertEqual(client.returncode, 0, output)
         self.assertEqual(output.strip(), "provisioned")
-        self.assertEqual(self.installs, ["target-deps\n", "base-deps\n"])
+        self.assertEqual(self.installs, ["target-deps\n"])
+
+    def test_installed_entry_point_survives_transaction_cleanup(self):
+        self.install_checkout(legacy=True)
+        self.write(self.remote / "requirements.txt", "target-deps\n")
+        self.write(self.site / "pip.py", r"""\
+from pathlib import Path
+import sys
+script = Path(sys.prefix, "bin/probe")
+script.write_text(f"#!{sys.executable}\nimport sys; print(sys.prefix)\n")
+script.chmod(0o755)
+""")
+        result = self.interrupt(self.commit("target"), "succeed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        command = self.install.live / ".venv/bin/probe"
+        prefix = subprocess.check_output([command], text=True).strip()
+        self.assertEqual(Path(prefix).resolve(), self.root / ".venv")
+
+    def test_partial_pip_failure_recovers_offline_without_reinstalling(self):
+        self.install_checkout(legacy=True)
+        self.write(self.remote / "requirements.txt", "target-deps\n")
+        target = self.commit("target")
+        package = self.site / "dependency.py"
+        package.write_text("working")
+        stamp = self.root / ".venv/.vcpi-requirements.txt"
+        original = stamp.stat()
+
+        def offline(*args, cwd):
+            self.installs.append(self.version())
+            package.write_text("partial")
+            self.editable.unlink()
+            self.binary.unlink()
+            self.session.write_text("partial session")
+            raise RuntimeError("package index unavailable")
+
+        with patch.dict(self.script, run_installer=offline):
+            with self.assertRaisesRegex(RuntimeError, "^package index unavailable$"):
+                self.install.update(self.remote.as_uri(), target)
+
+        self.assertEqual(self.installs, ["target"])
+        self.assert_revision(self.base)
+        self.assertEqual(package.read_text(), "working")
+        self.assertEqual(self.editable.read_text(), f"{self.root / 'src'}\n")
+        self.assertTrue(os.path.samestat(original, stamp.stat()))
+        self.assertEqual(stamp.read_text(), "base-deps\n")
+        self.assertEqual(self.binary.read_text(), "base")
+        self.assertEqual(self.session.read_text(), "base session")
+        self.assertEqual(self.actions[-1], ("start", "base"))
+        self.assertFalse(self.install.pending.exists())
 
     def test_failed_build_restores_checkout_binary_and_changed_dependencies(self):
         self.install_checkout()
@@ -469,7 +529,7 @@ print(bootstrap.with_name("version").read_text())
         self.assertEqual(self.actions, [("stop", "base"), ("start", "base")])
         self.assertEqual(self.binary.read_text(), "base")
         self.assertEqual(self.session.read_text(), "base session")
-        self.assertEqual(self.installs, ["target-deps\n", "base-deps\n"])
+        self.assertEqual(self.installs, ["target-deps\n"])
 
     def test_unhealthy_revision_restores_session_and_keeps_previous_rollback(self):
         self.install_checkout()

@@ -177,7 +177,33 @@ def sync_directory(path):
         os.close(fd)
 
 
-def sync_python(root):
+def exchange_venv(live, staged):
+    # Keep .venv and its launcher lock reachable even if killed mid-switch.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin":
+        result = libc.renamex_np(os.fsencode(live), os.fsencode(staged), 2)  # RENAME_SWAP
+    else:
+        at_fdcwd, rename_exchange = -100, 2
+        result = libc.renameat2(at_fdcwd, os.fsencode(live), at_fdcwd, os.fsencode(staged), rename_exchange)
+    if result:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), live)
+
+
+def restore_python(root, stage):
+    saved = stage / "venv"
+    # Either exchange can be interrupted. Only swap back when the original
+    # directory is parked here, not during a partial copy or a recovery retry.
+    if not os.path.lexists(saved):
+        return
+    if (stage / "venv-inode").read_text() == str(saved.lstat().st_ino):
+        exchange_venv(root / ".venv", saved)
+    # A failed copy or install may have exhausted the space we need to
+    # restore the native binary and session. Only the rejected copy remains.
+    shutil.rmtree(saved)
+
+
+def sync_python(root, stage):
     venv = root / ".venv"
     python = venv / "bin/python"
     if not (venv / "pyvenv.cfg").is_file():
@@ -192,15 +218,23 @@ spec = find_spec("vcpi")
 expected = Path.cwd() / "src/vcpi/__init__.py"
 sys.exit(0 if spec and spec.origin and Path(spec.origin).resolve() == expected else 1)
 """
-    probe = (python, "-I", "-c", check)
+    probe = (python, "-I", "-B", "-c", check)
     inputs = [(root / name, venv / f".vcpi-{name}") for name in PACKAGE_INPUTS]
     if (all(saved.is_file() and source.read_bytes() == saved.read_bytes() for source, saved in inputs)
             and subprocess.run(probe, cwd=root).returncode == 0):
         return
-    # Don't trust the old markers if pip gets interrupted halfway through.
-    for _, saved in inputs:
-        saved.unlink(missing_ok=True)
-    sync_directory(venv)
+    # pip embeds absolute interpreter paths in entry points. Install into
+    # a private copy at the final path, keeping the original (including its
+    # stamps) in the transaction until the service passes readiness.
+    candidate = stage / "venv"
+    lock = ".vcpi-bootstrap.lock"
+    omit = {lock, *(saved.name for _, saved in inputs)}
+    shutil.copytree(venv, candidate, symlinks=True,
+                    ignore=lambda directory, names: omit if directory == str(venv) else ())
+    # Launchers arriving on either side of the swap must wait on one inode.
+    os.link(venv / lock, candidate / lock)
+    sync_directory(candidate)
+    exchange_venv(venv, candidate)
     run_installer(python, "-I", "-m", "pip", "install", "-e", ".", cwd=root)
     if subprocess.run(probe, cwd=root).returncode:
         raise RuntimeError(f"After installation, {python} still cannot find vcpi in {root / 'src'}")
@@ -325,6 +359,7 @@ class Checkout:
                 shutil.copy2(new, incoming, follow_symlinks=False)
             plan.append((str(path), old and str(old), new and str(new)))
         (self.stage / "plan").write_text(json.dumps(plan))
+        (self.stage / "venv-inode").write_text(str((self.root / ".venv").lstat().st_ino))
 
     def install(self, *, reverse=False):
         side = self.stage / ("before" if reverse else "after")
@@ -695,9 +730,9 @@ class Deployment:
                 service("stop")
             backup = (self.backups / state / "latest").resolve(strict=True)
             checkout_state = Checkout(root, backup)
+            restore_python(root, checkout_state.stage)
             invalidate_future_outputs(root, time.time_ns())
             checkout_state.install(reverse=True)
-            sync_python(root)
             sync_native(root, backup)
             self.restore_session(backup)
         try:
@@ -755,7 +790,7 @@ class Deployment:
             self.mark_pending(current)
             invalidate_future_outputs(root, cutoff)
             checkout_state.install()
-            sync_python(root)
+            sync_python(root, checkout_state.stage)
             sync_native(root, restore, departing=backup, current=current)
             if restore is not None:
                 self.restore_session(restore)
