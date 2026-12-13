@@ -874,6 +874,70 @@ class DeckSessionTests(unittest.TestCase):
         self.await_status(host, 0, lambda state: state.get("nudge") == 0)
 
     @unittest.skipUnless(HAS_MIDO, "mido required for controller MIDI")
+    def test_nudges_from_two_inputs_cannot_follow_a_song_switch(self):
+        host = self.host()
+        engine = host.engine
+        engine.request("load_deck", track_index=0, name="set",
+                       catalog=make_catalog("set", self.entries, sync_filter=False))
+        host.route(0, 0)
+        keys = MidiInputController(engine, nudges=host.midi._nudges)
+        host.midi.inputs.append(keys)
+        beatstep = host.midi.beatstep
+        profile = beatstep.profile
+        status = (0x90 if profile.pad_type == "note" else 0xB0) | profile.control_channel
+        beatstep.on_midi(([status, profile.pad_numbers[4], 127], 0))
+        keys.on_midi(([0x90, 64, 127], 0))
+        engine.sync_state()
+        self.assertEqual(engine.tracks[0].deck["nudge"], 0)
+
+        # With output stopped, commit the second song in the same worker and
+        # bank while the controllers can still see the first song's snapshot.
+        publish = engine._apply_state
+
+        def delayed_publication(state, **kwargs):
+            keys.on_midi(([0x80, 64, 0], 0))
+            publish(state, **kwargs)
+
+        with patch.object(engine, "_apply_state", delayed_publication):
+            engine.request("update_deck_catalog", track_index=0,
+                           catalog=make_catalog("set", self.entries[1:], sync_filter=False))
+        engine.sync_state()
+        self.assertEqual(engine.tracks[0].deck["track_id"], "second")
+        self.assertEqual(engine.tracks[0].deck["nudge"], 0)
+        keys.on_midi(([0x90, 64, 127], 0))
+        beatstep.on_midi(([status, profile.pad_numbers[4], 0], 0))
+        engine.sync_state()
+        self.assertEqual(engine.tracks[0].deck["nudge"], 1)
+        keys.on_midi(([0x80, 64, 0], 0))
+        engine.sync_state()
+        self.assertEqual(engine.tracks[0].deck["nudge"], 0)
+
+    @unittest.skipUnless(HAS_MIDO, "mido required for controller MIDI")
+    def test_playlist_cleanup_keeps_new_hold_acquired_during_tag_read(self):
+        host = self.host()
+        path = self.entries[0]["path"]
+        previous = host.load_deck(0, path, sync_filter=False)
+        host.route(0, 0)
+        keys = MidiInputController(host.engine, nudges=host.midi._nudges)
+        host.midi.inputs.append(keys)
+        keys.on_midi(([0x90, 63, 127], 0))
+
+        def read_labels(entries):
+            keys.on_midi(([0x90, 64, 127], 0))
+            return {}
+
+        with patch("vcpi.audio.client.read_song_labels", read_labels):
+            current = host.load_deck(0, path, sync_filter=False)
+        self.assertEqual(previous.generation, current.generation)
+        self.assertNotEqual(previous.deck["bank_id"], current.deck["bank_id"])
+        keys.on_midi(([0x80, 63, 0], 0))
+        host.engine.sync_state()
+        self.assertEqual(host.engine.tracks[0].deck["nudge"], 1)
+        keys.on_midi(([0x80, 64, 0], 0))
+        host.engine.sync_state()
+        self.assertEqual(host.engine.tracks[0].deck["nudge"], 0)
+
+    @unittest.skipUnless(HAS_MIDO, "mido required for controller MIDI")
     def test_generic_reroute_preserves_dedicated_controller_nudge(self):
         host = self.host()
         host.load_deck(3, str(self.root / "first.wav"), sync_filter=False)

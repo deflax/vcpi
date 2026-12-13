@@ -446,7 +446,7 @@ class RemoteAudioEngine:
         self._enqueue("midi", track_index, message.dict(), generation)
 
     def _enqueue_control(self, kind, index, name, value, generation, *, activity,
-                         track_result, fx_index=None, fx_token=None):
+                         track_result, fx_index=None, fx_token=None, expected_bank_id=None):
         if index is None and kind == "parameter":
             if type(fx_index) is not int or not 0 <= fx_index < len(self.master_effects):
                 raise ValueError("master parameter requires a valid effect index")
@@ -461,6 +461,8 @@ class RemoteAudioEngine:
                 generation = track.generation if track is not None else 0
             if track is not None and track.source_type == "deck":
                 token = track.deck.get("bank_id")
+                if expected_bank_id is not None and token != expected_bank_id:
+                    return False
         return self._enqueue(kind, index, (name, value, fx_index, token), generation,
                              activity=activity, track_result=track_result)
 
@@ -473,11 +475,13 @@ class RemoteAudioEngine:
                                      activity=activity, track_result=track_index is not None,
                                      fx_index=fx_index, fx_token=fx_token)
 
-    def enqueue_deck_command(self, track_index, action, value=0, generation=None, *, expected_song_id=None):
+    def enqueue_deck_command(self, track_index, action, value=0, generation=None, *,
+                             expected_song_id=None, expected_bank_id=None):
         activity = ("session" if action == "loop_toggle" else
                     None if action in ("k2_nudge", "k2_nudge_end") else "decks")
         return self._enqueue_control("deck", track_index, action, (value, expected_song_id),
-                                     generation, activity=activity, track_result=action == "phase_reset")
+                                     generation, activity=activity, track_result=action == "phase_reset",
+                                     expected_bank_id=expected_bank_id)
 
     def enqueue_deck_selection(self, track_index, slot, song_id, *, generation):
         return self._enqueue_control("deck_select", track_index, "index", (slot, song_id),

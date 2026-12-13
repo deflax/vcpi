@@ -8,6 +8,7 @@ from typing import Literal
 
 from vcpi.controllers.bindings import ControlBinding, cached_value, input_availability, mixer_eq_from_cc
 from vcpi.controllers.encoder import EncoderRequests
+from vcpi.controllers.held_midi import DeckTarget
 from vcpi.deck_bank import DECK_LOOP_SIZES, deck_loop_bars_label, playlist_by_bpm
 from vcpi.midi import MidiInPort, MidiOutPort
 from vcpi.models import MIXER_EQ_BANDS
@@ -55,15 +56,12 @@ class _Flash:
 
 @dataclass(slots=True)
 class _DeckHold:
-    index: int
+    target: DeckTarget
     revision: int
-    generation: int
-    song_id: str | None
 
     def matches(self, index, revision, track, deck):
-        return (index == self.index and revision == self.revision and deck is not None
-                and track.generation == self.generation and track.worker_failure is None
-                and deck.get("track_id") == self.song_id)
+        return (index == self.target.index and revision == self.revision and deck is not None
+                and track.worker_failure is None and self.target.matches(track))
 
 
 @dataclass(slots=True)
@@ -306,8 +304,7 @@ class XoneK2Controller:
         hold.speed = min(hold.speed + 1, len(JUMP_REPEAT_INTERVALS) - 1)
 
     def _jump(self, hold):
-        self._engine.enqueue_deck_command(hold.index, "beat_jump", hold.beats, generation=hold.generation,
-                                          expected_song_id=hold.song_id)
+        hold.target.command(self._engine, "beat_jump", hold.beats)
 
     def _finish_cue_hold(self, focused, revision, track, now, *, released=False):
         hold = self._cue_hold
@@ -321,8 +318,7 @@ class XoneK2Controller:
         if clear or released:
             self._cue_hold = None
             action = "cue_clear" if clear else "cue_set"
-            self._engine.enqueue_deck_command(hold.index, action, generation=hold.generation,
-                                              expected_song_id=hold.song_id)
+            hold.target.command(self._engine, action)
 
     def _finish_grid_hold(self, focused, revision, track, now, *, released=False):
         hold = self._grid_hold
@@ -335,12 +331,10 @@ class XoneK2Controller:
         if hold.expired(now, released):
             self._grid_hold = None
             if not deck.get("play") and not deck.get("loading") and deck.get("bpm"):
-                self._engine.enqueue_deck_command(hold.index, "grid_cycle", generation=hold.generation,
-                                                  expected_song_id=hold.song_id)
+                hold.target.command(self._engine, "grid_cycle")
         elif released:
             self._grid_hold = None
-            self._engine.enqueue_deck_command(hold.index, "phase_cycle", generation=hold.generation,
-                                              expected_song_id=hold.song_id)
+            hold.target.command(self._engine, "phase_cycle")
 
     def refresh_leds(self, indices=None):
         if self.output_port_name is None and self._nudge_target is None:
@@ -512,7 +506,7 @@ class XoneK2Controller:
             self._check_nudge(index, revision, track)
             if deck.get("play") and not self._switching_song(deck):
                 if self._nudge_target is None:
-                    self._nudge_target = _DeckHold(index, revision, track.generation, deck.get("track_id"))
+                    self._nudge_target = _DeckHold(DeckTarget.capture(index, track), revision)
                 self._nudges.add(note)
                 self._apply_nudge(self._nudge_target, "k2_nudge_start")
         elif note in (CUE_SET, PHASE_CYCLE):
@@ -520,7 +514,7 @@ class XoneK2Controller:
                 return
             now = monotonic()
             started = now if timestamp is None else timestamp
-            hold = _PadHold(index, revision, track.generation, deck["track_id"],
+            hold = _PadHold(DeckTarget.capture(index, track), revision,
                             now + PAD_HOLD_DELAY, started + PAD_HOLD_DELAY)
             if note == CUE_SET:
                 self._cue_hold = hold
@@ -530,7 +524,7 @@ class XoneK2Controller:
             self._engine.enqueue_deck_command(index, "sync_toggle", generation=track.generation)
         elif note in JUMP_BARS:
             beats = JUMP_BARS[note] * (16 if self._use_shift() == ENCODER_SHIFT else 4)
-            jump = _JumpHold(index, revision, track.generation, deck.get("track_id"),
+            jump = _JumpHold(DeckTarget.capture(index, track), revision,
                              monotonic() + JUMP_REPEAT_DELAY, note, beats)
             self._jump(jump)
             self._jump_hold = jump
@@ -554,15 +548,16 @@ class XoneK2Controller:
 
     def _apply_nudge(self, hold, action):
         value = float((NUDGE_UP in self._nudges) - (NUDGE_DOWN in self._nudges))
-        self._engine.enqueue_deck_command(hold.index, action, value, generation=hold.generation,
-                                          expected_song_id=hold.song_id)
+        hold.target.command(self._engine, action, value)
 
     def _clear_nudge(self):
         if (hold := self._nudge_target) is not None:
             self._nudge_target = None
             self._nudges.clear()
             # A pending switch must not prevent release of an already active nudge.
-            self._engine.enqueue_deck_command(hold.index, "k2_nudge_end", generation=hold.generation)
+            target = hold.target
+            self._engine.enqueue_deck_command(target.index, "k2_nudge_end", generation=target.generation,
+                                              expected_bank_id=target.bank_id)
 
     def _release(self, note, timestamp):
         if note in self._held_shifts:
@@ -589,18 +584,22 @@ class XoneK2Controller:
             else:
                 self._clear_nudge()
 
-    def clear_deck_holds(self, track_index=None, *, generation=None):
+    def clear_deck_holds(self, track_index=None, *, generation=None, bank_id=None):
         with self._lock:
             def matches(index, held_generation):
                 return track_index in (None, index) and generation in (None, held_generation)
 
-            if (hold := self._jump_hold) is not None and matches(hold.index, hold.generation):
+            def retired(hold):
+                return (hold is not None and matches(hold.target.index, hold.target.generation)
+                        and bank_id in (None, hold.target.bank_id))
+
+            if retired(self._jump_hold):
                 self._jump_hold = None
-            if (hold := self._cue_hold) is not None and matches(hold.index, hold.generation):
+            if retired(self._cue_hold):
                 self._cue_hold = None
-            if (hold := self._grid_hold) is not None and matches(hold.index, hold.generation):
+            if retired(self._grid_hold):
                 self._grid_hold = None
-            if (hold := self._nudge_target) is not None and matches(hold.index, hold.generation):
+            if retired(self._nudge_target):
                 self._clear_nudge()
             for key in tuple(self._pending):
                 if matches(*key[:2]):

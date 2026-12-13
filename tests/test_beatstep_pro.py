@@ -36,7 +36,8 @@ class RecordingEngine:
     def enqueue_midi(self, index, message, *, generation):
         self.midi.append((index, message, generation))
 
-    def enqueue_deck_command(self, index, action, value=0, *, generation):
+    def enqueue_deck_command(self, index, action, value=0, *, generation,
+                             expected_song_id=None, expected_bank_id=None):
         self.commands.append((index, action, value, None, generation))
 
     def enqueue_param_change(self, index, name, value, *, generation, fx_index=None,
@@ -551,19 +552,20 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(self.engine.commands[-2:], [
             (4, "nudge", -1, None, 8), (4, "nudge", 0, None, 8)])
 
-    def test_nudge_release_preserves_replaced_source_generation(self):
+    def test_nudge_release_does_not_change_replaced_source(self):
         self.press(3)
         self.pad(4)
         self.engine.tracks[3] = deck(77)
         self.rotary(0, 127)  # Observe replacement before the old physical release.
+        self.engine.commands.clear()
         self.pad(4, 0)
-        self.assertEqual(self.engine.commands[-1], (3, "nudge", 0, None, 7))
+        self.assertEqual(self.engine.commands, [])
         self.pad(4)
         self.assertEqual(self.engine.commands[-1], (3, "nudge", -1, None, 77))
         self.controller.close()
         self.assertEqual(self.engine.commands[-1], (3, "nudge", 0, None, 77))
 
-    def test_nudge_release_after_cli_focus_uses_original_track_and_generation(self):
+    def test_nudge_release_after_cli_focus_ignores_retired_generation(self):
         self.execute("focus 4")
         self.pad(4)
         self.execute("focus 5")
@@ -572,7 +574,7 @@ class BeatStepProTests(unittest.TestCase):
         self.pad(4, 0, note_off=True)
         self.tap_pad(4)
         self.assertEqual(self.engine.commands, [
-            (3, "nudge", -1, None, 7), (3, "nudge", 0, None, 7),
+            (3, "nudge", -1, None, 7),
             (4, "nudge", -1, None, 8), (4, "nudge", 0, None, 8)])
 
     def test_deck_rotaries_cover_gain_phase_pitch_and_both_seek_controls(self):

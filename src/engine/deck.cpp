@@ -1259,15 +1259,19 @@ std::optional<bool> Deck::command(const std::string& action, double value, doubl
                                   const std::optional<std::string>& expectedSongId) {
     if (expectedSongId) {
         // Plugin holds render ownership across this check and the mutation.
-        // A pending switch also cancels the gesture, but a failed one does not.
+        // Keep accepting hold updates on the audible song while a switch is
+        // pending: a failed selection must not strand a nudge or a slice.
         const auto track = appliedTrack.load(std::memory_order_relaxed);
         if (tracks[static_cast<std::size_t>(track - 1)].id != *expectedSongId ||
-            (requestedTrack.load(std::memory_order_relaxed) != track &&
+            (action != "nudge" && action != "slice_release" &&
+             requestedTrack.load(std::memory_order_relaxed) != track &&
              latestRequest.load(std::memory_order_relaxed) != finishedRequest.load(std::memory_order_acquire)))
             return false;
     }
     if (!std::isfinite(value)) throw std::invalid_argument("Deck command value must be finite");
-    if (action == "slice_press" || action == "slice_release") {
+    if (action == "nudge") {
+        setParameter("nudge", value);
+    } else if (action == "slice_press" || action == "slice_release") {
         if (value < 1 || value > deckSliceCount || value != std::floor(value))
             throw std::invalid_argument("Deck slice must be 1-6");
         setSlice(static_cast<int>(value) - 1, action == "slice_press");

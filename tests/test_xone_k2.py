@@ -33,10 +33,12 @@ class XoneK2Tests(unittest.TestCase):
         self.timeline.on_clock_activity = lambda: self.pages.activity("overview")
         self.k2 = XoneK2Controller(self.engine, self.timeline, self.focus, self.pages)
         self.engine.tracks[0] = InstrumentTrack("One", "", None, source_type="deck", generation=2,
-                                                gain=0.5, deck={"track_id": "one", "loop_bars": 4,
+                                                gain=0.5, deck={"bank_id": "A", "track_id": "one", "loop_bars": 4,
                                                                 "loop_state": "off"})
         self.engine.tracks[1] = InstrumentTrack("Two", "", None, source_type="deck", generation=3,
-                                                deck={"track_id": "two"})
+                                                deck={"bank_id": "B", "track_id": "two"})
+        self.one = dict(generation=2, expected_bank_id="A", expected_song_id="one")
+        self.two = dict(generation=3, expected_bank_id="B", expected_song_id="two")
 
     def midi(self, status, number, value):
         self.k2.on_midi(([status, number, value], 0))
@@ -97,7 +99,7 @@ class XoneK2Tests(unittest.TestCase):
         ])
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
             call(0, "loop_toggle", generation=2), call(1, "play_toggle", generation=3),
-            call(1, "cue_jump", generation=3), call(1, "cue_set", generation=3, expected_song_id="two"),
+            call(1, "cue_jump", generation=3), call(1, "cue_set", **self.two),
             call(1, "sync_toggle", generation=3), call(1, "sync_toggle", generation=3),
             call(1, "phase_reset", generation=3),
         ])
@@ -155,7 +157,7 @@ class XoneK2Tests(unittest.TestCase):
         self.focus.select(4)
         self.tap(29)
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
-            call(1, "beat_jump", beats, generation=3, expected_song_id="two") for beats in (-4, 4, -16, 16)
+            call(1, "beat_jump", beats, **self.two) for beats in (-4, 4, -16, 16)
         ])
 
     def test_held_jumps_accelerate_without_led_output_and_stop_on_release(self):
@@ -180,7 +182,7 @@ class XoneK2Tests(unittest.TestCase):
                 clock.return_value = 5
                 self.k2.poll(0.0)
                 self.assertEqual(commands.call_args_list, [
-                    call(0, "beat_jump", beats, generation=2, expected_song_id="one")] * 7)
+                    call(0, "beat_jump", beats, **self.one)] * 7)
 
     def test_held_jump_waits_for_pending_seek_and_latest_pad_wins(self):
         deck = self.engine.tracks[0].deck
@@ -190,7 +192,7 @@ class XoneK2Tests(unittest.TestCase):
             clock.return_value = 1
             self.k2.poll(0.0)
             self.engine.enqueue_deck_command.assert_called_once_with(
-                0, "beat_jump", -4, generation=2, expected_song_id="one")
+                0, "beat_jump", -4, **self.one)
             deck["loading"] = False
             self.k2.poll(0.0)
             self.midi(0x9E, 30, 127)
@@ -201,7 +203,7 @@ class XoneK2Tests(unittest.TestCase):
             self.k2.poll(0.0)  # The earlier pad is still held but doesn't resume.
             self.midi(0x8E, 29, 127)
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
-            call(0, "beat_jump", beats, generation=2, expected_song_id="one") for beats in (-4, -4, 4, 4)
+            call(0, "beat_jump", beats, **self.one) for beats in (-4, -4, 4, 4)
         ])
 
     def test_held_jump_stops_when_its_target_or_input_changes(self):
@@ -223,7 +225,7 @@ class XoneK2Tests(unittest.TestCase):
                 clock.return_value = 1
                 self.k2.poll(0.0)
                 self.midi(0x8E, 30, 127)
-                commands.assert_called_once_with(0, "beat_jump", 4, generation=2, expected_song_id="original")
+                commands.assert_called_once_with(0, "beat_jump", 4, **{**self.one, "expected_song_id": "original"})
 
     def test_failed_reader_cancels_holds_before_monitor_cleanup(self):
         self.engine.tracks[0].deck.update(play=True, bpm=120)
@@ -236,9 +238,9 @@ class XoneK2Tests(unittest.TestCase):
                 self.engine.tracks[0].deck["play"] = False
                 self.k2.poll(0.0)
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
-            call(0, "k2_nudge_start", 1.0, generation=2, expected_song_id="one"),
-            call(0, "beat_jump", 4, generation=2, expected_song_id="one"),
-            call(0, "k2_nudge_end", generation=2),
+            call(0, "k2_nudge_start", 1.0, **self.one),
+            call(0, "beat_jump", 4, **self.one),
+            call(0, "k2_nudge_end", generation=2, expected_bank_id="A"),
         ])
 
     def test_failed_input_close_cancels_repeats_nudges_and_tap_tempo(self):
@@ -255,9 +257,9 @@ class XoneK2Tests(unittest.TestCase):
             self.tap(15)
         self.assertEqual(self.timeline.cached_snapshot.bpm, 120)
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
-            call(0, "k2_nudge_start", 1.0, generation=2, expected_song_id="one"),
-            call(0, "beat_jump", 4, generation=2, expected_song_id="one"),
-            call(0, "k2_nudge_end", generation=2),
+            call(0, "k2_nudge_start", 1.0, **self.one),
+            call(0, "beat_jump", 4, **self.one),
+            call(0, "k2_nudge_end", generation=2, expected_bank_id="A"),
         ])
 
     def test_cue_tap_sets_on_release_and_hold_clears_once_without_led_output(self):
@@ -268,7 +270,7 @@ class XoneK2Tests(unittest.TestCase):
             self.k2.poll(0.0)
             commands.assert_not_called()
             self.midi(0x9E, 38, 0)
-            commands.assert_called_once_with(0, "cue_set", generation=2, expected_song_id="one")
+            commands.assert_called_once_with(0, "cue_set", **self.one)
             commands.reset_mock()
 
             clock.return_value = 2.0
@@ -279,17 +281,17 @@ class XoneK2Tests(unittest.TestCase):
             commands.assert_not_called()
             clock.return_value = 2.6
             self.k2.poll(0.0)
-            commands.assert_called_once_with(0, "cue_clear", generation=2, expected_song_id="one")
+            commands.assert_called_once_with(0, "cue_clear", **self.one)
             clock.return_value = 3.0
             self.k2.poll(0.0)
             self.midi(0x8E, 38, 127)
-            commands.assert_called_once_with(0, "cue_clear", generation=2, expected_song_id="one")
+            commands.assert_called_once_with(0, "cue_clear", **self.one)
 
             commands.reset_mock()
             self.midi(0x9E, 38, 127)
             clock.return_value = 3.7
             self.midi(0x8E, 38, 127)  # A release before the next poll still clears.
-            commands.assert_called_once_with(0, "cue_clear", generation=2, expected_song_id="one")
+            commands.assert_called_once_with(0, "cue_clear", **self.one)
 
     def test_cue_hold_never_applies_to_a_new_focus_song_or_track(self):
         track = self.engine.tracks[0]
@@ -324,9 +326,9 @@ class XoneK2Tests(unittest.TestCase):
         self.focus.select(4)
         self.tap(25)
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
-            call(1, "phase_cycle", generation=3, expected_song_id="two"),
-            call(1, "phase_cycle", generation=3, expected_song_id="two"),
-            call(1, "phase_cycle", generation=3, expected_song_id="two"),
+            call(1, "phase_cycle", **self.two),
+            call(1, "phase_cycle", **self.two),
+            call(1, "phase_cycle", **self.two),
             call(1, "phase_reset", generation=3),
         ])
         self.engine.enqueue_param_change.assert_not_called()
@@ -342,7 +344,7 @@ class XoneK2Tests(unittest.TestCase):
             clock.return_value = 1.0
             self.k2.poll(0.0)
             self.midi(0x8E, 25, 127)
-            commands.assert_called_once_with(0, "grid_cycle", generation=2, expected_song_id="one")
+            commands.assert_called_once_with(0, "grid_cycle", **self.one)
 
             for changes, changed_song in (({"play": True}, False), ({"bpm": 0}, False),
                                           ({"loading": True, "requested_track_id": "two"}, False),
@@ -431,8 +433,8 @@ class XoneK2Tests(unittest.TestCase):
         self.assertEqual(self.timeline.cached_snapshot.beat, 10)
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
             call(0, "phase_reset", generation=2),
-            call(0, "cue_clear", generation=2, expected_song_id="one"),
-            call(0, "grid_cycle", generation=2, expected_song_id="one"),
+            call(0, "cue_clear", **self.one),
+            call(0, "grid_cycle", **self.one),
         ])
 
     def test_poll_does_not_clear_a_backdated_cue_press_before_its_queued_release(self):
@@ -441,7 +443,7 @@ class XoneK2Tests(unittest.TestCase):
             self.k2.poll(0.0)
             self.k2.on_midi(([0x8E, 38, 0], 0.1), timestamp=1.1)
         self.engine.enqueue_deck_command.assert_called_once_with(
-            0, "cue_set", generation=2, expected_song_id="one")
+            0, "cue_set", **self.one)
 
     def test_temporary_shifts_do_not_latch_or_reinterpret_rotary_release(self):
         cue = self.k2._cue = Mock()
@@ -541,12 +543,12 @@ class XoneK2Tests(unittest.TestCase):
         self.midi(0x8E, 24, 127)
         self.midi(0x8E, 26, 127)
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
-            call(0, "k2_nudge_start", -1.0, generation=2, expected_song_id="one"),
-            call(0, "k2_nudge_start", 0.0, generation=2, expected_song_id="one"),
-            call(0, "k2_nudge", 1.0, generation=2, expected_song_id="one"),
-            call(0, "k2_nudge_end", generation=2),
-            call(1, "k2_nudge_start", -1.0, generation=3, expected_song_id="two"),
-            call(1, "k2_nudge_end", generation=3),
+            call(0, "k2_nudge_start", -1.0, **self.one),
+            call(0, "k2_nudge_start", 0.0, **self.one),
+            call(0, "k2_nudge", 1.0, **self.one),
+            call(0, "k2_nudge_end", generation=2, expected_bank_id="A"),
+            call(1, "k2_nudge_start", -1.0, **self.two),
+            call(1, "k2_nudge_end", generation=3, expected_bank_id="B"),
             call(1, "play_toggle", generation=3), call(1, "play_toggle", generation=3),
         ])
 
@@ -560,8 +562,8 @@ class XoneK2Tests(unittest.TestCase):
         self.k2.poll(0.0)
         self.midi(0x8E, 26, 127)
         self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
-            call(0, "k2_nudge_start", 1.0, generation=2, expected_song_id="one"),
-            call(0, "k2_nudge_end", generation=2),
+            call(0, "k2_nudge_start", 1.0, **self.one),
+            call(0, "k2_nudge_end", generation=2, expected_bank_id="A"),
         ])
 
     def test_browse_does_not_load_and_tracks_song_identity_through_reorder(self):

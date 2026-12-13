@@ -251,7 +251,8 @@ class RecordingDeckEngine:
     def enqueue_deck_selection(self, index, slot, song_id, *, generation):
         self.enqueue_param_change(index, "index", slot, generation=generation)
 
-    def enqueue_deck_command(self, index, action, value=0, *, generation):
+    def enqueue_deck_command(self, index, action, value=0, *, generation,
+                             expected_song_id=None, expected_bank_id=None):
         self.commands.append((index, action, value, generation))
 
     def enqueue_midi(self, index, message, *, generation):
@@ -349,6 +350,16 @@ class DeckMidiTests(unittest.TestCase):
             (0, "nudge", 1.0, 7), (1, "nudge", -1.0, 8),
             (0, "nudge", 0.0, 7), (1, "nudge", 0.0, 8)])
         self.assertEqual(self.engine.midi, [])
+
+    def test_releasing_old_opposed_holds_does_not_nudge_the_next_song(self):
+        self.send(0x90, 63, 1)
+        self.send(0x90, 64, 1)
+        self.engine.tracks[0].deck["track_id"] = "second"
+        self.send(0x80, 63, 0)
+        self.send(0x90, 63, 1)
+        self.send(0x80, 64, 0)
+        self.send(0x80, 63, 0)
+        self.assertEqual(self.engine.commands, [(0, "nudge", v, 7) for v in (-1, 0, -1, 0)])
 
     def test_opposite_holds_and_edge_triggered_transport(self):
         for raw in ((0x90, 63, 1), (0x90, 64, 1), (0x80, 63, 0), (0x80, 64, 0)):

@@ -1,6 +1,7 @@
 """Per-input note and damper ownership; callers serialize with route changes."""
 
 from threading import Lock
+from typing import NamedTuple
 
 from vcpi.deps import mido
 
@@ -63,6 +64,28 @@ class HeldMidi:
         return True
 
 
+class DeckTarget(NamedTuple):
+    """The playlist and committed song that owned a physical press."""
+
+    index: int
+    generation: int
+    bank_id: str | None
+    song_id: str | None
+
+    @classmethod
+    def capture(cls, index, track):
+        return cls(index, track.generation, track.deck.get("bank_id"), track.deck.get("track_id"))
+
+    def matches(self, track):
+        return (track is not None and track.source_type == "deck"
+                and track.generation == self.generation and track.deck.get("bank_id") == self.bank_id
+                and track.deck.get("track_id") == self.song_id)
+
+    def command(self, engine, action, *args):
+        return engine.enqueue_deck_command(self.index, action, *args, generation=self.generation,
+                                           expected_bank_id=self.bank_id, expected_song_id=self.song_id)
+
+
 class HeldNudges:
     """Combine momentary generic and BeatStep nudges across input ports."""
 
@@ -71,9 +94,11 @@ class HeldNudges:
         self._lock = Lock()
         self._targets = {}
 
-    def update(self, source, channel, index, generation, down=False, up=False):
+    def update(self, source, channel, target, down=False, up=False):
         with self._lock:
-            target = index, generation
+            if not target.matches(self._engine.tracks[target.index]):
+                self._targets.pop(target, None)
+                return
             holds = self._targets.setdefault(target, {})
             if down or up:
                 holds[source, channel] = (down, up)
@@ -82,4 +107,4 @@ class HeldNudges:
             value = any(up for _, up in holds.values()) - any(down for down, _ in holds.values())
             if not holds:
                 del self._targets[target]
-            self._engine.enqueue_param_change(index, "nudge", float(value), generation=generation)
+            target.command(self._engine, "nudge", float(value))

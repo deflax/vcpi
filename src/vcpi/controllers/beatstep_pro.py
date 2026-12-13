@@ -23,7 +23,7 @@ from vcpi.controllers.bindings import (
     input_availability, parameter_range, parameter_value, supported_parameter,
 )
 from vcpi.controllers.encoder import EncoderRequests
-from vcpi.controllers.held_midi import HeldMidi, HeldNudges
+from vcpi.controllers.held_midi import DeckTarget, HeldMidi, HeldNudges
 from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, DECK_LOOP_SIZES, deck_loop_bars_label, playlist_by_bpm
 
 
@@ -130,8 +130,7 @@ class BeatStepProController:
         self._track_focus = track_focus
         self._focus_revision = -1
         self._banks = {}  # track index -> (generation, bank)
-        self._pad_targets = {}  # pad ordinal -> original (track, generation)
-        self._holds = {}  # (channel, index, generation) -> pressed pad ordinals
+        self._pad_targets: dict[int, DeckTarget] = {}
         self._instruments = HeldMidi(engine)
         self._nudges = nudges if nudges is not None else HeldNudges(engine)
         self._pending = EncoderRequests()
@@ -289,7 +288,7 @@ class BeatStepProController:
             self.clear_deck_holds()
             self._held_page_pads.clear()
 
-    def clear_deck_holds(self, track_index=None, channel=None, *, generation=None):
+    def clear_deck_holds(self, track_index=None, channel=None, *, generation=None, bank_id=None):
         """Release held controls and notes for the selected route or instance."""
         with self._lock:
             control_channel = self.profile.control_channel
@@ -299,18 +298,16 @@ class BeatStepProController:
                         and (channel is None or channel == ch)
                         and (generation is None or generation == held_generation))
 
-            for key in list(self._holds):
-                if matches(*key):
-                    held = self._holds.pop(key)
-                    if held & {4, 5}:
-                        self._nudges.update(self, *key)
-            for pad, (index, held_generation) in list(self._pad_targets.items()):
-                if matches(control_channel, index, held_generation):
+            released_nudge = None
+            for pad, target in list(self._pad_targets.items()):
+                if (matches(control_channel, target.index, target.generation)
+                        and (bank_id is None or target.bank_id == bank_id)):
                     self._pad_targets.pop(pad)
-                    if pad >= FIRST_SLICE_PAD:
-                        self._engine.enqueue_deck_command(
-                            index, "slice_release", pad - FIRST_SLICE_PAD + 1,
-                            generation=held_generation)
+                    if pad in (4, 5) and target != released_nudge:
+                        self._nudges.update(self, control_channel, target)
+                        released_nudge = target
+                    elif pad >= FIRST_SLICE_PAD:
+                        target.command(self._engine, "slice_release", pad - FIRST_SLICE_PAD + 1)
             for index, (held_generation, _) in list(self._banks.items()):
                 if matches(control_channel, index, held_generation):
                     self._banks.pop(index)
@@ -433,33 +430,23 @@ class BeatStepProController:
             track = self._track(index)
             if track is None or track.source_type != "deck":
                 return
-            generation = track.generation
-            self._pad_targets[pad] = (index, generation)
+            target = self._pad_targets[pad] = DeckTarget.capture(index, track)
         else:
             if original is None:
                 return
-            index, generation = self._pad_targets.pop(pad)
+            target = self._pad_targets.pop(pad)
         if pad >= FIRST_SLICE_PAD:
-            self._engine.enqueue_deck_command(
-                index, "slice_press" if pressed else "slice_release",
-                pad - FIRST_SLICE_PAD + 1, generation=generation)
-            return
-        key = (self.profile.control_channel, index, generation)
-        held = self._holds.setdefault(key, set())
-        if pressed:
-            held.add(pad)
-        else:
-            held.discard(pad)
-        action = PAD_ACTIONS[pad]
-        if pad in (4, 5):
-            self._nudges.update(self, *key, 4 in held, 5 in held)
-        elif track is not None:
-            receipt = self._engine.enqueue_deck_command(index, action, generation=generation)
+            target.command(self._engine, "slice_press" if pressed else "slice_release",
+                           pad - FIRST_SLICE_PAD + 1)
+        elif pad in (4, 5):
+            self._nudges.update(self, self.profile.control_channel, target,
+                                self._pad_targets.get(4) == target, self._pad_targets.get(5) == target)
+        elif pressed:
+            action = PAD_ACTIONS[pad]
+            receipt = self._engine.enqueue_deck_command(index, action, generation=target.generation)
             if action == "phase_reset":
                 observed = float(track.deck.get("phase_offset", 0))
-                self._pending.remember((index, generation, "phase_offset"), observed, 0.0, receipt=receipt)
-        if not held:
-            self._holds.pop(key, None)
+                self._pending.remember((index, target.generation, "phase_offset"), observed, 0.0, receipt=receipt)
 
     @staticmethod
     def _delta(mode, value):

@@ -134,7 +134,10 @@ class VcpiCore:
         previous = self.engine.tracks[track_index]
         result = self.engine.request(operation, track_index=track_index, **arguments)
         if previous is not None:
-            self.midi.clear_track_holds(track_index, generation=previous.generation)
+            # An in-place edit publishes before tag I/O finishes. Inputs may
+            # already hold controls on the new playlist of the same worker.
+            bank_id = previous.deck["bank_id"] if operation == "update_deck_catalog" else None
+            self.midi.clear_track_holds(track_index, generation=previous.generation, bank_id=bank_id)
         return result
 
     def restore_patch(self, track_index: int, path: str, source_type: Literal["vcv", "pd"],

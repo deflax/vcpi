@@ -13,7 +13,7 @@ from threading import RLock
 from typing import Optional
 
 from vcpi.controllers.bindings import deck_loop_bars_from_cc
-from vcpi.controllers.held_midi import HeldMidi, HeldNudges
+from vcpi.controllers.held_midi import DeckTarget, HeldMidi, HeldNudges
 from vcpi.deck_bank import playlist_by_bpm
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.midi import MidiInPort
@@ -39,7 +39,7 @@ class MidiInputController:
         self._engine = engine
         self._port = MidiInPort()
         self.label = label  # human-readable name for logging / status
-        self._deck_holds: dict[tuple[int, int, int], set[int]] = {}
+        self._deck_holds: dict[tuple[int, DeckTarget], set[int]] = {}
         self._deck_lock = RLock()
         self._instruments = HeldMidi(engine)
         self._nudges = nudges if nudges is not None else HeldNudges(engine)
@@ -70,16 +70,18 @@ class MidiInputController:
             self.clear_deck_holds(channel=channel)
             yield
 
-    def clear_deck_holds(self, track_index=None, channel=None, *, generation=None):
+    def clear_deck_holds(self, track_index=None, channel=None, *, generation=None, bank_id=None):
         """Release momentary controls for the selected route or track instance."""
         with self._deck_lock:
             for key in list(self._deck_holds):
-                held_channel, index, held_generation = key
-                if track_index is not None and index != track_index:
+                held_channel, target = key
+                if track_index is not None and target.index != track_index:
                     continue
                 if channel is not None and held_channel != channel:
                     continue
-                if generation is not None and held_generation != generation:
+                if generation is not None and target.generation != generation:
+                    continue
+                if bank_id is not None and target.bank_id != bank_id:
                     continue
                 held = self._deck_holds.pop(key)
                 if held.intersection((63, 64)):
@@ -88,11 +90,10 @@ class MidiInputController:
 
     def _handle_deck_midi(self, track_index, track, msg):
         generation = track.generation
-        key = (msg.channel, track_index, generation)
-        # Drop holds belonging to a replaced source; never send its release into
-        # the replacement. Host lifecycle hooks clear live holds before routing.
+        target = DeckTarget.capture(track_index, track)
+        key = msg.channel, target
         for old in list(self._deck_holds):
-            if old[1] == track_index and old[2] != generation:
+            if old[1].index == track_index and old[1] != target:
                 if self._deck_holds.pop(old).intersection((63, 64)):
                     self._nudges.update(self, *old)
         if msg.type in ("note_on", "note_off") and msg.note in DECK_NOTE_BINDINGS:
