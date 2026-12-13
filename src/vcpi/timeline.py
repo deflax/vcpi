@@ -133,10 +133,7 @@ class MusicalTimeline:
     def _acquire(self, source, now):
         old = self._position(now)
         self._anchor(now)
-        if source == "beatstep" and self._midi_holdover and not self._running:
-            # Stop preserves a sequence cursor, not a phase reference across
-            # missing ticks. Keep the recovered tick rate and arrival filter.
-            self._midi_beat += self._phase_position(now) - self._midi_position(now)
+        recovering = self._midi_holdover
         self._midi_holdover = (
             self._active == "beatstep" and source == "internal"
             and self._source in ("auto", "beatstep") and not self._midi_valid(now)
@@ -146,8 +143,16 @@ class MusicalTimeline:
         self._pending = None
         if source == "beatstep":
             beat = self._midi_position(now)
+            phase = beat
+            # Continue may already have resumed the saved cursor. Keep deck
+            # phase freewheeling until lock; Start and SPP clear the offset.
+            if recovering and (not self._running or self._phase_offset):
+                phase = self._phase_position(now)
+                if not self._running:
+                    # While stopped the pulses track phase, not the cursor.
+                    self._midi_beat += phase - beat
             self._phase_offset = 0.0
-            self._anchor(now, beat if self._running else old, self._midi_bpm, phase=beat)
+            self._anchor(now, beat if self._running else old, self._midi_bpm, phase=phase)
             self._confirmed = self._midi_confirmed
             # Acquisition never implicitly starts or stops transport.
             self._publish_phase = True

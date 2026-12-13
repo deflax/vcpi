@@ -554,6 +554,45 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(self.timeline.snapshot().beat, frozen)
         self.assertAlmostEqual(self.timeline.clock_timeline()[1], expected + 1)
 
+    def test_continue_before_clock_recovery_keeps_deck_phase_and_resumes_cursor(self):
+        self.timeline.midi_message([0xFA])
+        self.pulse(120)
+        self.timeline.midi_message([0xFC])
+        frozen = self.timeline.snapshot()
+        _, phase, start = self.timeline.clock_timeline()
+        self.clock.now += 3.25
+        self.pulse(5, bpm=90)  # Returning ticks, not yet stable.
+        self.assertIn("holdover", self.timeline.status)
+        self.timeline.midi_message([0xFB])
+        self.assertAlmostEqual(self.timeline.snapshot().beat, frozen.beat)
+        for ticks in range(1, 100):
+            self.pulse(bpm=90)
+            if self.timeline.active_source == "beatstep":
+                break
+        sample = self.timeline.snapshot()
+        self.assertEqual(sample.active_source, "beatstep")
+        self.assertEqual(sample.reset_revision, frozen.reset_revision)
+        self.assertAlmostEqual(sample.beat, frozen.beat + (ticks - 1) / 24)
+        expected = phase + 2 * (sample.time - start)
+        self.assertAlmostEqual(self.timeline.clock_timeline()[1], expected)
+        self.pulse(24, bpm=90)
+        self.assertAlmostEqual(self.timeline.snapshot().beat, sample.beat + 1)
+        self.assertAlmostEqual(self.timeline.clock_timeline()[1], expected + 1)
+
+    def test_new_midi_position_after_continue_reanchors_recovered_phase(self):
+        self.pulse(120)
+        self.timeline.midi_message([0xFC])
+        self.clock.now += 3.25
+        self.timeline.midi_message([0xFB])
+        self.pulse(5)
+        self.assertIn("holdover", self.timeline.status)
+        self.timeline.midi_message([0xF2, 4, 0])
+        self.pulse(100)
+        sample = self.timeline.snapshot()
+        self.assertEqual(sample.active_source, "beatstep")
+        self.assertAlmostEqual(sample.beat, 1 + 99 / 24)
+        self.assertAlmostEqual(self.timeline.clock_timeline()[1], sample.beat)
+
     def test_clock_gap_preserves_stopped_cursor_on_continue(self):
         self.timeline.midi_message([0xFA])
         self.pulse(16)
