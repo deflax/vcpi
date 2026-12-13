@@ -31,11 +31,13 @@ def snapshot(at=1, samples=(1, 2, 4), callbacks=10):
         "config": {"sample_rate": 48000, "buffer_size": 256, "revision": 0,
                    "output_index": 1, "owner_pid": 101},
         "output": {"running": True, "callback_count": callbacks,
+                   "master_gain": 1.0,
                    "underruns": 0, "render_errors": 0, "deadline_misses": 0},
         "tracks": [{"index": 1, "name": "instrument", "generation": 1,
                     "transport_path": "/tmp/transport-a", "renderer_pid": 102,
                     "worker_pid": 102, "failure": "", "worker_failure": None,
                     "gain": 1.0, "muted": False, "solo": False,
+                    "enabled": True, "trim_db": 0.0, "eq_low": 0.0, "eq_mid": 0.0, "eq_high": 0.0,
                     "timing_enabled": True, "timing": timing(samples),
                     "wakeup_mode": "notify",
                     "sequence": callbacks, "submitted": callbacks,
@@ -240,6 +242,12 @@ class MeasurementValidityTests(unittest.TestCase):
             (("tracks", 0, "timing_enabled"), False, "not enabled"),
             (("tracks", 0, "timing", "coherent"), False, "not coherent"),
             (("tracks", 0, "muted"), True, "mixer"),
+            (("tracks", 0, "enabled"), False, "mixer"),
+            (("tracks", 0, "trim_db"), 3.0, "mixer"),
+            (("tracks", 0, "eq_low"), -6.0, "mixer"),
+            (("tracks", 0, "eq_mid"), 2.0, "mixer"),
+            (("tracks", 0, "eq_high"), -12.0, "mixer"),
+            (("output", "master_gain"), 0.75, "mixer"),
         ]
         for path, value, expected in cases:
             after = copy.deepcopy(before)

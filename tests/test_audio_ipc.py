@@ -239,11 +239,13 @@ class OwnerRuntimeTests(unittest.TestCase):
         for n, operation in enumerate(("diagnose", "benchmark"), start=1):
             with self.subTest(operation=operation):
                 self.sender.send((2 * n - 1, "master_gain", None, None, 0.25 * n))
-                self.sender.send((2 * n, "track", 0, 0, {"gain": 0.125 * n}))
+                mixer = {"gain": 0.125 * n, "trim_db": n, "eq_low": -n, "eq_mid": 2*n, "eq_high": -3*n}
+                self.sender.send((2 * n, "track", 0, 0, mixer))
                 runtime.await_inputs(2 * n)
                 reply = pickle.loads(runtime.execute(operation, {}))
                 self.assertEqual(reply["result"]["output"]["master_gain"], 0.25 * n)
-                self.assertEqual(reply["result"]["tracks"][0]["gain"], 0.125 * n)
+                for field, value in mixer.items():
+                    self.assertEqual(reply["result"]["tracks"][0][field], value)
                 self.assertTrue(self.receiver.poll())
                 self.assertEqual(self.receiver.recv()[2], reply["update_serial"])
 

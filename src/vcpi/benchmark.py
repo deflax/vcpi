@@ -21,11 +21,13 @@ import time
 
 import psutil
 
+from vcpi.models import MIXER_EQ_BANDS
 from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
 from vcpi.presentation.status import format_realtime
 
 OUTPUT_COUNTERS = ("callback_count", "underruns", "render_errors", "deadline_misses")
 TRACK_COUNTERS = ("sequence", "submitted", "progress", "misses", "midi_sent", "midi_consumed")
+TRACK_MIXER = ("name", "gain", "trim_db", *MIXER_EQ_BANDS, "enabled", "muted", "solo")
 
 
 @dataclass(frozen=True)
@@ -183,6 +185,8 @@ def snapshot_issues(baseline: dict, snapshot: dict) -> list[str]:
         issues.append("audio configuration/lifecycle changed")
     if not snapshot.get("output", {}).get("running"):
         issues.append("audio output is stopped")
+    if snapshot.get("output", {}).get("master_gain") != baseline.get("output", {}).get("master_gain"):
+        issues.append("master mixer configuration changed")
     first = {track_identity(track): track for track in baseline["tracks"]}
     last = {track_identity(track): track for track in snapshot["tracks"]}
     if first.keys() != last.keys():
@@ -206,8 +210,7 @@ def snapshot_issues(baseline: dict, snapshot: dict) -> list[str]:
         if track.get("wakeup_mode") not in {"notify", "poll"}:
             issues.append(f"{label} wakeup mode unavailable; rebuild and restart the daemon")
         old = first.get(identity)
-        if old is not None and any(old.get(key) != track.get(key)
-                                   for key in ("name", "gain", "muted", "solo")):
+        if old is not None and any(old.get(key) != track.get(key) for key in TRACK_MIXER):
             issues.append(f"{label} mixer configuration changed")
         if old is not None and (
                 old.get("realtime", {}).get("requested_policy")
