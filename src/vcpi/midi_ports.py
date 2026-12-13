@@ -87,6 +87,38 @@ class MidiPorts:
         names = list_midi_input_ports() if direction == "input" else list_midi_output_ports()
         return names[resolve_midi_index(names, port, direction, restoring=restoring)]
 
+    def retire_for_restore(self, connections, skip_settings) -> list[str]:
+        """Release obsolete roles and reserve new ones before opening any readers."""
+        with self._lock:
+            for controller, preferred, in_key, out_key in (
+                (self.midimix, self.preferred_midimix_ports, "midi_mix_in", "midi_mix_out"),
+                (self.xonek2, self.preferred_xonek2_ports, "xonek2_in", "xonek2_out"),
+            ):
+                for key, direction, current, close in (
+                    (in_key, "input", controller.input_port_name, controller.close_input),
+                    (out_key, "output", controller.output_port_name, controller.close_output),
+                ):
+                    if key not in connections:
+                        continue
+                    if controller is self.midimix and f"midimix_{direction}" in skip_settings:
+                        continue
+                    target = connections[key]
+                    if current is not None and current != target:
+                        close()
+                    preferred[direction] = target
+
+            if "beatstep_input" not in skip_settings:
+                # Missing/null restores discovery, not the previous named target.
+                target = connections.get("beatstep_in")
+                current = self.beatstep.input_port_name
+                if current is not None and current != target:
+                    self.beatstep.close()
+                self.preferred_beatstep_input = target
+
+            if "midi_inputs" in connections and "midi_input" not in skip_settings:
+                return self.select_inputs(connections["midi_inputs"])
+            return []
+
     def select_inputs(self, ports: list[str]) -> list[str]:
         """Replace the generic selection and return the targets still to open."""
         with self._lock:
@@ -257,26 +289,40 @@ class MidiPorts:
     def _discover_locked(self):
         if not self._auto_beatstep:
             return
-        if self.preferred_beatstep_input == "":
+        target = self.preferred_beatstep_input
+        current = self.beatstep.input_port_name
+        if current is not None and current != target:
+            self.beatstep.close()
+            current = None
+        if target == "":
             return
         try:
             ports = list_midi_input_ports()
         except Exception:
             return  # MIDI can be unavailable on a headless machine.
-        current = self.beatstep.input_port_name
         if current is not None:
             if current in ports:
                 return
             self.beatstep.close()
-        target = self.preferred_beatstep_input
         if target:
             try:
                 name = ports[resolve_midi_index(ports, target, "input", restoring=True)]
             except ValueError:
                 return
         else:
-            matches = [name for name in ports if "beatstep" in name.lower().replace(" ", "")
-                       and name not in self.input_names]
+            matches = [name for name in ports if "beatstep" in name.lower().replace(" ", "")]
+            if not matches:
+                return
+            # A restore may still be opening these ports, possibly under new
+            # ALSA client numbers. Discovery must not claim them in the gap.
+            for reserved in (*self.preferred_inputs, self.preferred_midimix_ports["input"],
+                             self.preferred_xonek2_ports["input"]):
+                if reserved:
+                    try:
+                        index = resolve_midi_index(matches, reserved, "input", restoring=True)
+                    except ValueError:
+                        continue
+                    matches.pop(index)
             if len(matches) != 1:
                 return
             name = matches[0]

@@ -27,6 +27,9 @@ class MidiIdentityTests(unittest.TestCase):
             def get_port_name(self, index):
                 return names[index]
 
+            def ignore_types(self, **options):
+                self.options = options
+
             def open_port(self, index):
                 opened.append(names[index])
                 handles[names[index]] = self
@@ -120,6 +123,42 @@ class MidiIdentityTests(unittest.TestCase):
         self.assertEqual(ports.preferred_inputs, ["Keys", "Pads"])
         ports.close_input("Keys")
         self.assertEqual(ports.preferred_inputs, ["Pads"])
+
+    def test_restore_reserves_renumbered_roles_before_automatic_discovery(self):
+        self.names[:] = ["Old Controls", "BeatStep Pro 28:0", "BeatStep Pro 28:1"]
+        ports = self.host.midi
+        ports.open_beatstep("Old Controls")
+        old = self.handles["Old Controls"]
+        ports.enable_discovery()
+        pending = ports.retire_for_restore({
+            "beatstep_in": None, "midi_inputs": ["BeatStep Pro 21:0"],
+        }, ())
+        self.assertTrue(old.deleted)
+        # A monitor pass can run before the first generic open.
+        ports.discover_beatstep()
+        self.assertEqual(ports.beatstep.input_port_name, "BeatStep Pro 28:1")
+        for port in pending:
+            ports.open_input(port, restoring=True)
+        self.assertEqual(ports.input_names, ["BeatStep Pro 28:0"])
+
+    def test_restore_retires_unavailable_replacements_but_keeps_overrides(self):
+        self.names[:] = ["Keys", "Mix", "Pads", "Controls"]
+        ports = self.host.midi
+        ports.open_input("Keys")
+        ports.open_mixer("input", "Mix")
+        ports.open_beatstep("Pads")
+        ports.open_xonek2("input", "Controls")
+        pending = ports.retire_for_restore({
+            "midi_inputs": [], "midi_mix_in": "Other Mix",
+            "beatstep_in": "", "xonek2_in": "Other Controls",
+        }, {"midi_input", "midimix_input", "beatstep_input"})
+        self.assertEqual(pending, [])
+        self.assertEqual(ports.input_names, ["Keys"])
+        self.assertEqual(ports.midimix.input_port_name, "Mix")
+        self.assertEqual(ports.beatstep.input_port_name, "Pads")
+        self.assertIsNone(ports.xonek2.input_port_name)
+        self.assertTrue(self.handles["Controls"].deleted)
+        self.assertEqual(ports.preferred_xonek2_ports["input"], "Other Controls")
 
     def test_rejects_duplicate_partial_and_glob_names_without_opening_a_port(self):
         self.names[:] = ['Studio Keys', 'Studio Keys', 'Drums']

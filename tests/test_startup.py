@@ -417,6 +417,23 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(ports["midi_mix_in"], "Offline Mix")
         self.assertIsNone(ports["midi_mix_out"])
 
+    def test_loading_reassigns_old_controller_inputs_before_opening_generic_ports(self):
+        host = self.boot("--no-restore")
+        host.midi.open_beatstep("Saved Keyboard")
+        host.midi.open_xonek2("input", "Live Keyboard")
+        self.session(connections={"beatstep_in": "Replacement BeatStep", "xonek2_in": None,
+                                  "midi_inputs": ["Saved Keyboard", "Live Keyboard"]})
+
+        with (patch("vcpi.sessions.restore.time", SimpleNamespace(sleep=lambda _: None)),
+              self.assertLogs("vcpi.sessions.persistence", "WARNING")):
+            host.restore_session()
+        self.assertEqual(host.midi.input_names, ["Saved Keyboard", "Live Keyboard"])
+        self.assertIsNone(host.midi.beatstep.input_port_name)
+        self.assertIsNone(host.midi.xonek2.input_port_name)
+        with patch.object(MidiHardware, "names", (*MidiHardware.names, "Replacement BeatStep")):
+            host.midi.discover_beatstep()
+        self.assertEqual(host.midi.beatstep.input_port_name, "Replacement BeatStep")
+
     @unittest.skipUnless(HAS_MIDO, "requires MIDI messages")
     def test_loading_releases_previous_sequence_gate_before_retiring_its_track(self):
         from vcpi.deps import mido

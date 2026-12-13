@@ -207,10 +207,8 @@ def _restore_connections(
                     time.sleep(retry_delay)
         errors.append(f"{label} '{value}': {last_exc}")
 
-    midi_inputs = connections.get("midi_inputs") if "midi_input" not in skip_settings else None
-    if isinstance(midi_inputs, list):
-        for port_name in host.midi.select_inputs(midi_inputs):
-            _restore_port(f"MIDI in '{port_name}'", port_name, host.midi.open_input)
+    for port_name in host.midi.retire_for_restore(connections, skip_settings):
+        _restore_port(f"MIDI in '{port_name}'", port_name, host.midi.open_input)
 
     for option, field, label, direction, active in (
         ("midimix_input", "midi_mix_in", "MIDI mix in", "input", host.midi.midimix.input_port_name),
@@ -219,26 +217,20 @@ def _restore_connections(
         if option in skip_settings or field not in connections:
             continue
         value = connections[field]
-        if value != active:
-            host.midi.close_mixer(direction)
-        host.midi.preferred_midimix_ports[direction] = value
         if value and value != active:
             _restore_port(label, value, partial(host.midi.open_mixer, direction))
     if "beatstep_input" not in skip_settings:
         target = connections.get("beatstep_in")
-        host.midi.preferred_beatstep_input = target
-        if target == "":
-            host.midi.close_beatstep()
-        elif target:
+        if target and target != host.midi.beatstep.input_port_name:
             _restore_port("BeatStep Pro in", target, host.midi.open_beatstep, retries=1)
-    for direction, key in (("input", "xonek2_in"), ("output", "xonek2_out")):
+    for direction, key, active in (
+        ("input", "xonek2_in", host.midi.xonek2.input_port_name),
+        ("output", "xonek2_out", host.midi.xonek2.output_port_name),
+    ):
         if key not in connections:
             continue
         target = connections[key]
-        if target is None:
-            host.midi.close_xonek2(direction)
-        else:
-            host.midi.preferred_xonek2_ports[direction] = target
+        if target and target != active:
             _restore_port(f"Xone:K2 {direction}", target, partial(host.midi.open_xonek2, direction))
     if start_audio:
         errors.extend(host.outputs.resume())
