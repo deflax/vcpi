@@ -129,7 +129,7 @@ def _snapshot_cached(host: VcpiCore, sequences, bpm: float) -> dict:
         "sample_rate": host.sample_rate,
         "buffer_size": host.buffer_size,
         "bpm": bpm,
-        "link_enabled": host.link.enabled,
+        "link_enabled": host.link_requested,
         "clock_source": host.timeline.source,
         "master_gain": host.engine.master_gain,
         "headphone_cue": {"device": cue.preferred_route.saved() if cue.preferred_route else None,

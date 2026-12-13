@@ -227,7 +227,7 @@ class DeckCLITests(unittest.TestCase):
         self.host.midi.preferred_xonek2_ports = {"input": None, "output": None}
         self.host.sample_rate = 44100
         self.host.buffer_size = 256
-        self.host.link = SimpleNamespace(bpm=120, enabled=False)
+        self.host.link_requested = False
         self.host.timeline = SimpleNamespace(bpm=120, source="auto")
         self.host.sequencer = SimpleNamespace(snapshot=lambda: [])
         self.host.track_focus = TrackFocus()

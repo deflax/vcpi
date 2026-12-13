@@ -134,6 +134,7 @@ class TrackSessionTests(unittest.TestCase):
         host = Mock()
         host.channel_map = {}
         host.outputs.master_preference = None
+        host.link_requested = False
         host.midi.preferred_inputs = []
         host.midi.preferred_midimix_ports = {"input": None, "output": None}
         host.midi.preferred_xonek2_ports = {"input": None, "output": None}

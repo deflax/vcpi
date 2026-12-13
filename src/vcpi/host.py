@@ -49,6 +49,7 @@ class VcpiCore:
             self.outputs = OutputRouting(self.engine, self.track_focus)
             self.engine.on_control_activity = pages.activity
             self.link = LinkSync()
+            self.link_requested = False
             self.timeline = MusicalTimeline(self.link)
             self.timeline.on_clock_activity = lambda: pages.activity("overview")
             self.midi = MidiPorts(self.engine, self.timeline, self.track_focus, pages, self.outputs.cue)
@@ -343,6 +344,8 @@ class VcpiCore:
         if bpm is not None:
             self.timeline.bpm = bpm
         bpm_now, beat, sampled_at = self.timeline.clock_timeline()
+        # A failed connection is retryable on next startup, not an explicit cut.
+        self.link_requested = True
         self.link.enable()
         if self.timeline.active_source == "internal":
             beat += (time.monotonic() - sampled_at) * bpm_now / 60.0
@@ -352,6 +355,7 @@ class VcpiCore:
 
     def stop_link(self):
         self.link.disable()
+        self.link_requested = False
         self.screen_pages.activity("overview")
         logger.info("[Link] Disabled")
 

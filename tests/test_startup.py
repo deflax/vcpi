@@ -240,6 +240,32 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(host.engine.opened_pairs, [(4, 3)])
         self.assertEqual(host.outputs.master_name, "Studio Output")
 
+    def test_failed_link_restore_retries_after_checkpoint_and_shutdown(self):
+        self.session(link_enabled=True, bpm=112)
+        with patch("vcpi.link.HAS_LINK", False), self.assertLogs("vcpi.sessions.persistence", "WARNING"):
+            host = self.boot()
+        self.assertFalse(host.link.enabled)
+        host.timeline.bpm = 117
+        host.save_session()
+        saved = json.loads(self.path.read_text())
+        self.assertTrue(saved["link_enabled"])
+        self.assertEqual(saved["bpm"], 117)
+        host.shutdown()
+        restored = self.boot()
+        self.assertTrue(restored.link.enabled)
+        self.assertEqual(restored.link.bpm, 117)
+
+    def test_explicit_cut_cancels_pending_startup_link(self):
+        with patch.object(LinkSync, "_make_link", side_effect=RuntimeError("unavailable")), \
+                self.assertLogs("vcpi.main", "WARNING"):
+            host = self.boot("--no-restore", "--link")
+        self.assertFalse(host.link.enabled)
+        host.save_session()
+        self.assertTrue(json.loads(self.path.read_text())["link_enabled"])
+        HostCLI(host, stdout=io.StringIO(), owns_host=False).onecmd("ableton cut")
+        host.shutdown()
+        self.assertFalse(self.boot().link.enabled)
+
     def test_periodic_scan_recovers_late_master_by_name_and_backend(self):
         self.session(connections={"audio_output": route_data("Studio Output", (4, 3))})
         with patch.object(DeviceEngine, "outputs", ("Built-in",)), \
