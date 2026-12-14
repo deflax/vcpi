@@ -33,6 +33,7 @@ from vcpi.deck_bank import make_catalog
 from vcpi.host import VcpiCore
 from vcpi.models import NUM_TRACKS
 from vcpi.audio.plugin_host import NativePlugin
+from vcpi.sessions.snapshot import SESSION_VERSION
 
 
 class MeterCacheTests(unittest.TestCase):
@@ -361,7 +362,7 @@ class AudioProcessTests(unittest.TestCase):
         host.engine.enqueue_master_gain(0.7)
         host.save_session()
         saved = json.loads(host.session_path.read_text())
-        self.assertEqual(saved["version"], 4)
+        self.assertEqual(saved["version"], SESSION_VERSION)
         self.assertNotIn("params", saved["tracks"][15])
         self.assertNotIn("native_state", saved["tracks"][15])
         self.assertEqual(saved["tracks"][15]["gain"], 0.25)
@@ -486,7 +487,7 @@ class AudioProcessTests(unittest.TestCase):
             saved = json.loads(host.session_path.read_text())
             entry = saved["tracks"][0]
             self.assertIsNone(host.engine.tracks[0].plugin.native_state)
-            self.assertEqual(saved["version"], 4)
+            self.assertEqual(saved["version"], SESSION_VERSION)
             self.assertNotIn("params", entry)
             main.unlink()
             host.engine.shutdown()

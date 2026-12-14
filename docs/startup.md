@@ -131,17 +131,17 @@ These flags apply when starting the host server (`python -m vcpi serve`).
 | `--autosave-interval <seconds>` | `60` | Periodic session save interval; `0` disables periodic saves |
 | `--no-restore` | off | Skip restoring the automatic session at startup |
 
-When running `serve`, vcpi reopens saved master and cue routes by endpoint and
+When running `serve`, vcpi reopens saved master, cue and direct outputs by endpoint and
 channel pair. An explicit `--output` overrides only the master, without opening
 the saved master first. Without a saved or explicit route, audio stays stopped;
-use `audio output` and `audio master <endpoint> <left> <right>`.
+use `audio output` and `set master .out <endpoint> <left> <right>`.
 If an output isn't ready at startup, the daemon checks again about every two
 seconds and opens the requested route when it becomes available. It doesn't
 substitute another device.
 
 A saved headphone route can reopen on its own and keeps its saved on/off state.
 If the headphone endpoint is missing or its channels overlap the master on the
-same endpoint, only cue stays closed. `--no-restore` skips both saved routes.
+same endpoint, only cue stays closed. `--no-restore` skips all saved routes.
 
 Precedence for tempo, timing source, Link, and device connections is **defaults → restored
 session → explicit startup options**. Overridden saved connections are not

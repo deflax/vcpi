@@ -56,6 +56,7 @@ class PluginSnapshot:
     values: dict = field(default_factory=dict)
     native_state: bytes | None = None
     display_label: str = ""
+    input_channels: int = 0
 
     def parameter_group(self, name: str) -> str:
         """Classify host controls using cached identity and published parameter labels.
@@ -146,6 +147,7 @@ def capture_plugin(plugin, values, readers, *, capture_native_state=False, deck_
         version=str(_attr(plugin, "version", "n/a")),
         identifier=str(_attr(plugin, "identifier", "n/a")),
         reported_latency_samples=int(_attr(plugin, "reported_latency_samples", 0)),
+        input_channels=int(_attr(plugin, "input_channels", 0)),
         info_type=str(_attr(plugin, "info_type", "Unknown")),
         path_to_plugin_file=path,
         display_label=str(_attr(plugin, "_vcpi_label", "")),
@@ -281,6 +283,7 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
         "audio_output_name": owner.audio_output_name,
         "audio_output_index": engine.output_index,
         "output_channels": engine.output_channels,
+        "input_channels": engine.input_channels,
         "render_workers": engine.render_workers,
         "audio_devices": devices,
         "native_dependencies": {"native": backend.HAS_NATIVE},

@@ -40,9 +40,11 @@ class ParameterDisplayTests(unittest.TestCase):
                                      values={"gain": 0.75})
         track = InstrumentTrack("Synth", "", self.instrument, effects=[self.effect],
                                 source_type="vcv")
-        host = SimpleNamespace(track_focus=TrackFocus(), engine=SimpleNamespace(
-            tracks=[track, None], master_effects=[self.master, self.effect],
-            master_gain=0.4, channel_map={9: 0}))
+        engine = SimpleNamespace(tracks=[track, None], master_effects=[self.master, self.effect],
+                                 master_gain=0.4, channel_map={9: 0})
+        host = SimpleNamespace(track_focus=TrackFocus(), engine=engine,
+                               outputs=SimpleNamespace(input_preference=lambda index: None,
+                                                       output_preference=lambda target: None))
         self.output = io.StringIO()
         self.cli = HostCLI(cast(VcpiCore, cast(object, host)), stdout=self.output, owns_host=False)
 
@@ -79,7 +81,7 @@ class ParameterDisplayTests(unittest.TestCase):
                 self.assertIn(expected, text)
                 self.assertNotIn(absent, text)
         text = self.execute("get master")
-        self.assertEqual(self.parameter_names(text), [".gain", "gain"])
+        self.assertEqual(self.parameter_names(text), [".gain", ".out", "gain"])
         self.assertIn("  .gain = 0.4", text)
         self.assertIn("  gain = 0.75", text)
 
@@ -118,8 +120,15 @@ class ParameterDisplayTests(unittest.TestCase):
         self.assertIn("  .focus = on", self.execute("get 1 .focus"))
         self.assertIn("  .focus = off", self.execute("get 2 .focus"))
 
+    def test_empty_track_lists_only_focus_and_assignments(self):
+        for command in ("get 2", "get 2 --all"):
+            with self.subTest(command=command):
+                text = self.execute(command)
+                self.assertIn("Mixer:", text)
+                self.assertEqual(self.parameter_names(text), [".focus", ".midi_in", ".in", ".out"])
+
     def test_invalid_reads_never_fall_back_to_a_different_target(self):
-        for command in ("get", "get 0", "get 2", "get 1 fx", "get 1 fx 0",
+        for command in ("get", "get 0", "get 2 --controls", "get 1 fx", "get 1 fx 0",
                         "get 1 fx 2", "get master 0", "get master -1",
                         "get master 3", "get 1 missing", "get 1 cutoff extra",
                         'get 1 "unterminated'):
@@ -167,7 +176,7 @@ class ParameterDisplayTests(unittest.TestCase):
             "midi": ["midi_cc_0_1", "midi_cc_15_129"],
             "unused": ["disabled_param"],
         }
-        mixer = [".gain", ".low", ".mid", ".high", ".mute", ".solo", ".focus", ".midi_in"]
+        mixer = [".gain", ".low", ".mid", ".high", ".mute", ".solo", ".focus", ".midi_in", ".in", ".out"]
         bare = self.execute("get 1")
         self.assertEqual(self.parameter_names(bare), expected["controls"] + mixer)
         self.assertLess(bare.index("Source controls:"), bare.index("Mixer:"))
@@ -274,7 +283,11 @@ class ParameterDisplayTests(unittest.TestCase):
         lines = self.execute("get master --all").splitlines()
         table = _get_table(lines, 140)
         self.assertIsNotNone(table)
-        self.assertEqual(table.row_count, 8)
+        self.assertEqual(self.parameter_names("\n".join(lines)), [".gain", ".out", "gain"])
+        rendered = io.StringIO()
+        display_response(Console(file=rendered, width=140, color_system=None), "get master --all", lines)
+        self.assertIn(".out", rendered.getvalue())
+        self.assertEqual(rendered.getvalue().count("No parameters"), 3)
         self.assertIsNone(_get_table(["Controls:", "Error: failed"], 140))
 
     def test_numeric_bars_use_the_displayed_range_and_leave_choices_alone(self):

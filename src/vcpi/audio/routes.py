@@ -72,7 +72,7 @@ def directional_catalog(devices, direction):
             for device, key in zip(rows, qualified)]
 
 
-def resolve_endpoint(devices, endpoint):
+def resolve_endpoint(devices, endpoint, direction="output"):
     if isinstance(endpoint, AudioRoute):
         identity = _alsa_hardware_identity(endpoint.name) if endpoint.hostapi_name == 'ALSA' else None
         # Even an exact hw:N,M match is ambiguous if another card has the
@@ -85,15 +85,24 @@ def resolve_endpoint(devices, endpoint):
         if not matches:
             matches = [d for d in devices if f"{d['hostapi_name']}::{d['name']}" == endpoint]
     else:
-        raise ValueError('select an exact output endpoint name; see audio output')
+        raise ValueError(f'select an exact {direction} endpoint name; see audio {direction}')
     if len(matches) != 1:
-        raise ValueError(f'output endpoint {endpoint!r} is missing or ambiguous; see audio output')
+        raise ValueError(f'{direction} endpoint {endpoint!r} is missing or ambiguous; see audio {direction}')
     return matches[0]
 
 
 def resolve_output(devices, endpoint, channels):
+    return _resolve_route(devices, endpoint, channels, "output")
+
+
+def resolve_input(devices, endpoint, channels):
+    return _resolve_route(devices, endpoint, channels, "input")
+
+
+def _resolve_route(devices, endpoint, channels, direction):
     channels = channel_pair(channels)
-    device = resolve_endpoint(devices, endpoint)
-    if max(channels) > device['max_output_channels']:
-        raise ValueError(f"{device['name']} has only {device['max_output_channels']} output channels")
+    device = resolve_endpoint(devices, endpoint, direction)
+    capacity = device[f'max_{direction}_channels']
+    if max(channels) > capacity:
+        raise ValueError(f"{device['name']} has only {capacity} {direction} channels")
     return AudioRoute(device['name'], device['hostapi_name'], channels)

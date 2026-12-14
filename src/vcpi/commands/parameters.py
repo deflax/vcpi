@@ -10,6 +10,8 @@ from .context import channel_index, track_index
 
 TRACK_FOCUS_CONTROL = ".focus"
 TRACK_MIDI_IN_CONTROL = ".midi_in"
+INPUT_CONTROL = ".in"
+OUTPUT_CONTROL = ".out"
 
 
 def parameter_target(host, parts, *, require_master_index=False):
@@ -80,13 +82,64 @@ def _midi_channels(value):
         raise ValueError(".midi_in accepts comma-separated channels 1-16 or off") from None
 
 
+def _emit_route(ctx, control, route):
+    if route is None:
+        value = "off"
+    elif isinstance(route, str):
+        # A pending --output selector uses the default stereo pair.
+        value = f"{shlex.quote(route)} 1 2"
+    else:
+        endpoint = f"{route.hostapi_name}::{route.name}"
+        left, right = route.channels
+        value = f"{shlex.quote(endpoint)} {left} {right}"
+    ctx.emit(f"  {control} = {value}")
+
+
+def _route_control(ctx, tokens, writing):
+    target, control = tokens[0], tokens[1]
+    is_input = control == INPUT_CONTROL
+    if target in ("master", "cue"):
+        if is_input:
+            raise ValueError(".in applies to numbered tracks only")
+    else:
+        target = track_index(int(target))
+    outputs = ctx.host.outputs
+    if writing:
+        assign = outputs.set_input if is_input else outputs.set_output
+        if len(tokens) == 3 and tokens[2] == "off":
+            assign(target, None)
+        elif len(tokens) == 5:
+            try:
+                channels = int(tokens[3]), int(tokens[4])
+            except ValueError:
+                direction = "input" if is_input else "output"
+                raise ValueError(f"{direction} channels must be integers (left, right)") from None
+            assign(target, tokens[2], channels)
+        else:
+            raise ValueError(f"{control} accepts an endpoint and two channels (left, right) or off")
+    elif len(tokens) != 2:
+        raise ValueError(f"get {control} takes no value")
+    route = outputs.input_preference(target) if is_input else outputs.output_preference(target)
+    _emit_route(ctx, control, route)
+
+
+def _list_track_assignments(ctx, index):
+    _emit_track_focus(ctx, index)
+    _emit_track_midi_in(ctx, index)
+    _emit_route(ctx, INPUT_CONTROL, ctx.host.outputs.input_preference(index))
+    _emit_route(ctx, OUTPUT_CONTROL, ctx.host.outputs.output_preference(index))
+
+
 def _builtin_control(ctx, tokens, *, writing=False):
     if len(tokens) > 1 and tokens[1].startswith("."):
+        if tokens[1] in (INPUT_CONTROL, OUTPUT_CONTROL):
+            _route_control(ctx, tokens, writing)
+            return True
         if len(tokens) != (3 if writing else 2):
             raise ValueError("expected one built-in control name" + (" and one value" if writing else ""))
         target, name = tokens[0], tokens[1]
         if name == TRACK_FOCUS_CONTROL:
-            if target == "master":
+            if target in ("master", "cue"):
                 raise ValueError(".focus applies to numbered tracks only")
             index = track_index(int(target))
             if writing:
@@ -95,7 +148,7 @@ def _builtin_control(ctx, tokens, *, writing=False):
                 ctx.host.track_focus.select(index, reselect=True)
             _emit_track_focus(ctx, index, describe=not writing)
         elif name == TRACK_MIDI_IN_CONTROL:
-            if target == "master":
+            if target in ("master", "cue"):
                 raise ValueError(".midi_in applies to numbered tracks only")
             index = track_index(int(target))
             if writing:
@@ -113,11 +166,26 @@ def get(ctx, arg):
         tokens = shlex.split(arg)
         if _builtin_control(ctx, tokens):
             return
-        master_listing = len(tokens) == 1 and tokens[0] == "master"
+        listing = len(tokens) == 1 or (len(tokens) == 2 and tokens[1] == "--all")
+        if tokens and tokens[0] == "cue":
+            if not listing:
+                raise ValueError("expected .out, .enabled, .level or .mix for cue")
+            ctx.emit("Mixer:")
+            _emit_route(ctx, OUTPUT_CONTROL, ctx.host.outputs.output_preference("cue"))
+            mixer.list_cue_controls(ctx)
+            return
+        master_listing = listing and tokens[0] == "master"
         if master_listing:
             ctx.emit("Mixer:")
             mixer.control(ctx, "master", mixer.MASTER_CONTROL)
+            _emit_route(ctx, OUTPUT_CONTROL, ctx.host.outputs.output_preference("master"))
             if not ctx.host.engine.master_effects:
+                return
+        elif listing:
+            index = track_index(int(tokens[0]))
+            if ctx.host.engine.tracks[index] is None:
+                ctx.emit("Mixer:")
+                _list_track_assignments(ctx, index)
                 return
         idx, fx_idx, plugin, remaining = parameter_target(ctx.host, tokens)
         track = ctx.host.engine.tracks[idx] if idx is not None and fx_idx is None else None
@@ -173,14 +241,13 @@ def get(ctx, arg):
                 ctx.emit(f"  {name} = {value}{units}{details}")
             if not found:
                 ctx.emit("  No parameters")
-        if track is not None and (len(tokens) == 1 or group == "all"):
+        if track is not None and listing:
             mixer.list_controls(ctx, track)
-            _emit_track_focus(ctx, idx)
-            _emit_track_midi_in(ctx, idx)
+            _list_track_assignments(ctx, idx)
     except ValueError as error:
         ctx.emit(f"Error: {error}")
         ctx.emit("Usage: get <track> [fx <index>] [name | <listing flag>] | "
-                 "get master [index] [name | <listing flag>]")
+                 "get master [index] [name | <listing flag>] | get cue [name | --all]")
         ctx.emit("Listing flags: --controls, --settings, --midi, --unused, --all")
 
 
@@ -190,6 +257,8 @@ def set(ctx, arg):
         tokens = shlex.split(arg)
         if _builtin_control(ctx, tokens, writing=True):
             return
+        if tokens and tokens[0] == "cue":
+            raise ValueError("expected .out, .enabled, .level or .mix for cue")
         idx, fx_idx, plugin, remaining = parameter_target(ctx.host, tokens, require_master_index=True)
         if len(remaining) != 2:
             raise ValueError("expected a parameter name and one value")
@@ -220,6 +289,8 @@ def set(ctx, arg):
     except ValueError as error:
         ctx.emit(f"Error: {error}")
         ctx.emit("Usage: set <track> [fx <index>] <name> <value> | set master .gain <value> | "
-                 "set master <index> <name> <value>")
+                 "set master <index> <name> <value> | set cue <name> <value> | "
+                 "set <1-16> .in <endpoint> <left> <right> | set <1-16> .in off | "
+                 "set <1-16|master|cue> .out <endpoint> <left> <right> | set <1-16|master|cue> .out off")
     except Exception as error:
         ctx.emit(f"Error: {error}")

@@ -248,7 +248,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Restore the host setup, reopen saved audio output, and serve commands.",
         epilog="Explicit options override saved settings; omitted options preserve them. "
                "Sample rate and buffer size are startup-only, never restored. "
-               "Use audio output to list endpoints, then audio master or audio cue to open one. "
+               "Use audio output to list endpoints, then set master .out or set cue .out to open one. "
                "Quote device names or paths containing spaces.",
         allow_abbrev=False)
     _add_host_args(sp_serve)

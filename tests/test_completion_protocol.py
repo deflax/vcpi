@@ -113,13 +113,13 @@ class CompletionProtocolTests(unittest.TestCase):
         self.assertIn("mode = Quiet Mode", "\n".join(self._request("get 1 mode")))
 
     def test_current_cached_state_is_read_only_on_dispatch_thread(self):
-        self.assertIn("Output ", [item.text for item in self._complete(Document("audio master "))])
+        self.assertIn("Output ", [item.text for item in self._complete(Document("set master .out "))])
         self.engine.devices = [{"name": "New output", "max_output_channels": 2,
                                 "selector": "New output", "hostapi_name": "ALSA"}]
-        self.assertIn("'New output' ", [item.text for item in self._complete(Document("audio master "))])
-        buffer = Buffer(document=Document('audio master "New'))
+        self.assertIn("'New output' ", [item.text for item in self._complete(Document("set master .out "))])
+        buffer = Buffer(document=Document('set master .out "New'))
         buffer.apply_completion(self._complete(buffer.document)[0])
-        self.assertEqual(shlex.split(buffer.text), ["audio", "master", "New output"])
+        self.assertEqual(shlex.split(buffer.text), ["set", "master", ".out", "New output"])
         self.assertTrue(self.engine.device_read_threads)
         self.assertTrue(all(thread is threading.current_thread()
                             for thread in self.engine.device_read_threads))

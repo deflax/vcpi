@@ -33,6 +33,8 @@ class RestoreApplyError(RuntimeError):
 def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> RestoreResult:
     """Replace the live set; track/device failures remain visible to the caller."""
     previous_master = host.outputs.master_preference
+    previous_direct = host.outputs.direct_preferences
+    previous_inputs = host.outputs.input_preferences
     previous_cue = host.outputs.cue.snapshot()
     errors, warnings = [], []
     resume_on_failure = host.outputs.pause()
@@ -59,6 +61,8 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
                 host.engine.set_master_gain(plan.master_gain)
             if not plan.keep_master:
                 host.outputs.master_preference = plan.master
+            host.outputs.direct_preferences = plan.direct_outputs
+            host.outputs.input_preferences = plan.track_inputs
             host.outputs.cue.restore_settings(level=plan.cue_level, mix=plan.cue_mix,
                                       route=plan.cue, armed=plan.cue_armed)
 
@@ -77,8 +81,10 @@ def apply_session(host: VcpiCore, plan: RestorePlan, *, start_audio: bool) -> Re
         if start_audio and "output" not in plan.skip_settings:
             warnings.extend(host.outputs.resume())
     except Exception as exc:
-        # A late application failure must not strand a previously active output.
+        # A late application failure must not strand previously active routes.
         host.outputs.master_preference = previous_master
+        host.outputs.direct_preferences = previous_direct
+        host.outputs.input_preferences = previous_inputs
         host.outputs.cue.restore_settings(level=previous_cue.level, mix=previous_cue.mix,
                                   route=previous_cue.preferred_route,
                                   armed=previous_cue.preferred_armed, error=previous_cue.error)

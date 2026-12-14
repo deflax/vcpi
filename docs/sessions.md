@@ -12,11 +12,11 @@ user, regardless of the working directory. The first named save creates the
 directory. You can also pass an absolute path. Tab completion lists names from
 the default directory; quote names containing spaces.
 
-To keep using named saves from an older checkout, move the JSON files from
-its `sessions/` directory into `~/.config/vcpi/sessions/`.
+Sessions from other format versions cannot be loaded. Moving a session file
+into the default directory does not convert it to the current format.
 
-Loading a session replaces the tracks, MIDI channel routes, sequences, and
-master-effects chain. The previous sequencer stops before tracks are replaced,
+Loading a session replaces the tracks, audio inputs, direct outputs, MIDI channel routes,
+sequences, and master-effects chain. The previous sequencer stops before tracks are replaced,
 and effects whose saved settings cannot be restored are left out. A reported
 track or effect restore error leaves the automatic checkpoint unchanged; you
 can still save the recovered set under a different name.
@@ -45,10 +45,12 @@ Saved/restored session state includes:
 - MIDI channel routing
 - BPM, timing-source selection and Ableton Link enabled state (not live position/transport)
 - Sequencer banks and links
-- Master and headphone endpoints with their local channel pairs; MIDI connections,
-  including the BeatStep Pro target or explicit disabled state and Xone:K2 control and LED ports
+- Per-track hardware inputs for compatible VCV or Pd source plugins
+- Master, headphone and per-track direct outputs with their local channel pairs
+- MIDI connections, including the BeatStep Pro target or explicit disabled state
+  and Xone:K2 control and LED ports
 
-Sessions use only format **4**: each Cardinal/VCV or plugdata/Pd instrument, track
+Sessions use only format **6**: each Cardinal/VCV or plugdata/Pd instrument, track
 insert, and master effect stores a base64-encoded native state chunk. This preserves plugin-owned
 settings, including settings not exposed as parameters, without replaying MIDI
 helpers or action controls.
@@ -64,8 +66,8 @@ Decks instead store an explicit `deck` payload containing the full ordered
 `tracks` list (stable ID, absolute audio path and title), playlist identity,
 committed stable `track_id`, and `song_states` keyed by song ID. Every song's
 state contains position and cue in source seconds, play/pause, manual speed,
-sync, phase correction in beats, and the song's grid choice. Format 4 sessions
-without `grid_octave` use Auto (0); 1 selects ×2 and −1 selects ×½. Without
+sync, phase correction in beats, and the song's grid choice. Sessions without
+`grid_octave` use Auto (0); 1 selects ×2 and −1 selects ×½. Without
 `pitch_base`, manual pitch is relative to original speed (1). After a pitch
 takeover the saved base preserves the matched speed, even outside the pitch
 fader's range. Active-song fields are also recorded at the top level.
@@ -84,10 +86,13 @@ Deck sessions require an embedded playlist; external bank manifests are not
 restored. Missing audio or song IDs are reported per track; unaffected tracks
 continue restoring. A pending selection is never persisted in place of the committed track.
 
-
-Format 4 stores audio routes by endpoint and local channel pair. Mixer
-instruments are under `tracks` and sequencer destinations under
-`sequences[].linked_track`. Older, unknown, missing, or non-integer session
+Audio routes store an endpoint name, host API and ordered left/right channels.
+`connections.track_inputs` and `connections.direct_outputs` each map track
+numbers (`"1"` through `"16"`) to preferred routes, even for empty tracks or
+disconnected devices. Unassigned tracks are omitted from each map. An input
+assignment stays saved even if the current source cannot accept it.
+Mixer instruments are under `tracks` and sequencer
+destinations under `sequences[].linked_track`. Older, unknown, missing, or non-integer session
 versions are rejected before changing live state. Session formats have no
 backward-compatibility guarantee: future changes may require recreating sessions.
 
@@ -116,10 +121,11 @@ The control process flushes the new JSON before atomically replacing the old
 session file. A failed native owner or state capture leaves the last good
 session in place.
 
-Startup restores saved MIDI connections and reopens the saved audio output.
-Explicit startup device flags override saved connections; `--no-restore` skips
-saved connections, while an explicit `--output` still starts audio.
-Interactive `load` also reconnects/starts the saved audio output after restoration.
+Startup and interactive `load` reconnect MIDI and restore saved audio inputs and outputs.
+`--output` overrides only the master. If it overlaps a saved cue or direct
+output on the same device, the master takes priority and the conflicting
+route stays pending. `--no-restore` ignores all saved routes; an explicit
+`--output` still starts the master.
 
 An interrupted or failed startup retires native owners without saving; the
 original session file remains unchanged. Native owners ignore

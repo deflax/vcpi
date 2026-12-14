@@ -195,7 +195,7 @@ selector and replace `Your output device` in the examples:
 ```text
 track 1 vcv default
 set 1 .midi_in 1
-audio master "Your output device" 1 2
+set master .out "Your output device" 1 2
 ```
 
 Or use the included plugdata patch; no plugin-path environment setting is needed:
@@ -203,7 +203,7 @@ Or use the included plugdata patch; no plugin-path environment setting is needed
 ```text
 track 1 pd sine
 set 1 .midi_in 1
-audio master "Your output device" 1 2
+set master .out "Your output device" 1 2
 note 1 60 --velocity 100 --duration-ms 500
 ```
 

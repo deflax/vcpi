@@ -12,7 +12,7 @@ start/stop. Create up to sixteen ordinary mixer tracks:
 track 1 deck "/music/Live Set" --name Deck-A
 track 2 deck /music/other.mp3 --name Deck-B
 tempo 120
-audio master "Your output device" 1 2
+set master .out "Your output device" 1 2
 set 1 play true
 set 2 play true
 ```

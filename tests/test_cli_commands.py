@@ -9,11 +9,13 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from vcpi.audio.outputs import OutputRouting
+from vcpi.audio.routes import AudioRoute
 from vcpi.audio_state import PluginSnapshot
 from vcpi.commands.cli import HostCLI
 from vcpi.commands.context import parse_named_source, source_args
 from vcpi.link import LinkSync
-from vcpi.models import NUM_TRACKS, InstrumentTrack, ScreenPages
+from vcpi.models import NUM_TRACKS, InstrumentTrack, ScreenPages, TrackFocus
 from vcpi.presentation.banner import _build_startup_info
 from vcpi.sessions import persistence
 from vcpi.sessions.restore import RestoreResult
@@ -44,6 +46,7 @@ class CLICommandTests(unittest.TestCase):
         self.notes = []
         self.host = SimpleNamespace(
             engine=self.engine, link=LinkSync(),
+            outputs=OutputRouting(self.engine, TrackFocus()),
             midi=SimpleNamespace(inputs=[], midimix=SimpleNamespace(refresh_leds=Mock())),
             send_note=lambda *event: self.notes.append(event))
         self.host.timeline = MusicalTimeline(self.host.link)
@@ -163,10 +166,57 @@ class CLICommandTests(unittest.TestCase):
                 _, text = self.execute(f"get {target} .gain")
                 self.assertIn("  .gain = 0.25", text)
         _, text = self.execute("get master")
-        self.assertEqual(text.splitlines(), ["Mixer:", "  .gain = 0.25  (range 0 .. 1)"])
+        self.assertIn("  .gain = 0.25  (range 0 .. 1)", text.splitlines())
+        self.assertIn("  .out = off", text.splitlines())
         for args in ("1", "threshold", "--controls"):
             with self.subTest(args=args):
                 self.assert_rejected(f"get master {args}")
+
+    def test_output_preferences_are_readable_without_a_source_or_live_device(self):
+        self.host.outputs.direct_preferences = {
+            0: AudioRoute("Studio", "ALSA", (2, 1)),
+            15: AudioRoute("User's USB", "ALSA", (11, 12)),
+        }
+        self.host.outputs.master_preference = "Not yet connected"
+        for target, expected in (("1", ["ALSA::Studio", "2", "1"]),
+                                 ("16", ["ALSA::User's USB", "11", "12"]),
+                                 ("master", ["Not yet connected", "1", "2"]),
+                                 ("cue", ["off"])):
+            with self.subTest(target=target):
+                _, text = self.execute(f"get {target} .out")
+                self.assertEqual(shlex.split(text), [".out", "=", *expected])
+        for args in ("off extra", "Studio 1", "Studio L R"):
+            self.assert_rejected(f"set 16 .out {args}")
+            self.assertIn("11 12", self.execute("get 16 .out")[1])
+        self.assertIn(".out = off", self.execute("set 16 .out off")[1])
+        self.assertIn(".out = off", self.execute("get 16 .out")[1])
+        self.assertIn("ALSA::Studio 2 1", self.execute("get 1 .out")[1])
+
+    def test_invalid_input_commands_preserve_disconnected_track_assignment(self):
+        self.host.outputs.input_preferences = {15: AudioRoute("User's USB", "ALSA", (8, 7))}
+        for command in ("get master .in", "get cue .in", "set master .in off", "set cue .in off",
+                        "set 0 .in off", "set 17 .in off", "get 16 .in off", "set 16 .in",
+                        "set 16 .in off extra", "set 16 .in USB 1", "set 16 .in USB L R",
+                        "set 16 .in USB 1 2 extra"):
+            with self.subTest(command=command):
+                self.assert_rejected(command)
+                self.assertEqual(shlex.split(self.execute("get 16 .in")[1]),
+                                 [".in", "=", "ALSA::User's USB", "8", "7"])
+
+    def test_cue_listing_keeps_preferred_output_and_controls_when_disconnected(self):
+        self.host.outputs.cue.restore_settings(level=0.25, mix=0.75, armed=True,
+                                               route=AudioRoute("Phones", "ALSA", (4, 3)))
+        _, listing = self.execute("get cue")
+        for name, value in ((".out", "ALSA::Phones 4 3"), (".enabled", "off"),
+                            (".level", "0.25"), (".mix", "0.75")):
+            with self.subTest(name=name):
+                _, line = self.execute(f"get cue {name}")
+                self.assertIn(f"{name} = {value}", line)
+                self.assertIn(line, listing)
+        for command in ("set cue .enabled on", "set cue .level 0.1", "set cue .mix 0",
+                        "get cue .gain", "set 1 .enabled on", "set master .mix 0.2"):
+            self.assert_rejected(command)
+        self.assertEqual(listing, self.execute("get cue --all")[1])
 
     def test_master_gain_reports_applied_value_not_request(self):
         apply = self.engine.set_master_gain
@@ -284,11 +334,12 @@ class CLICommandTests(unittest.TestCase):
     def test_fixed_arity_commands_reject_trailing_words_before_host_access(self):
         commands = (
             "status extra", "quit extra", "exit extra",
-            "shutdown extra", "audio master stop extra", "audio input extra", "audio output extra",
-            "audio cue Output", "audio cue Output With Spaces 1 2", "audio cue on extra",
-            "audio cue stop extra", "audio cue level", "audio cue level 0.2 extra",
-            "audio cue mix", "audio cue mix 0.5 extra",
-            'audio master "USB Audio" 1 2 extra', "midi input extra", "midi output extra",
+            "shutdown extra", "audio master stop", "audio input extra", "audio output extra",
+            "audio cue", "audio cue on", "set cue .out Output", "set cue .out Output With Spaces 1 2",
+            "set cue .enabled on extra", "set cue .out off extra", "set cue .level",
+            "set cue .level 0.2 extra", "set cue .mix", "set cue .mix 0.5 extra",
+            'set master .out "USB Audio" 1 2 extra', "set 16 .out Output 1",
+            "get 1 .out off", "get cue .enabled extra", "midi input extra", "midi output extra",
             "midi generic Keyboard extra", "midi generic stop Keyboard extra",
             "midi beatstep BeatStep extra", "midi beatstep stop extra",
             "midi midimix input Controller extra", "midi midimix input stop extra",

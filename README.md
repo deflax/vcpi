@@ -48,7 +48,7 @@ these commands at the `vcpi>` prompt to hear a bundled patch:
 ```text
 track 1 pd sine
 audio output
-audio master "Your output device" 1 2
+set master .out "Your output device" 1 2
 note 1 60 --velocity 100 --duration-ms 500
 ```
 

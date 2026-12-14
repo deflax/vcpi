@@ -21,6 +21,7 @@ from vcpi.link import LinkSync, validate_bpm
 from vcpi.main import _boot_host, _build_parser, _cmd_serve
 from vcpi.models import InstrumentTrack
 from vcpi.presentation.screen_state import DecksState, TrackState, screen_state
+from vcpi.sessions.snapshot import SESSION_VERSION
 
 
 def route_data(name, channels=(1, 2)):
@@ -139,7 +140,7 @@ class StartupTests(unittest.TestCase):
         MidiHardware.opened = []
 
     def session(self, **fields):
-        self.path.write_text(json.dumps({"version": 4, **fields}))
+        self.path.write_text(json.dumps({"version": SESSION_VERSION, **fields}))
 
     def boot(self, *options):
         args = self.parser.parse_args(["serve", "--session", str(self.path), *options])
@@ -453,6 +454,67 @@ class StartupTests(unittest.TestCase):
             host.outputs.retry_pending()
         self.assertEqual(host.engine.opened_outputs, ["Studio Output"])
 
+    def test_empty_track_inputs_round_trip_and_clear_independently(self):
+        host = self.boot("--no-restore")
+        host.engine.audio_devices[1]["max_input_channels"] = 8
+        output = io.StringIO()
+        cli = HostCLI(host, stdout=output, owns_host=False)
+        cli.onecmd('set 1 .in "Studio Output" 1 2')
+        cli.onecmd('set 16 .in "Studio Output" 8 7')
+        self.assertNotIn("Error:", output.getvalue())
+        host.save_session()
+        saved = json.loads(self.path.read_text())["connections"]
+        self.assertEqual(saved["track_inputs"], {
+            "1": route_data("Studio Output"), "16": route_data("Studio Output", (8, 7)),
+        })
+        self.assertEqual(saved["direct_outputs"], {})
+
+        restored = self.boot()
+        output = io.StringIO()
+        cli = HostCLI(restored, stdout=output, owns_host=False)
+        cli.onecmd("get 16 --all")
+        self.assertIn(".in = 'Test::Studio Output' 8 7", output.getvalue())
+        cli.onecmd("set 16 .in off")
+        restored.save_session()
+        self.assertEqual(json.loads(self.path.read_text())["connections"]["track_inputs"],
+                         {"1": route_data("Studio Output")})
+        self.session(connections={})
+        restored.restore_session()
+        self.assertEqual(restored.outputs.input_preferences, {})
+
+    def test_failed_load_keeps_previous_direct_preferences(self):
+        saved = {"1": route_data("Missing", (8, 7)), "16": route_data("Missing", (11, 12))}
+        inputs = {"2": route_data("Missing", (2, 1))}
+        self.session(connections={"direct_outputs": saved, "track_inputs": inputs})
+        with self.assertLogs("vcpi.sessions.persistence", "WARNING"):
+            host = self.boot()
+        self.session(connections={"direct_outputs": {"4": route_data("Built-in")}}, routing={"1": 1})
+        with patch.object(host, "route", side_effect=RuntimeError("MIDI unavailable")), \
+                self.assertRaisesRegex(RuntimeError, "MIDI unavailable"):
+            host.restore_session()
+        self.assertEqual(host.outputs.direct_preferences, {
+            0: AudioRoute("Missing", "Test", (8, 7)), 15: AudioRoute("Missing", "Test", (11, 12)),
+        })
+        recovered = self.path.with_name("recovered.json")
+        host.save_session(str(recovered))
+        connections = json.loads(recovered.read_text())["connections"]
+        self.assertEqual(connections["direct_outputs"], saved)
+        self.assertEqual(connections["track_inputs"], inputs)
+
+    def test_override_conflict_keeps_direct_route_pending_across_restart(self):
+        direct = AudioRoute("Built-in", "Test", (3, 2))
+        self.session(connections={"audio_output": route_data("Studio Output"),
+                                  "direct_outputs": {"5": direct.saved()}})
+        with self.assertLogs("vcpi.main", "WARNING"):
+            host = self.boot("--output", "Built-in")
+        self.assertEqual(host.outputs.master_name, "Built-in")
+        self.assertEqual(host.outputs.direct_preferences, {4: direct})
+        host.shutdown()
+        with self.assertLogs("vcpi.sessions.persistence", "WARNING"):
+            restored = self.boot()
+        self.assertEqual(restored.outputs.master_name, "Built-in")
+        self.assertEqual(restored.outputs.direct_preferences, {4: direct})
+
     def test_stopping_master_during_scan_cancels_pending_open(self):
         self.session(connections={"audio_output": route_data("Studio Output")})
         with patch.object(DeviceEngine, "outputs", ("Built-in",)), \
@@ -507,13 +569,19 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), original)
 
     def test_periodic_scan_respects_a_session_loaded_without_audio(self):
-        self.session(connections={"audio_output": route_data("Studio Output")})
+        direct = AudioRoute("Studio Output", "Test", (4, 3))
+        self.session(connections={"audio_output": route_data("Studio Output"),
+                                  "direct_outputs": {"16": direct.saved()}})
         host = self.boot("--no-restore")
         host.restore_session(start_audio=False)
         with patch("vcpi.audio.outputs.cue_audio._probe_devices", return_value=host.engine.audio_devices) as probe:
             host.outputs.retry_pending()
         probe.assert_not_called()
         self.assertEqual(host.engine.opened_outputs, [])
+        self.assertEqual(host.outputs.direct_preferences, {15: direct})
+        self.session(tracks=[])
+        host.restore_session(start_audio=False)
+        self.assertEqual(host.outputs.direct_preferences, {})
 
     def test_explicit_settings_override_without_opening_saved_devices(self):
         self.session(bpm=93, link_enabled=True, connections={
@@ -804,7 +872,7 @@ class StartupTests(unittest.TestCase):
         host = self.boot()
         host.outputs.start_master("Built-in")
         named = self.path.with_name("named.json")
-        named.write_text(json.dumps({"version": 4, "routing": {"1": 1}}))
+        named.write_text(json.dumps({"version": SESSION_VERSION, "routing": {"1": 1}}))
         with patch.object(host, "route", side_effect=RuntimeError("MIDI routing unavailable")):
             with self.assertRaisesRegex(RuntimeError, "MIDI routing unavailable"):
                 host.restore_session(str(named))
@@ -815,10 +883,10 @@ class StartupTests(unittest.TestCase):
     def test_failed_named_application_does_not_leave_bare_save_target(self):
         host = self.boot("--no-restore")
         previous = self.path.with_name("previous.json")
-        previous.write_text(json.dumps({"version": 4, "master_gain": 0.6}))
+        previous.write_text(json.dumps({"version": SESSION_VERSION, "master_gain": 0.6}))
         original = previous.read_bytes()
         incoming = self.path.with_name("incoming.json")
-        incoming.write_text(json.dumps({"version": 4, "master_gain": 0.2, "routing": {"1": 1}}))
+        incoming.write_text(json.dumps({"version": SESSION_VERSION, "master_gain": 0.2, "routing": {"1": 1}}))
         invalid = self.path.with_name("invalid.json")
         invalid.write_text(json.dumps({"version": 0}))
         stream = io.StringIO()
@@ -848,7 +916,7 @@ class StartupTests(unittest.TestCase):
 
         fresh = self.boot("--no-restore")
         fresh.shutdown()
-        self.assertEqual(json.loads(self.path.read_text())["version"], 4)
+        self.assertEqual(json.loads(self.path.read_text())["version"], SESSION_VERSION)
 
     def test_refused_socket_does_not_replace_checkpoint_on_no_restore(self):
         self.session(master_gain=0.25)
@@ -872,16 +940,22 @@ class StartupTests(unittest.TestCase):
 
     def test_no_restore_uses_defaults_and_explicit_flags(self):
         self.session(bpm=81, link_enabled=True, master_gain=0.1,
-                     connections={"audio_output": route_data("Studio Output")})
+                     connections={"audio_output": route_data("Studio Output"),
+                                  "track_inputs": {"1": route_data("Studio Input", (2, 1))},
+                                  "direct_outputs": {"1": route_data("Studio Output", (3, 4))}})
         host = self.boot("--no-restore")
         self.assertEqual(host.link.bpm, 120)
         self.assertFalse(host.link.enabled)
         self.assertIsNone(host.outputs.preferred_master_route)
+        self.assertEqual(host.outputs.direct_preferences, {})
+        self.assertEqual(host.outputs.input_preferences, {})
         self.assertEqual(host.engine.opened_outputs, [])
         explicit = self.boot("--no-restore", "--bpm", "142", "--link", "--output", "Built-in")
         self.assertTrue(explicit.link.enabled)
         self.assertEqual(explicit.link.bpm, 142)
         self.assertTrue(explicit.engine.running)
+        self.assertEqual(explicit.outputs.direct_preferences, {})
+        self.assertEqual(explicit.outputs.input_preferences, {})
         self.assertEqual(explicit.engine.opened_outputs, ["Built-in"])
     def test_clock_source_persists_but_transport_position_does_not(self):
         host = self.boot("--no-restore", "--clock-source", "internal")

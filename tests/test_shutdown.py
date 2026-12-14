@@ -24,6 +24,7 @@ from vcpi.main import _boot_host
 from vcpi.midi import MidiInPort
 from vcpi.server import VcpiServer, _CommandRequest, run_server
 from vcpi.presentation.screen_web import WebDisplay
+from vcpi.sessions.snapshot import SESSION_VERSION
 
 
 class _ControlEngine(AudioEngine):
@@ -175,7 +176,7 @@ class HostShutdownTests(unittest.TestCase):
     def test_shutdown_without_save_preserves_file_and_closes_resources(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "session.json"
-            original = b'{"version": 4, "master_gain": 0.75}\n'
+            original = json.dumps({"version": SESSION_VERSION, "master_gain": 0.75}).encode()
             path.write_bytes(original)
             host = self._host(path)
             host.engine.snapshot_error = RuntimeError("native owner unavailable")
@@ -287,7 +288,7 @@ class HostShutdownTests(unittest.TestCase):
     def test_save_failure_still_closes_resources_and_preserves_error(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "session.json"
-            original = b'{"version": 4}\n'
+            original = json.dumps({"version": SESSION_VERSION}).encode()
             path.write_bytes(original)
             host = self._host(path)
             failure = RuntimeError("native snapshot failed")
@@ -339,7 +340,7 @@ class HostShutdownTests(unittest.TestCase):
     def test_audio_save_error_is_not_ignored_without_terminal_owner_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "session.json"
-            original = b'{"version": 4}\n'
+            original = json.dumps({"version": SESSION_VERSION}).encode()
             path.write_bytes(original)
             host = self._host(path)
             failure = AudioProcessError("audio control channel is busy")
@@ -360,10 +361,10 @@ class HostShutdownTests(unittest.TestCase):
                     cleanup_error=type(cleanup_error).__name__,
                 ), tempfile.TemporaryDirectory() as directory:
                     path = Path(directory) / "session.json"
-                    original = (
-                        b'{\n  "version": 4, "bpm": 91.0, "master_gain": 0.75,\n'
-                        b'  "tracks": [null], "routing": {"1": 1}\n}\n'
-                    )
+                    original = json.dumps({
+                        "version": SESSION_VERSION, "bpm": 91.0, "master_gain": 0.75,
+                        "tracks": [None], "routing": {"1": 1},
+                    }, indent=2).encode()
                     path.write_bytes(original)
                     hosts = []
                     test = self

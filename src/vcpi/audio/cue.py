@@ -37,42 +37,52 @@ class CueStatus:
 DEFAULT_CUE_STATUS = CueStatus()
 
 
-def _parent_watch(path):
+def _parent_watch(paths):
     # Independent of the stream: a wedged driver must not orphan the cue when
     # the daemon dies. The spawn parent sentinel also works off the main thread.
     parent = mp.parent_process()
     assert parent is not None
     parent.join()
     try:
-        Path(path).unlink(missing_ok=True)
-        try:
-            Path(path).parent.rmdir()
-        except FileNotFoundError:
-            pass
+        for path in paths:
+            Path(path).unlink(missing_ok=True)
+        for directory in {Path(path).parent for path in paths}:
+            try:
+                directory.rmdir()
+            except OSError:
+                pass  # Another device may still own buffers in this directory.
     finally:
         os._exit(1)
 
 
-def _cue_child(path, rate, frames, route, reports, stop, destination):
+def _cue_child(path, rate, frames, route, reports, stop, destination, capture=()):
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    threading.Thread(target=_parent_watch, args=(path,), daemon=True).start()
+    paths = (path,) if isinstance(path, str) else tuple(item[0] for item in path)
+    capture_paths = tuple(item[0] for item in capture)
+    threading.Thread(target=_parent_watch, args=(paths + capture_paths,), daemon=True).start()
     try:
         with native_output("cue", destination):
             from .backend import require_native
 
             native = require_native()
-            buffer = native.CueBuffer(path, frames, False)
-            # Both owners now have a mapping; even SIGKILL leaves no temp file.
-            Path(path).unlink(missing_ok=True)
-            output = native.CueOutput(buffer, rate, frames)
+            output = None
             try:
-                output.start(-1, route.name, route.channels, route.hostapi_name)
+                if isinstance(path, str):
+                    output = native.CueOutput(native.CueBuffer(path, frames, False), rate, frames)
+                    output.start(-1, route.name, route.channels, route.hostapi_name)
+                else:
+                    buses = [(native.CueBuffer(item, frames, False), pair) for item, pair in path]
+                    inputs = [(native.CueBuffer(item, frames, False), pair) for item, pair in capture]
+                    output = native.MultiOutput(buses, rate, frames, inputs)
+                    output.start(-1, route.name, route.hostapi_name)
+                for item in paths:
+                    Path(item).unlink(missing_ok=True)
                 previous = 0
                 announced = False
                 while True:
                     stats = output.stats()
                     if not stats['active']:
-                        raise RuntimeError("cue device disconnected or stream stopped")
+                        raise RuntimeError(f"{route.name}: device disconnected or stream stopped")
                     if not announced:
                         reports.send_bytes(b'\0' + str(stats['block_period_ms']).encode('ascii'))
                         announced = True
@@ -85,7 +95,8 @@ def _cue_child(path, rate, frames, route, reports, stop, destination):
                 # Report before attempting any potentially slow native teardown.
                 _report_error(reports, error)
             finally:
-                output.stop()
+                if output is not None:
+                    output.stop()
     except Exception as error:
         _report_error(reports, error)
     finally:
@@ -155,12 +166,13 @@ def _probe_devices():
 class _CueProcess:
     """A lifeline and a one-way pipe carrying bounded progress/error reports."""
 
-    def __init__(self, path, rate, frames, route):
+    def __init__(self, path, rate, frames, route, capture=()):
         ctx = mp.get_context('spawn')
         self.reports, writer = ctx.Pipe(duplex=False)
         reader, self.stop = ctx.Pipe(duplex=False)
-        self.process = ctx.Process(target=_cue_child, name='vcpi-cue-output', args=(
-            path, rate, frames, route, writer, reader, _SpawnFd()))
+        args = (path, rate, frames, route, writer, reader, _SpawnFd())
+        self.process = ctx.Process(target=_cue_child, name='vcpi-device-io',
+                                   args=(*args, capture) if capture else args)
         try:
             self.process.start()
         finally:

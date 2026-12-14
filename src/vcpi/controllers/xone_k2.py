@@ -711,7 +711,7 @@ class XoneK2Controller:
              tap_available, "tap on the beat; LED follows shared clock")
         cue = self._cue.snapshot() if self._cue is not None else None
         cue_open = cue is not None and cue.route is not None
-        cue_available = available if cue_open else ("unavailable", "open audio cue first")
+        cue_available = available if cue_open else ("unavailable", "set cue .out first")
         bind("Grid Phones Shift", f"Note {PHONES_SHIFT}", "Shift lower encoders",
              shift == PHONES_SHIFT, None, mode="tap to latch; hold to shift")
         bind("Left lower encoder + Phones Shift", f"CC {PHASE_CC}", "Headphone volume",

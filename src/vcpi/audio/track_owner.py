@@ -151,6 +151,18 @@ def _execute(owner, index, operation, arguments):
     budget = None
     if operation == "set_log_level":
         return {"ok": True, "result": set_log_level(**arguments), "updates": []}
+    if operation == "attach_input":
+        from .backend import require_native
+
+        path = arguments.pop("path")
+        if arguments or not (path is None or isinstance(path, str)):
+            raise TypeError("attach_input takes a path string or None")
+        track = owner.engine.tracks[index]
+        reader = None
+        if path is not None and track.source_type in {"vcv", "pd"} and track.plugin.input_channels:
+            reader = require_native().CueBuffer(path, owner.buffer_size, False)
+        owner.engine.runner.attach_input(reader)
+        return {"ok": True, "result": None, "updates": []}
     if operation == "set_parameter":
         result = owner.engine.set_parameter(track_index=index, **arguments)
     elif operation == "set_parameters":

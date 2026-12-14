@@ -440,8 +440,9 @@ class PluginHost:
             del effects[effect_index]
             self.engine.set_effects(effects, track_index)
 
-    def start_audio(self, output_device=None, master_channels=(1, 2), cue_channels=None):
-        self.engine.start(output_device, master_channels, cue_channels)
+    def start_audio(self, output_device=None, master_channels=(1, 2), cue_channels=None, direct_channels=None,
+                    capture_paths=()):
+        self.engine.start(output_device, master_channels, cue_channels, direct_channels, capture_paths)
 
     def stop_audio(self):
         self.engine.stop()

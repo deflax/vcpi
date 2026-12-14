@@ -2,11 +2,12 @@
 
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from vcpi.audio.routes import AudioRoute, directional_catalog, resolve_output
 from vcpi.host import VcpiCore
-from vcpi.models import NUM_TRACKS
+from vcpi.models import InstrumentTrack, NUM_TRACKS
 
 
 def endpoint(name, backend, index, outputs=4):
@@ -72,7 +73,9 @@ class RouteReplacementTests(unittest.TestCase):
         self.active = None
 
         def request(operation, **arguments):
-            if operation == 'start_audio':
+            if operation in ('start_audio', 'set_output_channels'):
+                if operation == 'set_output_channels':
+                    return
                 # The driver closes its previous stream before trying the new
                 # one: simply putting the old route back in the cache is wrong.
                 self.engine.running = False
@@ -81,8 +84,15 @@ class RouteReplacementTests(unittest.TestCase):
                 if name not in self.available:
                     raise ValueError(f'{name} unavailable')
                 self.engine.running = True
-                self.engine.output_channels = max(arguments['master_channels'])
+                pairs = [arguments['master_channels'], arguments['cue_channels'],
+                         *arguments.get('direct_channels', {}).values()]
+                self.engine.output_channels = max((max(pair) for pair in pairs if pair), default=2)
                 self.active = name
+            elif operation == 'stop_audio':
+                self.engine.running = False
+                self.active = None
+            elif operation in ('attach_output_buses', 'set_track_input'):
+                pass  # The device edge is simulated in this fixture.
             else:
                 self.fail(f'unexpected device operation: {operation}')
 
@@ -172,3 +182,82 @@ class RouteReplacementTests(unittest.TestCase):
         self.assertIsNone(self.active)
         self.assertIsNone(self.host.outputs.master_route)
         self.assertEqual(self.host.outputs.preferred_master_route, AudioRoute('USB', 'ALSA', (2, 1)))
+
+    def test_two_direct_pairs_survive_turning_off_hardware_master(self):
+        outputs = self.host.outputs
+        self.engine.audio_devices[0]['max_output_channels'] = 8
+        outputs.start_master('USB', (7, 8))
+        outputs.set_output(0, 'USB', (1, 2))
+        outputs.set_output(1, 'USB', (3, 4))
+        self.engine.request.reset_mock()
+        outputs.set_output('master', None)
+        self.engine.request.assert_called_once_with(
+            'set_output_channels', master_channels=None, cue_channels=None,
+            direct_channels={0: (1, 2), 1: (3, 4)})
+        self.assertIsNone(outputs.master_name)
+        self.assertTrue(outputs.direct_is_active(0))
+        self.assertTrue(outputs.direct_is_active(1))
+
+        with self.assertRaisesRegex(ValueError, 'overlap'):
+            outputs.set_output(1, 'USB', (2, 4))
+        self.assertEqual(outputs.output_preference(1).channels, (3, 4))
+        self.assertEqual(self.engine.request.call_count, 1)
+
+    def test_disconnected_secondary_master_does_not_restart_the_direct_clock(self):
+        outputs = self.host.outputs
+        self.available.add('DAC')
+        outputs.start_master('DAC')
+        self.engine.failure = None
+        with patch('vcpi.audio.outputs._DeviceSink') as worker_class:
+            worker = worker_class.return_value
+            worker.error = None
+            worker.capture_routes = {}
+
+            def open_sink(engine, directory, routes, paths):
+                worker.close.side_effect = directory.cleanup
+                return worker
+
+            worker_class.side_effect = open_sink
+            outputs.set_output(0, 'USB', (3, 4))
+            self.assertEqual(self.active, 'USB')
+            self.assertEqual(outputs.master_name, 'DAC')
+
+            worker.error = 'device disconnected'
+            self.engine.audio_devices = [endpoint('USB', 'ALSA', 5)]
+            self.engine.request.reset_mock()
+            with patch('vcpi.audio.cue._probe_devices', return_value=self.engine.audio_devices):
+                outputs.retry_pending()
+            worker.close.assert_called_once()
+            self.assertEqual(self.active, 'USB')
+            self.assertTrue(outputs.direct_is_active(0))
+            self.assertIsNone(outputs.master_name)
+            self.assertEqual(outputs.output_preference('master').name, 'DAC')
+            self.engine.request.assert_called_once_with('attach_output_buses', paths={})
+
+    def test_saved_input_waits_for_a_source_and_shares_its_playback_device(self):
+        outputs = self.host.outputs
+        self.engine.audio_devices[0]["max_input_channels"] = 12
+        self.engine.sample_rate = 44100
+        self.engine.buffer_size = 64
+        self.engine.failure = None
+        self.engine.request.reset_mock()
+        outputs.set_input(0, "USB", (12, 9))
+        self.assertIn("waiting for", outputs.input_status(0, running=True))
+        self.assertEqual(outputs.input_preference(0).channels, (12, 9))
+        self.engine.request.assert_not_called()
+
+        self.engine.tracks[0] = InstrumentTrack("Synth", "", SimpleNamespace(input_channels=2),
+                                                source_type="pd")
+        with patch("vcpi.audio.cue._probe_devices", return_value=self.engine.audio_devices):
+            outputs.retry_pending()
+        self.assertEqual(outputs.input_status(0, running=True), "feeding source plugin")
+        self.assertEqual([request.args[0] for request in self.engine.request.call_args_list],
+                         ["start_audio", "set_track_input"])
+        start, attach = self.engine.request.call_args_list
+        self.assertEqual(start.kwargs["output_device"], outputs.master_route.endpoint)
+        self.assertEqual(start.kwargs["capture_paths"], [(attach.kwargs["path"], (12, 9))])
+
+        outputs.set_input(0, None)
+        self.assertIsNone(outputs.input_preference(0))
+        self.assertEqual(outputs.master_name, "USB")
+        self.engine.request.assert_called_with("set_track_input", track_index=0, path=None)

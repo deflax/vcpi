@@ -84,10 +84,10 @@ def effect_chain(effects) -> str:
     return " -> ".join(map(plugin_name, effects)) or "no FX"
 
 
-def _track_status(track, solo, health, master_gain) -> tuple[str, str]:
+def _track_status(track, solo, health, master_gain, index) -> tuple[str, str]:
     if track is None:
         return "empty", "neutral"
-    blocked = list(track_blockers(track, solo, health, master_gain))
+    blocked = list(track_blockers(track, solo, health, master_gain, index=index))
     if blocked:
         return "; ".join(reason for reason, _ in blocked), blocked[0][1]
     return "eligible", "healthy"
@@ -153,6 +153,8 @@ def build_audio_snapshot(host) -> dict:
         ("Deadline misses", output["deadline_misses"]),
         ("Output peak", _value(output["output_peak"])),
     ]
+    if output.get("input_channels"):
+        rows.insert(3, ("Primary input channels", output["input_channels"]))
     if not diagnosis["tracks"]:
         rows.append(("Tracks", "No loaded tracks."))
     live = _section("audiolive", "Live audio diagnostics", columns, rows, parent="audio")
@@ -189,7 +191,8 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
     health = output_health(host)
     running, failure = health.stream.running, health.stream.failure
     solo = first_solo(tracks)
-    statuses = [_track_status(track, solo, health, master_gain) for track in tracks]
+    statuses = [_track_status(track, solo, health, master_gain, index)
+                for index, track in enumerate(tracks)]
     inputs = [ctrl.port_name for ctrl in host.midi.inputs]
     open_names = [name for name in inputs if name]
     midimix_input = host.midi.midimix.input_port_name
@@ -364,7 +367,8 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
         sections.append(section)
 
     audio_rows = [["Master output", output, master_state], ["Backend", backend, "cached configuration"],
-                  ["Stream", stream, "output only"], ["Master", f"{master_chain} -> gain {_value(master_gain)}", "gain zero" if master_gain == 0 else "track sum -> output"],
+                  ["Stream", stream, "full duplex" if getattr(engine, "input_channels", 0) else "output only"],
+                  ["Master", f"{master_chain} -> gain {_value(master_gain)}", "gain zero" if master_gain == 0 else "track sum -> output"],
                   ["Problems", failure or ("audio stopped" if not running else "none cached"), audio_state]]
     audio_states = [master_token, None, None, "warning" if master_gain == 0 else None, audio_token]
     cue = health.cue
@@ -394,7 +398,19 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
             cue_token = "warning"
     audio_rows.append(["Headphone cue", cue_device, cue_state])
     audio_states.append(cue_token)
-    audio_rows.append(["Scope", "cached owner health", "no live meters or external audio input"])
+    preferences = getattr(host.outputs, "direct_preferences", {}).copy()
+    errors = getattr(host.outputs, "direct_errors", {})
+    for index, preference in sorted(preferences.items()):
+        route = health.direct.get(index)
+        audio_rows.append([f"Track {index + 1} direct", format_audio_route(route or preference),
+                           "active; pre-EQ / fader" if route else errors.get(index, "waiting")])
+        audio_states.append("healthy" if route else "warning")
+    input_preferences = getattr(host.outputs, "input_preferences", {}).copy()
+    for index, preference in sorted(input_preferences.items()):
+        state = host.outputs.input_status(index, running=running)
+        audio_rows.append([f"Track {index + 1} input", format_audio_route(preference), state])
+        audio_states.append("healthy" if state == "feeding source plugin" else "warning")
+    audio_rows.append(["Scope", "cached owner health", "no live meters"])
     audio_states.append(None)
     sections.append(_section("audio", "Audio output", ["Field", "Value", "State"], audio_rows, states=audio_states))
 

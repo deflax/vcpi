@@ -67,6 +67,7 @@ class _OwnerRuntime:
         self._pending_toggles = []
         self._pending_parameter_logs = {}
         self._pending_deck_logs = {}
+        self._track_input_paths = {}
         self.master_snapshots = []
         self._last_track_health = 0.0
         self._last_output_realtime = None
@@ -537,6 +538,7 @@ class _OwnerRuntime:
             "audio_output_name": self.owner.audio_output_name,
             "audio_output_index": self.engine.output_index,
             "output_channels": self.engine.output_channels,
+            "input_channels": self.engine.input_channels,
         }
 
     def diagnose(self):
@@ -742,7 +744,8 @@ class _OwnerRuntime:
 
     def execute(self, operation, arguments):
         if operation in LIFECYCLE_OPERATIONS or operation in {
-            "start_audio", "stop_audio", "set_output_channels", "load_plugin_state",
+            "start_audio", "stop_audio", "set_output_channels", "attach_output_buses", "load_plugin_state",
+            "set_track_input",
         }:
             # Preserve evidence of stop/restart or replace/restore between samples.
             self.engine.benchmark_revision += 1
@@ -768,6 +771,9 @@ class _OwnerRuntime:
                 staged.track.midi_channels = {
                     channel for channel, target in self.engine.channel_map.items()
                     if target == index}
+                if path := self._track_input_paths.get(index):
+                    if staged.track.source_type in ("vcv", "pd") and staged.track.plugin.input_channels:
+                        staged.request("attach_input", path=path, wait_hook=self.service_wait)
                 # The last worker wait may have queued mixer edits. Apply them
                 # before freezing the exact reply (including all other decks'
                 # song maps, the result, generation, epoch and update serial).
@@ -849,6 +855,21 @@ class _OwnerRuntime:
             result = self.engine.set_output_channels(**arguments)
         elif operation == "attach_cue":
             result = self.engine.attach_cue(**arguments)
+        elif operation == "attach_output_buses":
+            result = self.engine.attach_output_buses(**arguments)
+        elif operation == "set_track_input":
+            index, path = arguments["track_index"], arguments["path"]
+            if type(index) is not int or not 0 <= index < NUM_TRACKS:
+                raise ValueError("invalid track index")
+            track = self.engine.tracks[index]
+            if (track is not None and not track.worker_failure and track.source_type in ("vcv", "pd")
+                    and track.plugin.input_channels):
+                self.track_request(index, "attach_input", path=path)
+            if path is None:
+                self._track_input_paths.pop(index, None)
+            else:
+                self._track_input_paths[index] = path
+            result = None
         elif operation == "set_parameter":
             index = arguments.get("track_index")
             if index is None:

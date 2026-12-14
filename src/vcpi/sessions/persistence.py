@@ -10,6 +10,7 @@ Saved state includes:
     no derived analysis, transient nudge or VST chunk
   - Shared track focus (one-based)
   - Master gain
+  - Preferred direct outputs by track, including unoccupied tracks
   - Headphone cue device, arm state, level and cue/master mix
   - MIDI channel -> track routing
   - Shared timeline BPM and source selection, Link enabled state

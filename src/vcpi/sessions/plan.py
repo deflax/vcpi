@@ -10,6 +10,8 @@ from vcpi.models import NUM_TRACKS
 
 from .snapshot import SESSION_VERSION
 
+_TRACK_INDICES = {str(index + 1): index for index in range(NUM_TRACKS)}
+
 
 @dataclass(frozen=True)
 class RestorePlan:
@@ -20,6 +22,8 @@ class RestorePlan:
     master_gain: float | None
     master: AudioRoute | str | None
     keep_master: bool
+    direct_outputs: dict[int, AudioRoute]
+    track_inputs: dict[int, AudioRoute]
     cue: AudioRoute | None
     cue_armed: bool
     cue_level: float
@@ -57,6 +61,19 @@ def _route(value, field):
         return AudioRoute.from_saved(value)
     except ValueError as exc:
         raise ValueError(f"{field}: {exc}") from exc
+
+
+def _track_routes(connections, name):
+    field = f"connections.{name}"
+    routes = {}
+    for track, value in _object(connections.get(name, {}), field).items():
+        if track not in _TRACK_INDICES:
+            raise ValueError(f"{field}: invalid track {track!r}; expected 1 to {NUM_TRACKS}")
+        route = _route(value, f"{field}.{track}")
+        if route is None:
+            raise ValueError(f"{field}.{track} requires an audio route")
+        routes[_TRACK_INDICES[track]] = route
+    return routes
 
 
 def parse_session(data, skip_settings=()) -> RestorePlan:
@@ -141,6 +158,10 @@ def parse_session(data, skip_settings=()) -> RestorePlan:
         else:
             master = _route(output, "connections.audio_output")
 
+    direct_outputs = _track_routes(connections, "direct_outputs")
+    track_inputs = _track_routes(connections, "track_inputs")
+
     return RestorePlan(focus - 1, bpm, clock_source, link_enabled, master_gain,
-                       master, keep_master, cue_device, cue_armed, cue_level, cue_mix,
+                       master, keep_master, direct_outputs, track_inputs,
+                       cue_device, cue_armed, cue_level, cue_mix,
                        tracks, master_effects, routing, sequences, connections, skip_settings)

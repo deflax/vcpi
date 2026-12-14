@@ -21,6 +21,7 @@ from build_native import native_build_directory
 from vcpi.audio.backend import require_native
 from vcpi.audio_state import capture_plugin
 from vcpi.audio.plugin_host import NativePlugin
+from vcpi.audio.track_client import TrackWorker
 from vcpi.deck_bank import make_catalog
 
 
@@ -65,6 +66,71 @@ class NativeVST3RejectionTests(unittest.TestCase):
 
     def effect(self, frames):
         return self.native.Plugin(str(self.bundle), 48000, frames, "effect")
+
+    def test_patch_capture_never_bypasses_the_source_into_inserts_or_outputs(self):
+        frames = 70  # This fixture's insert adds 0.25 to the source's output.
+        worker = TrackWorker(48000, frames, 0, "restore_patch", {
+            "path": str(self.bundle), "source_type": "pd"})
+        self.addCleanup(worker.shutdown)
+        self.assertEqual(worker.track.plugin.input_channels, 2)
+        path = str(self.root / "capture.mmap")
+        writer = self.native.CueBuffer(path, frames, True)
+        device = self.native.MultiOutput([], 48000, frames, [(writer, (1, 2))])
+        worker.request("attach_input", path=path)
+        engine = self.native.Engine(48000, frames)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, worker.transport)
+        engine.set_cue(0, 1, 0)
+        captured = np.full((frames, 2), (0.125, -0.5), dtype=np.float32)
+        for _ in range(2):
+            device.capture_block(captured)
+
+        def render(expected):
+            device.capture_block(captured)
+            audio = engine.render_block((1, 2), (3, 4), direct_channels={0: (5, 6)})
+            for first in (0, 2, 4):
+                np.testing.assert_array_equal(audio[:, first:first + 2], expected)
+
+        # Each control barriers the preceding request. The mixer receives
+        # that completed block on the next render, not the current one.
+        render(0)
+        worker.request("set_parameter", name="boost", value=True)
+        render(0)  # Successful process call with unwritten outputs.
+        worker.request("load_effect", path=str(self.bundle))
+        render(captured)  # Explicit source pass-through.
+        worker.request("set_parameter", name="boost", value=False)
+        render(captured + 0.25)
+        worker.request("set_parameter", name="boost", value=True)
+        render(0.25)  # No stale or dry input at the insert.
+        worker.request("attach_input", path=None)
+        render(captured + 0.25)
+        worker.request("set_parameter", name="boost", value=True)
+        render(0.25)  # Detached even though the device is still capturing.
+
+    def test_deck_with_an_insert_is_not_a_capture_source(self):
+        frames = 70
+        path = self.root / "paused.wav"
+        with wave.open(str(path), "wb") as stream:
+            stream.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+            stream.writeframes(bytes(96000))
+        catalog = make_catalog("track", [{"id": "test", "path": str(path)}],
+                               sync=False, sync_filter=False, play=False)
+        worker = TrackWorker(48000, frames, 0, "load_deck", {"catalog": catalog})
+        self.addCleanup(worker.shutdown)
+        self.assertEqual(worker.track.plugin.input_channels, 0)
+        worker.request("load_effect", path=str(self.bundle))
+        ring_path = str(self.root / "deck-capture.mmap")
+        ring = self.native.CueBuffer(ring_path, frames, True)
+        device = self.native.MultiOutput([], 48000, frames, [(ring, (1, 2))])
+        for _ in range(3):
+            device.capture_block(np.full((frames, 2), 0.5, dtype=np.float32))
+        worker.request("attach_input", path=ring_path)
+        engine = self.native.Engine(48000, frames)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, worker.transport)
+        engine.render_block()
+        worker.request("attach_input", path=None)
+        np.testing.assert_array_equal(engine.render_block(), 0.25)
 
     def test_setup_activation_and_warmup_rejections_leave_no_active_component(self):
         for frames, stage in ((61, "setupProcessing"), (62, "setActive"), (63, "setProcessing"),

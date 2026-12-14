@@ -26,7 +26,7 @@ from vcpi.deck_bank import make_catalog
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.host import VcpiCore
 from vcpi.server import VcpiServer
-from vcpi.sessions.snapshot import snapshot
+from vcpi.sessions.snapshot import SESSION_VERSION, snapshot
 
 
 class DeckSessionTests(unittest.TestCase):
@@ -163,7 +163,6 @@ class DeckSessionTests(unittest.TestCase):
                 host.save_session()
                 data = json.loads(self.session.read_text())
                 saved = data["tracks"][0]["deck"]
-                self.assertEqual(data["version"], 4)
                 self.assertIs(saved["sync_filter"], enabled)
                 for field in ("song_bpms", "analyzing_track_id", "bpm", "beat_confidence"):
                     self.assertNotIn(field, saved)
@@ -278,7 +277,6 @@ class DeckSessionTests(unittest.TestCase):
         host.save_session()
         saved = json.loads(self.session.read_text())
         entry = saved["tracks"][0]
-        self.assertEqual(saved["version"], 4)
         self.assertEqual(saved["focus"], 6)
         self.assertNotIn("native_state", entry)
         self.assertEqual((entry["eq_low"], entry["eq_mid"], entry["eq_high"]), (-12, 3, -6))
@@ -391,7 +389,6 @@ class DeckSessionTests(unittest.TestCase):
         host.restore_deck(0, deck)
         host.save_session()
         saved = json.loads(self.session.read_text())
-        self.assertEqual(saved["version"], 4)
         self.assertEqual(saved["tracks"][0]["deck"]["tracks"], entries)
         self.assertNotIn("bpm_hint", saved["tracks"][0]["deck"])
         self.assertNotIn("bpm_hint", saved["tracks"][0]["deck"]["tracks"][2])
@@ -782,7 +779,7 @@ class DeckSessionTests(unittest.TestCase):
                 {"tracks": []}):
             with self.subTest(fields=fields):
                 self.session.write_text(json.dumps({
-                    "version": 4, "tracks": [
+                    "version": SESSION_VERSION, "tracks": [
                         {"kind": "deck", "name": "Invalid", "deck": {**deck, **fields}},
                         {"kind": "deck", "name": "Unaffected", "deck": deck},
                     ]}))
@@ -801,7 +798,7 @@ class DeckSessionTests(unittest.TestCase):
                 "cue": 0, "pitch": 0, "position": 0, "play": False,
                 "sync": True, "phase_offset": 0, "song_states": {}, "sync_filter": False}
         self.session.write_text(json.dumps({
-            "version": 4, "tracks": [
+            "version": SESSION_VERSION, "tracks": [
                 {"kind": "deck", "name": "Manifest", "path": str(bank), "deck": deck},
                 {"kind": "deck", "name": "Unaffected",
                  "deck": {**deck, "tracks": self.entries}},

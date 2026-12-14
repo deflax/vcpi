@@ -58,7 +58,7 @@ midi generic "Keyboard MIDI"
 set 1 .midi_in 1
 set 2 .midi_in 2
 set 3 .midi_in 3
-audio master "Your output device" 1 2
+set master .out "Your output device" 1 2
 show
 ```
 
@@ -357,7 +357,7 @@ moves the phase target; unsynced, it holds a temporary ±2% speed bend.
 The plain jog never bends unsynced playback. Releasing the button, pausing,
 changing focus, or leaving the song clears the nudge on the original deck.
 
-`audio cue <endpoint> <left> <right>` routes preview of the focused track.
+`set cue .out <endpoint> <left> <right>` routes preview of the focused track.
 Phase and nudge controls don't change preview. Use local
 USB playback channels 1–2 on the K2 for its headphone jack.
 See [headphone setup](audio.md#headphone-preview-on-the-xonek2).

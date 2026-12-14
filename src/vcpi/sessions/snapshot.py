@@ -9,7 +9,7 @@ from .plugin_state import _saved_plugin_state
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
 
-SESSION_VERSION = 4
+SESSION_VERSION = 6
 
 
 def _saved_effect(plugin, native_states=None) -> dict:
@@ -99,6 +99,10 @@ def _snapshot_cached(host: VcpiCore, sequences, bpm: float, native_states) -> di
         saved_master = master.saved() if master else None
     connections = {
         "audio_output": saved_master,
+        "track_inputs": {str(index + 1): route.saved()
+                         for index, route in host.outputs.input_preferences.items()},
+        "direct_outputs": {str(index + 1): route.saved()
+                           for index, route in host.outputs.direct_preferences.items()},
         "midi_inputs": host.midi.preferred_inputs.copy(),
         "midi_mix_in": host.midi.preferred_midimix_ports["input"],
         "midi_mix_out": host.midi.preferred_midimix_ports["output"],

@@ -4,19 +4,20 @@
 
 ## Audio Commands
 
-Use `audio` to manage device routes and `show audio` to inspect them:
+Use `audio` to discover devices, `set` and `get` to configure routes, and `show audio` to inspect them:
 
 | Command | Description |
 |---|---|
-| `audio input` | List endpoints with input channels; discovery only, no capture |
+| `audio input` | List hardware capture endpoints and their selectors |
 | `audio output` | List endpoints with output channels and their selectors |
-| `audio master <endpoint> <left> <right>` / `audio master stop` | Route the master to two device-local channels, or stop just the master route |
-| `show audio` | Inspect routes, mixer controls, realtime scheduling, MIDI delivery counters, and lifetime signal peaks |
-| `audio cue` | Show the headphone device, source, volume and cue/master mix, or a cue failure |
-| `audio cue <endpoint> <left> <right>` / `audio cue stop` | Route focused-track preview to two device-local channels, or stop just the cue route |
-| `audio cue on` / `audio cue off` | Arm preview of the focused track, or silence it without closing the device |
-| `audio cue level <0..1>` | Set the open preview's linear gain independently of master and track gain |
-| `audio cue mix <0..1>` | Headphone blend: 0 focused cue, 0.5 equal blend, 1 master-only |
+| `set <1-16\|master\|cue> .out <endpoint> <left> <right>` | Assign a hardware stereo pair to a track, master, or cue |
+| `get <1-16\|master\|cue> .out` / `set <1-16\|master\|cue> .out off` | Read or clear a saved output assignment |
+| `set <1-16> .in <endpoint> <left> <right>` | Feed a hardware input pair to a compatible VCV or Pd source plugin |
+| `get <1-16> .in` / `set <1-16> .in off` | Read or clear a saved input assignment |
+| `show audio` | Inspect live routes, mixer controls, realtime scheduling, MIDI delivery counters, and lifetime signal peaks |
+| `set cue .enabled on` / `set cue .enabled off` | Arm preview of the focused track, or silence it without closing the device |
+| `set cue .level <0..1>` | Set the open preview's linear gain independently of master and track gain |
+| `set cue .mix <0..1>` | Headphone blend: 0 focused cue, 0.5 equal blend, 1 master-only |
 
 The daemon spawns an audio-output process and a persistent native process per
 loaded track. Command parsing/display work, MIDI ports, Link, sequencing, and
@@ -27,7 +28,7 @@ never waits for track rendering, command responses, display work, or filesystem
 operations. Python API entry points constructing `VcpiCore` must use the usual
 `if __name__ == "__main__":` spawn guard.
 
-Use the selector printed by `audio output`. Quote names with spaces. The list
+Use the selector printed by `audio input` or `audio output`. Quote names with spaces. The list
 includes the backend and channel capacity. Use `backend::name` to distinguish
 matching names across backends. If a selector is ambiguous, vcpi does not guess.
 Discovery refreshes these lists without stopping playback.
@@ -36,18 +37,62 @@ Channel numbers start at **1 on each endpoint**, and their order determines left
 and right. An interface with four output channels can carry both routes:
 
 ```text
-audio master "Studio Interface" 1 2
-audio cue "Studio Interface" 3 4
+set master .out "Studio Interface" 1 2
+set cue .out "Studio Interface" 3 4
 ```
 
-The two channels of a route must be distinct, and routes on the same endpoint
+The two channels of a route must be distinct, and output routes on the same endpoint
 must not overlap. On one endpoint, the routes share a multichannel stream.
 On different endpoints, they use separate outputs. A change that needs a
-different stream configuration may briefly interrupt playback; stopping one
-role does not stop the other.
+different stream configuration may briefly interrupt playback.
 
 An output named `default` on ALSA is a system alias, not a physical socket.
 Use the actual hardware endpoint when selecting multiple output pairs.
+
+### Direct outputs on a mixer
+
+Numbered tracks can send their post-insert signal to their own stereo pair,
+before track EQ and fader. Track mute and solo affect the internal mix, not
+the direct signal. The normal track path still feeds the internal master bus.
+Removing the master hardware route does not stop working direct outputs.
+
+On the Xone:96, for example, USB playback pairs 1–2 and 3–4 go to mixer
+strips 1 and 2. Use the actual selector printed by `audio output` and select
+the corresponding USB source on the physical strips:
+
+```text
+set 1 .out "XONE 96 USB 1" 1 2
+set 2 .out "XONE 96 USB 1" 3 4
+set master .out off
+```
+
+`show audio` reports whether a saved assignment is active or waiting. Direct
+outs and the hardware master can coexist, but avoid putting both into the
+same physical mix unless you want to hear the track twice.
+
+### Hardware inputs to VCV and Pd
+
+`.in` feeds the main audio input bus of the track's VCV or Pd source plugin.
+The patch has to use that input. There is no dry monitor path: only the
+plugin's **output** can reach the track inserts, EQ, fader, master, or direct out.
+On an empty track or a source with no compatible audio input, the assignment
+is saved but does not open capture.
+
+```text
+audio input
+set 1 .in "XONE 96 USB 1" 9 10
+get 1 .in
+show audio
+```
+
+Capture requires the daemon's graph sample rate. When capture and playback use
+the same endpoint, they share one full-duplex stream and opening or changing
+capture may briefly reopen playback. On separate devices, capture is buffered
+to account for clock drift. The same capture pair can feed more than one track.
+
+On the Xone:96, capture pairs 9–10 and 11–12 carry mixer sends (11–12 can
+instead carry the master mix). Avoid feeding a patch's output back into the
+same mixer bus being captured unless you want a feedback loop.
 
 ### Headphone preview on the Xone:K2
 
@@ -56,9 +101,9 @@ port) for cue. Replace these example names with the selectors in your list:
 
 ```text
 audio output
-audio master "Pi DAC" 1 2
-audio cue "Xone:K2" 1 2
-audio cue level 0.05
+set master .out "Pi DAC" 1 2
+set cue .out "Xone:K2" 1 2
+set cue .level 0.05
 focus 2
 ```
 
@@ -80,18 +125,18 @@ Encoder Shift (**L**); unlatching or releasing P returns to the previous mode.
 It doesn't turn preview on or off. Strip focus LEDs flash individually for
 strip clipping; if the master clips, all four flash together instead.
 
-`audio cue off` silences headphones without closing the device; `audio cue on`
-resumes preview. `audio cue stop` releases and forgets the device but keeps
-the cue level and mix.
+`set cue .enabled off` silences headphones without closing the device;
+`set cue .enabled on` resumes preview. `set cue .out off` releases and forgets
+the device but keeps the cue level and mix.
 
 Sessions save the cue endpoint and its channel pair, whether preview was armed,
 the level, and the mix. A saved cue can reopen without a master route and stays
-silent if it was saved with `audio cue off`. The daemon scans about every two
+silent if it was saved with `set cue .enabled off`. The daemon scans about every two
 seconds while a configured output is missing and retries its saved channel
 pair. For ALSA hardware names such as `USB Audio (hw:2,0)`, the card number
 can change across boots. A saved route matches by the label and PCM device
-number (the second number) only if the match is unique. `audio master stop`
-and `audio cue stop` cancel retries for that route. If the label changed, the
+number (the second number) only if the match is unique. `set <target> .out off`
+cancels retries for that route. If the label changed, the
 match is ambiguous, or the channels conflict, run `audio output` and select
 the intended endpoint and channels.
 

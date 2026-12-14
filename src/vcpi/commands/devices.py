@@ -5,8 +5,6 @@ import math
 import shlex
 
 from vcpi.midi import list_midi_input_ports, list_midi_output_ports
-from vcpi.presentation.health import output_health
-from vcpi.presentation.status import format_headphone_cue, format_audio_route
 
 from .context import track_index
 from .help import HELP_TOPICS
@@ -35,50 +33,16 @@ def _audio_devices(ctx, direction):
 
 
 def audio(ctx, arg):
-    """Discover audio endpoints or control a master or headphone cue route."""
+    """Discover audio endpoints without opening any streams."""
     usage = HELP_TOPICS["audio"][1]
     parts = ctx.tokens(arg, usage)
     if parts is None:
         return
-    host = ctx.host
-    cue_control = False
+    if len(parts) != 1 or parts[0] not in ("input", "output"):
+        ctx.emit(f"Usage: {usage}")
+        return
     try:
-        match parts:
-            case ["input" | "output" as direction]:
-                _audio_devices(ctx, direction)
-                return
-            case ["master" | "cue" as role, endpoint, left, right]:
-                try:
-                    channels = int(left), int(right)
-                except ValueError:
-                    ctx.emit("Error: output channels must be integers (left, right)")
-                    ctx.emit(f"Usage: {usage}")
-                    return
-                start = host.outputs.start_master if role == "master" else host.outputs.start_cue
-                start(endpoint, channels)
-            case ["master", "stop"]:
-                host.outputs.stop_master()
-            case ["cue", "stop"]:
-                host.outputs.stop_cue()
-            case ["cue", "on" | "off" as setting]:
-                host.outputs.cue.arm(setting == "on")
-                cue_control = True
-            case ["cue", "level" | "mix" as knob, value]:
-                adjust = host.outputs.cue.set_level if knob == "level" else host.outputs.cue.set_mix
-                adjust(float(value))
-                cue_control = True
-            case ["cue"]:
-                pass
-            case _:
-                ctx.emit(f"Usage: {usage}")
-                return
-        if parts[0] == "master":
-            ctx.emit(f"  Master output: {format_audio_route(output_health(host).master)}")
-        else:
-            health = output_health(host)
-            if cue_control and not health.cue.error:
-                host.screen_pages.activity("overview")
-            ctx.emit(f"  Headphone cue: {format_headphone_cue(health, host.track_focus)}")
+        _audio_devices(ctx, parts[0])
     except Exception as error:
         ctx.emit(f"Error: {error}")
 

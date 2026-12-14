@@ -19,7 +19,7 @@ from vcpi.audio.plugin_host import PluginHost
 from vcpi.sessions.persistence import restore
 from vcpi.sessions.plan import parse_session
 from vcpi.sessions.restore import _restore_master_effects, _restore_tracks, apply_session
-from vcpi.sessions.snapshot import snapshot
+from vcpi.sessions.snapshot import SESSION_VERSION, snapshot
 
 
 class TrackSessionTests(unittest.TestCase):
@@ -76,7 +76,7 @@ class TrackSessionTests(unittest.TestCase):
             host.load_deck(0, str(sample), sync_filter=False)
             host.route(0, 0)
             host.sequencer.set_bank(0, ["C4"])
-            path.write_text(json.dumps({"version": 4, "tracks": [None], "routing": {"2": 1}}))
+            path.write_text(json.dumps({"version": SESSION_VERSION, "tracks": [None], "routing": {"2": 1}}))
 
             result = host.restore_session(start_audio=False)
             self.assertEqual(result.errors, ())
@@ -108,7 +108,7 @@ class TrackSessionTests(unittest.TestCase):
 
         host.restore_patch.side_effect = admit
         names = ["c" * 12000, "Small"]
-        plan = parse_session({"version": 4, "tracks": [
+        plan = parse_session({"version": SESSION_VERSION, "tracks": [
             {"kind": "pd", "path": "new.vst3", "name": name, "native_state": "YQ=="}
             for name in names
         ]})
@@ -128,11 +128,30 @@ class TrackSessionTests(unittest.TestCase):
                              for field in ("enabled", "muted", "solo")
                              for value in ("false", 0, None))):
                 with self.subTest(fields=fields):
-                    path.write_text(json.dumps({"version": 4, **fields}))
+                    path.write_text(json.dumps({"version": SESSION_VERSION, **fields}))
                     host = Mock()
                     with self.assertRaises(ValueError):
                         restore(host, path)
                     self.assertEqual(host.mock_calls, [])
+
+    def test_invalid_track_routes_reject_before_pausing_live_audio(self):
+        route = {"name": "Mixer", "hostapi_name": "ALSA", "channels": [3, 4]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session.json"
+            for routes in (
+                None, [], {"0": route}, {"01": route}, {str(NUM_TRACKS + 1): route},
+                {"1": None}, {"1": {"selector": "Mixer"}}, {"1": {**route, "hostapi_name": ""}},
+                *({"1": {**route, "channels": pair}} for pair in ([0, 1], [1, 1], [True, 2], [1])),
+            ):
+                for field in ("direct_outputs", "track_inputs"):
+                    with self.subTest(field=field, routes=routes):
+                        path.write_text(json.dumps({
+                            "version": SESSION_VERSION, "connections": {field: routes},
+                        }))
+                        host = Mock()
+                        with self.assertRaisesRegex(ValueError, f"connections.{field}"):
+                            restore(host, path)
+                        self.assertEqual(host.mock_calls, [])
 
     def test_rejected_effect_chunks_leave_only_restored_effects_in_each_chain(self):
         track = InstrumentTrack("Source", "source.vst3", None, source_type="pd")
@@ -171,6 +190,8 @@ class TrackSessionTests(unittest.TestCase):
         host = Mock()
         host.channel_map = {}
         host.outputs.master_preference = None
+        host.outputs.direct_preferences = {}
+        host.outputs.input_preferences = {}
         host.link_requested = False
         host.midi.preferred_inputs = []
         host.midi.preferred_midimix_ports = {"input": None, "output": None}
@@ -199,7 +220,8 @@ class TrackSessionTests(unittest.TestCase):
     def test_unsupported_versions_reject_before_touching_host_or_file(self):
         with tempfile.TemporaryDirectory(prefix="vcpi-session-version-") as directory:
             path = Path(directory) / "session.json"
-            for version in (None, 0, 1, 2, 3, 5, True, 4.0, "4"):
+            for version in (None, *range(SESSION_VERSION), SESSION_VERSION + 1, True,
+                            float(SESSION_VERSION), str(SESSION_VERSION)):
                 with self.subTest(version=version):
                     data = {"master_gain": 0.1, "bpm": 99, "tracks": []}
                     if version is not None:
@@ -317,7 +339,7 @@ class TrackSessionTests(unittest.TestCase):
                 outputs=SimpleNamespace(pause=Mock()), timeline=SimpleNamespace(bpm=123))
             for value in (0, NUM_TRACKS + 1, -1, True, False, 1.0, "1", None):
                 with self.subTest(value=value):
-                    path.write_text(json.dumps({"version": 4, "focus": value, "bpm": 99}))
+                    path.write_text(json.dumps({"version": SESSION_VERSION, "focus": value, "bpm": 99}))
                     with self.assertRaisesRegex(ValueError, "focus"):
                         restore(host, path)
                     host.outputs.pause.assert_not_called()
@@ -335,7 +357,7 @@ class TrackSessionTests(unittest.TestCase):
                 for value in (None, True, "0.5", -0.01, 1.01, float("nan"), float("inf"))
             )):
                 with self.subTest(payload=payload):
-                    path.write_text(json.dumps({"version": 4, "headphone_cue": payload}))
+                    path.write_text(json.dumps({"version": SESSION_VERSION, "headphone_cue": payload}))
                     host = Mock()
                     with self.assertRaisesRegex(ValueError, "headphone_cue"):
                         restore(host, path)

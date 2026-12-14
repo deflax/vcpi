@@ -11,10 +11,13 @@ using namespace Steinberg;
 using namespace Steinberg::Vst;
 namespace {
 constexpr TUID cid = INLINE_UID(0x5C23C6B1, 0x7EF848BA, 0x81DF4EA4, 0xAC10E40D);
+constexpr TUID instrumentId = INLINE_UID(0x5C23C6B1, 0x7EF848BA, 0x81DF4EA4, 0xAC10E40E);
 int active = 0;
 void (*editHook)() = nullptr;
 
 struct RejectionEffect final : U::Implements<U::Directly<IComponent, IAudioProcessor, IEditController>> {
+    explicit RejectionEffect(bool source) : instrument(source) {}
+    const bool instrument;
     int frames = 0, calls = 0;
     ParamValue boost = 0;
     tresult initialize(FUnknown*) override { return kResultOk; }
@@ -32,7 +35,8 @@ struct RejectionEffect final : U::Implements<U::Directly<IComponent, IAudioProce
         bus.channelCount = type == kAudio ? 2 : 16;
         bus.name[0] = dir == kInput ? 'I' : 'O';
         bus.busType = kMain;
-        bus.flags = BusInfo::kDefaultActive;
+        // The instrument's audio input must be explicitly activated by the host.
+        bus.flags = instrument && type == kAudio && dir == kInput ? 0 : BusInfo::kDefaultActive;
         return kResultOk;
     }
     tresult getRoutingInfo(RoutingInfo&, RoutingInfo&) override { return kNotImplemented; }
@@ -66,6 +70,16 @@ struct RejectionEffect final : U::Implements<U::Directly<IComponent, IAudioProce
         return enable && frames == 63 ? kResultFalse : kResultOk;
     }
     tresult process(ProcessData& data) override {
+        if (instrument) {
+            // With Boost off, succeed without writing any output. With it on,
+            // deliberately wire the input through, like an adc~ -> dac~ patch.
+            if (boost && data.inputs[0].channelBuffers32[0]
+                && data.inputs[0].channelBuffers32[0] != data.outputs[0].channelBuffers32[0])
+                for (int channel = 0; channel < 2; ++channel)
+                    std::copy_n(data.inputs[0].channelBuffers32[channel], data.numSamples,
+                                data.outputs[0].channelBuffers32[channel]);
+            return kResultOk;
+        }
         for (int channel = 0; channel < data.outputs[0].numChannels; ++channel) {
             auto* output = data.outputs[0].channelBuffers32[channel];
             if (frames == 70) {
@@ -110,20 +124,29 @@ struct RejectionEffect final : U::Implements<U::Directly<IComponent, IAudioProce
     IPlugView* createView(FIDString) override { return nullptr; }
 };
 
-struct Factory final : U::Implements<U::Directly<IPluginFactory>> {
+struct Factory final : U::Implements<U::Directly<IPluginFactory2>, U::Indirectly<IPluginFactory>> {
     tresult getFactoryInfo(PFactoryInfo* info) override {
         *info = PFactoryInfo("vcpi", "", "", 0);
         return kResultOk;
     }
-    int32 countClasses() override { return 1; }
+    int32 countClasses() override { return 2; }
     tresult getClassInfo(int32 index, PClassInfo* info) override {
-        if (index != 0) return kInvalidArgument;
-        *info = PClassInfo(cid, PClassInfo::kManyInstances, kVstAudioEffectClass, "RejectionEffect");
+        if (index < 0 || index >= countClasses()) return kInvalidArgument;
+        *info = PClassInfo(index ? instrumentId : cid, PClassInfo::kManyInstances, kVstAudioEffectClass,
+                           index ? "CaptureInstrument" : "RejectionEffect");
+        return kResultOk;
+    }
+    tresult getClassInfo2(int32 index, PClassInfo2* info) override {
+        PClassInfo basic;
+        if (getClassInfo(index, &basic) != kResultOk) return kInvalidArgument;
+        *info = PClassInfo2(basic.cid, basic.cardinality, basic.category, basic.name, 0,
+                            index ? "Instrument" : "Fx", "vcpi", "1", "");
         return kResultOk;
     }
     tresult createInstance(FIDString id, FIDString interfaceId, void** result) override {
-        if (std::memcmp(id, cid, sizeof(cid))) return kInvalidArgument;
-        auto* effect = new RejectionEffect;
+        const bool instrument = std::memcmp(id, instrumentId, sizeof(instrumentId)) == 0;
+        if (!instrument && std::memcmp(id, cid, sizeof(cid))) return kInvalidArgument;
+        auto* effect = new RejectionEffect(instrument);
         const auto status = effect->queryInterface(interfaceId, result);
         effect->release();
         return status;

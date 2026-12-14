@@ -44,6 +44,7 @@ class OutputHealth:
     master: AudioRoute | None  # Active master, never the cue-only primary.
     cue: CueStatus
     cue_state: Literal["failed", "waiting", "closed", "on", "off"]
+    direct: dict[int, AudioRoute]
 
 
 def output_health(host) -> OutputHealth:
@@ -58,7 +59,9 @@ def output_health(host) -> OutputHealth:
         state = "waiting"
     else:
         state = "closed"
-    return OutputHealth(stream, master, cue, state)
+    direct = {index: route for index, route in getattr(host.outputs, "direct_routes", {}).copy().items()
+              if host.outputs.route_is_active(route, running=stream.running)}
+    return OutputHealth(stream, master, cue, state, direct)
 
 
 def first_solo(tracks) -> tuple[int, str] | None:
@@ -72,7 +75,7 @@ def deck_selection_failed(deck: dict) -> bool:
                 and deck.get("requested_track_id") and deck["requested_track_id"] != deck["track_id"])
 
 
-def track_blockers(track, solo, health: OutputHealth, master_gain, *, detailed=False):
+def track_blockers(track, solo, health: OutputHealth, master_gain, *, index, detailed=False):
     """Yield known blockers in display priority order (errors before warnings)."""
     if failure := health.stream.failure:
         yield (f"audio owner failed: {failure}" if detailed else "audio owner failed"), "error"
@@ -81,7 +84,8 @@ def track_blockers(track, solo, health: OutputHealth, master_gain, *, detailed=F
     if (track is not None and track.source_type == "deck" and track.deck.get("error")
             and not deck_selection_failed(track.deck)):
         yield f"deck error: {track.deck['error']}", "error"
-    if health.master is None and not failure:
+    direct = index in health.direct
+    if health.master is None and not failure and not direct:
         yield ("master output closed" if health.stream.running else "audio stopped"), "warning"
     if track is None:
         yield "empty track", "warning"
@@ -90,13 +94,14 @@ def track_blockers(track, solo, health: OutputHealth, master_gain, *, detailed=F
         yield "disabled", "warning"
     if track.source_type != "deck" and track.plugin is None:
         yield "no instrument", "warning"
-    if track.muted:
-        yield "muted", "warning"
-    if solo is not None and not track.solo:
-        yield (f"solo on track {solo[0]:02d}: {solo[1]}" if detailed else "solo-excluded"), "warning"
-    if track.gain == 0:
-        yield "track gain zero", "warning"
+    if not direct:
+        if track.muted:
+            yield "muted", "warning"
+        if solo is not None and not track.solo:
+            yield (f"solo on track {solo[0]:02d}: {solo[1]}" if detailed else "solo-excluded"), "warning"
+        if track.gain == 0:
+            yield "track gain zero", "warning"
     if track.source_type == "deck" and not track.deck.get("play", False):
         yield "deck paused", "warning"
-    if master_gain == 0:
+    if master_gain == 0 and not direct:
         yield "master gain zero", "warning"

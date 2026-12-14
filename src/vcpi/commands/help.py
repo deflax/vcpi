@@ -9,7 +9,7 @@ from vcpi.models import SCREEN_MODES
 HELP_TOPICS = {
     "help": ("Browse command help", "help\nhelp <command> [subcommand...]",
              "command/subcommand: a topic name; Tab lists valid topics.",
-             "No arguments lists commands. Examples: help audio master; help track deck; help midi generic."),
+             "No arguments lists commands. Examples: help set .out; help track deck; help midi generic."),
     "track": ("Manage instruments and effects",
               "track <1-16> <deck|vcv|pd|clear> ...\ntrack <1-16|master> fx ...",
               "track: 1-based track number. --name <label>: optional display label for every source and effect.",
@@ -75,27 +75,57 @@ HELP_TOPICS = {
                     "Removes the instrument and its track state. Master supports only fx."),
     "get": ("Read source, effect and mixer parameters",
             "get <1-16> [name|listing_flag]\nget <1-16> fx <fx_index> [name|listing_flag]\n"
-            "get master [fx_index] [name|listing_flag]\nget master .gain",
-            "name: exact parameter name. Numbered tracks expose .focus and .midi_in, including empty tracks. "
+            "get master [fx_index] [name|listing_flag]\nget master .gain\n"
+            "get <1-16> .in\nget <1-16|master|cue> .out\nget cue [.enabled|.level|.mix|--all]",
+            "name: exact parameter name. Numbered tracks expose .focus, .midi_in, .in and .out, including empty tracks. "
             "Loaded tracks also expose .gain, .low, .mid, .high, .mute and .solo. "
             "Use one name or one listing flag: --controls, --settings, --midi, --unused, --all.",
-            "Track listings show Source controls and Mixer (including .focus and .midi_in). With --all, Mixer follows the four source groups; "
+            "Loaded tracks show Source controls then Mixer. With --all, Mixer follows the four source groups. "
+            "Empty tracks list only focus and routing. "
             "--controls lists only musical controls. Effect targets list plugin parameters only. "
-            "Bare get master shows mixer gain and effect 1 controls if loaded. "
-            "Use get master .gain to read just mixer gain. "
+            "Bare get master shows mixer gain, output and effect 1 controls if loaded. "
+            "Use get master .gain to read just mixer gain. get cue lists the headphone controls. "
+            ".in and .out show preferred endpoints and channels, even when disconnected; show audio shows active routes. "
             "Reads show units, ranges or choices where available. For decks, get reads seek position; "
             "use show <track> for playback and diagnostics or show <track> playlist for full paths."),
     "set": ("Set a source, effect or mixer parameter",
             "set <1-16> <name> <value>\nset <1-16> fx <fx_index> <name> <value>\n"
-            "set master <fx_index> <name> <value>\nset master .gain <value>",
+            "set master <fx_index> <name> <value>\nset master .gain <value>\n"
+            "set <1-16> .in <endpoint> <left> <right>\nset <1-16> .in off\n"
+            "set <1-16|master|cue> .out <endpoint> <left> <right>\nset <1-16|master|cue> .out off\n"
+            "set cue .enabled <on|off>\nset cue .level <0..1>\nset cue .mix <0..1>",
             "Loaded tracks: .gain is linear 0–1; .low, .mid and .high are EQ in dB (−24 to +6); "
-            ".mute and .solo require on or off. Master has only .gain. For effects, fx_index is 1-based and required. "
+            ".mute and .solo require on or off. Master has .gain and .out. For effects, fx_index is 1-based and required. "
             "Plugin values use native units; booleans accept true/false. Quote enum values containing spaces.",
             "Reports applied value. Mute and solo update controller LEDs. Use set <track> .focus on to select a track, "
             "or focus to read or change the global selection. There is no .focus off. "
+            "Use help set .in for source plugin inputs and help set .out for hardware outputs. "
             "Use set <track> .midi_in to assign generic MIDI channels. Unused slots cannot be set. "
             "Deck seek sets position in source seconds while preserving play/pause; track <track> deck seek <seconds> "
             "is equivalent. Deck index reports request acceptance, not completed loading. Example: set 1 index 2."),
+    "set .in": ("Assign or clear a stereo hardware input for a track's source plugin",
+                "set <1-16> .in <endpoint> <left> <right>\n"
+                "set <1-16> .in off\nget <1-16> .in",
+                "Use an exact selector from audio input and two distinct 1-based local channels. "
+                "Quote names containing spaces. Example: set 1 .in \"USB Interface\" 3 4.",
+                "Only a compatible VCV or Pd source receives the input. No dry signal goes to inserts, "
+                "the mixer or any output. Empty tracks, decks and incompatible sources keep the assignment. "
+                "off clears only this input. Use show audio to inspect active routes."),
+    "set .out": ("Assign or clear a stereo hardware output",
+                 "set <1-16|master|cue> .out <endpoint> <left> <right>\n"
+                 "set <1-16|master|cue> .out off\nget <1-16|master|cue> .out",
+                 "Use an exact selector from audio output and two distinct 1-based local channels. "
+                 "Quote names containing spaces. Pairs on one endpoint cannot overlap.",
+                 "A track's direct output follows inserts but bypasses EQ, fader, mute and solo. "
+                 "The track still feeds the internal master. off clears only the selected route. "
+                 'Example: set 1 .out "USB Interface" 3 4. Use show audio to inspect active routes.'),
+    "set cue": ("Monitor the focused track on headphones",
+                "set cue .out <endpoint> <left> <right>\nset cue .out off\nset cue .enabled <on|off>\n"
+                "set cue .level <0..1>\nset cue .mix <0..1>\nget cue",
+                "Open an output before adjusting preview. .level sets linear gain; start low. "
+                ".mix blends focused track (0) and master (1), with an equal blend at 0.5.",
+                "The focused signal follows inserts and EQ but precedes the fader. "
+                ".enabled off silences preview without clearing its route. .out off closes and forgets the route."),
     "set .midi_in": ("Assign generic MIDI input channels to a track",
                      "set <track> .midi_in <channels|off>\nget <track> .midi_in",
                      "channels: one channel or comma-separated channels 1-16; off clears the assignment.",
@@ -125,36 +155,15 @@ HELP_TOPICS = {
              "Only explicit show audio queries the audio owner for live diagnostics. Other views, including show all, use cached state. Related: get; status."),
     "show audio": ("Inspect audio routing and live diagnostics", "show audio",
                    "No arguments or options.",
-                   "Shows master and cue routing, callback and MIDI delivery counters, and lifetime peak high-water marks (not current levels)."),
-    "audio": ("Discover audio endpoints and route stereo outputs",
-              "audio input|output\naudio master <endpoint> <left> <right> | audio master stop\n"
-              "audio cue <endpoint> <left> <right> | audio cue [stop|on|off|level <0..1>|mix <0..1>]",
-              "Use the exact selector from audio output. Quote names containing spaces. Channels are local to the selected endpoint and start at 1.",
-              "Master and cue can run independently. On one device they must use disjoint pairs; on different devices they use separate streams."),
+                   "Shows track inputs, master, cue and direct outputs, callback and MIDI delivery counters, and lifetime peak high-water marks (not current levels)."),
+    "audio": ("Discover audio endpoints", "audio input|output",
+              "List endpoints and their device-local channel ranges without opening a stream.",
+              "Use help set .in or help set .out for routing and show audio for active routes."),
     "audio input": ("Discover audio inputs", "audio input", "No arguments or options.",
-                    "Refreshes endpoints with input channels. Lists the backend and local channels; does not open a capture stream."),
+                    "Refreshes input selectors, backends and local channel ranges without opening capture. "
+                    "Use set <track> .in to assign a pair to a source plugin."),
     "audio output": ("Discover audio outputs", "audio output", "No arguments or options.",
                      "Refreshes endpoints with output channels and lists exact selectors, backends, and local channel ranges. Indistinguishable endpoints cannot be selected."),
-    "audio master": ("Route or stop the stereo master", "audio master <endpoint> <left> <right>\naudio master stop",
-                     "Use an exact audio output selector and two distinct local channels in left, right order.",
-                     'Example: audio master "USB Interface" 1 2. Stopping master leaves cue routing intact.'),
-    "audio master stop": ("Stop the master output", "audio master stop", "No additional arguments.",
-                          "Leaves headphone cue and loaded tracks intact."),
-    "audio cue": ("Monitor the focused track on headphones",
-                  "audio cue <endpoint> <left> <right>\naudio cue [stop|on|off|level <0..1>|mix <0..1>]",
-                  "Use an exact audio output selector and two distinct local channels in left, right order.",
-                  'Example: audio cue "USB Interface" 3 4. Preview is post-inserts/EQ, pre-fader. Bare audio cue shows status.'),
-    "audio cue stop": ("Close headphone output", "audio cue stop", "No arguments or options.",
-                       "Closes and forgets the headphone device without stopping the master. Keeps the cue level and mix."),
-    "audio cue on": ("Arm headphone preview", "audio cue on", "No arguments or options.",
-                     "Follows shared track focus until disarmed or closed."),
-    "audio cue off": ("Disarm headphone preview", "audio cue off", "No arguments or options.",
-                      "Silences the cue without closing its device or changing master routing."),
-    "audio cue level": ("Set headphone preview level", "audio cue level <0..1>",
-                        "level: linear gain from 0 to 1.", "Only changes the open headphone output. Start low."),
-    "audio cue mix": ("Blend focused preview with the master in headphones", "audio cue mix <0..1>",
-                      "0: focused track only. 0.5: equal blend. 1: master output only.",
-                      "The blend is audible only when preview is armed. It does not change the master."),
     "midi": ("Discover MIDI endpoints and connect controller roles",
              "midi input|output\nmidi generic <name> | midi generic stop <name>\n"
              "midi beatstep <name|stop>\nmidi midimix|xonek2 input|leds <name|stop>",

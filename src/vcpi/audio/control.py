@@ -57,6 +57,7 @@ class AudioEngine:
         self.sample_rate = sample_rate
         self.buffer_size = buffer_size
         self.output_channels = 0
+        self.input_channels = 0
         self._native = None if track_mode else backend.Engine(sample_rate, buffer_size)
         self.runner = None
         self.tracks = [None] * NUM_TRACKS
@@ -84,6 +85,8 @@ class AudioEngine:
         self._output_device = None
         self._master_channels = (1, 2)
         self._cue_channels = None
+        self._direct_channels = None
+        self._capture_paths = ()
         self.render_workers = NUM_TRACKS
         self.render_tracks = self.eligible_tracks = 0
         self.underruns = self.render_errors = self.callback_count = 0
@@ -528,22 +531,29 @@ class AudioEngine:
                 yield
             finally:
                 if resume:
-                    self.start(device, self._master_channels, self._cue_channels)
+                    self.start(device, self._master_channels, self._cue_channels, self._direct_channels,
+                               self._capture_paths)
 
     def attach_cue(self, path):
         buffer = (None if path is None else
                   require_native().CueBuffer(path, self.buffer_size, True))
         self._native.attach_cue(buffer)
 
+    def attach_output_buses(self, paths):
+        self._native.attach_output_buses({int(index): path for index, path in paths.items()})
+
     def set_cue(self, index, gain, mix, *, sequence=0):
         self._native.set_cue(index, gain, mix, sequence)
 
-    def set_output_channels(self, master_channels, cue_channels):
-        self._native.set_output_channels(master_channels, cue_channels)
+    def set_output_channels(self, master_channels, cue_channels, direct_channels=None):
+        direct_channels = {int(index): pair for index, pair in (direct_channels or {}).items()}
+        self._native.set_output_channels(master_channels, cue_channels, direct_channels)
         self._master_channels = master_channels
         self._cue_channels = cue_channels
+        self._direct_channels = direct_channels
 
-    def start(self, output_device=None, master_channels=(1, 2), cue_channels=None):
+    def start(self, output_device=None, master_channels=(1, 2), cue_channels=None, direct_channels=None,
+              capture_paths=()):
         with self._lock:
             if self._closed:
                 raise RuntimeError("audio engine is shut down")
@@ -557,7 +567,11 @@ class AudioEngine:
                 self._send_midi(index, message)
                 self._midi_queue.popleft()
             try:
-                self._native.start(output_device, master_channels, cue_channels)
+                direct_channels = {int(index): pair for index, pair in (direct_channels or {}).items()}
+                native = require_native()
+                capture = [(native.CueBuffer(path, self.buffer_size, False), pair)
+                           for path, pair in capture_paths]
+                self._native.start(output_device, master_channels, cue_channels, direct_channels, capture)
             except require_native().OwnershipError as error:
                 # Failed device teardown cannot establish callback quiescence.
                 # Supervision terminates this owner instead of reusing it.
@@ -566,7 +580,11 @@ class AudioEngine:
             self._output_device = output_device
             self._master_channels = master_channels
             self._cue_channels = cue_channels
+            self._direct_channels = direct_channels
+            self._capture_paths = capture_paths
             self.refresh_health()
+            if not self._running:
+                raise RuntimeError("output stream stopped during startup")
 
     def stop(self):
         with self._lock:
@@ -604,11 +622,15 @@ class AudioEngine:
         """Copy native counters on the control tick, never from an audio callback."""
         if self._native is not None:
             stats = self._native.stats()
+            if not stats["running"] and stats.get("stream_open"):
+                # Retire an inactive driver's handle before accepting control.
+                self._native.stop()
+                stats = self._native.stats()
             self._running = bool(stats["running"])
             for name in ("eligible_tracks", "underruns", "render_errors", "callback_count",
                          "last_callback_ms", "peak_callback_ms", "deadline_misses",
                          "block_period_ms", "backend_label", "output_name", "output_index",
-                         "output_channels"):
+                         "output_channels", "input_channels"):
                 if name in stats:
                     setattr(self, name, stats[name])
             self.output_realtime = stats["realtime"]

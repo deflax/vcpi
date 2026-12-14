@@ -7,7 +7,7 @@
 - Tracks are **1-16**.
 - MIDI channels are **1-16**.
 - `fx_index` values are **1-based** in CLI commands.
-- `master` targets the global effects bus; `master .gain` targets its mixer gain.
+- `master` targets the global effects bus; `cue` targets the headphone mix.
 - MIDI Mix has eight physical strips; Bank Left controls tracks **1–8** and Bank Right controls **9–16**.
 - Interactive device commands use endpoint selectors from `audio input`, `audio output`, `midi input`, or `midi output`, not hardware indexes.
 - Audio route channels are **1-based on each endpoint**, in left/right order.
@@ -29,7 +29,7 @@ Commands follow an explicit order within each group: `save`, `load`; `status`,
 `clock`, `ableton`, `seq`. The `exit` alias appears in the description of `quit`,
 not as a separate row; it remains available as a command and completion.
 Use `help <command>` for detailed syntax, defaults, and usage. Nested topics
-such as `help track deck`, `help audio master`, and `help midi generic`
+such as `help track deck`, `help set .in`, `help set .out`, and `help midi generic`
 focus on one operation; Tab completes valid topics. Unknown topics are errors.
 The interactive overview uses one compact table, with a different colour for each
 category's heading and command names; descriptions remain neutral. Descriptions
@@ -72,7 +72,9 @@ parameters.
 |---|---|
 | Command name / `help` | Available commands and help topics |
 | `focus` | Track numbers 1–16, including empty tracks |
-| `audio` / `audio master` / `audio cue` | Directions, roles, cached endpoint names, and device-local output channels |
+| `audio` | `input` and `output` for device discovery |
+| `set <track> .in` | `off`, cached input selectors, then distinct device-local left and right channels |
+| `set <target> .out` | `off`, cached output selectors, then distinct device-local left and right channels |
 | `midi` | Directions, controllers, `input` and `leds` branches, directional port names, and open generic inputs for `stop` |
 | `seq` | Actions, sequence banks, and target tracks |
 | `ableton` / `debug` | Link actions and debug on/off |
@@ -80,10 +82,10 @@ parameters.
 | `note` | Track targets and note option flags |
 | `track` | Track types, installed plugins, patch names, sample packs/samples, and loaded effect indexes for `fx clear` |
 | `show` / `get` / `set` | View or parameter targets and loaded effect indexes |
-| `get` parameter names | Track `.focus` and `.midi_in`, track mixer names (only `.gain` on master), cached musical controls, and `--controls`, `--settings`, `--midi`, `--unused`, `--all` |
+| `get` parameter names | Track and bus mixer controls, cached musical controls, and applicable listing flags |
 | `get <target> <listing flag>` | No further arguments |
-| `set` parameter names | Track `.focus` and `.midi_in`, track mixer names, master `.gain`, cached controls and plugin settings; no plugin MIDI helper or unused slots |
-| `set` value | `on` for `.focus`; free or already owned channels and `off` for `.midi_in`; `on` and `off` for `.mute` and `.solo`; plugin boolean literals and enum choices |
+| `set` parameter names | `.in` on numbered tracks, `.out` on every target, track mixer controls, master `.gain`, cue `.enabled`, `.level` and `.mix`, cached controls and plugin settings; no plugin MIDI helper or unused slots |
+| `set` value | `on` for `.focus`; free or already owned channels and `off` for `.midi_in`; `on` and `off` for `.mute`, `.solo` and `.enabled`; plugin boolean literals and enum choices |
 | `save` / `load` | Saved session names from the daemon user's `~/.config/vcpi/sessions/` |
 | `ps` | `--all`, `--cpu`, and `--mem`; conflicting/used options are not offered |
 
@@ -105,7 +107,7 @@ hardware or empty plugin/effect lists may also yield no choices.
 Focus belongs to the application and is shared by the CLI and controllers.
 It starts at track 1, accepts empty tracks, and does not change MIDI routing,
 playback, song selection or transport. Invalid or excess arguments leave focus
-unchanged. Focus is saved and restored with sessions; older sessions default to track 1.
+unchanged. Focus is saved and restored with sessions; omitted focus defaults to track 1.
 The `Mixer:` group in `get <track>` shows `.focus` with the other track controls.
 Exactly one track is focused: there is no `.focus off` setter. The direct
 `.focus` forms work even if the track has no source.
@@ -122,12 +124,84 @@ mixer from the source: `set 1 .gain 0.5` sets track gain, not a plugin control.
 | `.low`, `.mid`, `.high` | EQ cut/boost, −24 to +6 dB; 0 is flat | Loaded track |
 | `.mute`, `.solo` | `on` or `off`; an explicit state is required | Loaded track |
 | `.focus` | `on` selects the track; reads report `on` or `off` | Any numbered track, even empty |
+| `.in` | `<endpoint> <left> <right>` or `off` | Any numbered track, even empty |
+| `.out` | `<endpoint> <left> <right>` or `off` | Any numbered track, even empty, `master` or `cue` |
+| `.enabled` | `on` or `off` | `cue` |
+| `.level` | Linear headphone gain, 0 to 1 | `cue` |
+| `.mix` | 0 for focused track, 0.5 for equal blend, 1 for master only | `cue` |
 
 Reads show the range or choices; writes report the applied value. There is no
 CLI toggle. `get master .gain` and `set master .gain 0.8` work without effects.
 `get <track>` lists `Source controls:` followed by `Mixer:`; use `--controls`
 for source controls alone, or `--all` for all four source groups plus mixer.
-`get master` lists mixer gain and, if loaded, the first master effect's controls.
+On empty tracks, `get <track>` and `get <track> --all` list only `.focus`,
+`.midi_in`, `.in` and `.out` in the mixer group.
+`get master` lists gain, output and, if loaded, the first master effect's controls.
+`get cue` lists the headphone output and its three controls.
+
+### Hardware inputs
+
+Run `audio input` to find the exact selector and channel range. Choose two
+distinct channels on that device, left first. For example:
+
+```text
+set 1 .in "XONE 96 USB 1" 3 4
+get 1 .in
+show audio
+set 1 .in off
+```
+
+Only the track's **VCV or Pd source plugin** receives the input, and only if
+it supports audio input. Route the input through the patch to hear it.
+There is no dry feed to inserts, EQ, the fader, master, cue or direct outputs.
+The plugin's own output follows the normal track path.
+
+`get` shows the saved preference even for an empty track, a deck, an
+incompatible plugin or a disconnected device. `off` clears just that input.
+When using an external mixer, keep the plugin return out of the mix sent
+back to its input to avoid feedback.
+
+### Hardware outputs
+
+Run `audio output` for exact selectors and channel ranges.
+Use the same `.out` syntax for a track, master or cue:
+
+```text
+set <1-16|master|cue> .out <endpoint> <left> <right>
+get <1-16|master|cue> .out
+set <1-16|master|cue> .out off
+```
+
+For example, to send two tracks to separate strips on an external mixer and
+monitor on a second device, substitute the selectors from `audio output`:
+
+```text
+set master .out off
+set 1 .out "XONE 96 USB 1" 1 2
+set 2 .out "XONE 96 USB 1" 3 4
+set cue .out "XONE:K2" 1 2
+set cue .level 0.1
+set cue .mix 0
+set cue .enabled on
+get 1 .out
+get cue
+show audio
+```
+
+Channels start at 1 on each device. The first number is left, the second
+right. Routes on the same device share a stream and cannot share channels.
+`get` shows the preferred assignment even when the device is unplugged;
+`show audio` shows which outputs are active.
+
+A track's direct output is taken **after inserts, before EQ and fader**.
+Track mute and solo do not silence it. The track still feeds the internal
+master through the normal mixer controls. `set master .out off` clears only
+the master hardware route; direct outputs and cue can run without it.
+
+Cue follows focus and takes the track signal after EQ, before the fader.
+Open its output before adjusting the controls. `set cue .enabled off`
+silences headphones without closing the route; `set cue .out off` closes
+and forgets it. To remove just one direct assignment, use `set 1 .out off`.
 
 ## Visualization Commands
 
@@ -154,7 +228,7 @@ Inspection is read-only; parameters belong to `get`, not another parameter dump.
 | `show midi midimix` | MIDI Mix input, LED output, and mappings, including ranges, feedback and inactive slots |
 | `show midi beatstep` | BeatStep Pro input, fixed note routes, focus selectors, focused rotaries, performance pads and inactive slots |
 | `show midi xonek2` | Xone:K2 red-layer controls, focused deck and staged song, and LED output |
-| `show audio` | Output device/backend, stream format, master path and audio diagnostics |
+| `show audio` | Track inputs, active master, cue and direct outputs, stream format, signal paths and audio diagnostics |
 | `show 1` … `show 16` | General track details (chain, mixer, worker, output), then MIDI routes and controller bindings, then source details (deck and playlist, or patch path and plugin metadata) |
 | `show <track> playlist` | Full titles, song IDs and source paths for a deck playlist |
 | `show <track> fx <index>` | Selected track effect and its plugin metadata |
@@ -192,8 +266,9 @@ On every loaded strip (VCV, Pd or deck), the MIDI Mix knobs control high, mid
 and low track EQ from top to bottom. Each band spans −24 to +6 dB, with MIDI
 values 63 and 64 at 0 dB. EQ settings are saved with the session. Use
 `set <track> <parameter> <value>` to adjust instrument sound controls instead.
-Muting, solo exclusion, disabled tracks, zero gains, paused decks and
-worker/owner failures are output blockers, not binding states.
+Track mute, solo exclusion and zero mixer gains can block the internal master
+path without silencing a direct output. Disabled tracks, paused decks and
+worker/owner failures can block both paths.
 
 MIDI Mix faders adjust track gains and the master gain. Adjacent queued mixer
 edits are combined into one snapshot at an audio callback boundary, keeping
@@ -246,7 +321,8 @@ To inspect the corresponding parameters, use `get`:
 ```text
 get 1             # track 1 source controls and mixer
 get 1 fx 2        # track 1, second effect
-get master        # master mixer gain and first effect controls, if loaded
+get master        # master mixer gain, output and first effect controls, if loaded
+get cue           # headphone output, enabled state, level and blend
 ```
 
 For example, the plain-text output for numeric parameters with range metadata is:
@@ -330,9 +406,8 @@ eligible track count in the last callback. `Track buffering` states added latenc
 Each `Track N worker` row shows its PID, failure, and cumulative missing blocks;
 these cached worker-health fields refresh approximately every 100 ms.
 
-The preferred master route is stored by endpoint and channels, not by its
-position in a hardware list. Inspect the active master and cue routes with
-`show audio`.
+Preferred inputs and outputs are stored by endpoint and channels, not by position
+in a hardware list. Inspect active routes with `show audio`.
 
 `Output realtime` and each `Track N realtime` row report the selective scheduling
 state and, for live threads, actual versus requested priority, policy, TID, and

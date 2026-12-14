@@ -96,6 +96,36 @@ class PlugdataPatchTests(unittest.TestCase):
         self.peak(runner, blocks=8)
         self.assertLess(self.peak(runner), 1e-7)
 
+    def test_adc_patch_can_route_one_capture_channel_without_dry_monitoring(self):
+        plugin = NativePlugin(str(self.plugdata_bundle()), 44100, 512, "instrument")
+        if plugin.input_channels < 2:
+            self.skipTest("installed plugdata has no stereo instrument input")
+        directory = self.temporary_directory()
+        patch = directory / "capture.pd"
+        patch.write_text("""#N canvas 0 0 450 300 12;
+#X obj 20 20 adc~;
+#X obj 20 60 dac~;
+#X connect 0 0 1 1;
+""", encoding="utf-8")
+        plugin.load_preset(str(patch))
+        _, runner = self.runner(plugin, directory, "capture")
+        backend = require_native()
+        path = str(directory / "input.mmap")
+        ring = backend.CueBuffer(path, 512, True)
+        device = backend.MultiOutput([], 44100, 512, [(ring, (1, 2))])
+        runner.attach_input(backend.CueBuffer(path, 512, False))
+        captured = np.zeros((512, 2), dtype=np.float32)
+        captured[:, 0] = 0.125 * np.sin(np.arange(512) * (2 * np.pi / 64))
+        peak = np.zeros(2)
+        for _ in range(16):
+            device.capture_block(captured)
+            peak = np.maximum(peak, np.abs(runner.render_once()).max(axis=0))
+        self.assertLess(peak[0], 1e-7)
+        self.assertGreater(peak[1], 1e-5)
+        runner.attach_input(None)
+        self.peak(runner, blocks=8)
+        self.assertLess(self.peak(runner, blocks=2), 1e-7)
+
     def test_note_off_beyond_vst3_event_limit_reaches_next_block(self):
         bundle = self.plugdata_bundle()
         directory = self.temporary_directory()

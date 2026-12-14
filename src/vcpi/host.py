@@ -437,7 +437,7 @@ class VcpiCore:
             actions.append(lambda: focus.remove_listener(self._follow_track_focus))
         if outputs is not None:
             cue = outputs.cue
-            actions.extend((lambda: focus.remove_listener(cue.follow_focus), cue.stop))
+            actions.extend((lambda: focus.remove_listener(cue.follow_focus), cue.stop, outputs.close_devices))
         sequencer = getattr(self, "sequencer", None)
         if sequencer is not None:
             actions.append(sequencer.stop)

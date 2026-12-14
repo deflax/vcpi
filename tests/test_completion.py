@@ -39,8 +39,11 @@ class CompletionTests(unittest.TestCase):
             channel_map={},
             running=True, audio_output_index=0, audio_output_name="Master",
             audio_devices=[
-                {"name": "Input", "max_output_channels": 0, "selector": "Input", "hostapi_name": "ALSA"},
-                {"name": "Output With Spaces", "max_output_channels": 2,
+                {"name": "USB In", "max_input_channels": 4, "max_output_channels": 0,
+                 "selector": "USB In", "hostapi_name": "ALSA"},
+                {"name": "Mono", "max_input_channels": 1, "max_output_channels": 0,
+                 "selector": "Mono", "hostapi_name": "ALSA"},
+                {"name": "Output With Spaces", "max_input_channels": 0, "max_output_channels": 2,
                  "selector": "Output With Spaces", "hostapi_name": "ALSA"},
             ], request=self.forbidden, set_parameter=self.forbidden,
             start=self.forbidden, stop=self.forbidden,
@@ -50,7 +53,7 @@ class CompletionTests(unittest.TestCase):
                                                   open_input=self.forbidden, close_input=self.forbidden),
             outputs=SimpleNamespace(devices=lambda direction: [
                 entry for entry in self.engine.audio_devices if entry[f"max_{direction}_channels"]
-            ], start_master=self.forbidden, stop_master=self.forbidden),
+            ], set_input=self.forbidden, set_output=self.forbidden),
             load_vcv_patch=self.forbidden, load_pd_patch=self.forbidden, load_effect=self.forbidden,
         )
         self.cli = HostCLI(self.host, stdout=io.StringIO(), owns_host=False)
@@ -114,7 +117,7 @@ class CompletionTests(unittest.TestCase):
             self.assertNotIn(before, self.matches(""))
             self.assertNotIn(before, self.matches("help "))
         for before in ("unknown ", "status ",
-                       "audio master stop ", "audio input ", "audio output ", "screen mixer ",
+                       "set master .out off ", "audio input ", "audio output ", "screen mixer ",
                        "debug on ", "mute 1 on ", "solo 1 off ", "note 1 ",
                        "gain master ", "clock 12", "clock 128 ", "clock stop ",
                        "ableton cut ", "ableton link "):
@@ -129,15 +132,17 @@ class CompletionTests(unittest.TestCase):
             self.assertEqual(set(self.matches(before)), tracks, before)
         self.assertEqual(set(self.matches("track ")), tracks | {"master"})
         for before in ("get ", "set "):
-            self.assertEqual(set(self.matches(before)), tracks | {"master"}, before)
+            self.assertEqual(set(self.matches(before)), tracks | {"master", "cue"}, before)
         self.assertEqual(set(self.matches("set 1 .midi_in ")), channels | {"off"})
         for before in ("seq link ", "seq clear "):
             self.assertEqual(set(self.matches(before)), banks)
         self.assertEqual(set(self.matches("seq ")), banks | {"link", "cut", "clear"})
         for before, expected in (
                 ("show ", tracks | {"all", "midi", "audio", "master"}),
-                ("audio ", {"input", "output", "master", "cue"}),
-                ("audio cue ", {"'Output With Spaces'", "stop", "on", "off", "level", "mix"}),
+                ("audio ", {"input", "output"}),
+                ("help audio ", {"input", "output"}),
+                ("set cue .out ", {"'Output With Spaces'", "off"}),
+                ("set cue .enabled ", {"on", "off"}),
                 ("midi ", {"input", "output", "generic", "beatstep", "midimix", "xonek2"}),
                 ("midi midimix ", {"input", "leds"}),
                 ("midi xonek2 ", {"input", "leds"}),
@@ -168,19 +173,29 @@ class CompletionTests(unittest.TestCase):
             self.assertEqual(self.matches(before), ["1"])
 
     def test_device_names_insert_as_single_arguments_and_follow_snapshot(self):
-        inserted = self.inserted('audio master "Output', "'Output With Spaces'")
-        self.assertEqual(shlex.split(inserted), ["audio", "master", "Output With Spaces"])
-        self.assertEqual(set(self.matches('audio master "Output With Spaces" ')), {"1", "2"})
+        inserted = self.inserted('set master .out "Output', "'Output With Spaces'")
+        self.assertEqual(shlex.split(inserted), ["set", "master", ".out", "Output With Spaces"])
+        self.assertEqual(set(self.matches('set 16 .out "Output With Spaces" ')), {"1", "2"})
         self.engine.audio_devices[:] = [
             {"name": "New output", "max_output_channels": 4,
              "selector": "New output", "hostapi_name": "ALSA"}]
-        self.assertEqual(self.matches("audio master Output"), [])
-        self.assertEqual(shlex.split(self.inserted("audio master New", "'New output'")),
-                         ["audio", "master", "New output"])
-        self.assertIn("'New output'", self.matches("audio cue "))
-        self.assertEqual(set(self.matches('audio cue "New output" 3 ')), {"1", "2", "4"})
-        self.assertEqual(set(self.matches('audio master "ALSA::New output" ')), {"1", "2", "3", "4"})
-        self.assertEqual(self.matches('audio cue "New output" 3 4 '), [])
+        self.assertEqual(self.matches("set master .out Output"), [])
+        self.assertEqual(shlex.split(self.inserted("set master .out New", "'New output'")),
+                         ["set", "master", ".out", "New output"])
+        self.assertIn("'New output'", self.matches("set cue .out "))
+        self.assertEqual(set(self.matches('set cue .out "New output" 3 ')), {"1", "2", "4"})
+        self.assertEqual(set(self.matches('set 1 .out "ALSA::New output" ')), {"1", "2", "3", "4"})
+        self.assertEqual(self.matches('set cue .out "New output" 3 4 '), [])
+
+    def test_input_completion_uses_only_selectable_stereo_capture_channels(self):
+        self.assertEqual(set(self.matches("set 16 .in ")), {"'USB In'", "off"})
+        self.assertEqual(shlex.split(self.inserted('set 1 .in "USB', "'USB In'")),
+                         ["set", "1", ".in", "USB In"])
+        self.assertEqual(set(self.matches('set 1 .in "USB In" ')), {"1", "2", "3", "4"})
+        self.assertEqual(set(self.matches('set 1 .in "ALSA::USB In" 4 ')), {"1", "2", "3"})
+        for before in ('set 1 .in "USB In" 5 ', 'set 1 .in "USB In" 3 4 ', "set 1 .in Mono ",
+                       "set 1 .in off ", "get 1 .in ", "set cue .in ", "set master .in "):
+            self.assertEqual(self.matches(before), [], before)
 
     def test_port_names_and_open_generic_inputs_complete_by_role(self):
         with patch("vcpi.midi.list_midi_input_ports", return_value=["Input A", "Input B"]) as inputs, \
@@ -233,7 +248,7 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(self.matches("show 1 fx "), [])
         self.assertEqual(self.matches("track 1 fx clear "), [])
         self.assertEqual(self.matches("show master fx "), ["1"])
-        self.assertEqual(self.matches("set master "), [".gain", "1"])
+        self.assertEqual(self.matches("set master "), [".gain", ".out", "1"])
         for before in ("show 1 fx 1 ", "set 1 fx 1 ", "get master 2 "):
             self.assertEqual(self.matches(before), [])
         self.engine.master_effects.clear()
@@ -250,20 +265,23 @@ class CompletionTests(unittest.TestCase):
     def test_built_in_completion_keeps_mixer_focus_and_plugins_distinct(self):
         mixer = {".gain", ".low", ".mid", ".high", ".mute", ".solo"}
         for command in ("get", "set"):
-            track_settings = {".focus", ".midi_in"}
+            track_settings = {".focus", ".midi_in", ".in", ".out"}
+            self.assertEqual(set(self.matches(f"{command} cue .")), {".out", ".enabled", ".level", ".mix"})
             self.assertEqual(set(self.matches(f"{command} 1 .")), mixer | track_settings)
             self.assertEqual(set(self.matches(f"{command} 2 .")), track_settings)
             self.assertEqual(self.matches(f"{command} 1 fx 1 ."), [])
             self.assertEqual(self.matches(f"{command} master 1 ."), [])
-        self.assertEqual(self.matches("set master "), [".gain", "1", "2"])
+        self.assertEqual(self.matches("get 2 --"), ["--all"])
+        self.assertEqual(self.matches("set master "), [".gain", ".out", "1", "2"])
         self.engine.master_effects.clear()
-        self.assertEqual(self.matches("get master "), [".gain"])
-        self.assertEqual(self.matches("set master "), [".gain"])
+        self.assertEqual(self.matches("get master "), ["--all", ".gain", ".out"])
+        self.assertEqual(self.matches("set master "), [".gain", ".out"])
         self.assertEqual(self.matches("set 1 .mute "), ["off", "on"])
         self.assertEqual(self.matches("set 1 .solo of"), ["off"])
         self.assertEqual(self.matches("set 2 .focus "), ["on"])
         self.assertEqual(self.matches("set 2 .focus of"), [])
         for before in ("get focus ", "set focus ", "set focus 2 ", "focus 2 ", "get 1 .mute ",
+                       "get 1 .out ", "get cue .enabled ", "set cue .mix ", "set 1 .enabled ",
                        "set 1 .gain ", "set 2 .mute ", "set master .mute ", "set master .focus ", "get 2 .focus "):
             self.assertEqual(self.matches(before), [], before)
 
@@ -476,7 +494,9 @@ class CompletionTests(unittest.TestCase):
 
     def test_nested_help_and_option_insertions_match_grammar(self):
         for before, match, expected in (
-                ("help audio ma", "master", "help audio master"),
+                ("help set .i", ".in", "help set .in"),
+                ("help set .ou", ".out", "help set .out"),
+                ("help set cu", "cue", "help set cue"),
                 ("help track de", "deck", "help track deck"),
                 ("help midi generic st", "stop", "help midi generic stop"),
                 ("help midi xonek2 le", "leds", "help midi xonek2 leds"),
@@ -487,7 +507,7 @@ class CompletionTests(unittest.TestCase):
                 ("note 1 60 --v", "--velocity", "note 1 60 --velocity"),
                 ("ps --a", "--all", "ps --all")):
             self.assertEqual(self.inserted(before, match), expected)
-        self.assertEqual(self.matches("help audio master nonsense "), [])
+        self.assertEqual(self.matches("help audio master "), [])
         self.assertEqual(set(self.matches("help track ")), {"deck", "vcv", "pd", "fx", "clear"})
         self.assertEqual(self.matches("help track vs"), [])
         self.assertEqual(self.matches("help track vst "), [])
@@ -542,6 +562,7 @@ class CompletionTests(unittest.TestCase):
         with patch("vcpi.midi.list_midi_input_ports", return_value=[]), \
                 patch("vcpi.midi.list_midi_output_ports", return_value=[]):
             for before in ("", "audio start ", "audio diagnose ", "midi input ",
+                           "set 1 .in ", "set 1 .out ", "set master .out ", "set cue .out ", "get cue ",
                            "midi input generic close ", "midi output midimix ", "track 1 fx ",
                            "track 1 fx clear ", "get 1 ", "set 1 mode ",
                            "set master 1 enabled ", "seq link ", "debug ",

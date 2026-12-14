@@ -1,5 +1,6 @@
 """Exercise the cue lifeline and real mmap/spawn with only the device edges faked."""
 
+import io
 import json
 import multiprocessing as mp
 from multiprocessing.connection import wait
@@ -17,11 +18,13 @@ from vcpi.audio import cue
 from vcpi.audio.cue import _cue_child as run_child
 from vcpi.audio.cue import _probe_child as run_probe
 from vcpi.audio.routes import AudioRoute
-from vcpi.commands.context import CommandContext
-from vcpi.commands.devices import audio
+from vcpi.commands.cli import HostCLI
 from vcpi.host import VcpiCore
 from vcpi.main import _boot_host, _build_parser
 from vcpi.models import InstrumentTrack, NUM_TRACKS
+from vcpi.presentation.health import output_health
+from vcpi.presentation.status import format_headphone_cue
+from vcpi.sessions.snapshot import SESSION_VERSION
 
 
 class DeviceOutput:
@@ -209,9 +212,12 @@ class HeadphoneCueTests(unittest.TestCase):
         self.engine.requests.clear()
 
     def command(self, args):
-        lines = []
-        audio(CommandContext(self.host, lines.append), args)
-        return '\n'.join(lines)
+        output = io.StringIO()
+        HostCLI(self.host, stdout=output, owns_host=False).onecmd(args)
+        return output.getvalue()
+
+    def cue_status(self):
+        return format_headphone_cue(output_health(self.host), self.host.track_focus)
 
     def boot(self, path, engine, *flags):
         engine.running = False
@@ -224,26 +230,28 @@ class HeadphoneCueTests(unittest.TestCase):
 
     def test_start_follows_shared_focus_until_disarm_and_reopen(self):
         self.host.track_focus.select(3)
-        self.assertIn('on (track 4) | level=0.1 | mix=0', self.command('cue "Xone K2" 1 2'))
+        self.command('set cue .out "Xone K2" 1 2')
+        self.assertIn('on (track 4) | level=0.1 | mix=0', self.cue_status())
         self.engine.enqueue_cue.assert_called_once_with(3, 0.1, 0)
-        self.command('cue level 0.25')
-        self.assertIn('mix=0.5', self.command('cue mix 0.5'))
+        self.command('set cue .level 0.25')
+        self.assertIn('.mix = 0.5', self.command('set cue .mix 0.5'))
         self.engine.enqueue_cue.assert_called_with(3, 0.25, 0.5)
         self.host.track_focus.select(8)
         self.engine.enqueue_cue.assert_called_with(8, 0.25, 0.5)
-        self.assertIn('level=0.05', self.command('cue level 0.05'))
+        self.assertIn('.level = 0.05', self.command('set cue .level 0.05'))
         self.engine.enqueue_cue.assert_called_with(8, 0.05, 0.5)
         for invalid in ('nan', 'inf', '-0.01', '1.001'):
             for knob in ('level', 'mix'):
-                self.assertIn('Error:', self.command(f'cue {knob} {invalid}'))
-        self.assertIn('off | level=0.05', self.command('cue off'))
+                self.assertIn('Error:', self.command(f'set cue .{knob} {invalid}'))
+        self.assertIn('.enabled = off', self.command('set cue .enabled off'))
         self.engine.enqueue_cue.assert_called_with(-1, 0.05, 0.5)
         self.engine.enqueue_cue.reset_mock()
         self.host.track_focus.select(0)
         self.engine.enqueue_cue.assert_not_called()
-        self.assertIn('on (track 1)', self.command('cue on'))
+        self.assertIn('.enabled = on', self.command('set cue .enabled on'))
         self.engine.enqueue_cue.assert_called_once_with(0, 0.05, 0.5)
-        self.assertIn('on (track 1) | level=0.05 | mix=0.5', self.command('cue "Xone K2" 1 2'))
+        self.command('set cue .out "Xone K2" 1 2')
+        self.assertIn('on (track 1) | level=0.05 | mix=0.5', self.cue_status())
         self.engine.enqueue_cue.assert_called_with(0, 0.05, 0.5)
         self.assertEqual(self.engine.requests, [])
 
@@ -251,26 +259,26 @@ class HeadphoneCueTests(unittest.TestCase):
         self.host.outputs.start_cue('Pi DAC', (3, 4))
         pages = self.host.screen_pages
         pages.enable_follow()
-        for control in ('off', 'level 0.3', 'mix 0.5', 'on'):
+        for control in ('.enabled off', '.level 0.3', '.mix 0.5', '.enabled on'):
             with self.subTest(control=control):
                 pages.activity('mixer')
-                self.assertIn('Headphone cue:', self.command(f'cue {control}'))
+                self.assertIn(' = ', self.command(f'set cue {control}'))
                 self.assertEqual(pages.snapshot(), ('overview', 'follow'))
 
         pages.activity('mixer')
-        self.assertIn('mix=0.5', self.command('cue'))
+        self.assertIn('.mix = 0.5', self.command('get cue'))
         self.assertEqual(pages.page, 'mixer')
-        self.assertIn('Error:', self.command('cue mix 2'))
+        self.assertIn('Error:', self.command('set cue .mix 2'))
         self.assertEqual(pages.page, 'mixer')
         pages.select('track')
-        self.assertIn('level=0.2', self.command('cue level 0.2'))
+        self.assertIn('.level = 0.2', self.command('set cue .level 0.2'))
         self.assertEqual(pages.snapshot(), ('track', 'pinned'))
 
     def test_explicit_cue_stop_persists_controls_without_reopening_the_device(self):
-        self.command('cue "Xone K2" 1 2')
-        self.command('cue level 0.35')
-        self.command('cue mix 0.75')
-        self.command('cue stop')
+        self.command('set cue .out "Xone K2" 1 2')
+        self.command('set cue .level 0.35')
+        self.command('set cue .mix 0.75')
+        self.command('set cue .out off')
 
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'session.json'
@@ -307,11 +315,11 @@ class HeadphoneCueTests(unittest.TestCase):
             path = Path(directory) / 'session.json'
             for armed in (True, False):
                 with self.subTest(armed=armed):
-                    self.command('cue "Xone K2" 4 3')
-                    self.command('cue level 0.35')
-                    self.command('cue mix 0.75')
+                    self.command('set cue .out "Xone K2" 4 3')
+                    self.command('set cue .level 0.35')
+                    self.command('set cue .mix 0.75')
                     if not armed:
-                        self.command('cue off')
+                        self.command('set cue .enabled off')
                     self.host.save_session(str(path))
                     self.assertEqual(json.loads(path.read_text())['headphone_cue'], {
                         'device': saved_route('Xone K2', (4, 3)),
@@ -340,7 +348,7 @@ class HeadphoneCueTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'session.json'
             path.write_text(json.dumps({
-                'version': 4,
+                'version': SESSION_VERSION,
                 'focus': 6,
                 'connections': {'audio_output': saved_route('Pi DAC')},
                 'headphone_cue': {'device': saved_route('Xone K2'), 'armed': True},
@@ -385,7 +393,7 @@ class HeadphoneCueTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'session.json'
             path.write_text(json.dumps({
-                'version': 4,
+                'version': SESSION_VERSION,
                 'connections': {'audio_output': saved_route('Pi DAC', (2, 1))},
                 'headphone_cue': {'device': saved_route('Pi DAC', (4, 3)), 'armed': False,
                                   'level': 0.35, 'mix': 0.75},
@@ -702,7 +710,7 @@ class HeadphoneCueTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'session.json'
             path.write_text(json.dumps({
-                'version': 4,
+                'version': SESSION_VERSION,
                 'connections': {'audio_output': saved_route(dac.replace('hw:0,0', 'hw:2,0'))},
                 'headphone_cue': {'device': saved_route(phones.replace('hw:2,0', 'hw:1,0'), (4, 3)),
                                   'armed': True},
@@ -734,7 +742,7 @@ class HeadphoneCueTests(unittest.TestCase):
         k2.on_midi(([0x9E, 27, 127], 0))  # Tap P for Phones Shift.
         k2.on_midi(([0x8E, 27, 127], 0))
         k2.on_midi(([0xBE, 20, 1], 0))  # Turning in Phones Shift can't open the cue device.
-        self.assertIn('closed', self.command('cue'))
+        self.assertIn('closed', self.cue_status())
         self.assertEqual(self.host.track_focus.snapshot()[0], 0)
         self.host.outputs.start_cue('Xone K2')
 
@@ -744,7 +752,7 @@ class HeadphoneCueTests(unittest.TestCase):
             call(3, generation=4, eq_high=6.0), call(3, generation=4, eq_mid=-24.0),
             call(3, generation=4, eq_low=0.0),
         ])
-        self.assertIn('on (track 1) | level=0.1 | mix=0', self.command('cue'))
+        self.assertIn('on (track 1) | level=0.1 | mix=0', self.cue_status())
 
         for cc, value in ((20, 5), (21, 10)):
             k2.on_midi(([0xBE, cc, value], 0))
@@ -756,7 +764,7 @@ class HeadphoneCueTests(unittest.TestCase):
             k2.on_midi(([0x9E, note, 127], 0))
             k2.on_midi(([0x8E, note, 127], 0))
         self.engine.enqueue_cue.assert_not_called()
-        self.assertIn('on (track 1) | level=0.2 | mix=0.5', self.command('cue'))
+        self.assertIn('on (track 1) | level=0.2 | mix=0.5', self.cue_status())
         for cc, value in ((20, 64), (21, 63)):
             k2.on_midi(([0xBE, cc, value], 0))  # Two's complement: -64 and +63.
         self.engine.enqueue_cue.assert_called_with(0, 0, 1)
@@ -773,23 +781,24 @@ class HeadphoneCueTests(unittest.TestCase):
         self.engine.enqueue_cue.assert_not_called()
 
     def test_bad_pair_does_not_replace_open_preview(self):
-        self.command('cue "Xone K2" 1 2')
+        self.command('set cue .out "Xone K2" 1 2')
         for selector in ('"Pi DAC" 1 3', '"Xone K2" 2 2', '"Xone K2" 0 2',
                          '"Xone K2" 1 5', 'unknown 1 2'):
             with self.subTest(selector=selector):
-                self.assertIn('Error:', self.command('cue ' + selector))
-                self.assertIn('Xone K2 (ALSA) ch 1 2 | on (track 1)', self.command('cue'))
+                self.assertIn('Error:', self.command('set cue .out ' + selector))
+                self.assertIn('Xone K2 (ALSA) ch 1 2 | on (track 1)', self.cue_status())
         self.assertEqual(self.engine.requests, [])
 
     def test_isolated_directional_refresh_exposes_names_after_replug(self):
         with patch.object(cue, '_probe_child', _replugged_probe):
-            listing = self.command('output')
-            inputs = self.command('input')
+            listing = self.command('audio output')
+            inputs = self.command('audio input')
         self.assertIn('Replugged K2', listing)
         self.assertNotIn('Mic Only', listing)
         self.assertIn('Mic Only', inputs)
         self.assertNotIn('Pi DAC', inputs)
-        self.assertIn('Replugged K2 (ALSA) ch 2 4', self.command('cue "Replugged K2" 2 4'))
+        self.command('set cue .out "Replugged K2" 2 4')
+        self.assertIn('Replugged K2 (ALSA) ch 2 4', self.cue_status())
         self.assertEqual(self.engine.audio_devices[0]['name'], 'Pi DAC')
         self.assertEqual(self.engine.requests, [])
 
@@ -797,11 +806,11 @@ class HeadphoneCueTests(unittest.TestCase):
         studio = endpoint(10, 'Studio')
         other = dict(endpoint(11, 'Studio'), hostapi_name='Other backend')
         self.engine.audio_devices.extend((studio, other))
-        self.assertIn('ambiguous', self.command('master Studio 1 2'))
+        self.assertIn('ambiguous', self.command('set master .out Studio 1 2'))
         self.assertEqual(self.host.outputs.master_route, AudioRoute('Pi DAC', 'ALSA'))
-        self.assertIn('Studio (ALSA) ch 2 1', self.command('master ALSA::Studio 2 1'))
+        self.assertIn('.out = ALSA::Studio 2 1', self.command('set master .out ALSA::Studio 2 1'))
         self.engine.audio_devices.remove(other)
-        self.assertIn('Studio (ALSA) ch 2 1', self.command('master ALSA::Studio 2 1'))
+        self.assertIn('.out = ALSA::Studio 2 1', self.command('set master .out ALSA::Studio 2 1'))
 
     def test_master_stop_keeps_distinct_cue_and_releases_secondary_worker(self):
         self.host.outputs.start_cue('Xone K2', (4, 3))
@@ -809,38 +818,39 @@ class HeadphoneCueTests(unittest.TestCase):
         self.host.outputs.stop_master()
         self.assertIsNone(self.host.outputs.master_route)
         self.assertEqual(self.engine.audio_output_name, 'Xone K2')
-        self.assertIn('Xone K2 (ALSA) ch 4 3 | on (track 1)', self.command('cue'))
+        self.assertIn('Xone K2 (ALSA) ch 4 3 | on (track 1)', self.cue_status())
         self.assertEqual(self.engine.pairs, (None, (4, 3)))
         self.assertIsNone(self.engine.buffer)
         self.assertNotIn(pid, [p.pid for p in mp.active_children()])
         self.host.outputs.start_master('Pi DAC')
         self.assertEqual(self.engine.audio_output_name, 'Pi DAC')
-        self.assertIn('Xone K2 (ALSA) ch 4 3 | on (track 1)', self.command('cue'))
+        self.assertIn('Xone K2 (ALSA) ch 4 3 | on (track 1)', self.cue_status())
         self.host.outputs.stop_cue()
-        self.assertIn('closed', self.command('cue'))
+        self.assertIn('closed', self.cue_status())
         self.assertEqual(self.engine.pairs, ((1, 2), None))
 
     def test_one_endpoint_shares_pairs_and_stops_either_role_in_place(self):
-        self.assertIn('Pi DAC (ALSA) ch 4 3', self.command('cue "Pi DAC" 4 3'))
+        self.command('set cue .out "Pi DAC" 4 3')
+        self.assertIn('Pi DAC (ALSA) ch 4 3', self.cue_status())
         self.assertEqual(self.engine.pairs, ((1, 2), (4, 3)))
         self.assertIsNone(self.engine.buffer)
         self.assertIsNone(self.host.outputs.cue._worker)
-        self.command('master stop')
+        self.command('set master .out off')
         self.assertEqual(self.engine.pairs, (None, (4, 3)))
         self.assertTrue(self.engine.running)
-        self.command('master "Pi DAC" 1 2')
-        self.command('cue stop')
+        self.command('set master .out "Pi DAC" 1 2')
+        self.command('set cue .out off')
         self.assertEqual(self.engine.pairs, ((1, 2), None))
-        self.command('master stop')
+        self.command('set master .out off')
         self.assertFalse(self.engine.running)
 
     def test_driver_start_failure_is_bounded_and_leaves_master_running(self):
-        self.assertIn('device is busy', self.command('cue "Busy K2" 1 2'))
+        self.assertIn('device is busy', self.command('set cue .out "Busy K2" 1 2'))
         with patch.object(cue, '_START_TIMEOUT', 0.5):
-            self.assertIn('did not start in time', self.command('cue "Wedged open" 1 2'))
+            self.assertIn('did not start in time', self.command('set cue .out "Wedged open" 1 2'))
         self.assertIsNone(self.engine.buffer)
         self.assertTrue(self.engine.running)
-        self.assertIn('closed', self.command('cue'))
+        self.assertIn('closed', self.cue_status())
         self.assertEqual(self.engine.requests, [])
 
     def test_stalled_worker_is_closed_without_affecting_master(self):
@@ -849,7 +859,7 @@ class HeadphoneCueTests(unittest.TestCase):
         pid = self.host.outputs.cue._worker.process.pid
         self.engine.enqueue_cue.assert_called_once_with(0, 0.1, 0)
         self.assertTrue(self.engine.cue_detached.wait(6), 'watchdog did not detach the cue')
-        self.assertIn('callbacks stalled', self.command('cue'))
+        self.assertIn('callbacks stalled', self.cue_status())
         self.assertIsNone(self.engine.buffer)
         self.assertNotIn(pid, [p.pid for p in mp.active_children()])
         self.assertTrue(self.engine.running)
@@ -862,7 +872,7 @@ class HeadphoneCueTests(unittest.TestCase):
                 self.engine.enqueue_cue.side_effect = BufferError('queue full')
                 self.host.track_focus.select(1)
             self.assertTrue(self.engine.cue_detached.wait(5))
-            self.assertIn(reason, self.command('cue'))
+            self.assertIn(reason, self.cue_status())
             self.assertIsNone(self.engine.buffer)
             self.engine.enqueue_cue.side_effect = None
         self.assertEqual(self.engine.requests, [])

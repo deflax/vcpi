@@ -80,7 +80,7 @@
 ```text
 track 1 pd sine
 set 1 .midi_in 1
-audio master "Your output device" 1 2
+set master .out "Your output device" 1 2
 note 1 60 --velocity 100 --duration-ms 500
 ```
 
@@ -89,7 +89,7 @@ Load the polyphonic pad and play it from MIDI channel 1:
 ```text
 track 1 pd poly-pad
 set 1 .midi_in 1
-audio master "Your output device" 1 2
+set master .out "Your output device" 1 2
 note 1 60 --velocity 100 --duration-ms 3000
 ```
 
@@ -141,7 +141,7 @@ Colundi pitches.
 ```text
 track 1 pd colundi
 set 1 .midi_in 1
-audio master "Your output device" 1 2
+set master .out "Your output device" 1 2
 note 1 78 --velocity 100 --duration-ms 800
 ```
 
@@ -157,7 +157,7 @@ MIDI input. The `.scl` file is not needed at playback or session restore.
 ```text
 track 1 pd tb-303 --name Acid
 set 1 .midi_in 1
-audio master "Your output device" 1 2
+set master .out "Your output device" 1 2
 note 1 36 --velocity 85 --duration-ms 150
 note 1 36 --velocity 115 --duration-ms 150
 ```
@@ -190,7 +190,7 @@ than the pad's slow swell. For example:
 
 ```text
 track 1 pd classic-subtractive-synth
-audio master "Your output device" 1 2
+set master .out "Your output device" 1 2
 note 1 60 --velocity 127 --duration-ms 100
 ```
 
@@ -230,7 +230,7 @@ updating its file; previously saved sessions retain their embedded old version.
 | `track <track\|master> fx clear <fx_index>` | Remove effect by index |
 | `get <track> [name \| <listing flag>]` | List source and mixer controls, select a group, or read one exact parameter |
 | `get <track> fx <fx_index> [name \| <listing flag>]` | Read track-effect controls, a selected group, or one exact parameter |
-| `get master [fx_index] [name \| <listing flag>]` | With no arguments after `master`, list mixer gain and first effect controls if loaded; otherwise read the selected effect (index defaults to 1) |
+| `get master [fx_index] [name \| <listing flag>]` | With no arguments after `master`, list mixer gain, output and first effect controls if loaded; an explicit index selects just that effect |
 | `get master .gain` / `set master .gain <value>` | Read or set mixer gain even without a master effect |
 | `get <track> .focus` / `set <track> .focus on` | Read or select the shared focus from a numbered track, even when empty |
 | `focus [<track>]` | Read the shared selection or focus a numbered track |
@@ -263,7 +263,8 @@ track 3 vcv "Warm Pad" --name Atmosphere
 the leading-dot names `.gain`, `.low`, `.mid`, `.high`, `.mute`, and `.solo` select
 [mixer parameters](cli.md#mixer-parameters), not plugin parameters. The Mixer row
 `.focus` indicates whether this track is selected; move the selection with
-`set <track> .focus on`. Bare effect reads list only the effect's musical controls.
+`set <track> .focus on`. `.out` shows the [direct output](cli.md#hardware-outputs).
+Bare effect reads list only the effect's musical controls.
 
 Use one exact name to read a parameter, including MIDI helpers and unused slots.
 Alternatively, use one listing flag: `--controls` (musical controls only),
@@ -273,10 +274,10 @@ produce an error.
 
 Track effects require `fx <fx_index>`; an index alone does not select a track
 effect. A numeric token immediately after `master` selects a 1-based effect.
-`get master` shows mixer gain even without effects and includes the first
-effect's controls when loaded. `get master <name>` reads the first effect unless
-the name is `.gain`. Use `set master <fx_index> <name> <value>` to change an
-effect, or `set master .gain <value>` to change the mixer.
+`get master` shows mixer gain and output even without effects and includes the
+first effect's controls when loaded. `get master <name>` reads the first effect
+unless the name is `.gain` or `.out`. Use `set master <fx_index> <name> <value>`
+to change an effect, or `set master .gain <value>` to change the mixer gain.
 
 Examples (parameter names and choices depend on the loaded plugin):
 

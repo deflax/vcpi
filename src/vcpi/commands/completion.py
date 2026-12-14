@@ -23,7 +23,9 @@ from vcpi.deck_bank import selectable_indexes
 from . import assets, mixer
 from .devices import MIDI_CONTROLLER_PORTS, MIDI_CONTROLLERS, MIDI_ROLES, quote_endpoint
 from .help import HELP_TOPICS, command_entries
-from .parameters import TRACK_FOCUS_CONTROL, TRACK_MIDI_IN_CONTROL, parameter_target
+from .parameters import (
+    INPUT_CONTROL, OUTPUT_CONTROL, TRACK_FOCUS_CONTROL, TRACK_MIDI_IN_CONTROL, parameter_target,
+)
 from .tracks import DECK_ACTIONS, TRACK_TYPES
 
 if TYPE_CHECKING:
@@ -202,27 +204,32 @@ def _complete_inspection(ctx):
             if len(args) == 2 and args[1] == "fx":
                 return choices(_indexes(_effects(ctx.host, args[0])))
         return empty
-    if command == "audio":
-        if not args:
-            return choices(("input", "output", "master", "cue"))
-        if args[0] not in ("master", "cue") or len(args) > 3:
-            return empty
-        devices = ctx.host.outputs.devices("output")  # cached only; never refresh on Tab
-        if len(args) == 1:
-            endpoints = (device["selector"] for device in devices
-                         if device["selector"] is not None and device["max_output_channels"] >= 2)
-            actions = ("stop", "on", "off", "level", "mix") if args[0] == "cue" else ("stop",)
-            return choices((*actions, *endpoints))
-        try:
-            count = resolve_endpoint(devices, args[1])["max_output_channels"]
-        except ValueError:
-            return empty
-        if count < 2:
-            return empty
-        if len(args) == 2:
-            return choices(range(1, count + 1))
-        if args[2].isdecimal() and 1 <= (left := int(args[2])) <= count:
-            return choices(ch for ch in range(1, count + 1) if ch != left)
+    if command == "audio" and not args:
+        return choices(("input", "output"))
+    return empty
+
+
+def _complete_audio_route(ctx, direction):
+    args = ctx.args
+    empty = {"start_position": 0, "matches": []}
+    if len(args) > 4:
+        return empty
+    devices = ctx.host.outputs.devices(direction)  # cached only; never refresh on Tab
+    channel_limit = f"max_{direction}_channels"
+    if len(args) == 2:
+        endpoints = (device["selector"] for device in devices
+                     if device["selector"] is not None and device[channel_limit] >= 2)
+        return ctx.choices(("off", *endpoints))
+    try:
+        count = resolve_endpoint(devices, args[2])[channel_limit]
+    except ValueError:
+        return empty
+    if count < 2:
+        return empty
+    if len(args) == 3:
+        return ctx.choices(range(1, count + 1))
+    if args[3].isdecimal() and 1 <= (left := int(args[3])) <= count:
+        return ctx.choices(ch for ch in range(1, count + 1) if ch != left)
     return empty
 
 
@@ -378,9 +385,23 @@ def _complete_parameters(ctx):
     empty = {"start_position": 0, "matches": []}
     if command in ("get", "set"):
         if not args:
-            return choices((*_TRACKS, "master"))
+            return choices((*_TRACKS, "master", "cue"))
         target = args[0]
-        if target not in (*_TRACKS, "master"):
+        if target not in (*_TRACKS, "master", "cue"):
+            return empty
+        if command == "set" and len(args) > 1:
+            if args[1] == OUTPUT_CONTROL:
+                return _complete_audio_route(ctx, "output")
+            if args[1] == INPUT_CONTROL and target in _TRACKS:
+                return _complete_audio_route(ctx, "input")
+        if target == "cue":
+            if len(args) == 1:
+                names = [OUTPUT_CONTROL, *mixer.CUE_CONTROLS]
+                if command == "get":
+                    names.append("--all")
+                return choices(names)
+            if command == "set" and args == ["cue", ".enabled"]:
+                return choices(mixer.SWITCH_VALUES)
             return empty
         master = target == "master"
         track = None if master else _cached_track(ctx.host, target)
@@ -398,11 +419,18 @@ def _complete_parameters(ctx):
         effects = ctx.host.engine.master_effects if master else track.effects if track is not None else ()
         indexes = _indexes(effects)
         if master and len(args) == 1:
-            target_choices = [*indexes, *mixer_names]
+            target_choices = [*indexes, *mixer_names, OUTPUT_CONTROL]
             if command == "set":
                 return choices(target_choices)
+            if not effects:
+                return choices((*target_choices, "--all"))
         elif not master and len(args) == 1:
-            target_choices = [*mixer_names, TRACK_FOCUS_CONTROL, TRACK_MIDI_IN_CONTROL]
+            target_choices = [*mixer_names, TRACK_FOCUS_CONTROL, TRACK_MIDI_IN_CONTROL,
+                              INPUT_CONTROL, OUTPUT_CONTROL]
+            if track is None:
+                if command == "get":
+                    target_choices.append("--all")
+                return choices(target_choices)
             if effects:
                 target_choices.append("fx")
         elif not master and args[1] == "fx" and len(args) == 2:

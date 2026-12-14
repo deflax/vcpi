@@ -62,6 +62,8 @@ class DeckCLITests(unittest.TestCase):
             deck_command=Mock(), set_parameter=Mock(return_value=2),
             request=Mock(side_effect=AssertionError("read must be cache-only")))
         self.host = SimpleNamespace(engine=self.engine, track_focus=TrackFocus(),
+                                    outputs=SimpleNamespace(input_preference=lambda index: None,
+                                                            output_preference=lambda target: None),
                                     load_deck=Mock(return_value=self.track))
         self.output = io.StringIO()
         self.cli = HostCLI(self.host, stdout=self.output, owns_host=False)
@@ -208,7 +210,7 @@ class DeckCLITests(unittest.TestCase):
         lines = self.output.getvalue().splitlines()
         names = [line.strip().split(" = ", 1)[0] for line in lines if " = " in line]
         self.assertEqual(names, [*self.track.plugin.parameters, ".gain",
-                                 ".low", ".mid", ".high", ".mute", ".solo", ".focus", ".midi_in"])
+                                 ".low", ".mid", ".high", ".mute", ".solo", ".focus", ".midi_in", ".in", ".out"])
         rendered = io.StringIO()
         display_response(Console(file=rendered, width=140, color_system=None), "get 1", lines)
         text = rendered.getvalue()
@@ -231,7 +233,7 @@ class DeckCLITests(unittest.TestCase):
         self.engine.state_lock = RLock()
         self.engine.master_gain = 1.0
         self.host.channel_map = {0: 0}
-        self.host.outputs = SimpleNamespace(master_preference=None)
+        self.host.outputs = SimpleNamespace(master_preference=None, direct_preferences={}, input_preferences={})
         self.host.midi = SimpleNamespace(preferred_inputs=[], preferred_beatstep_input=None)
         self.host.midi.preferred_midimix_ports = {"input": None, "output": None}
         self.host.midi.preferred_xonek2_ports = {"input": None, "output": None}
