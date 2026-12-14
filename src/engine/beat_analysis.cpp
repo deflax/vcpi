@@ -419,6 +419,60 @@ std::vector<double> findPhraseStarts(const BeatAnalysis& grid, const std::vector
     return starts;
 }
 
+void refinePhraseStarts(juce::AudioFormatReader& reader, std::vector<double>& starts,
+                        const std::atomic<bool>& cancel) {
+    if (starts.empty()) return;
+    // The grid tells us which beat to look at. The source waveform tells us
+    // where its attack begins, independently of the spectral novelty peak.
+    constexpr int search = 45, before = 12, after = 8;
+    constexpr int bins = before + 2 * search + after + 1;
+    const int stride = static_cast<int>(std::lround(reader.sampleRate / 1000));
+    const int frames = bins * stride;
+    juce::AudioBuffer<float> audio(static_cast<int>(reader.numChannels), frames);
+    auto kept = starts.begin();
+    for (double beat : starts) {
+        if (cancel.load(std::memory_order_relaxed)) return;
+        const auto first = std::llround(beat * reader.sampleRate) - (search + before) * stride;
+        const auto pad = static_cast<int>(std::max(0LL, -first));
+        if (pad) audio.clear(0, pad);
+        if (!reader.read(&audio, pad, frames - pad, std::max(0LL, first), true, true)) continue;
+
+        // Millisecond power bins retain the leading edge and include both
+        // channels without cancelling an out-of-phase transient.
+        std::array<double, bins + 1> power{};
+        for (int bin = 0; bin < bins; ++bin) {
+            double energy = 0;
+            for (int ch = 0; ch < audio.getNumChannels(); ++ch) {
+                const auto* samples = audio.getReadPointer(ch, bin * stride);
+                for (int i = 0; i < stride; ++i) energy += static_cast<double>(samples[i]) * samples[i];
+            }
+            power[bin + 1] = power[bin] + energy / stride;
+        }
+
+        int rise = -1;
+        double background = 0, contrast = 0;
+        for (int bin = before; bin <= before + 2 * search; ++bin) {
+            const double prior = (power[bin] - power[bin - before]) / before;
+            const double increase = (power[bin + after] - power[bin]) / after - prior;
+            if (increase > std::max({contrast, prior * 0.4, 1e-8})) {
+                rise = bin;
+                background = prior;
+                contrast = increase;
+            }
+        }
+        if (rise < 0) continue;  // No clear attack on this beat; don't invent a cue.
+        const double edge = background + contrast * 0.04;
+        const auto above = [&](int bin) { return power[bin + 1] - power[bin] > edge; };
+        const int right = rise + after;
+        const int left = rise - before;
+        while (rise < right && !above(rise)) ++rise;
+        while (rise > left && above(rise - 1)) --rise;
+        const auto onset = std::max(0LL, first + rise * stride);
+        *kept++ = onset / reader.sampleRate;
+    }
+    starts.erase(kept, starts.end());
+}
+
 template<class Checkpoint>
 bool scanNovelty(juce::AudioFormatReader& reader, juce::int64 first, juce::int64 end,
                  Checkpoint checkpoint, std::vector<double>& novelty, std::vector<double>* colour,
@@ -523,6 +577,7 @@ BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<boo
     diagnostic.log(source);
     if (result.bpm > 0) {
         auto starts = findPhraseStarts(result, novelty, prefix, reader.lengthInSamples / reader.sampleRate, cancel);
+        refinePhraseStarts(reader, starts, cancel);
         if (cancel.load(std::memory_order_relaxed)) return {};
         if (!starts.empty()) result.phraseStarts = std::make_shared<const std::vector<double>>(std::move(starts));
     }

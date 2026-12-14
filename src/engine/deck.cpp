@@ -18,6 +18,7 @@ constexpr double maximumPitch = 16.0, nudgeDepth = 0.02;
 constexpr double maximumSpeed = maximumSyncSpeed * (1 + maximumPitch / 100) * (1 + nudgeDepth);
 constexpr double clockSnapThreshold = 0.08; // Beats; routine clock correction stays continuous.
 constexpr double cueWaveformSeconds = 8;
+
 bool phaseSnapEnabled() noexcept {
     const auto* setting = std::getenv("VCPI_DECK_PHASE_SNAP");
     return setting == nullptr || std::string_view(setting) != "0";
@@ -434,6 +435,10 @@ bool Deck::request(int track, double seconds, Mode mode) {
             if (seconds < 0 || seconds >= duration) return false;
         } else if (mode == phraseJump) {
             if (!stream.grid.phraseStarts || loopState.load(std::memory_order_relaxed) != loopOff) return false;
+            // A live blend can already be committed while its head is still
+            // just before the attack. Repeated presses count from that cue.
+            if (!waiting && stream.request.mode == phraseJump && cursor >= stream.target)
+                origin = std::max(origin, stream.request.seconds);
             const auto& starts = *stream.grid.phraseStarts;
             const double epsilon = 1 / stream.rate;
             if (seconds > 0) {
@@ -595,6 +600,10 @@ void Deck::rememberSong(double phase) noexcept {
         syncEnabled.load(std::memory_order_relaxed), playing.load(std::memory_order_relaxed), savedLoop(),
         pitchBase.load(std::memory_order_relaxed), gridOctave.load(std::memory_order_relaxed)});
 }
+double Deck::phraseFadeFrames(double sourceRate) const noexcept {
+    return std::ceil(fadeFrames * maximumSpeed * sourceRate / outputRate);
+}
+
 void Deck::switchStream(int index, double speed, bool crossfade) noexcept {
     auto& outgoing = streams[current];
     retireSeekTail();
@@ -1010,17 +1019,21 @@ void Deck::render(float* left, float* right) noexcept {
         const auto phaseWindow = frame == 0 ? blockStartWindow : beatStep;
         if (pending >= 0) {
             auto& next = streams[pending];
+            // Start the blend just ahead of the measured attack, but keep the
+            // request and parked cue at the attack itself.
+            const bool phraseFade = playingSeek && next.request.mode == phraseJump;
+            const auto transition = phraseFade ? std::max(0.0, next.target - phraseFadeFrames(next.rate)) : next.target;
             bool phaseReady = true;
             if ((next.request.mode == cueJump || next.request.mode == beatJump || next.request.mode == phraseJump) &&
                 playingSeek && clockValid &&
                 syncEnabled.load(std::memory_order_relaxed) && next.grid.bpm > 0 &&
                 validSyncSpeed(tempo / next.grid.bpm)) {
-                if (matchedFadeFrames == 0) {
-                    const auto target = next.target < next.length ? next.target : 0;
+                if (phraseFade || matchedFadeFrames == 0) {
+                    const auto target = transition < next.length ? transition : 0;
                     const auto period = loopPhasePeriod(activeLoopBars.load(std::memory_order_relaxed));
                     const auto error = std::remainder(globalBeat + phase - next.beatAt(target), period);
                     phaseReady = error >= 0 && error <= phaseWindow;
-                    if (phaseReady) matchedFadeFrames = fadeRemaining;
+                    if (phaseReady && !phraseFade) matchedFadeFrames = fadeRemaining;
                 } else if (fadeRemaining == 0) {
                     // A loop may wrap at this same phase on every pass. Finish
                     // its blend once, then join the cue where it would be now.
@@ -1030,7 +1043,11 @@ void Deck::render(float* left, float* right) noexcept {
                         next.target = advanced;
                 }
             }
-            if (phaseReady && (gain <= 0 || (playingSeek && fadeRemaining == 0))) commit(pending, phase);
+            if (phaseReady && (gain <= 0 || (playingSeek && fadeRemaining == 0)) &&
+                (!phraseFade || transition == next.target || next.primeHead(next.head, transition, mirror))) {
+                if (phraseFade) next.target = transition;
+                commit(pending, phase);
+            }
         }
         double sourceBefore = 0;
         const auto loopStep = processLoop(globalBeat, phase, tempo, speed, sourceBefore);
@@ -1092,20 +1109,25 @@ void Deck::render(float* left, float* right) noexcept {
             syncSpeed = speed;
         }
         const auto ratio = stream.rate / outputRate * speed;
-        const auto consumed = stream.read[stream.head];
         const auto written = stream.written.load(std::memory_order_acquire);
-        const bool hasData = consumed + stream.sinc[stream.head].inputFrames() <= written;
+        const bool hasData = stream.read[stream.head] + stream.sinc[stream.head].inputFrames() <= written;
         if (launchPending && runRequested && hasData &&
-            (!activeSync || (phaseError >= 0 && phaseError <= phaseWindow)) &&
             latestRequest.load(std::memory_order_relaxed) == finishedRequest.load(std::memory_order_acquire)) {
-            // Leave the cursor untouched (including off-beat cues). Use the
-            // first sample at or after the matching shared beat phase.
-            launchPending = false;
-            if (clockValid && loopState.load(std::memory_order_relaxed) == loopArmed) {
-                // Include the downbeat crossed by this launch sample. The earlier
-                // loop pass could not capture a cursor still waiting for Play.
-                loopDownbeat = std::ceil((globalBeat - phaseWindow) / 4) * 4;
-                processLoop(globalBeat, phase, tempo, speed, sourceBefore);
+            const auto launch = stream.request.mode == phraseJump && cursor == stream.target &&
+                                loopState.load(std::memory_order_relaxed) == loopOff
+                ? std::max(0.0, cursor - phraseFadeFrames(stream.rate)) : cursor;
+            const auto launchError = activeSync && launch != cursor
+                ? std::remainder(globalBeat + phase - stream.beatAt(launch), 1.0) : phaseError;
+            if ((!activeSync || (launchError >= 0 && launchError <= phaseWindow)) &&
+                (launch == cursor || stream.primeHead(stream.head, launch, mirror))) {
+                cursor = launch;
+                phaseError = launchError;
+                launchPending = false;
+                if (clockValid && loopState.load(std::memory_order_relaxed) == loopArmed) {
+                    // The loop pass didn't see this downbeat while Play was queued.
+                    loopDownbeat = std::ceil((globalBeat - phaseWindow) / 4) * 4;
+                    processLoop(globalBeat, phase, tempo, speed, sourceBefore);
+                }
             }
         }
         const bool audible = runRequested && !launchPending && hasData && !loopWaiting;
@@ -1143,6 +1165,7 @@ void Deck::render(float* left, float* right) noexcept {
         if (audible) {
             if (activeSync && targetNudge != 0)
                 phase = std::remainder(phase + nudgeDepth * targetNudge * beatStep, 1.0);
+            const auto consumed = stream.read[stream.head];
             const auto offset = static_cast<std::size_t>(consumed) & (stream.capacity - 1);
             stream.read[stream.head] += stream.sinc[stream.head].process(
                 ratio, stream.ring[0].data() + offset, stream.ring[1].data() + offset, lastLeft, lastRight);

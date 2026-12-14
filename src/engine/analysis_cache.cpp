@@ -248,8 +248,10 @@ std::optional<BeatAnalysis> BeatAnalysisCache::load() const noexcept {
         BeatAnalysis analysis{static_cast<double>(entry["bpm"]), static_cast<double>(entry["offset"]),
                               static_cast<double>(entry["confidence"])};
         if (!validAnalysis(analysis)) return std::nullopt;
-        if (entry.hasProperty("phrase_starts")) {
-            const auto markerList = entry["phrase_starts"];
+        // Older entries still supply the beat grid, but their phrase starts
+        // were grid estimates rather than measured onsets.
+        if (entry.hasProperty("phrase_onsets")) {
+            const auto markerList = entry["phrase_onsets"];
             const auto* markers = markerList.getArray();
             if (!markers || analysis.bpm <= 0) return std::nullopt;
             std::vector<double> starts;
@@ -300,7 +302,7 @@ void BeatAnalysisCache::store(const BeatAnalysis& analysis) const noexcept {
             juce::Array<juce::var> starts;
             starts.ensureStorageAllocated(static_cast<int>(analysis.phraseStarts->size()));
             for (const double time : *analysis.phraseStarts) starts.add(time);
-            object->setProperty("phrase_starts", std::move(starts));
+            object->setProperty("phrase_onsets", std::move(starts));
         }
         const auto json = juce::JSON::toString(entry, true, 17).toStdString();
         if (json.size() > maximumEntryBytes) return;

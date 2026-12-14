@@ -228,11 +228,16 @@ jumps to the first detected rhythmic entry. On the Xone:K2, press **F** or
 button and tap **G#/Mixolydian** or **A#**. With generic MIDI, bind notes **66**
 and **67** to buttons on the routed deck.
 
-The deck estimates phrase starts from sustained rhythm on the source beat grid.
-It starts a new count when the beat comes back after a break and marks every
-eight 4/4 bars while the rhythm continues. These are navigation estimates, not
-automatic verse or chorus labels. Live synced jumps wait for the matching beat
-phase; paused or unsynced jumps move as soon as the target audio is buffered.
+The deck uses sustained rhythm to choose candidate phrase starts. It counts
+eight 4/4 bars while the beat continues and starts counting again when the
+beat returns after a break. For each candidate, it checks the source waveform
+for the leading edge of a nearby attack. If it can't find a clear attack, it
+omits that marker. These are navigation cues, not automatic verse or chorus labels.
+
+The deck parks on the measured attack when paused. Starting from that cue or
+jumping live fades in just before it so the attack isn't faded out. Synced
+playback still follows the original beat grid. The dashboard ticks mark the
+measured cue points, not the beginning of the fade.
 
 **Previous** normally restarts the current phrase. While playing, if you're
 within its first second of source audio, it goes to the preceding phrase
@@ -241,8 +246,8 @@ steps back another phrase. While paused, Previous only skips the current
 marker if you're already on it.
 
 Jumps don't wrap at either end and are disabled while a loop is engaged.
-They require phrase analysis and a reliable beat grid. For a song analyzed
-before phrase jumps were added, run `track <n> deck reanalyze` once to add markers.
+They require phrase analysis and a reliable beat grid. For songs with older
+cached analysis, run `track <n> deck reanalyze` once to measure their cue points.
 
 #### Live break slicing
 

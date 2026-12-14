@@ -393,6 +393,8 @@ bool Deck::prepareAudio(Stream& stream, double target, bool loopReturn) {
     // Keep a half-beat on either side, including the priming window and fades.
     stream.retain = phaseSnap && stream.grid.bpm > 0 ? static_cast<std::uint64_t>(
         std::ceil(30 * stream.rate / stream.grid.bpm + 0.012 * stream.rate)) + history : 0;
+    if (stream.request.mode == phraseJump)
+        stream.retain = std::max(stream.retain, static_cast<std::uint64_t>(phraseFadeFrames(stream.rate)) + history);
     const auto extraAhead = loopReturn && stream.grid.bpm > 0
         ? static_cast<std::uint64_t>(std::ceil(60 * stream.rate / stream.grid.bpm)) : 0;
     // Render releases space only at block end. Even after a forward phase

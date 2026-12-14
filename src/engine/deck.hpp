@@ -218,6 +218,7 @@ private:
     void logLoopTrace() noexcept;
     void work() noexcept;
     void rememberSong(double phase) noexcept;
+    double phraseFadeFrames(double sourceRate) const noexcept;
     void switchStream(int index, double speed, bool crossfade) noexcept;
     void commit(int index, double& phase, bool live = true) noexcept;
     void retirePending() noexcept;

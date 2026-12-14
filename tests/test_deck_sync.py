@@ -30,7 +30,7 @@ class NativeDeckSyncTests(unittest.TestCase):
             runner.shutdown()
 
     def percussion(self, name, bpm=120, offset=0.137, seconds=40, rate=None, intro=0,
-                   break_range=None, intro_bed=False):
+                   break_range=None, intro_bed=False, beat_offsets=None):
         rate = rate or self.rate
         audio = np.zeros(int(seconds * rate), dtype=np.float64)
         if intro_bed:
@@ -40,10 +40,13 @@ class NativeDeckSyncTests(unittest.TestCase):
             # A short decaying broadband transient, not a metadata BPM tag.
             t = np.arange(int(0.025 * rate)) / rate
             pulse = 0.7 * np.exp(-t * 180) * np.cos(2 * math.pi * 800 * t)
-            for beat in np.arange(intro + offset, seconds - 0.025, 60 / bpm):
+            for index, beat in enumerate(np.arange(intro + offset, seconds - 0.025, 60 / bpm)):
                 if break_range and break_range[0] <= beat < break_range[1]:
                     continue
-                begin = round(beat * rate)
+                shift = beat_offsets.get(index, 0) if beat_offsets else 0
+                if shift is None:
+                    continue
+                begin = round((beat + shift) * rate)
                 audio[begin:begin + len(pulse)] += pulse
         path = self.root / f"{name}.wav"
         with wave.open(str(path), "wb") as output:
@@ -202,17 +205,17 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertIs(plugin.deck_command("phrase_previous"), False)
         self.assertIs(plugin.deck_command("phrase_next"), True)
         status = self.settle_request(deck)
-        self.assertAlmostEqual(status["position"], 3.137, delta=0.025)
+        self.assertAlmostEqual(status["position"], 3.137, delta=0.003)
         self.assertEqual((status["play"], status["cue"], status["phase_offset"]), (False, 0.25, 0.125))
         self.assertIs(plugin.deck_command("phrase_previous"), False)
         self.assertIs(plugin.deck_command("phrase_next"), True)
-        self.assertAlmostEqual(plugin.deck_status()["requested_seek"], 18.137, delta=0.025)
+        self.assertAlmostEqual(plugin.deck_status()["requested_seek"], 18.137, delta=0.003)
         self.assertIs(plugin.deck_command("phrase_next"), True)
         self.assertIs(plugin.deck_command("phrase_next"), False)
         status = self.settle_request(deck)
-        self.assertAlmostEqual(status["position"], 34.137, delta=0.025)
+        self.assertAlmostEqual(status["position"], 34.137, delta=0.003)
         self.assertIs(plugin.deck_command("phrase_previous"), True)
-        self.assertAlmostEqual(self.settle_request(deck)["position"], 18.137, delta=0.025)
+        self.assertAlmostEqual(self.settle_request(deck)["position"], 18.137, delta=0.003)
         self.clock([deck], 120)
         plugin.set_parameter("loop", True)
         self.assertIs(plugin.deck_command("phrase_previous"), False)
@@ -229,17 +232,58 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.render([deck], 0.1)
         self.assertIs(plugin.deck_command("phrase_next"), True)
         status = self.settle_request(deck)
-        self.assertAlmostEqual(status["position"], 3.137, delta=0.035)
+        self.assertAlmostEqual(status["position"], 3.137, delta=0.025)
         self.assertEqual((status["play"], status["sync_active"], status["cue"], status["phase_offset"]),
                          (True, True, 0.25, 0.125))
         self.assertAlmostEqual(status["beat_phase_error"], 0, delta=0.003)
+
+    def test_phrase_cues_follow_individual_attacks_instead_of_the_fitted_grid(self):
+        song = self.percussion("off-grid-kicks", intro=3, beat_offsets={0: -0.017, 32: 0.013, 64: None})
+        self.deck([song], bpm_hint=120)
+        deck = self.deck([song], bpm_hint=120, sync=False, analyze_on_load=False)
+        plugin, _ = deck
+        grid = plugin.deck_status()
+        self.assertAlmostEqual(grid["beat_offset"], 0.137, delta=0.005)
+        for expected in (3.120, 19.150):
+            self.assertIs(plugin.deck_command("phrase_next"), True)
+            self.assertAlmostEqual(self.settle_request(deck)["position"], expected, delta=0.002)
+        self.assertIs(plugin.deck_command("phrase_next"), False)  # No hit on the third phrase's beat.
+
+    def test_phrase_jump_preserves_the_attack_on_play_and_live_crossfade(self):
+        song = self.percussion("kick-attack", intro=3, seconds=16)
+        reference = self.deck([song], bpm_hint=120, sync=False, play=True, position=3)
+        expected_peak = np.max(np.abs(self.render([reference], 0.25)[0]))
+        for live in (False, True):
+            with self.subTest(live=live):
+                deck = self.deck([song], bpm_hint=120, sync=live, play=live)
+                plugin, runner = deck
+                if live:
+                    before = plugin.deck_status()
+                    bpm = before["bpm"]
+                    self.clock([deck], bpm, beat=-before["beat_offset"] * bpm / 60)
+                    self.render([deck], 0.1)
+                self.assertIs(plugin.deck_command("phrase_next"), True)
+                target = plugin.deck_status()["requested_seek"]
+                self.assertAlmostEqual(target, 3.137, delta=0.002)
+                captured = []
+                deadline = time.monotonic() + 5
+                while plugin.deck_status()["loading"]:
+                    self.assertLess(time.monotonic(), deadline)
+                    captured.append(runner.render_once()[:, 0])
+                    time.sleep(0.001)
+                if not live:
+                    self.assertAlmostEqual(plugin.deck_status()["position"], 3.137, delta=0.002)
+                    plugin.set_parameter("play", True)
+                captured.extend(self.render([deck], 0.15))
+                peak = np.max(np.abs(np.concatenate(captured)))
+                self.assertAlmostEqual(peak, expected_peak, delta=0.08)
 
     def test_phrase_next_from_an_opening_downbeat_advances_a_full_phrase(self):
         song = self.percussion("scenes-on-zero", offset=0, seconds=20)
         deck = self.deck([song], bpm_hint=120, sync=False)
         plugin, _ = deck
         self.assertIs(plugin.deck_command("phrase_next"), True)
-        self.assertAlmostEqual(self.settle_request(deck)["position"], 16, delta=0.025)
+        self.assertAlmostEqual(self.settle_request(deck)["position"], 16, delta=0.002)
         self.assertIs(plugin.deck_command("phrase_previous"), True)
         self.assertEqual(self.settle_request(deck)["position"], 0)
 
@@ -251,22 +295,22 @@ class NativeDeckSyncTests(unittest.TestCase):
             if advance:
                 self.render([deck], advance)
             self.assertIs(plugin.deck_command("phrase_previous"), True)
-            self.assertAlmostEqual(self.settle_request(deck)["position"], 16.137, delta=0.035)
+            self.assertAlmostEqual(self.settle_request(deck)["position"], 16.137, delta=0.025)
         self.render([deck], 0.6)
         self.assertIs(plugin.deck_command("phrase_previous"), True)
-        self.assertAlmostEqual(self.settle_request(deck)["position"], 0.137, delta=0.035)
+        self.assertAlmostEqual(self.settle_request(deck)["position"], 0.137, delta=0.025)
         self.render([deck], 0.6)
         self.assertIs(plugin.deck_command("phrase_previous"), True)
-        self.assertAlmostEqual(self.settle_request(deck)["position"], 0.137, delta=0.035)
+        self.assertAlmostEqual(self.settle_request(deck)["position"], 0.137, delta=0.025)
 
     def test_phrase_previous_while_paused_uses_the_current_marker_until_it_lands(self):
         song = self.percussion("scenes-back-paused", seconds=22)
         deck = self.deck([song], bpm_hint=120, sync=False, position=16.737)
         plugin, _ = deck
         self.assertIs(plugin.deck_command("phrase_previous"), True)
-        self.assertAlmostEqual(self.settle_request(deck)["position"], 16.137, delta=0.025)
+        self.assertAlmostEqual(self.settle_request(deck)["position"], 16.137, delta=0.003)
         self.assertIs(plugin.deck_command("phrase_previous"), True)
-        self.assertAlmostEqual(self.settle_request(deck)["position"], 0.137, delta=0.025)
+        self.assertAlmostEqual(self.settle_request(deck)["position"], 0.137, delta=0.003)
 
     def test_phrase_markers_follow_the_visible_waveform_and_applied_song(self):
         songs = [self.percussion("marker-song", intro=3),
