@@ -473,6 +473,42 @@ class ScreenDashboardTests(unittest.TestCase):
                 self.assertEqual(b">CUE ZOOM</text>" in frame, not playing)
                 previous = state
 
+    def test_waveform_repaints_phrase_markers_without_changing_samples(self):
+        pages = ScreenPages()
+        pages.select("decks")
+        deck = {"track_title": "Breaks", "duration": 120, "position": 30, "play": True,
+                "waveform": bytes((0, 0, 0)) * 4}
+        track = SimpleNamespace(name="Deck", source_type="deck", deck=deck)
+        host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
+                                               engine=SimpleNamespace(tracks=[track]),
+                                               timeline=MusicalTimeline(LinkSync())))
+        panel = Dashboard((480, 320))
+        svg = SvgDashboard()
+        previous = screen_state(host)
+        (_, _, image), = panel.updates(previous)
+        marker_ink = ImageColor.getrgb("#63cfe1")
+        for position, markers, expected, erased in (
+            (30, (0.25, 0.75), (135, 343), ()),
+            (31, (0.25, 0.75), (136, 343), ()),
+            (31, (0.5,), (240,), (135, 343)),
+            (31, (), (), (240,)),
+        ):
+            with self.subTest(position=position, markers=markers):
+                deck.update(position=position, waveform_markers=markers)
+                state = screen_state(host)
+                for x, y, tile in panel.updates(state, previous):
+                    image.paste(tile, (x, y))
+                (_, _, fresh), = panel.updates(state)
+                self.assertIsNone(ImageChops.difference(image, fresh).getbbox())
+                for x in expected:
+                    self.assertEqual(image.getpixel((x, 258)), marker_ink)
+                for x in erased:
+                    self.assertNotEqual(image.getpixel((x, 258)), marker_ink)
+                frame = svg.frame(state, now=position)
+                assert frame is not None
+                self.assertEqual(frame.count(b'fill="#63cfe1"'), len(markers))
+                previous = state
+
     def test_decks_page_repaints_when_only_the_loop_size_changes(self):
         pages = ScreenPages()
         pages.select("decks")

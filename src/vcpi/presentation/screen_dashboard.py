@@ -51,6 +51,7 @@ _DECK_NUDGE_BASELINE = 223
 _PITCH_WIDTH, _PITCH_HEIGHT = 96, 110
 _WAVEFORM_Y, _WAVEFORM_HEIGHT = 256, 58
 _WAVEFORM_CHANNELS = tuple(zip(ImageColor.getrgb(_ACCENT), ImageColor.getrgb(_GREEN), ImageColor.getrgb(_TIMING)))
+_PHRASE_MARKER, _PHRASE_STEM = "#63cfe1", "#367783"
 _PITCH_METER_RANGE = 16  # Percent either side of original speed.
 _MARQUEE_SPEED = 16  # Pixels per second
 _MARQUEE_PAUSE = 1.0
@@ -229,7 +230,7 @@ class _Dashboard(Generic[_Tile]):
         self._wordmark, (left, top) = wordmark(self._fonts[26])
         self._wordmark_position = (32 + left, _HEADER_BASELINE + top)
         self._marquees: dict[int, _Marquee[_Tile]] = {}
-        self._waveform: tuple[bytes, _Tile] | None = None
+        self._waveform: tuple[bytes, tuple[float, ...], _Tile] | None = None
 
     @property
     def animating(self) -> bool:
@@ -605,9 +606,10 @@ class _Dashboard(Generic[_Tile]):
             draw.line((x - 6, y, x + 6, y), _TEXT)
         return tile
 
-    def _deck_waveform(self, levels: bytes) -> _Tile:
-        if self._waveform is not None and self._waveform[0] == levels:
-            return self._waveform[1]
+    def _deck_waveform(self, levels: bytes, markers: tuple[float, ...]) -> _Tile:
+        cached = self._waveform
+        if cached is not None and cached[0] == levels and cached[1] == markers:
+            return cached[2]
         width = self._content_width
         tile = self._image((width, _WAVEFORM_HEIGHT), _BACKGROUND)
         draw = self._draw(tile)
@@ -632,7 +634,11 @@ class _Dashboard(Generic[_Tile]):
             ink = "#%02x%02x%02x" % rgb
             draw.rectangle((left, center - half, right, center + half), fill=glow)
             draw.rectangle((left, center - half + fade, right, center + half - fade), fill=ink)
-        self._waveform = levels, tile
+        for marker in markers:
+            x = round(marker * (width - 1))
+            draw.line((x, 2, x, _WAVEFORM_HEIGHT - 3), _PHRASE_STEM)
+            draw.line((max(0, x - 2), 2, min(width - 1, x + 2), 2), _PHRASE_MARKER)
+        self._waveform = levels, markers, tile
         return tile
 
     def _deck_tiles(self, state: DecksState, previous: DecksState | None, now: float, full: bool
@@ -746,7 +752,7 @@ class _Dashboard(Generic[_Tile]):
         playhead = round(state.waveform_progress * scale) if state.waveform_progress is not None else seek
         old_playhead = round(old_progress * scale) if old_progress is not None else old_seek
         wave_changed = (reset or (deck is None) != (old_deck is None)
-                        or state.waveform != previous.waveform)
+                        or state.waveform != previous.waveform or state.waveform_markers != previous.waveform_markers)
         if wave_changed or (state.waveform and playhead != old_playhead):
             left, right = 0, width
             if not wave_changed:
@@ -755,7 +761,7 @@ class _Dashboard(Generic[_Tile]):
                 right = (max(playhead, old_playhead) // align + 1) * align
             tile = self._image((right - left, _WAVEFORM_HEIGHT), _BACKGROUND)
             if state.waveform:
-                tile.paste(self._deck_waveform(state.waveform), (-left, 0))
+                tile.paste(self._deck_waveform(state.waveform, state.waveform_markers), (-left, 0))
                 x = playhead - left
                 self._draw(tile).line((x, 0, x, _WAVEFORM_HEIGHT - 1), _TEXT)
             elif deck is not None:

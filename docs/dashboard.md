@@ -45,6 +45,8 @@ resize shows both the current and selected lengths
 (`LOOP RESIZE / 32 BARS TO 1/32 BAR`). A queued exit shows the length still in effect.
 Below the seek bar, taller strokes show louder passages. Purple marks bass,
 green marks mids, and yellow marks treble. The colors blend when bands overlap.
+Cyan ticks mark the estimated [phrase starts](decks.md#phrase-jumps), both
+across the whole song and inside the paused cue zoom.
 During playback, the waveform shows the whole song and the white playhead
 lines up with the seek bar. Pause the deck to show **CUE ZOOM**, an eight-second
 window around the playhead for finding a cue.

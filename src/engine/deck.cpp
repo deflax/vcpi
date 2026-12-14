@@ -1456,8 +1456,10 @@ DeckStatus Deck::status() const {
             const auto& waveform = tracks[static_cast<std::size_t>(result.trackSelect - 1)].waveform;
             result.waveform.reset();
             result.waveformDetail.reset();
+            result.waveformMarkers.clear();
             if (waveform) {
                 result.waveform = waveform->overview;
+                double start = 0, span = result.duration;
                 if (!result.play && result.duration > 0 && !waveform->detail.empty()) {
                     // Send only the visible slice, not the song's detail bins on every status poll.
                     const auto bins = static_cast<long>(waveform->detail.size() / waveformBinBytes);
@@ -1468,6 +1470,16 @@ DeckStatus Deck::status() const {
                     result.waveformDetail.emplace(waveform->detail.substr(first * waveformBinBytes,
                                                                          count * waveformBinBytes),
                                                   (head - first) / count);
+                    start = result.duration * first / bins;
+                    span = result.duration * count / bins;
+                }
+                if (!waveform->overview.empty() && waveform->phraseStarts && span > 0) {
+                    const auto& markers = *waveform->phraseStarts;
+                    const auto first = std::lower_bound(markers.begin(), markers.end(), start);
+                    const auto end = std::upper_bound(first, markers.end(), start + span);
+                    result.waveformMarkers.reserve(static_cast<std::size_t>(end - first));
+                    for (auto marker = first; marker != end; ++marker)
+                        result.waveformMarkers.push_back(std::min(1.0, (*marker - start) / span));
                 }
             }
         }

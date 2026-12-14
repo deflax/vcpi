@@ -87,6 +87,7 @@ class DecksState(NamedTuple):
     progress: int
     waveform: bytes | None  # Interleaved RMS level, bass share, and treble share.
     waveform_progress: int | None = None  # Local playhead in cue view; otherwise use song progress.
+    waveform_markers: tuple[float, ...] = ()  # Phrase starts as fractions of the visible waveform.
 
 
 class MixerControls(NamedTuple):
@@ -284,7 +285,7 @@ def decks_state(host: VcpiCore) -> DecksState:
         waveform, head = detail
         waveform_progress = round(head * DECK_PROGRESS_STEPS)
     return DecksState(featured, (int(elapsed), int(duration)), adjustment, tempo,
-                      progress, waveform, waveform_progress)
+                      progress, waveform, waveform_progress, deck.get("waveform_markers", ()))
 
 
 def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:

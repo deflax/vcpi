@@ -164,6 +164,7 @@ bool Deck::scanWaveform(WaveformScan& scan) {
             const auto& source = streams[publishedStream.load(std::memory_order_acquire)];
             if (source.state.load(std::memory_order_acquire) != active || source.request.track != track) return false;
             scan.reader = openReader(song, *source.gridSource);
+            scan.levels.phraseStarts = source.grid.phraseStarts;
             const auto length = scan.reader->lengthInSamples;
             const auto overviewBins = std::min<juce::int64>(waveformOverviewBins, length);
             const auto wanted = std::ceil(length / scan.reader->sampleRate * waveformDetailBinsPerSecond

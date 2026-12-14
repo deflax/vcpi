@@ -268,6 +268,30 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertIs(plugin.deck_command("phrase_previous"), True)
         self.assertAlmostEqual(self.settle_request(deck)["position"], 0.137, delta=0.025)
 
+    def test_phrase_markers_follow_the_visible_waveform_and_applied_song(self):
+        songs = [self.percussion("marker-song", intro=3),
+                 self.percussion("marker-no-grid", bpm=0, seconds=10)]
+        deck = self.deck(songs, bpm_hint=120, sync=False, sync_filter=False)
+        plugin, _ = deck
+        deadline = time.monotonic() + 5
+        while not plugin.deck_status()["waveform"]:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.001)
+        for position, expected in ((0, (3.137 / 8,)), (12, ()), (19.137, (0.5,)),
+                                   (40, ((35.137 - 32) / 8,))):
+            with self.subTest(position=position):
+                plugin.set_parameter("seek", position)
+                status = self.settle_request(deck)
+                self.assertIsNotNone(status["waveform_detail"])
+                np.testing.assert_allclose(status["waveform_markers"], expected, atol=0.005)
+
+        plugin.set_parameter("play", True)
+        whole = plugin.deck_status()["waveform_markers"]
+        np.testing.assert_allclose(whole, np.array([3.137, 19.137, 35.137]) / 40, atol=0.001)
+        plugin.set_parameter("index", 2)
+        self.assertEqual(plugin.deck_status()["waveform_markers"], whole)
+        self.assertEqual(self.settle_request(deck)["waveform_markers"], ())
+
     def test_active_loop_slices_retrigger_without_moving_the_slip_playhead(self):
         path = self.percussion("auto-chops")
         initial = dict(sync=False, play=True, position=0.29, loop_state="looping",

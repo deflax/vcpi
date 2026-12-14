@@ -688,21 +688,24 @@ class DeckSessionTests(unittest.TestCase):
                 restored.engine.sync_state()
                 self.assertEqual(cue_led, [0x9E, 0x8E, 0x9E, 0x8E])
 
-    def test_waveform_reaches_the_host_cache_without_becoming_session_data(self):
+    def test_waveform_and_phrase_markers_reach_host_cache_without_becoming_session_data(self):
         host = self.host()
-        host.load_deck(0, str(self.root / "first.wav"), sync_filter=False)
+        host.load_deck(0, str(self.pulse_song()), bpm_hint=120)
         with patch.object(host.engine, "request", side_effect=AssertionError("unexpected RPC")):
             status = self.await_status(host, 0, lambda state: state.get("waveform"))
         self.assertIsInstance(status["waveform"], bytes)
-        self.assertGreater(min(status["waveform"][::3]), 0)
+        self.assertGreater(max(status["waveform"][::3]), 0)
         detail, head = status["waveform_detail"]
         self.assertIsInstance(detail, bytes)
-        self.assertGreater(min(detail[::3]), 0)
+        self.assertGreater(max(detail[::3]), 0)
         self.assertEqual(head, 0)
+        (marker,) = status["waveform_markers"]
+        self.assertAlmostEqual(marker, 0.137 / 8, delta=0.005)
         host.save_session()
         deck = json.loads(self.session.read_text())["tracks"][0]["deck"]
         self.assertNotIn("waveform", deck)
         self.assertNotIn("waveform_detail", deck)
+        self.assertNotIn("waveform_markers", deck)
 
     def test_large_song_maps_propagate_through_live_status_channels(self):
         host = self.host()
