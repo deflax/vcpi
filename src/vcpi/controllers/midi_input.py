@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 # Note-on velocity zero is a release, just like note-off.
 DECK_NOTE_BINDINGS = {
     60: "play_toggle", 61: "cue", 62: "cue_set", 63: "nudge_down", 64: "nudge_up",
-    65: "loop_toggle",
+    65: "loop_toggle", 66: "phrase_previous", 67: "phrase_next",
 }
 DECK_PITCH_CC = 20
 DECK_SELECT_CC = 21
@@ -107,6 +107,8 @@ class MidiInputController:
             if msg.note in (63, 64):
                 if pressed != was_pressed:
                     self._nudges.update(self, *key, 63 in held, 64 in held)
+            elif pressed and not was_pressed and msg.note in (66, 67):
+                target.command(self._engine, DECK_NOTE_BINDINGS[msg.note])
             elif pressed and not was_pressed:
                 self._engine.enqueue_deck_command(
                     track_index, DECK_NOTE_BINDINGS[msg.note], generation=generation)

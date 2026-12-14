@@ -171,6 +171,7 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | `set 1 nudge 1` / `set 1 nudge 0` | Move the phase target while synced; temporary ±2% speed when unsynced; release to zero |
 | `track 1 deck seek 90` | Seek in original-track seconds, bounded to track duration; retain play state |
 | `track 1 deck rewind` | Jump to the start of the current song, preserving play/pause and cue; cancel any loop as the rewind takes effect |
+| `track 1 deck phrase next` / `track 1 deck phrase previous` | Jump to the next or previous estimated phrase start without changing play/pause or cue |
 | `track 1 deck cue set` | Store current source position without moving |
 | `track 1 deck cue` | Recall cue and pause |
 | `get 1 phase_offset` / `set 1 phase_offset 0.125` | Read / set per-song phase correction in beats, -0.5..+0.5; positive advances the deck |
@@ -218,6 +219,24 @@ seam, the deck can repeat the loop rather than bend pitch.
 A live cue jump with sync active keeps playing until the cue is buffered and
 the shared clock reaches its matching beat phase. Paused or unsynced cue jumps
 don't wait for the clock. Neither cue jumps nor loop wraps change `phase_offset`.
+
+#### Phrase jumps
+
+After rewinding a song with a beatless intro, `track 1 deck phrase next`
+jumps to the first detected rhythmic entry. On the Xone:K2, press **F** or
+**G** for previous or next. On the BeatStep Pro, hold the deck's CONTROL step
+button and tap **G#/Mixolydian** or **A#**. With generic MIDI, bind notes **66**
+and **67** to buttons on the routed deck.
+
+The deck estimates phrase starts from sustained rhythm on the source beat grid.
+It starts a new count when the beat comes back after a break and marks every
+eight 4/4 bars while the rhythm continues. These are navigation estimates, not
+automatic verse or chorus labels. Live synced jumps wait for the matching beat
+phase; paused or unsynced jumps move as soon as the target audio is buffered.
+
+Jumps don't wrap at either end and are disabled while a loop is engaged.
+They require phrase analysis and a reliable beat grid. For a song analyzed
+before phrase jumps were added, run `track <n> deck reanalyze` once to add markers.
 
 #### Live break slicing
 
@@ -508,7 +527,7 @@ tempo and gradually corrects beat phase, rather than jumping the source cursor;
 allow a few seconds to settle after starting, seeking or changing tempo.
 Supported target/source tempo ratios are 0.5–2.0, with up to ±8% temporary phase
 correction. Unsupported ratios report an error and leave playback manual.
-This aligns beats, not automatically detected bar/downbeat or musical phrases.
+Sync aligns beats, not bars or musical phrases.
 
 Sync uses vinyl-style speed/pitch changes, **not key lock or time stretching**.
 While sync is active it owns playback speed and ignores stored manual pitch.
@@ -584,6 +603,8 @@ Other source types retain their usual MIDI behaviour.
 | Note 63 press/release | Hold/release negative nudge |
 | Note 64 press/release | Hold/release positive nudge |
 | Note 65 press | Toggle the deck loop |
+| Note 66 press | Jump to the previous estimated phrase start |
+| Note 67 press | Jump to the next estimated phrase start |
 | CC 20, value 0..127 | Pitch linearly -16..+16 percent |
 | CC 21, value 0..127 | Select across playable songs in BPM order (7-bit resolution) |
 | CC 22, value 0..127 | Select from 1/32 to 32 bars in eleven knob zones, doubling the length at each step |

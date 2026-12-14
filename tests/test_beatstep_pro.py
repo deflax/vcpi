@@ -331,6 +331,44 @@ class BeatStepProTests(unittest.TestCase):
         self.assertEqual(rows["ch 15 NOTE 48"], ("Previous screen page", "decks", None))
         self.assertEqual(rows["ch 15 NOTE 49"], ("Next screen page", "decks", None))
 
+    def test_holding_track_step_shifts_page_and_cue_pads_to_deck_navigation(self):
+        self.engine.tracks[1].deck.update(bpm=120, bank_id="one")
+        self.button(1)
+        for note in (48, 49, 44):
+            self.send(0x9F, note, 100)
+            self.send(0x9F, note, 110)
+            self.send(0x8F, note, 64)
+        self.assertEqual(self.screen_pages.page, "overview")
+        self.assertEqual(self.track_focus.snapshot()[0], 1)
+        rows = {row.message: row.target for row in self.controller.control_bindings()}
+        self.assertEqual(rows["ch 16 CC 21 + NOTE 48"], "Track 2: previous phrase")
+        self.assertEqual(rows["ch 16 CC 21 + NOTE 49"], "Track 2: next phrase")
+        self.assertEqual(rows["ch 16 CC 21 + NOTE 44"], "Track 2: rewind to start")
+        self.button(1, 0)
+        self.send(0x9F, 49, 100)
+        self.send(0x9F, 49, 0)
+        self.tap_pad(1)
+        self.assertEqual(self.screen_pages.page, "decks")
+        self.assertEqual(self.engine.commands, [
+            (1, action, 0, None, 8) for action in ("phrase_previous", "phrase_next", "rewind", "cue_jump")
+        ])
+
+    def test_step_shift_does_not_follow_external_focus_or_survive_disconnect(self):
+        self.button(1)
+        self.track_focus.select(0)
+        self.track_focus.select(1)
+        self.tap_pad(1)
+        self.button(1, 0)
+        self.button(1)
+        self.controller.release_input_holds()
+        self.tap_pad(1)
+        self.button(2)
+        self.send(0x9F, 49, 100)
+        self.send(0x8F, 49, 64)
+        self.tap_pad(1)
+        self.assertEqual(self.engine.commands, [(1, "cue_jump", 0, None, 8)] * 2)
+        self.assertEqual(self.screen_pages.page, "decks")
+
     def test_custom_note_pads_and_steps_keep_priority_over_page_controls(self):
         profile = self.controller.profile
         self.configure(button_type="note", button_numbers=(49, *profile.button_numbers[1:]),

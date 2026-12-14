@@ -325,6 +325,8 @@ def _complete_track(ctx):
                 return choices(("set",))
             if args[2:] == ["phase"]:
                 return choices(("reset",))
+            if args[2:] == ["phrase"]:
+                return choices(("next", "previous"))
             if args[2:] == ["sort"]:
                 return choices(("bpm",))
             if len(args) >= 3 and args[2] not in DECK_ACTIONS:

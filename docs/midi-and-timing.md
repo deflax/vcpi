@@ -105,9 +105,9 @@ rewriting occurs. Other hardware templates may send different messages.
 | SEQUENCER 1 | Channel 1 | Track 5 |
 | SEQUENCER 2 | Channel 2 | Track 6 |
 | DRUM | Channel 10 | Track 7 |
-| CONTROL step buttons 1–16 | USER (channel 16), Gate CCs 20–31 then 52–55, in button order | Select focused track 1–16 only |
+| CONTROL step buttons 1–16 | USER (channel 16), Gate CCs 20–31 then 52–55, in button order | Select focused track 1–16; hold for deck transport shortcuts |
 | CONTROL rotaries 1–16 | USER (channel 16), CCs `10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72` in rotary order | Focused track; all absolute 0–127 |
-| CONTROL performance pads | USER (channel 16), Gate notes 36, 43–45, 47–48 and 50–51 (see pad labels below) | Focused deck on any track |
+| CONTROL pads | USER (channel 16), Gate notes 36–51 (see pad labels below) | Deck performance and USB screen page controls |
 
 SEQ1, SEQ2, and DRUM keep [Arturia's default channels](https://support.arturia.com/hc/en-us/article_attachments/4428077505938/QuickStart_Using-your-Beatstep-Pro-with-Ableton.pdf#page=3).
 The [Arturia manual (§2.2)](https://dl.arturia.net/products/beatstep-pro/manual/beatstep-pro_Manual_2_0_EN.pdf#page=23)
@@ -134,7 +134,7 @@ without changing the BeatStep sequencer routing.
 Read the selection with `focus` or check a specific track with
 `get <track> .focus`. Both `focus <track>` and `set <track> .focus on` select
 the same track as a CONTROL step button. Focus is shared and saved with sessions.
-Step buttons select focus only: they never change MIDI routing,
+Step buttons on their own select focus: they never change MIDI routing,
 playback, song selection or global transport. Empty tracks are selectable,
 but their rotaries and performance pads make no changes.
 
@@ -197,6 +197,17 @@ page in CONTROL mode, even when a non-deck track is focused. Custom mappings
 of these notes take precedence. In slideshow or Follow mode, a page pad
 leaves that mode and pins the page it selects. Page switching does not affect playback,
 track focus, or MIDI Mix banking.
+
+To navigate a deck, **hold its CONTROL step button** and tap:
+
+| Pad | Action while the deck's step button is held |
+|---|---|
+| G#/Mixolydian (note 48) | Previous phrase |
+| A# (note 49) | Next phrase |
+| C#/Chromatic (note 44) | Rewind to song start without moving the cue; cancels any loop |
+
+Release the step button to return those pads to page switching and cue jump.
+Phrase jumps and rewind preserve play/pause. Exit any loop before a phrase jump.
 Pad aftertouch does not trigger actions.
 Rotary 7 (CC 73) selects one of eleven loop lengths in equal zones in absolute mode,
 or steps through them in a relative mode. On a focused deck, `show midi beatstep`
@@ -274,12 +285,15 @@ or changing play/pause.
 | Grid row, top to bottom | Left | Center-left | Center-right | Right |
 |---|---|---|---|---|
 | 1 (A–D) | Play/pause | Cue jump | Tap to set cue; hold to clear | Sync |
-| 2 (E–H) | — | — | — | — |
+| 2 (E–H) | — | Previous phrase | Next phrase | — |
 | 3 (I–L) | Rewind to song start | Jump back 1 bar (L: 4) | Jump forward 1 bar (L: 4) | Encoder Shift |
 | 4 (M–P) | Hold nudge slower | Tap: cycle phase; hold paused: cycle grid | Hold nudge faster | Phones Shift |
 
 **I** jumps to the start of the focused song, even if a cue is set elsewhere.
 It preserves play/pause and cancels any loop when the rewind takes effect.
+Use **F** and **G** to seek between estimated phrase starts on the focused deck.
+Exit any loop before jumping. These buttons don't repeat when held and don't
+change the bar jumps on **J** and **K**.
 
 Tap **L** or **P** to latch its shift; tap it again to unlatch. Hold it
 instead for a temporary shift, then release to return to the previous mode.

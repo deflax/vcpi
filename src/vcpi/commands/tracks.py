@@ -8,7 +8,8 @@ from .help import HELP_TOPICS
 
 
 TRACK_TYPES = ("deck", "vcv", "pd", "fx", "clear")
-DECK_ACTIONS = ("reanalyze", "seek", "rewind", "cue", "phase", "loop", "sort")
+DECK_ACTIONS = ("reanalyze", "seek", "rewind", "phrase", "cue", "phase", "loop", "sort")
+DECK_ACTION_USAGE = "reanalyze, seek <seconds>, rewind, phrase <next|previous>, cue [set], phase reset, loop, or sort bpm"
 
 
 def focus(ctx, arg):
@@ -143,7 +144,7 @@ def deck(ctx, track_num, parts, text):
     try:
         tokens = parts[2:]
         if not tokens:
-            raise ValueError("expected audio path, reanalyze, seek <seconds>, rewind, cue [set], phase reset, loop, or sort bpm")
+            raise ValueError(f"expected audio path or {DECK_ACTION_USAGE}")
         action = tokens[0]
         if action in DECK_ACTIONS:
             track = ctx.host.engine.tracks[idx]
@@ -170,12 +171,19 @@ def deck(ctx, track_num, parts, text):
             elif tokens == ["rewind"]:
                 ctx.host.engine.deck_command(idx, "rewind")
                 ctx.emit("  rewind accepted")
+            elif action == "phrase":
+                if tokens[1:] not in (["next"], ["previous"]):
+                    raise ValueError("expected phrase next or phrase previous")
+                if ctx.host.engine.deck_command(idx, f"phrase_{tokens[1]}"):
+                    ctx.emit("  phrase jump accepted")
+                else:
+                    ctx.emit("  No phrase jump available; check song analysis, loop and transport state.")
             elif tokens in (["cue"], ["cue", "set"]):
                 command = "cue_set" if len(tokens) == 2 else "cue"
                 ctx.host.engine.deck_command(idx, command)
                 ctx.emit(f"  {command} accepted")
             else:
-                raise ValueError("expected reanalyze, seek <seconds>, rewind, cue [set], phase reset, loop, or sort bpm")
+                raise ValueError(f"expected {DECK_ACTION_USAGE}")
         else:
             path_end = next((i for i, token in enumerate(tokens) if token.startswith("--")),
                             len(tokens))

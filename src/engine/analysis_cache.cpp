@@ -245,9 +245,25 @@ std::optional<BeatAnalysis> BeatAnalysisCache::load() const noexcept {
         if (!entry.isObject() || !entry["schema"].isInt() || static_cast<int>(entry["schema"]) != 1 ||
             !sameIdentity(entry["source"], sourceIdentity) || !numeric(entry["bpm"]) ||
             !numeric(entry["offset"]) || !numeric(entry["confidence"])) return std::nullopt;
-        const BeatAnalysis analysis{static_cast<double>(entry["bpm"]), static_cast<double>(entry["offset"]),
-                                    static_cast<double>(entry["confidence"])};
+        BeatAnalysis analysis{static_cast<double>(entry["bpm"]), static_cast<double>(entry["offset"]),
+                              static_cast<double>(entry["confidence"])};
         if (!validAnalysis(analysis)) return std::nullopt;
+        if (entry.hasProperty("phrase_starts")) {
+            const auto markerList = entry["phrase_starts"];
+            const auto* markers = markerList.getArray();
+            if (!markers || analysis.bpm <= 0) return std::nullopt;
+            std::vector<double> starts;
+            starts.reserve(static_cast<std::size_t>(markers->size()));
+            double previous = -1;
+            for (const auto& marker : *markers) {
+                if (!numeric(marker)) return std::nullopt;
+                const double time = static_cast<double>(marker);
+                if (!std::isfinite(time) || time < 0 || time <= previous) return std::nullopt;
+                starts.push_back(time);
+                previous = time;
+            }
+            if (!starts.empty()) analysis.phraseStarts = std::make_shared<const std::vector<double>>(std::move(starts));
+        }
         const auto after = identify(sourcePath, bpmHint);
         if (!after || after->json != sourceIdentity) return std::nullopt;
         return analysis;
@@ -280,6 +296,12 @@ void BeatAnalysisCache::store(const BeatAnalysis& analysis) const noexcept {
         object->setProperty("bpm", analysis.bpm);
         object->setProperty("offset", analysis.offset);
         object->setProperty("confidence", analysis.confidence);
+        if (analysis.phraseStarts) {
+            juce::Array<juce::var> starts;
+            starts.ensureStorageAllocated(static_cast<int>(analysis.phraseStarts->size()));
+            for (const double time : *analysis.phraseStarts) starts.add(time);
+            object->setProperty("phrase_starts", std::move(starts));
+        }
         const auto json = juce::JSON::toString(entry, true, 17).toStdString();
         if (json.size() > maximumEntryBytes) return;
         const Descriptor folder(::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));

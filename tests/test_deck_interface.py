@@ -68,11 +68,21 @@ class DeckCLITests(unittest.TestCase):
 
     def test_invalid_transport_grammar_does_not_mutate_deck(self):
         for invalid in ("cue extra", "reanalyze extra", "seek", "seek xx", "seek 1 2",
-                        "rewind extra", "phase", "phase extra", "phase reset extra", "loop extra"):
+                        "rewind extra", "phrase", "phrase next extra", "phrase sideways",
+                        "phase", "phase extra", "phase reset extra", "loop extra"):
             self.cli.onecmd("track 1 deck " + invalid)
         self.engine.deck_command.assert_not_called()
         self.host.load_deck.assert_not_called()
         self.assertIn("Error:", self.output.getvalue())
+
+    def test_phrase_jump_reports_whether_a_target_was_accepted(self):
+        self.engine.deck_command.side_effect = (True, False)
+        self.cli.onecmd("track 1 deck phrase next")
+        self.engine.deck_command.assert_called_with(0, "phrase_next")
+        self.cli.onecmd("track 1 deck phrase previous")
+        self.engine.deck_command.assert_called_with(0, "phrase_previous")
+        self.assertIn("phrase jump accepted", self.output.getvalue())
+        self.assertIn("No phrase jump available", self.output.getvalue())
 
     def test_sort_bpm_reports_new_current_slot(self):
         self.engine.request = Mock(return_value=4)
@@ -320,6 +330,16 @@ class DeckMidiTests(unittest.TestCase):
         self.assertEqual(self.engine.commands, [(1, "loop_toggle", 0, 8)] * 2 + [
             (1, "loop_bars", bars, 8)
             for bars in (1/32, 1/16, 0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32)])
+
+    def test_phrase_buttons_act_once_per_press_on_the_routed_deck(self):
+        for note in (67, 66):
+            self.send(0x91, note, 100)
+            self.send(0x91, note, 127)
+            self.send(0x81, note, 64)
+        self.send(0x91, 67, 90)
+        self.send(0x91, 67, 0)
+        self.assertEqual(self.engine.commands, [
+            (1, "phrase_next", 0, 8), (1, "phrase_previous", 0, 8), (1, "phrase_next", 0, 8)])
 
     def test_midimix_deck_knobs_eq_even_when_no_songs_are_selectable(self):
         track = self.filtered_track()

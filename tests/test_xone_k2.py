@@ -92,7 +92,7 @@ class XoneK2Tests(unittest.TestCase):
         self.tap(39)
         self.tap(13)
         self.tap(28)  # I rewinds the focused song, not the strip whose loop was toggled.
-        for note in (32, 33, 34, 35):  # E–H are free.
+        for note in (32, 35):  # E and H are free.
             self.tap(note)
         self.assertEqual(self.engine.enqueue_param_change.call_args_list, [
             call(0, "loop_bars", 8, generation=2), call(0, "loop_bars", 16, generation=2),
@@ -108,6 +108,26 @@ class XoneK2Tests(unittest.TestCase):
         self.tap(36)  # Empty focus doesn't route to another deck.
         self.tap(28)
         self.assertEqual(self.engine.enqueue_deck_command.call_count, 8)
+
+    def test_phrase_pads_target_focused_song_once_per_press(self):
+        self.engine.tracks[1].deck["bpm"] = 120
+        self.tap(41)
+        self.midi(0x9D, 33, 127)  # Wrong channel.
+        with patch("vcpi.controllers.xone_k2.monotonic", return_value=0) as clock:
+            self.midi(0x9E, 33, 127)
+            self.midi(0x9E, 33, 110)
+            clock.return_value = 1
+            self.k2.poll(0.0)
+            self.midi(0x9E, 33, 0)
+            self.tap(34)
+        rows = {row.control: row for row in self.k2.control_bindings()}
+        self.assertEqual((rows["Grid F"].message, rows["Grid F"].target), ("ch 15 Note 33", "Track 2: previous phrase"))
+        self.assertEqual((rows["Grid G"].message, rows["Grid G"].target), ("ch 15 Note 34", "Track 2: next phrase"))
+        self.focus.select(15)
+        self.tap(34)
+        self.assertEqual(self.engine.enqueue_deck_command.call_args_list, [
+            call(1, "phrase_previous", **self.two), call(1, "phrase_next", **self.two),
+        ])
 
     def test_intermediate_loop_echo_does_not_consume_later_detents(self):
         for _ in range(2):

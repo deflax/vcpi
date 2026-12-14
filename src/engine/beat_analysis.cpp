@@ -8,8 +8,9 @@
 #include <cstdio>
 #include <iomanip>
 #include <limits>
-#include <stdexcept>
+#include <numeric>
 #include <sstream>
+#include <stdexcept>
 #include <vector>
 
 namespace vcpi {
@@ -366,9 +367,62 @@ BeatAnalysis fitGrid(const std::vector<double>& novelty, const std::atomic<bool>
     diagnostic.reason = "accepted";
     return {60 / period, std::fmod(std::fmod(offset, period) + period, period), confidence};
 }
+
+std::vector<double> findPhraseStarts(const BeatAnalysis& grid, const std::vector<double>& novelty,
+                                     const std::array<double, 2>& prefix, double duration,
+                                     const std::atomic<bool>& cancel) {
+    constexpr int phraseBeats = 32, attacksToStart = 3, beatsToBreak = 4;
+    constexpr double firstFrameTime = (window / 2.0 - hop / 2.0) / analysisRate;
+    const double period = 60 / grid.bpm;
+    const double minimumPeak = std::max(1e-4, 2 * std::accumulate(novelty.begin(), novelty.end(), 0.0) /
+                                                novelty.size());
+    const auto at = [&](long long frame) {
+        if (frame < 0) return frame >= -2 ? prefix[static_cast<std::size_t>(frame + 2)] : 0.0;
+        return static_cast<std::size_t>(frame) < novelty.size() ? novelty[static_cast<std::size_t>(frame)] : 0.0;
+    };
+    std::vector<double> starts;
+    int attacks = 0, missed = 0;
+    long long firstBeat = 0, nextPhrase = 0;
+    // A fitted beat slightly before zero represents a file that starts on it.
+    for (long long beat = grid.offset >= period - tolerance ? -1 : 0;; ++beat) {
+        if (cancel.load(std::memory_order_relaxed)) return {};
+        const double time = grid.offset + beat * period;
+        if (time >= duration) break;
+        const auto center = std::llround((time - firstFrameTime) / step) - 2;
+        double peak = 0, background = 0;
+        for (int delta = -12; delta <= 12; ++delta) {
+            if (std::abs(delta) <= 3) peak = std::max(peak, at(center + delta));
+            else background += at(center + delta);
+        }
+        const bool attack = peak >= minimumPeak && peak > 2 * (background / 18);
+        if (!attack) {
+            if (attacks && ++missed >= (attacks < attacksToStart ? 2 : beatsToBreak)) attacks = 0;
+            continue;
+        }
+        missed = 0;
+        if (attacks == 0) firstBeat = beat;
+        if (attacks < attacksToStart) {
+            if (++attacks == attacksToStart) {
+                const double start = grid.offset + firstBeat * period;
+                // A fitted onset within half an analysis hop of the file
+                // boundary is the opening beat, not a forward jump from zero.
+                starts.push_back(start < step * 0.5 ? 0 : start);
+                nextPhrase = firstBeat + phraseBeats;
+            }
+        } else if (beat >= nextPhrase) {
+            // Confirm the rhythm is still present before adding a phrase at
+            // the end of a run. A break resets the phrase count at re-entry.
+            starts.push_back(grid.offset + nextPhrase * period);
+            nextPhrase += phraseBeats;
+        }
+    }
+    return starts;
+}
+
 template<class Checkpoint>
 bool scanNovelty(juce::AudioFormatReader& reader, juce::int64 first, juce::int64 end,
-                 Checkpoint checkpoint, std::vector<double>& novelty, std::vector<double>* colour) {
+                 Checkpoint checkpoint, std::vector<double>& novelty, std::vector<double>* colour,
+                 std::array<double, 2>* prefix = nullptr) {
     DFConfig config{hop, window, DF_COMPLEXSD, 3, false, -1, -1};
     DetectionFunction detector(config);
     juce::AudioBuffer<float> audio(2, decodeSize);
@@ -386,7 +440,9 @@ bool scanNovelty(juce::AudioFormatReader& reader, juce::int64 first, juce::int64
         // Two zero windows flush complex-spectrum history. Thereafter an exact
         // zero DF is equivalent to running the FFT, important for sparse WAVs.
         const double value = zeroWindows <= 2 ? detector.processTimeDomain(samples.data()) : 0;
-        if (frameIndex++ >= 2) {
+        if (frameIndex < 2) {
+            if (prefix) (*prefix)[frameIndex] = value;
+        } else {
             novelty.push_back(value);
             if (colour) {
                 double energy = 0, high = 0;
@@ -399,6 +455,7 @@ bool scanNovelty(juce::AudioFormatReader& reader, juce::int64 first, juce::int64
             }
         }
         std::copy(samples.begin() + hop, samples.end(), samples.begin());
+        ++frameIndex;
         buffered = window - hop;
     };
     // Area resampling integrates source samples into fixed-rate analysis bins.
@@ -442,9 +499,10 @@ BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<boo
     const auto source = juce::JSON::toString(juce::var(juce::String(path)), true).toStdString();
     Diagnostics diagnostic;
     std::vector<double> novelty;
+    std::array<double, 2> prefix{};
     try {
         if (!scanNovelty(reader, 0, reader.lengthInSamples,
-                         [&] { return !cancel.load(std::memory_order_relaxed); }, novelty, nullptr)) {
+                         [&] { return !cancel.load(std::memory_order_relaxed); }, novelty, nullptr, &prefix)) {
             diagnostic.log(source);
             return {};
         }
@@ -463,6 +521,11 @@ BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<boo
         result = fitGrid(novelty, cancel, diagnostic, source, bpmHint, 120.0);
     }
     diagnostic.log(source);
+    if (result.bpm > 0) {
+        auto starts = findPhraseStarts(result, novelty, prefix, reader.lengthInSamples / reader.sampleRate, cancel);
+        if (cancel.load(std::memory_order_relaxed)) return {};
+        if (!starts.empty()) result.phraseStarts = std::make_shared<const std::vector<double>>(std::move(starts));
+    }
     return result;
 }
 std::array<std::int64_t, deckSliceCount> analyzeLoopSlices(

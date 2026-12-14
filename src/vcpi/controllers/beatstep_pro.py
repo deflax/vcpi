@@ -127,6 +127,7 @@ class BeatStepProController:
                     or profile.button_type == "note" and note in self._buttons)
         }
         self._held_page_pads = set()
+        self._held_step = None  # (index, focus revision) of the last pressed step
         self._track_focus = track_focus
         self._focus_revision = -1
         self._banks = {}  # track index -> (generation, bank)
@@ -186,6 +187,23 @@ class BeatStepProController:
         index = self._focused_index()
         track = self._engine.tracks[index]
         base = connected if track is not None else ("unavailable", "empty track")
+        is_deck = track is not None and track.source_type == "deck"
+        deck_state = base if track is None or is_deck else ("unsupported", "deck-only performance control")
+        phrase_state = deck_state
+        if is_deck:
+            if not track.deck.get("bpm"):
+                phrase_state = ("unavailable", "requires beat grid")
+            elif track.deck.get("loop_state", "off") != "off":
+                phrase_state = ("unavailable", "exit loop first")
+        step = f"Step {index + 1}"
+        step_message = f"{self.profile.button_type.upper()} {self.profile.button_numbers[index]}"
+
+        def shifted(pad, message, action, state):
+            bindings.append(ControlBinding(
+                "beatstep", f"{step} + {pad}", f"ch {channel} {step_message} + {message}",
+                f"Track {index + 1}: {action}", "", *state, index + 1, mode="Hold step, press pad",
+            ))
+
         for button, number in enumerate(self.profile.button_numbers):
             bindings.append(ControlBinding(
                 "beatstep", f"Button {button + 1}",
@@ -199,19 +217,20 @@ class BeatStepProController:
             if action == "slice":
                 action = f"Slice {slice_number}"
             value = ""
-            state = base
-            if track is not None and track.source_type != "deck":
-                state = ("unsupported", "deck-only performance control")
-            elif track is not None and action == "loop_toggle":
-                value = track.deck.get("loop_state", "off")
-            elif track is not None and pad >= FIRST_SLICE_PAD:
-                value = "ready" if slice_number <= track.deck.get("slice_count", 0) else "empty"
+            state = deck_state
+            if is_deck:
+                if action == "loop_toggle":
+                    value = track.deck.get("loop_state", "off")
+                elif pad >= FIRST_SLICE_PAD:
+                    value = "ready" if slice_number <= track.deck.get("slice_count", 0) else "empty"
             bindings.append(ControlBinding(
                 "beatstep", f"Pad {pad + 1}",
                 f"ch {channel} {self.profile.pad_type.upper()} {number}",
                 f"Track {index + 1}: {action}", value, *state,
                 index + 1, mode="Gate: press/release" if pad in (4, 5) or pad >= FIRST_SLICE_PAD else "Gate: press",
             ))
+            if action == "cue_jump":
+                shifted(f"Pad {pad + 1}", f"{self.profile.pad_type.upper()} {number}", "rewind to start", deck_state)
         page = self._screen_pages.page
         for note, (label, offset) in self._page_pads.items():
             bindings.append(ControlBinding(
@@ -219,6 +238,7 @@ class BeatStepProController:
                 "Previous screen page" if offset < 0 else "Next screen page",
                 page, *connected, mode="Gate: press",
             ))
+            shifted(f"Pad {label}", f"NOTE {note}", "previous phrase" if offset < 0 else "next phrase", phrase_state)
         for rotary, number in enumerate(self.profile.rotary_ccs):
             state, value, bounds = base, "", ""
             target = "unassigned"
@@ -287,6 +307,7 @@ class BeatStepProController:
         with self._lock:
             self.clear_deck_holds()
             self._held_page_pads.clear()
+            self._held_step = None
 
     def clear_deck_holds(self, track_index=None, channel=None, *, generation=None, bank_id=None):
         """Release held controls and notes for the selected route or instance."""
@@ -385,7 +406,10 @@ class BeatStepProController:
         if button is not None:
             if pressed:
                 self._track_focus.select(button, reselect=True)
-                self._focused_index()
+                index = self._focused_index()
+                self._held_step = (button, self._focus_revision) if index == button else None
+            elif self._held_step is not None and self._held_step[0] == button:
+                self._held_step = None
             return
         number, pressed = self._gate(message, self.profile.pad_type)
         pad = self._pads.get(number)
@@ -401,7 +425,15 @@ class BeatStepProController:
                 self._held_page_pads.discard(note)
             elif note not in self._held_page_pads:
                 self._held_page_pads.add(note)
-                self._screen_pages.step(self._page_pads[note][1])
+                index = self._focused_index()
+                track = self._engine.tracks[index]
+                offset = self._page_pads[note][1]
+                if (self._held_step == (index, self._focus_revision)
+                        and track is not None and track.source_type == "deck"):
+                    DeckTarget.capture(index, track).command(
+                        self._engine, "phrase_previous" if offset < 0 else "phrase_next")
+                else:
+                    self._screen_pages.step(offset)
 
     def _track(self, index):
         track = self._engine.tracks[index]
@@ -443,6 +475,9 @@ class BeatStepProController:
                                 self._pad_targets.get(4) == target, self._pad_targets.get(5) == target)
         elif pressed:
             action = PAD_ACTIONS[pad]
+            if action == "cue_jump" and self._held_step == (index, self._focus_revision):
+                target.command(self._engine, "rewind")
+                return
             receipt = self._engine.enqueue_deck_command(index, action, generation=target.generation)
             if action == "phase_reset":
                 observed = float(track.deck.get("phase_offset", 0))

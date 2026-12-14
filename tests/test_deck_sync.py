@@ -29,14 +29,20 @@ class NativeDeckSyncTests(unittest.TestCase):
         for runner in self.runners:
             runner.shutdown()
 
-    def percussion(self, name, bpm=120, offset=0.137, seconds=40, rate=None, intro=0):
+    def percussion(self, name, bpm=120, offset=0.137, seconds=40, rate=None, intro=0,
+                   break_range=None, intro_bed=False):
         rate = rate or self.rate
         audio = np.zeros(int(seconds * rate), dtype=np.float64)
+        if intro_bed:
+            t = np.arange(round(intro * rate)) / rate
+            audio[:len(t)] = 0.1 * np.sin(2 * math.pi * 220 * t) * np.sin(math.pi * t / intro)**2
         if bpm:
             # A short decaying broadband transient, not a metadata BPM tag.
             t = np.arange(int(0.025 * rate)) / rate
             pulse = 0.7 * np.exp(-t * 180) * np.cos(2 * math.pi * 800 * t)
             for beat in np.arange(intro + offset, seconds - 0.025, 60 / bpm):
+                if break_range and break_range[0] <= beat < break_range[1]:
+                    continue
                 begin = round(beat * rate)
                 audio[begin:begin + len(pulse)] += pulse
         path = self.root / f"{name}.wav"
@@ -174,12 +180,68 @@ class NativeDeckSyncTests(unittest.TestCase):
         plugin, _ = deck
         plugin.set_parameter("index", 2)
         self.assertIs(plugin.deck_command("beat_jump", 4), False)
+        self.assertIs(plugin.deck_command("phrase_next"), False)
         status = self.settle_request(deck)
         self.assertEqual(status["track_id"], "1")
         self.assertEqual(status["bpm"], 0)
         self.assertIs(plugin.deck_command("beat_jump", 4), False)
         self.assertEqual(plugin.deck_status()["request_id"], status["request_id"])
         self.assertEqual(plugin.deck_status()["position"], status["position"])
+        self.assertIs(plugin.deck_command("phrase_next"), False)
+        self.assertIs(plugin.deck_command("phrase_previous"), False)
+        self.assertEqual(plugin.deck_status()["request_id"], status["request_id"])
+
+    def test_phrase_jumps_skip_beatless_intro_and_break_and_stack_from_pending_target(self):
+        song = self.percussion("scenes", intro=3, break_range=(13, 18), intro_bed=True)
+        # Generate the markers once, then use a cache-only load as session restore does.
+        self.deck([song], bpm_hint=120)
+        deck = self.deck([song], bpm_hint=120, analyze_on_load=False,
+                         sync=False, position=5, cue=0.25, phase_offset=0.125)
+        plugin, _ = deck
+        plugin.deck_command("rewind")
+        self.assertIs(plugin.deck_command("phrase_previous"), False)
+        self.assertIs(plugin.deck_command("phrase_next"), True)
+        status = self.settle_request(deck)
+        self.assertAlmostEqual(status["position"], 3.137, delta=0.025)
+        self.assertEqual((status["play"], status["cue"], status["phase_offset"]), (False, 0.25, 0.125))
+        self.assertIs(plugin.deck_command("phrase_previous"), False)
+        self.assertIs(plugin.deck_command("phrase_next"), True)
+        self.assertAlmostEqual(plugin.deck_status()["requested_seek"], 18.137, delta=0.025)
+        self.assertIs(plugin.deck_command("phrase_next"), True)
+        self.assertIs(plugin.deck_command("phrase_next"), False)
+        status = self.settle_request(deck)
+        self.assertAlmostEqual(status["position"], 34.137, delta=0.025)
+        self.assertIs(plugin.deck_command("phrase_previous"), True)
+        self.assertAlmostEqual(self.settle_request(deck)["position"], 18.137, delta=0.025)
+        self.clock([deck], 120)
+        plugin.set_parameter("loop", True)
+        self.assertIs(plugin.deck_command("phrase_previous"), False)
+        self.assertEqual(plugin.deck_status()["loop_state"], "armed")
+
+    def test_synced_phrase_jump_from_playing_intro_retains_cue_and_phase(self):
+        song = self.percussion("scenes-live", intro=3, seconds=16)
+        deck = self.deck([song], bpm_hint=120, play=True, cue=0.25, phase_offset=0.125)
+        plugin, _ = deck
+        before = plugin.deck_status()
+        bpm = before["bpm"]
+        beat = (before["position"] - before["beat_offset"]) * bpm / 60
+        self.clock([deck], bpm, beat=beat - before["phase_offset"])
+        self.render([deck], 0.1)
+        self.assertIs(plugin.deck_command("phrase_next"), True)
+        status = self.settle_request(deck)
+        self.assertAlmostEqual(status["position"], 3.137, delta=0.035)
+        self.assertEqual((status["play"], status["sync_active"], status["cue"], status["phase_offset"]),
+                         (True, True, 0.25, 0.125))
+        self.assertAlmostEqual(status["beat_phase_error"], 0, delta=0.003)
+
+    def test_phrase_next_from_an_opening_downbeat_advances_a_full_phrase(self):
+        song = self.percussion("scenes-on-zero", offset=0, seconds=20)
+        deck = self.deck([song], bpm_hint=120, sync=False)
+        plugin, _ = deck
+        self.assertIs(plugin.deck_command("phrase_next"), True)
+        self.assertAlmostEqual(self.settle_request(deck)["position"], 16, delta=0.025)
+        self.assertIs(plugin.deck_command("phrase_previous"), True)
+        self.assertEqual(self.settle_request(deck)["position"], 0)
 
     def test_active_loop_slices_retrigger_without_moving_the_slip_playhead(self):
         path = self.percussion("auto-chops")

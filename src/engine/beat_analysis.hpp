@@ -3,12 +3,17 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 namespace juce { class AudioFormatReader; }
 
 namespace vcpi {
-struct BeatAnalysis { double bpm = 0, offset = 0, confidence = 0; };
+struct BeatAnalysis {
+    double bpm = 0, offset = 0, confidence = 0;
+    std::shared_ptr<const std::vector<double>> phraseStarts{};
+};
 inline constexpr const char* beatAnalyzerVersion = "qm-dsp-e34a3cc188332ed7c33cd9257ef164de5b587191-grid-v3";
 inline constexpr double minimumGridBpm = 60, maximumGridBpm = 200, minimumGridConfidence = 0.65;
 

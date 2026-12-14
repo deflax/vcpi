@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
@@ -419,9 +420,10 @@ bool Deck::request(int track, double seconds, Mode mode) {
     if (mode == gridChange && (!settled || playing.load(std::memory_order_relaxed) ||
                               streams[current].grid.bpm <= 0)) return false;
     double origin = 0;
-    if (mode == beatJump || mode == jogSeek) {
-        const bool waiting = previous != finishedRequest.load(std::memory_order_acquire);
-        if (waiting && (requested.mode != mode || requested.track != track)) return false;
+    if (mode == beatJump || mode == phraseJump || mode == jogSeek) {
+        const bool waiting = !settled;
+        if (waiting && (requested.track != track ||
+                        (requested.mode != mode && !(mode == phraseJump && requested.mode == rewind)))) return false;
         const auto& stream = streams[current];
         // Stack relative moves at the pending target, not the outgoing playhead.
         origin = waiting ? requested.seconds : cursor / stream.rate;
@@ -430,6 +432,22 @@ bool Deck::request(int track, double seconds, Mode mode) {
             if (stream.grid.bpm <= 0 || loopState.load(std::memory_order_relaxed) != loopOff) return false;
             seconds = origin + seconds * 60 / stream.grid.bpm;
             if (seconds < 0 || seconds >= duration) return false;
+        } else if (mode == phraseJump) {
+            if (!stream.grid.phraseStarts || loopState.load(std::memory_order_relaxed) != loopOff) return false;
+            const auto& starts = *stream.grid.phraseStarts;
+            const double epsilon = 1 / stream.rate;
+            if (seconds > 0) {
+                const auto next = std::upper_bound(starts.begin(), starts.end(), origin + epsilon);
+                if (next == starts.end() || *next >= duration) return false;
+                seconds = *next;
+            } else {
+                // While playing, don't jump back to the same marker on a
+                // quick second press just after landing there.
+                const double guard = playing.load(std::memory_order_relaxed) && !waiting ? 0.05 : epsilon;
+                const auto previousStart = std::lower_bound(starts.begin(), starts.end(), origin - guard);
+                if (previousStart == starts.begin()) return false;
+                seconds = *std::prev(previousStart);
+            }
         } else seconds = std::clamp(origin + seconds, 0.0, duration);
     }
     if (mode != selection && mode != rewind) {
@@ -991,7 +1009,7 @@ void Deck::render(float* left, float* right) noexcept {
         if (pending >= 0) {
             auto& next = streams[pending];
             bool phaseReady = true;
-            if ((next.request.mode == cueJump || next.request.mode == beatJump) &&
+            if ((next.request.mode == cueJump || next.request.mode == beatJump || next.request.mode == phraseJump) &&
                 playingSeek && clockValid &&
                 syncEnabled.load(std::memory_order_relaxed) && next.grid.bpm > 0 &&
                 validSyncSpeed(tempo / next.grid.bpm)) {
@@ -1351,6 +1369,8 @@ std::optional<bool> Deck::command(const std::string& action, double value, doubl
         setPlaying(!playing.load(std::memory_order_relaxed));
     } else if (action == "beat_jump") {
         return value != 0 && request(appliedTrack.load(std::memory_order_relaxed), value, beatJump);
+    } else if (action == "phrase_next" || action == "phrase_previous") {
+        return request(appliedTrack.load(std::memory_order_relaxed), action == "phrase_next" ? 1 : -1, phraseJump);
     } else if (action == "rewind") {
         request(appliedTrack.load(std::memory_order_relaxed), 0, rewind);
     } else if (action == "seek" || action == "cue_jump" || action == "cue" || action == "restore") {
@@ -1425,7 +1445,8 @@ DeckStatus Deck::status() const {
             result.requestedTrackSelect = requestedTrack.load(std::memory_order_acquire);
             result.requestId = latestRequest.load(std::memory_order_acquire);
             result.loading = result.requestId != finishedRequest.load(std::memory_order_acquire);
-            result.requestedSeek = result.loading && (requested.mode == seek || requested.mode == rewind) &&
+            result.requestedSeek = result.loading &&
+                (requested.mode == seek || requested.mode == rewind || requested.mode == phraseJump) &&
                 requested.track == result.trackSelect
                 ? std::optional<double>{requested.seconds} : std::nullopt;
             reanalyzing = result.loading && requested.mode == reanalysis

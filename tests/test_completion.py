@@ -454,6 +454,12 @@ class CompletionTests(unittest.TestCase):
                 self.assertEqual(self.inserted(prefix + " sort b", "bpm"), prefix + " sort bpm")
                 self.assertEqual(self.matches(prefix + " sort bpm "), [])
 
+    def test_deck_phrase_completes_both_directions(self):
+        self.assertEqual(self.matches("track 1 deck phr"), ["phrase"])
+        self.assertEqual(self.matches("track 1 deck phrase "), ["next", "previous"])
+        self.assertEqual(self.matches("track 1 deck phrase pr"), ["previous"])
+        self.assertEqual(self.matches("track 1 deck phrase next "), [])
+
     def test_deck_index_completion_skips_unready_entries_unless_filter_disabled(self):
         self.track.source_type = "deck"
         self.track.plugin.parameters["index"] = ParameterSnapshot(kind="int", range=(1, 4))

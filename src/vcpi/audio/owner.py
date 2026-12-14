@@ -277,7 +277,8 @@ class _OwnerRuntime:
         elif (operation == "deck_command" and deck is not None
               and not (arguments.get("expected_song_id") is not None and result is False)):
             action = arguments["action"]
-            if action in ("seek", "rewind", "cue", "cue_jump") or (action == "jog" and result is True):
+            if (action in ("seek", "rewind", "cue", "cue_jump")
+                    or (action in ("jog", "phrase_next", "phrase_previous") and result is True)):
                 pending_deck_name = "seek"
             elif action == "play_toggle":
                 self._queue_parameter_log(index, None, "play", deck["play"])
