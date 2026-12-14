@@ -91,8 +91,8 @@ class PiImageCacheTests(unittest.TestCase):
 
     def test_cardinal_overrides_require_an_independent_digest(self):
         for version, url, digest in (
-            ("other", "", ""), ("26.01", self.archive.as_uri(), ""),
-            ("other", self.archive.as_uri(), "x" * 64), ("26.01", "", "0" * 64),
+            ("other", "", ""), ("26.02", self.archive.as_uri(), ""),
+            ("other", self.archive.as_uri(), "x" * 64), ("26.02", "", "0" * 64),
         ):
             with self.subTest(version=version, url=url, digest=digest):
                 result = subprocess.run(

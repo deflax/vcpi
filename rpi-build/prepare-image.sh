@@ -31,13 +31,14 @@ cache_archive() {
 }
 
 select_cardinal() {
-  local version=${CARDINAL_VERSION:-26.01}
+  local pinned_version=26.02
+  local version=${CARDINAL_VERSION:-$pinned_version}
   local archive="Cardinal-linux-aarch64-$version.tar.gz"
-  # GitHub release asset 348670799, Cardinal-linux-aarch64-26.01.tar.gz.
-  local pinned=51d1e1a937013259428bff7c3aaef50a31776c039e005ea1caa4a24b8b5aae05
-  if [[ $version == 26.01 && -z ${CARDINAL_URL:-} ]]; then
+  # GitHub release asset 364197498, Cardinal-linux-aarch64-26.02.tar.gz.
+  local pinned=b36b6d5b04e55bb808bc4b99ac3e08007b1dc48df7e75dbda25664ab974f7a98
+  if [[ $version == "$pinned_version" && -z ${CARDINAL_URL:-} ]]; then
     if [[ -n ${CARDINAL_SHA256:-} && ${CARDINAL_SHA256,,} != "$pinned" ]]; then
-      echo "ERROR: CARDINAL_SHA256 does not match the pinned Cardinal 26.01 archive" >&2
+      echo "ERROR: CARDINAL_SHA256 does not match the pinned Cardinal $pinned_version archive" >&2
       return 1
     fi
     CARDINAL_SHA256=$pinned

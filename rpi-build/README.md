@@ -140,9 +140,9 @@ mismatch leaves the previous cache entry intact.
   checkout's launcher and virtualenv.
 - The standalone `vcpiadm` updater is installed in `/usr/local/bin` alongside
   `vcpi`, outside the application directory so it remains available if an update fails.
-- Cardinal 26.01 ARM64 VST3 is installed at `/usr/local/lib/vst3/Cardinal.vst3`.
-  The [official ARM64 archive](https://github.com/DISTRHO/Cardinal/releases/tag/26.01)
-  is pinned to `51d1e1a937013259428bff7c3aaef50a31776c039e005ea1caa4a24b8b5aae05`.
+- Cardinal 26.02 ARM64 VST3 is installed at `/usr/local/lib/vst3/Cardinal.vst3`.
+  The [official ARM64 archive](https://github.com/DISTRHO/Cardinal/releases/tag/26.02)
+  is pinned to `b36b6d5b04e55bb808bc4b99ac3e08007b1dc48df7e75dbda25664ab974f7a98`.
   Supply `CARDINAL_SHA256` when changing `CARDINAL_VERSION` or setting `CARDINAL_URL`,
   including for mirrors. Cardinal downloads are cached by digest and URL.
 - plugdata v0.9.3-2 Debian ARM64 instrument VST3 is installed at
