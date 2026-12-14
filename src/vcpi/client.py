@@ -96,15 +96,13 @@ def connect(sock_path: str | Path | None = None):
                       file=sys.stderr)
                 continue
 
-            # Explicit audio diagnostics use the daemon's command response.
             command = line.strip().split(maxsplit=1)
             if console is not None and command and command[0] == "show":
                 try:
                     view = parse_show(command[1] if len(command) > 1 else "")
-                    if view != "audio":
-                        snapshot = _fetch_flow_snapshot(rfile, wfile)
-                        display_flow(console, snapshot, view)
-                        continue
+                    snapshot = _fetch_flow_snapshot(rfile, wfile, live_audio=view == "audio")
+                    display_flow(console, snapshot, view)
+                    continue
                 except ValueError as error:
                     console.print(terminal_literal(f"Error: {error}"), markup=False, style="bold red")
                     continue
@@ -193,9 +191,9 @@ def _read_response(rfile, console: Console | None = None, command: str = "") -> 
     return True
 
 
-def _fetch_flow_snapshot(rfile, wfile) -> dict:
+def _fetch_flow_snapshot(rfile, wfile, *, live_audio: bool = False) -> dict:
     """Consume a complete response before reporting a malformed flow snapshot."""
-    wfile.write("\x02\n")
+    wfile.write("\x02audio\n" if live_audio else "\x02\n")
     wfile.flush()
     lines = _read_response_lines(rfile)
     if lines is None:

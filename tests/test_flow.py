@@ -293,13 +293,12 @@ class FlowTests(unittest.TestCase):
                 stats["running"] = running
                 output = io.StringIO()
                 HostCLI(self.host, stdout=output, owns_host=False).onecmd("show audio")
-                line = next(line for line in output.getvalue().splitlines() if "Output: backend=" in line)
-                self.assertIn(f"backend=ALSA | running={running}", line)
-                if running:
-                    self.assertIn("index=7 | name=USB Phones", line)
-                else:
-                    self.assertIn("primary device: closed", line)
-                    self.assertNotIn("USB Phones", line)
+                text = output.getvalue()
+                self.assertRegex(text, rf"(?m)^\s*Stream running\s+\|\s+{str(running).lower()}$")
+                device = "USB Phones (index 7)" if running else "closed"
+                self.assertRegex(text, rf"(?m)^\s*Primary device\s+\|\s+{re.escape(device)}$")
+                if not running:
+                    self.assertNotIn("USB Phones", text)
 
     def test_show_deck_reads_cached_state_and_full_paths_are_opt_in(self):
         self.track.source_type = "deck"

@@ -12,8 +12,8 @@ instance.  The protocol is line-oriented text:
   by the same sentinel, and is never dispatched as a CLI command.
 
   The exact ``\\x02`` request fetches a cached flow snapshot for Rich client
-  views. It returns one JSON object using the same response framing and is
-  not a public CLI command.
+  views; ``\\x02audio`` includes live audio diagnostics for the audio view.
+  Both return one JSON object with the same framing and are not CLI commands.
 
   ``\\x03`` followed by a JSON object is the connection-owned benchmark
   control protocol (start/sample/stop), using the same sentinel framing.
@@ -49,7 +49,7 @@ from vcpi.host import VcpiCore
 from vcpi.commands.cli import HostCLI
 from vcpi.commands.completion import complete_line
 from vcpi.paths import DEFAULT_SOCK_PATH, socket_directory_owner
-from vcpi.presentation.signal_flow import build_flow_snapshot
+from vcpi.presentation.signal_flow import build_audio_snapshot, build_flow_snapshot
 
 if TYPE_CHECKING:
     from vcpi.presentation.screen_web import WebDisplay
@@ -442,9 +442,9 @@ class VcpiServer:
             except Exception as exc:
                 return f"Error: {exc}\n", False
 
-        if line == "\x02":
+        if line in ("\x02", "\x02audio"):
             try:
-                snapshot = build_flow_snapshot(self.host)
+                snapshot = build_audio_snapshot(self.host) if line == "\x02audio" else build_flow_snapshot(self.host)
                 return json.dumps(snapshot, ensure_ascii=True, separators=(",", ":")) + "\n", False
             except Exception as exc:
                 return f"Error: {exc}\n", False

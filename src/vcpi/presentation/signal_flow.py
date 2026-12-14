@@ -1,4 +1,4 @@
-"""Operational views of cached control-side state, never live probes."""
+"""Build signal flow views from cached state and explicit live audio diagnostics."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from vcpi.models import NUM_TRACKS
 from vcpi.presentation.health import deck_selection_failed, first_solo, output_health, track_blockers
 from vcpi.presentation.plugin_info import plugin_metadata_rows
 from vcpi.presentation.show_request import select_flow_sections
-from vcpi.presentation.status import format_audio_route
+from vcpi.presentation.status import format_audio_route, format_realtime
 from vcpi.presentation.terminal_text import terminal_literal
 from vcpi.sequencer import NUM_SEQ_BANKS, midi_to_note_name
 
@@ -123,6 +123,62 @@ def build_flow_snapshot(host) -> dict:
     xonek2_bindings = host.midi.xonek2.control_bindings()
     with getattr(engine, "state_lock", nullcontext()):
         return _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings)
+
+
+def build_audio_snapshot(host) -> dict:
+    """Fetch live diagnostics only for an explicit audio view."""
+    sections = select_flow_sections(build_flow_snapshot(host), "audio")
+    snapshot = {"title": "vcpi Audio", "sections": sections}
+    columns = ("Field", "Value")
+    try:
+        diagnosis = host.engine.request("diagnose")
+    except Exception as error:
+        sections.append(_section("audiolive", "Live audio diagnostics", columns,
+                                 [("Unavailable", str(error))], states=["warning"], parent="audio"))
+        return snapshot
+
+    output = diagnosis["output"]
+    # Native stats retain the previous endpoint after the stream stops.
+    device = (f"{output['output_name'] or 'unknown'} (index {output['output_index']})"
+              if output["running"] else "closed")
+    rows = [
+        ("Backend", output["backend_label"]),
+        ("Stream running", _value(output["running"])),
+        ("Primary device", device),
+        ("Master gain", f"{output['master_gain']:.3f}"),
+        ("Realtime", format_realtime(output["realtime"])),
+        ("Callbacks", output["callback_count"]),
+        ("Render errors", output["render_errors"]),
+        ("Underruns", output["underruns"]),
+        ("Deadline misses", output["deadline_misses"]),
+        ("Output peak", _value(output["output_peak"])),
+    ]
+    if not diagnosis["tracks"]:
+        rows.append(("Tracks", "No loaded tracks."))
+    live = _section("audiolive", "Live audio diagnostics", columns, rows, parent="audio")
+    live["description"] = (
+        "Peaks are absolute-sample high-water marks, not current levels. Output peak is measured "
+        "at the final device samples since audio-owner creation; track peaks are measured before "
+        "mixer gain, mute and solo since each track was created."
+    )
+    sections.append(live)
+    for track in diagnosis["tracks"]:
+        index = track["index"]
+        rows = [
+            ("Gain", f"{track['gain']:.3f}"),
+            ("Muted", _value(track["muted"])),
+            ("Solo", _value(track["solo"])),
+            ("MIDI sent", track["midi_sent"]),
+            ("MIDI consumed", track["midi_consumed"]),
+            ("MIDI pending", track["midi_pending"]),
+            ("Missing blocks", track["misses"]),
+            ("Audio peak", _value(track["audio_peak"])),
+            ("Worker failure", track["worker_failure"] or "none"),
+            ("Realtime", format_realtime(track["realtime"])),
+        ]
+        sections.append(_section(f"audiotrack{index}", f"Track {index} — {track['name']}",
+                                 columns, rows, parent="audio"))
+    return snapshot
 
 
 def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):

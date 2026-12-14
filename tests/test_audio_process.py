@@ -158,12 +158,13 @@ class AudioProcessTests(unittest.TestCase):
                     line for line in self.command_output("status").splitlines() if "Headphone cue" in line))
                 diagnose = self.command_output("show audio")
                 self.assertIn(detail, diagnose)
-                self.assertIn("Output peak since audio-owner creation", diagnose)
+                self.assertRegex(diagnose, r"Output peak\s+\|\s+\d")
 
         with patch.object(self.host.engine, "request", side_effect=AudioProcessError("owner unavailable")):
             diagnose = self.command_output("show audio")
         self.assertRegex(diagnose, r"Headphone cue\s+\|\s+closed")
-        self.assertIn("Live audio diagnostics unavailable: owner unavailable", diagnose)
+        self.assertIn("== Live audio diagnostics ==", diagnose)
+        self.assertRegex(diagnose, r"Unavailable\s+\|\s+owner unavailable")
 
     def test_status_shows_unresolved_startup_master_as_pending(self):
         self.host.outputs.resume(master_override="Unavailable USB Interface")
