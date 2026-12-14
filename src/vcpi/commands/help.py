@@ -37,7 +37,7 @@ HELP_TOPICS = {
                           "Preserves play/pause and the cue point. Cancels any loop when the rewind takes effect."),
     "track deck phrase": ("Jump between estimated phrase starts", "track <1-16> deck phrase <next|previous>",
                           "Starts are estimated from rhythmic entries and groups of eight 4/4 bars.",
-                          "Preserves play/pause and cue. Exit any loop first. Does not wrap at the first or last marker."),
+                          "Previous restarts the current phrase, or skips to the preceding phrase within its first second while playing. Preserves play/pause and cue. Exit any loop first. Does not wrap."),
     "track deck cue": ("Recall or store a deck cue", "track <1-16> deck cue\ntrack <1-16> deck cue set",
                        "set: store current source position; omitted: recall cue.",
                        "Recalling a cue pauses playback. Transport requests are asynchronous."),

@@ -243,6 +243,31 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertIs(plugin.deck_command("phrase_previous"), True)
         self.assertEqual(self.settle_request(deck)["position"], 0)
 
+    def test_phrase_previous_allows_a_second_press_after_landing_while_playing(self):
+        song = self.percussion("scenes-back", seconds=22)
+        deck = self.deck([song], bpm_hint=120, play=True, sync=False, position=18)
+        plugin, _ = deck
+        for advance in (0, 1.2):
+            if advance:
+                self.render([deck], advance)
+            self.assertIs(plugin.deck_command("phrase_previous"), True)
+            self.assertAlmostEqual(self.settle_request(deck)["position"], 16.137, delta=0.035)
+        self.render([deck], 0.6)
+        self.assertIs(plugin.deck_command("phrase_previous"), True)
+        self.assertAlmostEqual(self.settle_request(deck)["position"], 0.137, delta=0.035)
+        self.render([deck], 0.6)
+        self.assertIs(plugin.deck_command("phrase_previous"), True)
+        self.assertAlmostEqual(self.settle_request(deck)["position"], 0.137, delta=0.035)
+
+    def test_phrase_previous_while_paused_uses_the_current_marker_until_it_lands(self):
+        song = self.percussion("scenes-back-paused", seconds=22)
+        deck = self.deck([song], bpm_hint=120, sync=False, position=16.737)
+        plugin, _ = deck
+        self.assertIs(plugin.deck_command("phrase_previous"), True)
+        self.assertAlmostEqual(self.settle_request(deck)["position"], 16.137, delta=0.025)
+        self.assertIs(plugin.deck_command("phrase_previous"), True)
+        self.assertAlmostEqual(self.settle_request(deck)["position"], 0.137, delta=0.025)
+
     def test_active_loop_slices_retrigger_without_moving_the_slip_playhead(self):
         path = self.percussion("auto-chops")
         initial = dict(sync=False, play=True, position=0.29, loop_state="looping",

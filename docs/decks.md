@@ -234,6 +234,12 @@ eight 4/4 bars while the rhythm continues. These are navigation estimates, not
 automatic verse or chorus labels. Live synced jumps wait for the matching beat
 phase; paused or unsynced jumps move as soon as the target audio is buffered.
 
+**Previous** normally restarts the current phrase. While playing, if you're
+within its first second of source audio, it goes to the preceding phrase
+instead (if there is one). A second press before the first jump lands also
+steps back another phrase. While paused, Previous only skips the current
+marker if you're already on it.
+
 Jumps don't wrap at either end and are disabled while a loop is engaged.
 They require phrase analysis and a reliable beat grid. For a song analyzed
 before phrase jumps were added, run `track <n> deck reanalyze` once to add markers.

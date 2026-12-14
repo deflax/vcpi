@@ -441,12 +441,14 @@ bool Deck::request(int track, double seconds, Mode mode) {
                 if (next == starts.end() || *next >= duration) return false;
                 seconds = *next;
             } else {
-                // While playing, don't jump back to the same marker on a
-                // quick second press just after landing there.
-                const double guard = playing.load(std::memory_order_relaxed) && !waiting ? 0.05 : epsilon;
-                const auto previousStart = std::lower_bound(starts.begin(), starts.end(), origin - guard);
-                if (previousStart == starts.begin()) return false;
-                seconds = *std::prev(previousStart);
+                auto marker = std::lower_bound(starts.begin(), starts.end(), origin - epsilon);
+                if (marker == starts.begin()) return false;
+                --marker;
+                // Give a second press time to reach the earlier phrase after
+                // the first jump lands, without hiding the song's first marker.
+                if (!waiting && playing.load(std::memory_order_relaxed) &&
+                    marker != starts.begin() && origin - *marker <= 1.0) --marker;
+                seconds = *marker;
             }
         } else seconds = std::clamp(origin + seconds, 0.0, duration);
     }
