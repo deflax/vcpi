@@ -44,8 +44,6 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-# PortAudio 19.7 retains an older minimum; permit it under CMake 4 as well.
-set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 include(FetchContent)
 set(PYBIND11_FINDPYTHON ON)
 find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
@@ -67,7 +65,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(ALSA REQUIRED)
     set(PA_USE_ALSA ON CACHE BOOL "Enable support for ALSA" FORCE)
 endif()
-FetchContent_MakeAvailable(pybind11 portaudio juce qm_dsp)
+# These two dependencies still declare a policy version below 3.10.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.0)
+    set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
+elseif(CMAKE_VERSION VERSION_GREATER_EQUAL 3.31
+        AND NOT DEFINED CMAKE_WARN_DEPRECATED AND NOT CMAKE_ERROR_DEPRECATED)
+    # CMake 3.31 checks the cache and has no policy-floor override.
+    set(vcpi_restore_deprecation_warnings ON)
+    set(CMAKE_WARN_DEPRECATED OFF CACHE INTERNAL "Temporary dependency configuration setting")
+endif()
+FetchContent_MakeAvailable(pybind11 portaudio)
+if(vcpi_restore_deprecation_warnings)
+    unset(CMAKE_WARN_DEPRECATED CACHE)
+    unset(vcpi_restore_deprecation_warnings)
+endif()
+FetchContent_MakeAvailable(juce qm_dsp)
 
 add_library(vcpi_qm_dsp STATIC
     "${qm_dsp_SOURCE_DIR}/dsp/onsets/DetectionFunction.cpp"
