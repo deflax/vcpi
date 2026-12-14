@@ -161,7 +161,6 @@ def build_audio_snapshot(host) -> dict:
         "at the final device samples since audio-owner creation; track peaks are measured before "
         "mixer gain, mute and solo since each track was created."
     )
-    sections.append(live)
     for track in diagnosis["tracks"]:
         index = track["index"]
         rows = [
@@ -178,6 +177,7 @@ def build_audio_snapshot(host) -> dict:
         ]
         sections.append(_section(f"audiotrack{index}", f"Track {index} — {track['name']}",
                                  columns, rows, parent="audio"))
+    sections.append(live)
     return snapshot
 
 

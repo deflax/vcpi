@@ -160,6 +160,16 @@ class AudioProcessTests(unittest.TestCase):
                 self.assertIn(detail, diagnose)
                 self.assertRegex(diagnose, r"Output peak\s+\|\s+\d")
 
+        self.load_track(0, "First deck")
+        self.load_track(1, "Second deck")
+        headings = [line for line in self.command_output("show audio").splitlines()
+                    if line.startswith("== ") and ("Track " in line or "Live audio diagnostics" in line)]
+        self.assertEqual(headings, [
+            "== Track 1 — First deck ==",
+            "== Track 2 — Second deck ==",
+            "== Live audio diagnostics ==",
+        ])
+
         with patch.object(self.host.engine, "request", side_effect=AudioProcessError("owner unavailable")):
             diagnose = self.command_output("show audio")
         self.assertRegex(diagnose, r"Headphone cue\s+\|\s+closed")
