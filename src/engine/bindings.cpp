@@ -45,6 +45,7 @@ py::dict metadataDict(const PluginMetadata& info) {
     result["reported_latency_samples"] = info.latency;
     result["path_to_plugin_file"] = info.path;
     result["info_type"] = info.infoType;
+    result["input_channels"] = info.inputChannels;
     return result;
 }
 py::dict parameterDescriptor(const ParameterSnapshot& info) {
@@ -195,6 +196,7 @@ py::dict transportDict(const TransportStats& info) {
 py::dict engineDict(const EngineStats& info) {
     py::dict result;
     result["running"] = info.running;
+    result["stream_open"] = info.streamOpen;
     result["eligible_tracks"] = info.eligibleTracks;
     result["underruns"] = info.underruns;
     result["render_errors"] = info.renderErrors;
@@ -207,6 +209,7 @@ py::dict engineDict(const EngineStats& info) {
     result["output_name"] = info.outputName.empty() ? py::object(py::none()) : py::object(py::str(info.outputName));
     result["output_index"] = info.outputIndex < 0 ? py::object(py::none()) : py::object(py::int_(info.outputIndex));
     result["output_channels"] = info.outputChannels;
+    result["input_channels"] = info.inputChannels;
     result["output_peak"] = info.outputPeak;
     result["realtime"] = realtimeDict(info.realtime);
     return result;
@@ -312,6 +315,7 @@ PYBIND11_MODULE(_vcpi_native, module) {
         .def(py::init(&makeAudioOwner<TrackRunner, std::shared_ptr<Transport>, std::shared_ptr<Plugin>, double, int>),
              py::arg("transport"), py::arg("plugin"), py::arg("sample_rate"), py::arg("frames"))
         .def("set_effects", &TrackRunner::setEffects, py::arg("effects"), py::call_guard<py::gil_scoped_release>())
+        .def("attach_input", &TrackRunner::attachInput, py::arg("input"), py::call_guard<py::gil_scoped_release>())
         .def("barrier", &TrackRunner::barrier, py::call_guard<py::gil_scoped_release>())
         .def("wake", &TrackRunner::wake)
         .def("shutdown", &TrackRunner::shutdown, py::call_guard<py::gil_scoped_release>())
@@ -330,19 +334,35 @@ PYBIND11_MODULE(_vcpi_native, module) {
                 throw std::invalid_argument("Invalid cue read format");
             auto output = py::array_t<float>({frames, channels});
             auto* samples = output.mutable_data();
-            { py::gil_scoped_release release; buffer.read(samples, frames, channels, ratio, mapped); }
+            {
+                py::gil_scoped_release release;
+                if (channels > 2) std::fill_n(samples, static_cast<std::size_t>(frames) * channels, 0.0f);
+                buffer.read(samples, frames, channels, ratio, mapped);
+            }
             return output;
         }, py::arg("frames"), py::arg("channels") = 2, py::arg("ratio") = 1.0,
            py::arg("pair") = py::make_tuple(1, 2),
            "Read from the cue buffer offline instead of opening a playback stream.");
-    py::class_<CueOutput>(module, "CueOutput")
-        .def(py::init<std::shared_ptr<CueBuffer>, double, int>(), py::arg("buffer"),
-             py::arg("master_rate"), py::arg("frames"))
-        .def("start", &CueOutput::start, py::arg("index"), py::arg("expected_name"),
-             py::arg("channels") = py::make_tuple(1, 2), py::arg("hostapi_name") = "",
-             py::call_guard<py::gil_scoped_release>())
-        .def("stop", &CueOutput::stop, py::call_guard<py::gil_scoped_release>())
-        .def("stats", [](CueOutput& output) {
+    py::class_<MultiOutput>(module, "MultiOutput")
+        .def(py::init<MultiOutput::Sources, double, int, CaptureSources>(), py::arg("sources"),
+             py::arg("master_rate"), py::arg("frames"), py::arg("capture") = CaptureSources{})
+        .def("start", &MultiOutput::start, py::arg("index"), py::arg("expected_name"),
+             py::arg("hostapi_name") = "", py::call_guard<py::gil_scoped_release>())
+        .def("stop", &MultiOutput::stop, py::call_guard<py::gil_scoped_release>())
+        .def("capture_block", [](MultiOutput& device, py::array_t<float, py::array::c_style> input) {
+            if (input.ndim() != 2 || input.shape(0) > 65536 || input.shape(1) > 65536)
+                throw std::invalid_argument("Expected a two-dimensional capture block");
+            auto* data = input.data();
+            const auto frames = static_cast<int>(input.shape(0)), channels = static_cast<int>(input.shape(1));
+            py::gil_scoped_release release;
+            device.captureBlock(data, frames, channels);
+        }, py::arg("input").noconvert(), "Feed one interleaved device capture block offline.")
+        .def("render_block", [](MultiOutput& output) {
+            std::pair<std::vector<float>, int> result;
+            { py::gil_scoped_release release; result = output.renderBlock(); }
+            return audioArray(std::move(result.first), result.second);
+        }, "Read one period at the graph rate without opening a device.")
+        .def("stats", [](MultiOutput& output) {
             CueOutputStats info;
             { py::gil_scoped_release release; info = output.stats(); }
             py::dict result;
@@ -351,8 +371,15 @@ PYBIND11_MODULE(_vcpi_native, module) {
             result["sample_rate"] = info.sampleRate;
             result["block_period_ms"] = info.blockPeriodMs;
             result["channels"] = info.channels;
+            result["input_channels"] = info.inputChannels;
             return result;
         });
+    py::class_<CueOutput, MultiOutput>(module, "CueOutput")
+        .def(py::init<std::shared_ptr<CueBuffer>, double, int>(), py::arg("buffer"),
+             py::arg("master_rate"), py::arg("frames"))
+        .def("start", &CueOutput::start, py::arg("index"), py::arg("expected_name"),
+             py::arg("channels") = py::make_tuple(1, 2), py::arg("hostapi_name") = "",
+             py::call_guard<py::gil_scoped_release>());
     py::class_<Engine>(module, "Engine")
         .def(py::init<double, int>(), py::arg("sample_rate"), py::arg("frames"), py::call_guard<py::gil_scoped_release>())
         .def("set_shared_signals", [](Engine& engine, py::buffer signals) {
@@ -376,10 +403,12 @@ PYBIND11_MODULE(_vcpi_native, module) {
         .def("set_mixer", &Engine::setMixer, py::arg("tracks"), py::arg("master_gain"), py::call_guard<py::gil_scoped_release>())
         .def("set_master_effects", &Engine::setMasterEffects, py::arg("effects"), py::call_guard<py::gil_scoped_release>())
         .def("attach_cue", &Engine::attachCue, py::arg("buffer"), py::call_guard<py::gil_scoped_release>())
+        .def("attach_output_buses", &Engine::attachOutputBuses, py::arg("paths"), py::call_guard<py::gil_scoped_release>())
         .def("set_cue", &Engine::setCue, py::arg("index"), py::arg("gain"), py::arg("mix"),
              py::arg("sequence") = 0, py::call_guard<py::gil_scoped_release>())
         .def("start", [](Engine& engine, const py::object& device,
-                         std::optional<ChannelPair> master, std::optional<ChannelPair> cue) {
+                         std::optional<ChannelPair> master, std::optional<ChannelPair> cue,
+                         const std::optional<DirectChannels>& direct, CaptureSources capture) {
             int index = -1;
             std::string name, backend;
             if (py::isinstance<py::dict>(device)) {
@@ -392,12 +421,15 @@ PYBIND11_MODULE(_vcpi_native, module) {
                 if (name.empty()) throw std::invalid_argument("Expected exact output name");
             } else if (!device.is_none()) index = device.cast<int>();
             py::gil_scoped_release release;
-            engine.start(index, name, backend, OutputRouting::from(master, cue));
+            engine.start(index, name, backend, OutputRouting::from(master, cue, direct), std::move(capture));
         }, py::arg("device") = py::none(), py::arg("master_channels") = py::make_tuple(1, 2),
-           py::arg("cue_channels") = py::none())
-        .def("set_output_channels", [](Engine& engine, std::optional<ChannelPair> master, std::optional<ChannelPair> cue) {
-            engine.setOutputChannels(OutputRouting::from(master, cue));
-        }, py::arg("master_channels"), py::arg("cue_channels"), py::call_guard<py::gil_scoped_release>())
+           py::arg("cue_channels") = py::none(), py::arg("direct_channels") = py::none(),
+           py::arg("capture") = CaptureSources{})
+        .def("set_output_channels", [](Engine& engine, std::optional<ChannelPair> master,
+                                       std::optional<ChannelPair> cue, const std::optional<DirectChannels>& direct) {
+            engine.setOutputChannels(OutputRouting::from(master, cue, direct));
+        }, py::arg("master_channels"), py::arg("cue_channels"), py::arg("direct_channels") = py::none(),
+           py::call_guard<py::gil_scoped_release>())
         .def("stop", &Engine::stop, py::call_guard<py::gil_scoped_release>())
         .def("shutdown", &Engine::shutdown, py::call_guard<py::gil_scoped_release>())
         .def("barrier", &Engine::barrier, py::call_guard<py::gil_scoped_release>())
@@ -409,13 +441,14 @@ PYBIND11_MODULE(_vcpi_native, module) {
             return engineDict(result);
         })
         .def("render_block", [](Engine& engine, std::optional<ChannelPair> master,
-                                std::optional<ChannelPair> cue, std::optional<double> outputRate) {
-            const auto routes = OutputRouting::from(master, cue);
+                                std::optional<ChannelPair> cue, std::optional<double> outputRate,
+                                const std::optional<DirectChannels>& direct) {
+            const auto routes = OutputRouting::from(master, cue, direct);
             std::vector<float> result;
             { py::gil_scoped_release release; result = engine.renderBlock(routes, outputRate); }
             return audioArray(std::move(result), routes.minimumWidth());
         }, py::arg("master_channels") = py::make_tuple(1, 2), py::arg("cue_channels") = py::none(),
-           py::arg("output_rate") = py::none(),
+           py::arg("output_rate") = py::none(), py::arg("direct_channels") = py::none(),
            "Render one output period offline; cue-only output may use a different device rate.");
     module.def("devices", [] {
         std::vector<DeviceInfo> result;

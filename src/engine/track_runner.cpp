@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include "cue.hpp"
 #include "plugin_ownership.hpp"
 #include <algorithm>
 #include <chrono>
@@ -54,9 +55,10 @@ void appendMidi(juce::MidiBuffer& buffer, const MidiCell& cell) {
 
 TrackRunner::TrackRunner(std::shared_ptr<Transport> blocks, std::shared_ptr<Plugin> plugin, double rate, int size)
     : transport(std::move(blocks)), instrument(std::move(plugin)), sampleRate(rate),
-      frames((validateAudio(rate, size), size)), left(frames), right(frames) {
+      frames((validateAudio(rate, size), size)) {
     if (!transport || transport->frameCount() != size || !instrument || instrument->isEffect() || !instrument->compatible(rate, size))
         throw std::invalid_argument("TrackRunner requires a compatible instrument and transport");
+    block.setSize(std::max(2, instrument->inputChannels()), frames, false, true);
 #if defined(__APPLE__)
     // Read before spawning the render thread; changing the process environment
     // afterward must not change the mode of an existing runner.
@@ -99,16 +101,25 @@ void TrackRunner::collectMidi(std::uint32_t end) {
     }
 }
 const char* TrackRunner::process() {
-    std::fill(left.begin(), left.end(), 0.0f);
-    std::fill(right.begin(), right.end(), 0.0f);
-    if (const auto* error = instrument->process(left.data(), right.data(), midi)) return error;
+    auto* const left = block.getWritePointer(0);
+    auto* const right = block.getWritePointer(1);
+    if (input) {
+        input->readCapture(left, right, frames);
+        if (instrument->inputChannels() == 1)
+            for (int i = 0; i < frames; ++i) left[i] = 0.5f * left[i] + 0.5f * right[i];
+        for (int channel = 2; channel < block.getNumChannels(); ++channel)
+            block.clear(channel, 0, frames);
+    } else {
+        block.clear();
+    }
+    if (const auto* error = instrument->process(left, right, midi, input ? &block : nullptr)) return error;
     for (const auto& effect : effects) {
         // Clear bad input before it can poison an insert's feedback state.
         for (int frame = 0; frame < frames; ++frame) {
             if (!std::isfinite(left[frame])) left[frame] = 0.0f;
             if (!std::isfinite(right[frame])) right[frame] = 0.0f;
         }
-        if (const auto* error = effect->process(left.data(), right.data(), midi)) return error;
+        if (const auto* error = effect->process(left, right, midi)) return error;
     }
     midi.clear();
     // Release only this block's prefix. The remaining FIFO cells stay reserved.
@@ -165,7 +176,7 @@ void TrackRunner::run() noexcept {
                         transport->recordTiming(timingState, requestedNs, startedNs, finishedNs,
                                                 cpuValid, cpuValid ? cpuFinishedNs - cpuStartedNs : 0);
                     }
-                    transport->submit(sequence, left.data(), right.data());
+                    transport->submit(sequence, block.getReadPointer(0), block.getReadPointer(1));
                     renderedSequence = sequence;
                     shouldWait = !polling;
                 }
@@ -211,6 +222,15 @@ void TrackRunner::setEffects(const std::vector<std::shared_ptr<Plugin>>& chain) 
     ControlOwnership ownership(gate);
     effects = chain;
 }
+void TrackRunner::attachInput(std::shared_ptr<CueBuffer> source) {
+    std::lock_guard<std::mutex> control(controls);
+    checkFailure(*transport);
+    if (stopping.load(std::memory_order_acquire)) throw std::runtime_error("TrackRunner is shut down");
+    if (!instrument->inputChannels()) return;
+    WakeAfterControl wake{*transport};
+    ControlOwnership ownership(gate);
+    input.swap(source); // Release the retired mapping after leaving the gate.
+}
 std::vector<float> TrackRunner::renderOnce() {
     std::lock_guard<std::mutex> control(controls);
     checkFailure(*transport);
@@ -222,6 +242,8 @@ std::vector<float> TrackRunner::renderOnce() {
     collectMidi(transport->shared().midiWrite.load(std::memory_order_acquire));
     if (const auto* error = process()) throw std::runtime_error(error);
     std::vector<float> result(static_cast<std::size_t>(frames) * 2);
+    const auto* left = block.getReadPointer(0);
+    const auto* right = block.getReadPointer(1);
     float peak = 0.0f;
     for (int frame = 0; frame < frames; ++frame) {
         result[static_cast<std::size_t>(frame) * 2] = left[frame];
@@ -243,6 +265,7 @@ void TrackRunner::shutdown() {
     // A retired runner can outlive its owner. Drop the chain while shutdown
     // is still supervised, after the render thread has stopped using it.
     effects.clear();
+    input.reset();
     instrument.reset();
 }
 } // namespace vcpi

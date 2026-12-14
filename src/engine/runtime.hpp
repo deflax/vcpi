@@ -19,6 +19,7 @@ public:
     TrackRunner(std::shared_ptr<Transport> transport, std::shared_ptr<Plugin> plugin, double sampleRate, int frames);
     ~TrackRunner();
     void setEffects(const std::vector<std::shared_ptr<Plugin>>& effects);
+    void attachInput(std::shared_ptr<CueBuffer> input);
     void barrier();
     void wake() noexcept { transport->notify(); }
     void shutdown();
@@ -29,6 +30,7 @@ private:
     [[nodiscard]] const char* process();
     std::shared_ptr<Transport> transport;
     std::shared_ptr<Plugin> instrument;
+    std::shared_ptr<CueBuffer> input;
     std::vector<std::shared_ptr<Plugin>> effects;
     double sampleRate;
     int frames;
@@ -43,7 +45,7 @@ private:
     std::uint32_t observedMidi = 0;
     std::uint64_t renderedSequence = 0;
     juce::MidiBuffer midi;
-    std::vector<float> left, right;
+    juce::AudioBuffer<float> block;
     std::thread thread;
 };
 struct DeviceInfo {
@@ -53,9 +55,9 @@ struct DeviceInfo {
 };
 std::vector<DeviceInfo> devices();
 struct EngineStats {
-    bool running = false;
+    bool running = false, streamOpen = false;
     int eligibleTracks = 0;
-    int outputIndex = -1, outputChannels = 0;
+    int outputIndex = -1, outputChannels = 0, inputChannels = 0;
     std::uint64_t underruns = 0, renderErrors = 0, callbackCount = 0, deadlineMisses = 0;
     double lastCallbackMs = 0.0, peakCallbackMs = 0.0, blockPeriodMs = 0.0;
     float outputPeak = 0.0f;
@@ -63,7 +65,9 @@ struct EngineStats {
     RealtimeStats realtime;
 };
 class Engine {
-    static constexpr std::size_t trackCount = 16;
+    static constexpr std::size_t trackCount = OutputRouting::trackCount;
+    static constexpr std::size_t masterBus = trackCount, cueBus = trackCount + 1;
+    using BusOwners = std::array<std::shared_ptr<CueBuffer>, trackCount + 2>;
 public:
     using EqGains = std::array<double, 3>; // low, mid, high in dB
     using MixerSettings = std::tuple<double, bool, bool, EqGains, bool>;
@@ -77,8 +81,10 @@ public:
     void setMixer(const std::array<MixerSettings, trackCount>& mixing, double masterGain);
     void setMasterEffects(const std::vector<std::shared_ptr<Plugin>>& effects);
     void attachCue(std::shared_ptr<CueBuffer> buffer);
+    void attachOutputBuses(const std::map<int, std::string>& paths);
     void setCue(int index, double gain, double mix, std::uint64_t sequence);
-    void start(int deviceIndex, const std::string& deviceName, const std::string& backend, OutputRouting routes);
+    void start(int deviceIndex, const std::string& deviceName, const std::string& backend, OutputRouting routes,
+               CaptureSources capture = {});
     void setOutputChannels(OutputRouting routes);
     void stop();
     void shutdown();
@@ -89,7 +95,7 @@ public:
     std::vector<float> renderBlock(OutputRouting routes, std::optional<double> outputRate);
 private:
     static constexpr std::size_t commandCapacity = 128;
-    enum class CommandType { Attach, Track, MasterGain, Mixer, CueBuffer, CueRoute, OutputChannels, Barrier };
+    enum class CommandType { Attach, Track, MasterGain, Mixer, OutputBuses, CueRoute, OutputChannels, Barrier };
     struct EqCoefficients {
         double db = 0;
         double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
@@ -121,7 +127,7 @@ private:
         std::uint64_t ticket = 0;
         std::array<MixerTrack, trackCount> mixerTracks{};
         Eq attachEq{};
-        CueBuffer* cue = nullptr;
+        bool disarmCue = false;
         float cueMix = 0.0f;
         std::uint64_t cueSequence = 0;
         OutputRouting routes{};
@@ -154,11 +160,13 @@ private:
     void updateEligibility() noexcept;
     void resetPeaks() noexcept;
     void resetCue() noexcept;
+    void resetBuses() noexcept;
+    void publishBuses(BusOwners&& next, bool disarmCue);
     void reconcileRetained();
     void prepareOutput(OutputFormat format);
     float renderCueOutput(float* output, int channels, StereoChannels pair) noexcept;
     float renderGraph(float* output, int channels, const OutputRouting& routes) noexcept;
-    void render(float* output, int channels, const OutputRouting& routes) noexcept;
+    void render(float* output, int channels, const OutputRouting& routes, const float* input = nullptr) noexcept;
     void stopUnlocked();
     void checkOperational() const;
     void recordTiming(std::uint64_t elapsed) noexcept;
@@ -181,10 +189,11 @@ private:
     std::atomic<std::uint64_t> acknowledged{0};
     std::uint64_t nextTicket = 0;
     float masterGain = 1.0f;
-    // The callback borrows the mapping. Retain both candidates until its ACK
+    // The callback borrows the mappings. Retain both sets through the ACK
     // so even a timed-out control cannot unmap data the callback may still use.
-    std::shared_ptr<CueBuffer> retainedCue, pendingCue;
-    CueBuffer* cueBuffer = nullptr;
+    BusOwners retainedBuses{}, pendingBuses{};
+    std::array<CueBuffer*, trackCount + 2> buses{};
+    bool legacyCue = false;
     int cueIndex = -1;
     std::uint64_t cueSequence = 0;
     float cueGain = 0.0f, cueMix = 0.0f;
@@ -194,7 +203,9 @@ private:
     juce::MidiBuffer masterMidi;
     PaStream* stream = nullptr;
     std::optional<PortAudioSession> outputSession;
-    int outputChannels = 0; // Immutable while the callback is running.
+    // Immutable until the stream's callback is known to have stopped.
+    DeviceChannels deviceChannels{};
+    CaptureRouting capture;
     OutputRouting outputRoutes{};
     OutputFormat outputFormat;
     // Alternate-rate cue-only clock: one stereo graph block plus its preceding frame.

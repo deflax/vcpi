@@ -197,20 +197,152 @@ class NativeOutputRoutingTests(unittest.TestCase):
         self.assertAlmostEqual(engine.stats()["output_peak"], physical_peak)
         np.testing.assert_array_equal(remote[:, [0, 2, 4]], 0)
 
+    def test_direct_is_pre_eq_and_independent_of_master_cue_mute_and_solo(self):
+        source, runner = self.track(0)
+        other, second = self.track(15)
+        engine = self.native.Engine(self.rate, self.frames)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, source)
+
+        def render(*args, **kwargs):
+            block = engine.render_block(*args, **kwargs)
+            runner.barrier()
+            second.barrier()
+            return block
+
+        for _ in range(16):
+            reference = render()
+        self.assertGreater(float(reference[:, 0].min()), 0.1)
+        engine.attach(0, source, gain=0.25, eq=(6, 0, 0))
+        engine.set_master_gain(0.5)
+        engine.set_cue(0, 1, 0)
+        for _ in range(32):
+            block = render((1, 2), (5, 6), direct_channels={0: (8, 3)})
+        np.testing.assert_allclose(block[:, [7, 2]], reference, atol=1e-6)
+        np.testing.assert_array_equal(block[:, [3, 6]], 0)
+        np.testing.assert_allclose(block[:, 4:6], reference * 10 ** (6 / 20), atol=1e-5)
+        np.testing.assert_allclose(block[:, :2], block[:, 4:6] * 0.125, atol=1e-6)
+
+        engine.set_track(0, 0, True, False)
+        muted = render(direct_channels={0: (3, 4)})
+        np.testing.assert_array_equal(muted[:, :2], 0)
+        np.testing.assert_allclose(muted[:, 2:], reference, atol=1e-6)
+        engine.set_track(0, 1, False, False)
+        engine.attach(15, other, gain=0, solo=True)
+        routes = {0: (1, 2), 15: (3, 4)}
+        first = render(None, direct_channels=routes)
+        np.testing.assert_allclose(first[:, :2], reference, atol=1e-6)
+        np.testing.assert_array_equal(first[:, 2:], 0)
+        for _ in range(16):
+            both = render(None, direct_channels=routes)
+        np.testing.assert_allclose(both[:, :2], reference, atol=1e-6)
+        np.testing.assert_allclose(both[:, 2:], reference, atol=1e-6)
+        self.assertEqual(engine.track_peaks()[0], 0)
+        engine.attach(0, source, enabled=False)
+        disabled = render(None, direct_channels=routes)
+        np.testing.assert_array_equal(disabled[:, :2], 0)
+        np.testing.assert_allclose(disabled[:, 2:], reference, atol=1e-6)
+        other.set_failure("source failed")
+        np.testing.assert_array_equal(engine.render_block(None, direct_channels=routes), 0)
+
+    def test_direct_requires_disjoint_pairs_and_graph_clock_even_with_cue(self):
+        engine = self.native.Engine(self.rate, self.frames)
+        self.addCleanup(engine.shutdown)
+        for routes in ({-1: (5, 6)}, {16: (5, 6)}, {0: (1, 5)}, {0: (5, 4)},
+                       {0: (5, 6), 1: (7, 5)}, {0: (5, 5)}, {0: (0, 5)}):
+            with self.subTest(routes=routes), self.assertRaises(ValueError):
+                engine.render_block((1, 2), (3, 4), direct_channels=routes)
+        for cue in (None, (3, 4)):
+            with self.subTest(cue=cue), self.assertRaisesRegex(ValueError, "graph sample rate"):
+                engine.render_block(None, cue, 48000, {0: (1, 2)})
+
+    def test_secondary_pairs_share_one_device_and_reset_only_replaced_rings(self):
+        source, runner = self.track(0)
+        engine = self.native.Engine(self.rate, self.frames)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, source)
+        for _ in range(16):
+            reference = engine.render_block()
+            runner.barrier()
+        engine.set_track(0, 0.5, False, False)
+        engine.set_master_gain(12)
+        engine.set_cue(0, 0.5, 0.25)
+        master = np.clip(reference * 6, -1, 1)
+        cue = 0.5 * (reference * 0.75 + master * 0.25)
+        paths = {i: str(self.root / f"bus-{i}.mmap") for i in (-2, -1, 0, 15)}
+        engine.attach_output_buses(paths)
+        buffers = {i: self.native.CueBuffer(path, self.frames, False) for i, path in paths.items()}
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            self.native.MultiOutput([(buffers[0], (1, 2)), (buffers[-1], (3, 2))], self.rate, self.frames)
+        sink = self.native.MultiOutput([
+            (buffers[-2], (7, 2)), (buffers[-1], (1, 4)),
+            (buffers[0], (5, 3)), (buffers[15], (8, 9)),
+        ], self.rate, self.frames)
+        self.addCleanup(sink.stop)
+
+        def prime():
+            for _ in range(4):
+                np.testing.assert_array_equal(engine.render_block(None, None), 0)
+                runner.barrier()
+
+        prime()
+        audio = sink.render_block()
+        np.testing.assert_allclose(audio[:, [6, 1]], master, atol=1e-6)
+        np.testing.assert_allclose(audio[:, [0, 3]], cue, atol=1e-6)
+        np.testing.assert_allclose(audio[:, [4, 2]], reference, atol=1e-6)
+        np.testing.assert_array_equal(audio[:, [5, 7, 8]], 0)
+
+        # Unchanged readers must keep playing from their queued frames.
+        engine.attach_output_buses({i: path for i, path in paths.items() if i != 0})
+        remaining = sink.render_block()
+        np.testing.assert_allclose(remaining[:, [6, 1]], master, atol=1e-6)
+        np.testing.assert_allclose(remaining[:, [0, 3]], cue, atol=1e-6)
+        np.testing.assert_array_equal(remaining[:, [4, 2]], 0)
+        engine.attach_output_buses(paths)
+        prime()
+        np.testing.assert_allclose(sink.render_block()[:, [4, 2]], reference, atol=1e-6)
+        engine.stop()
+        np.testing.assert_array_equal(sink.render_block(), 0)
+        prime()
+        engine.shutdown()
+        np.testing.assert_array_equal(sink.render_block(), 0)
+
+    def test_device_capture_selects_pairs_without_monitoring_into_playback(self):
+        def ring(name):
+            path = str(self.root / name)
+            return (self.native.CueBuffer(path, self.frames, True),
+                    self.native.CueBuffer(path, self.frames, False))
+
+        _, playback = ring("playback")
+        first, first_reader = ring("capture-first")
+        second, second_reader = ring("capture-second")
+        device = self.native.MultiOutput(
+            [(playback, (1, 2))], self.rate, self.frames,
+            [(first, (4, 2)), (second, (2, 1))])
+        block = np.tile(np.array([0.125, -0.25, 0.75, 0.5], dtype=np.float32), (self.frames, 1))
+        with self.assertRaises(ValueError):
+            device.capture_block(block[:, :3].copy())
+        for _ in range(4):
+            device.capture_block(block)
+        np.testing.assert_array_equal(first_reader.read_block(self.frames), block[:, [3, 1]])
+        np.testing.assert_array_equal(second_reader.read_block(self.frames), block[:, [1, 0]])
+        np.testing.assert_array_equal(device.render_block(), 0)
+
     def test_missing_block_silences_master_and_cue_and_interrupts_eq_history(self):
         transport, runner = self.track(0)
         engine = self.native.Engine(self.rate, self.frames)
         self.addCleanup(engine.shutdown)
         engine.attach(0, transport, eq=(6, 0, 0))
         engine.set_cue(0, 1, 0)
-        routes = ((1, 2), (3, 4))
+        routes = ((1, 2), (3, 4), None, {0: (5, 6)})
         for _ in range(16):
             engine.render_block(*routes)
             runner.barrier()
         runner.shutdown()  # One submitted block remains, then a deterministic gap.
         last = engine.render_block(*routes)
         self.assertGreater(float(last[:, 0].min()), 0.4)
-        np.testing.assert_array_equal(last[:, :2], last[:, 2:])
+        np.testing.assert_array_equal(last[:, :2], last[:, 2:4])
+        self.assertGreater(float(last[:, 4].min()), 0.1)
         before = transport.stats()
         np.testing.assert_array_equal(engine.render_block(*routes), 0)
         after = transport.stats()

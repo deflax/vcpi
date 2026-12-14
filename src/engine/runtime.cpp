@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <exception>
+#include <filesystem>
 #include <limits>
 #include <stdexcept>
 
@@ -23,7 +24,7 @@ float finiteOrZero(float sample) noexcept {
 void validateOutputRate(double rate, double graphRate, int frames, OutputRole role) {
     validateAudio(rate, frames);
     if (role == OutputRole::master && rate != graphRate)
-        throw std::invalid_argument("Master output requires the graph sample rate");
+        throw std::invalid_argument("Master and direct outputs require the graph sample rate");
 }
 constexpr unsigned long cuePeriod(double graphRate, int frames, double rate, OutputRole role) {
     // Only the graph clock must leave time between successive render requests.
@@ -60,51 +61,70 @@ PaError PortAudioSession::close() noexcept {
     active = false;
     return --activeSessions ? paNoError : Pa_Terminate();
 }
-int namedOutput(const std::string& name, const std::string& backend) {
+int namedDevice(const std::string& name, const std::string& backend, DeviceChannels channels) {
     const auto count = Pa_GetDeviceCount();
-    if (count < 0) checkPa(count, "Enumerate output devices");
+    if (count < 0) checkPa(count, "Enumerate audio devices");
     int match = paNoDevice;
     for (int i = 0; i < count; ++i) {
         const auto* device = Pa_GetDeviceInfo(i);
-        if (!device || device->maxOutputChannels < 1 || !device->name || name != device->name) continue;
+        if (!device || !device->name || name != device->name) continue;
+        if ((channels.playback && !device->maxOutputChannels) ||
+            (channels.capture && !device->maxInputChannels)) continue;
         const auto* host = Pa_GetHostApiInfo(device->hostApi);
         if (!backend.empty() && (!host || !host->name || backend != host->name)) continue;
-        if (match != paNoDevice) throw std::invalid_argument("Ambiguous output device: " + name);
+        if (match != paNoDevice) throw std::invalid_argument("Ambiguous audio device: " + name);
         match = i;
     }
-    if (match == paNoDevice) throw std::invalid_argument("Output device not found: " + name);
+    if (match == paNoDevice) throw std::invalid_argument("Audio device not found for requested direction: " + name);
     return match;
 }
-OutputFormat openOutput(PaStream** stream, PaStreamParameters& output, int minimumWidth,
+OutputFormat openDevice(PaStream** stream, int index, DeviceChannels& channels,
                         double graphRate, int frames, OutputRole role, PaStreamCallback* callback, void* context) {
-    const auto* device = Pa_GetDeviceInfo(output.device);
-    if (!device || minimumWidth > device->maxOutputChannels)
+    const auto* device = Pa_GetDeviceInfo(index);
+    if (!device || channels.playback > device->maxOutputChannels)
         throw std::invalid_argument("Selected output channels are unavailable on this device");
-    output.sampleFormat = paFloat32;
-    output.suggestedLatency = device->defaultLowOutputLatency;
-    // Some devices require the full interface width. Prefer the narrowest
-    // supported format that includes every requested channel.
+    if (channels.capture > device->maxInputChannels)
+        throw std::invalid_argument("Selected input channels are unavailable on this device");
+    PaStreamParameters input{index, 0, paFloat32, device->defaultLowInputLatency, nullptr};
+    PaStreamParameters output{index, 0, paFloat32, device->defaultLowOutputLatency, nullptr};
+    const auto* in = channels.capture ? &input : nullptr;
+    const auto* out = channels.playback ? &output : nullptr;
+    // Capture readers only trim hardware drift, never a nominal rate change.
+    // Even a cue-only output must run at the graph rate when sharing capture.
+    if (in) role = OutputRole::master;
+    const int maxInputs = in ? device->maxInputChannels : 0;
+    const int maxOutputs = out ? device->maxOutputChannels : 0;
+    // Some devices require the full interface width. Negotiate each direction
+    // independently, passing nullptr (not a zero-channel parameter) if unused.
     PaError last = paInvalidChannelCount;
     auto format = selectOutputFormat(graphRate, frames, role, [&](OutputFormat candidate) {
-        for (int count = minimumWidth; count <= device->maxOutputChannels; ++count) {
-            output.channelCount = count;
-            last = Pa_IsFormatSupported(nullptr, &output, candidate.rate);
-            if (last != paNoError) continue;
-            PaStream* opened = nullptr;
-            last = Pa_OpenStream(&opened, nullptr, &output, candidate.rate, candidate.period,
-                                 paDitherOff | paClipOff, callback, context);
-            if (last == paInvalidChannelCount) continue;
-            if (last != paNoError) return false;
-            *stream = opened;
-            return true;
+        for (int playback = channels.playback; playback <= maxOutputs; ++playback) {
+            output.channelCount = playback;
+            for (int capture = channels.capture; capture <= maxInputs; ++capture) {
+                input.channelCount = capture;
+                last = Pa_IsFormatSupported(in, out, candidate.rate);
+                if (last != paNoError) continue;
+                PaStream* opened = nullptr;
+                last = Pa_OpenStream(&opened, in, out, candidate.rate, candidate.period,
+                                     paDitherOff | paClipOff, callback, context);
+                if (last == paInvalidChannelCount) continue;
+                if (last != paNoError) return false;
+                *stream = opened;
+                channels = {playback, capture};
+                return true;
+            }
         }
         return false;
     });
+    if (!format && in)
+        throw std::runtime_error(std::string("Open capture at graph sample rate: ") + Pa_GetErrorText(last));
     if (!format)
-        throw std::runtime_error(std::string(role == OutputRole::master ? "Open output stream: " : "No compatible cue output format: ")
+        throw std::runtime_error(std::string(role == OutputRole::master ? "Open output stream: " : "No compatible output format: ")
                                  + Pa_GetErrorText(last));
     const auto* info = Pa_GetStreamInfo(*stream);
-    if (!info) throw std::runtime_error("Output stream has no sample rate");
+    if (!info) throw std::runtime_error("Audio stream has no sample rate");
+    if (in && info->sampleRate != graphRate)
+        throw std::invalid_argument("Capture requires the graph sample rate");
     validateOutputRate(info->sampleRate, graphRate, frames, role);
     // The device's actual rate may differ from the one requested above.
     if (role != OutputRole::cueReader && format->period * graphRate > frames * info->sampleRate)
@@ -247,7 +267,11 @@ void Engine::resetPeaks() noexcept {
     masterMeter.reset();
 }
 void Engine::resetCue() noexcept {
-    if (cueBuffer) cueBuffer->reset();
+    if (buses[cueBus]) buses[cueBus]->reset();
+    std::fill(cueBlock.begin(), cueBlock.end(), 0.0f);
+}
+void Engine::resetBuses() noexcept {
+    for (auto* buffer : buses) if (buffer) buffer->reset();
     std::fill(cueBlock.begin(), cueBlock.end(), 0.0f);
 }
 void Engine::updateEligibility() noexcept {
@@ -309,6 +333,7 @@ void Engine::applyControls() noexcept {
         switch (command.type) {
             case CommandType::Attach:
                 if (cueIndex == command.index && cueMix < 1.0f) resetCue();
+                if (buses[command.index]) buses[command.index]->reset();
                 tracks[command.index].transport = command.transport;
                 tracks[command.index].enabled = command.enabled;
                 tracks[command.index].failureReported = false;
@@ -325,8 +350,10 @@ void Engine::applyControls() noexcept {
             case CommandType::MasterGain: masterGain = command.gain; break;
             case CommandType::Mixer:
                 for (std::size_t i = 0; i < tracks.size(); ++i) {
-                    if (tracks[i].enabled && !command.mixerTracks[i].enabled &&
-                        (cueMix > 0.0f || static_cast<int>(i) == cueIndex)) resetCue();
+                    if (tracks[i].enabled && !command.mixerTracks[i].enabled) {
+                        if (cueMix > 0.0f || static_cast<int>(i) == cueIndex) resetCue();
+                        if (buses[i]) buses[i]->reset();
+                    }
                     tracks[i].enabled = command.mixerTracks[i].enabled;
                     tracks[i].gain = command.mixerTracks[i].gain;
                     tracks[i].muted = command.mixerTracks[i].muted;
@@ -336,10 +363,18 @@ void Engine::applyControls() noexcept {
                 masterGain = command.gain;
                 updateEligibility();
                 break;
-            case CommandType::CueBuffer:
-                resetCue();
-                cueBuffer = command.cue;
-                cueIndex = -1;
+            case CommandType::OutputBuses:
+                if (command.disarmCue) {
+                    resetCue();
+                    cueIndex = -1;
+                }
+                for (std::size_t i = 0; i < buses.size(); ++i) {
+                    auto* next = pendingBuses[i].get();
+                    if (buses[i] == next) continue;
+                    if (buses[i]) buses[i]->reset();
+                    if (next) next->reset();
+                    buses[i] = next;
+                }
                 break;
             case CommandType::CueRoute:
                 if (command.cueSequence < firstCue) break;
@@ -422,15 +457,41 @@ void Engine::setMasterEffects(const std::vector<std::shared_ptr<Plugin>>& chain)
     if (running.load(std::memory_order_acquire)) throw std::runtime_error("Stop output before changing master effects");
     masterEffects = chain;
 }
+void Engine::publishBuses(BusOwners&& next, bool disarmCue) {
+    for (const auto& buffer : next)
+        if (buffer) capture.requireSeparate(buffer->filePath());
+    if (next[cueBus] && cueScratch.empty()) cueScratch.resize(static_cast<std::size_t>(frames) * 2);
+    pendingBuses = std::move(next);
+    Command command{CommandType::OutputBuses};
+    command.disarmCue = disarmCue;
+    submitControl(command);
+    retainedBuses = std::move(pendingBuses);
+}
 void Engine::attachCue(std::shared_ptr<CueBuffer> buffer) {
     std::lock_guard<std::mutex> control(controls);
     checkOperational();
-    if (buffer && cueScratch.empty()) cueScratch.resize(static_cast<std::size_t>(frames) * 2);
-    pendingCue = std::move(buffer);
-    Command command{CommandType::CueBuffer};
-    command.cue = pendingCue.get();
-    submitControl(command);
-    retainedCue = std::move(pendingCue);
+    auto next = retainedBuses;
+    next[cueBus] = std::move(buffer);
+    publishBuses(std::move(next), true);
+    legacyCue = bool(retainedBuses[cueBus]);
+}
+void Engine::attachOutputBuses(const std::map<int, std::string>& paths) {
+    std::lock_guard<std::mutex> control(controls);
+    checkOperational();
+    BusOwners next{};
+    if (legacyCue) next[cueBus] = retainedBuses[cueBus];
+    for (const auto& [role, path] : paths) {
+        if (role != -2 && role != -1) validateTrack(role);
+        const auto slot = role == -2 ? masterBus : role == -1 ? cueBus : static_cast<std::size_t>(role);
+        if (next[slot]) throw std::invalid_argument("Cue output is already attached");
+        for (const auto& buffer : next)
+            if (buffer && buffer->filePath() == path)
+                throw std::invalid_argument("Output buses require distinct buffers");
+        const auto& current = retainedBuses[slot];
+        if (current && current->filePath() == path) next[slot] = current;
+        else next[slot] = std::make_shared<CueBuffer>(path, frames, !std::filesystem::exists(path));
+    }
+    publishBuses(std::move(next), false);
 }
 void Engine::setCue(int index, double gain, double mix, std::uint64_t sequence) {
     if (index != -1) validateTrack(index);
@@ -451,28 +512,36 @@ void Engine::barrier() {
     std::lock_guard<std::mutex> control(controls);
     submitControl({CommandType::Barrier});
 }
-void Engine::start(int deviceIndex, const std::string& deviceName, const std::string& backend, OutputRouting routes) {
+void Engine::start(int deviceIndex, const std::string& deviceName, const std::string& backend, OutputRouting routes,
+                   CaptureSources sources) {
     std::lock_guard<std::mutex> control(controls);
     checkOperational();
     if (running.load(std::memory_order_acquire)) throw std::runtime_error("Output already started");
+    CaptureRouting nextCapture(std::move(sources));
+    for (const auto& buffer : retainedBuses)
+        if (buffer) nextCapture.requireSeparate(buffer->filePath());
+    // With no playback routes an input can clock the graph on its own. An
+    // output-only configuration still opens at least the legacy stereo pair.
+    DeviceChannels channels{routes.minimumWidth(nextCapture.minimumWidth() ? 0 : 2), nextCapture.minimumWidth()};
     masterMeter.reset();
     PortAudioSession session;
-    const auto selected = !deviceName.empty() ? namedOutput(deviceName, backend) :
-                          deviceIndex == -1 ? Pa_GetDefaultOutputDevice() : deviceIndex;
+    const auto selected = !deviceName.empty() ? namedDevice(deviceName, backend, channels) :
+                          deviceIndex != -1 ? deviceIndex :
+                          channels.playback ? Pa_GetDefaultOutputDevice() : Pa_GetDefaultInputDevice();
     const auto* device = Pa_GetDeviceInfo(selected);
-    if (!device) throw std::invalid_argument("No compatible output device");
+    if (!device) throw std::invalid_argument("No compatible audio device");
     const auto* host = Pa_GetHostApiInfo(device->hostApi);
-    PaStreamParameters output{};
-    output.device = selected;
     try {
-        prepareOutput(openOutput(&stream, output, routes.minimumWidth(), sampleRate, frames,
+        prepareOutput(openDevice(&stream, selected, channels, sampleRate, frames,
                                  routes.role(), &Engine::callback, this));
     } catch (...) {
         if (stream) stopUnlocked();
         throw;
     }
     outputSession.emplace(std::move(session));
-    outputChannels = output.channelCount;
+    deviceChannels = channels;
+    capture = std::move(nextCapture);
+    capture.reset();
     outputRoutes = routes;
     realtime.reset(true);
     realtimeStart = nextRealtimeStart.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -490,9 +559,9 @@ void Engine::setOutputChannels(OutputRouting routes) {
     std::lock_guard<std::mutex> control(controls);
     checkOperational();
     if (!stream) throw std::runtime_error("Output is not running");
-    if (routes.minimumWidth() > outputChannels) throw std::invalid_argument("Reopen output for additional channels");
+    if (routes.minimumWidth(0) > deviceChannels.playback) throw std::invalid_argument("Reopen output for additional channels");
     if (!cueBlock.empty() && !routes.cueOnly())
-        throw std::invalid_argument("Master output requires the graph sample rate");
+        throw std::invalid_argument("Master and direct outputs require the graph sample rate");
     Command command{CommandType::OutputChannels};
     command.routes = routes;
     submitControl(command);
@@ -514,14 +583,15 @@ void Engine::stopUnlocked() {
         if (closeError != paNoError) ownershipFailure(closeError, "Close output stream");
         stream = nullptr;
     }
-    outputChannels = 0;
+    capture.reset();
+    capture = {};
+    deviceChannels = {};
     prepareOutput({sampleRate, static_cast<unsigned long>(frames)});
     outputSession.reset();
     running.store(false, std::memory_order_release);
     realtime.reset();
     applyControls();
     resetPeaks();
-    resetCue();
     if (failure.load(std::memory_order_acquire) == Failure::None) reconcileRetained();
     if (stopError != paNoError && stopError != paStreamIsStopped)
         checkPa(stopError, "Stop output stream (abort and close succeeded)");
@@ -531,16 +601,16 @@ void Engine::shutdown() {
     std::lock_guard<std::mutex> control(controls);
     if (closed) return;
     stopUnlocked();
-    cueBuffer = nullptr;
-    retainedCue.reset();
-    pendingCue.reset();
+    buses.fill(nullptr);
+    retainedBuses = {};
+    pendingBuses = {};
     for (auto& track : tracks) track.transport = nullptr;
     for (auto& item : retained) item.reset();
     pendingRetirement.clear();
     masterEffects.clear();
     closed = true;
 }
-int Engine::callback(const void*, void* output, unsigned long count, const PaStreamCallbackTimeInfo*, PaStreamCallbackFlags flags, void* context) noexcept {
+int Engine::callback(const void* input, void* output, unsigned long count, const PaStreamCallbackTimeInfo*, PaStreamCallbackFlags flags, void* context) noexcept {
     auto& engine = *static_cast<Engine*>(context);
 #if defined(__linux__)
     // POD TLS avoids a syscall on subsequent callbacks. A backend replacement
@@ -555,15 +625,18 @@ int Engine::callback(const void*, void* output, unsigned long count, const PaStr
     if (count != engine.outputFormat.period) {
         engine.applyControls();
         engine.resetPeaks();
-        engine.resetCue();
-        std::fill_n(static_cast<float*>(output), static_cast<std::size_t>(count) * engine.outputChannels, 0.0f);
+        engine.resetBuses();
+        engine.capture.reset();
+        if (output) std::fill_n(static_cast<float*>(output), count * engine.deviceChannels.playback, 0.0f);
         engine.renderErrors.fetch_add(1, std::memory_order_relaxed);
         return paContinue;
     }
-    engine.render(static_cast<float*>(output), engine.outputChannels, engine.outputRoutes);
+    engine.render(static_cast<float*>(output), engine.deviceChannels.playback, engine.outputRoutes,
+                  static_cast<const float*>(input));
     return paContinue;
 }
 void Engine::prepareOutput(OutputFormat format) {
+    resetBuses();
     if (format.rate == sampleRate && format.period == static_cast<unsigned long>(frames)) {
         cueBlock.clear();
     } else {
@@ -584,7 +657,8 @@ float Engine::renderCueOutput(float* output, int channels, StereoChannels pair) 
         while (cuePosition >= end) {
             cueBlock[0] = cueBlock[2 * frames];
             cueBlock[1] = cueBlock[2 * frames + 1];
-            renderGraph(cueBlock.data() + 2, 2, {{}, {0, 1}});
+            static constexpr OutputRouting cueRoutes{{}, {0, 1}};
+            renderGraph(cueBlock.data() + 2, 2, cueRoutes);
             cuePosition -= end;
         }
         const double position = cuePosition / outputFormat.rate;
@@ -600,20 +674,23 @@ float Engine::renderCueOutput(float* output, int channels, StereoChannels pair) 
     }
     return peak;
 }
-void Engine::render(float* output, int channels, const OutputRouting& routes) noexcept {
+void Engine::render(float* output, int channels, const OutputRouting& routes, const float* input) noexcept {
     const auto started = Clock::now();
     applyControls();
     float peak = 0.0f;
     if (failure.load(std::memory_order_acquire) == Failure::None) {
+        // Publish this period before renderGraph wakes any track workers.
+        capture.write(input, outputFormat.period, deviceChannels.capture);
         peak = cueBlock.empty() ? renderGraph(output, channels, routes)
                                 : renderCueOutput(output, channels, routes.cue);
     }
     // A control timeout during third-party DSP must never publish late audio.
     if (failure.load(std::memory_order_acquire) != Failure::None) {
-        std::fill_n(output, outputFormat.period * channels, 0.0f);
+        if (output) std::fill_n(output, outputFormat.period * channels, 0.0f);
+        capture.reset();
         eligibleTracks.store(0, std::memory_order_relaxed);
         resetPeaks();
-        resetCue();
+        resetBuses();
     } else {
         masterMeter.publish();
         detail::storePeak(outputPeakBits, peak);
@@ -627,14 +704,17 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
     // On the ordinary stereo master path every sample is overwritten below.
     // Otherwise clear holes, disabled outputs, and the direct cue tap (which
     // may have no selected or healthy source this block).
-    if (channels != 2 || !routes.master.active()) std::fill_n(output, samples, 0.0f);
+    if (output && (channels != 2 || !routes.master.active())) std::fill_n(output, samples, 0.0f);
+    float outputPeak = 0.0f;
+    auto* const cueBuffer = buses[cueBus];
     const bool sendCue = (routes.cue.active() || cueBuffer) && cueIndex >= 0 && cueGain > 0.0f;
     const auto* cued = sendCue && cueMix < 1.0f ? &tracks[cueIndex] : nullptr;
     const float* cueLeft = nullptr;
     const float* cueRight = nullptr;
     bool cueWritten = false;
     int eligible = 0;
-    for (auto& track : tracks) {
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        auto& track = tracks[i];
         if (!track.transport) continue;
         const auto failure = track.transport->shared().failureState.load(std::memory_order_acquire);
         if (!track.failureReported && failure >= TransportFailure::render) {
@@ -643,12 +723,32 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
             track.failureReported = true;
             track.meter.reset();
             if (&track == cued) resetCue();
+            if (buses[i]) buses[i]->reset();
         }
         // A failed source remains a mixer strip (notably for solo exclusion),
-        // but even a previously submitted block must not reach either bus.
+        // but even a previously submitted block must not reach any bus.
         if (track.failureReported) continue;
         const bool received = track.transport->consumePrevious(trackLeft.data(), trackRight.data());
         track.transport->request();
+        // The transport already contains the track's inserts. Split before
+        // EQ modifies the samples, independently of mixer mute, solo and gain.
+        if (track.enabled) {
+            if (auto* ring = buses[i]) {
+                ring->write(frames, received ? trackLeft.data() : nullptr, received ? trackRight.data() : nullptr,
+                            1.0f, {}, 0.0f);
+            }
+            const auto pair = routes.direct[i];
+            if (received && pair.active()) {
+                for (int frame = 0; frame < frames; ++frame) {
+                    auto* dest = output + static_cast<std::size_t>(frame) * channels;
+                    const auto l = std::clamp(finiteOrZero(trackLeft[frame]), -1.0f, 1.0f);
+                    const auto r = std::clamp(finiteOrZero(trackRight[frame]), -1.0f, 1.0f);
+                    dest[pair.left] = l;
+                    dest[pair.right] = r;
+                    outputPeak = std::max(outputPeak, std::max(std::abs(l), std::abs(r)));
+                }
+            }
+        }
         const bool cueThisTrack = &track == cued && track.enabled;
         if (track.eligible) ++eligible;
         if (!received || (!track.eligible && !cueThisTrack)) {
@@ -736,10 +836,9 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
             std::fill(right.begin(), right.end(), 0.0f);
         }
     }
-    float outputPeak = 0.0f;
     const float focusGain = cueGain * (1.0f - cueMix), previewGain = cueGain * cueMix;
     const bool directCue = sendCue && routes.cue.active();
-    const bool ringNeedsMaster = sendCue && cueBuffer && cueMix > 0.0f;
+    const bool ringNeedsMaster = buses[masterBus] || (sendCue && cueBuffer && cueMix > 0.0f);
     masterMeter.accumulate(frames, peakBucketFrames, [&](int first, int end, float peak) {
         for (int frame = first; frame < end; ++frame) {
             const auto l = left[frame] * masterGain, r = right[frame] * masterGain;
@@ -747,14 +846,13 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
             peak = std::max(peak, std::max(std::abs(finiteLeft), std::abs(finiteRight)));
             const auto finalLeft = std::clamp(finiteLeft, -1.0f, 1.0f);
             const auto finalRight = std::clamp(finiteRight, -1.0f, 1.0f);
-            auto* dest = output + static_cast<std::size_t>(frame) * channels;
+            auto* dest = output ? output + static_cast<std::size_t>(frame) * channels : nullptr;
             if (routes.master.active()) {
                 dest[routes.master.left] = finalLeft;
                 dest[routes.master.right] = finalRight;
                 outputPeak = std::max(outputPeak, std::max(std::abs(finalLeft), std::abs(finalRight)));
             } else if (ringNeedsMaster) {
-                // Silent clock feeding a separate cue sink: the master still
-                // exists for preview, but must never reach this device.
+                // A separate device consumes the finished master or a preview.
                 left[frame] = finalLeft;
                 right[frame] = finalRight;
             }
@@ -768,14 +866,17 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
         }
         return peak;
     });
-    if (sendCue && cueBuffer && !cueWritten && failure.load(std::memory_order_acquire) == Failure::None) {
+    if ((buses[masterBus] || (sendCue && cueBuffer && !cueWritten)) &&
+        failure.load(std::memory_order_acquire) == Failure::None) {
         CueBuffer::MasterView master{};
         if (ringNeedsMaster) {
             if (routes.master.active())
                 master = {output + routes.master.left, output + routes.master.right, static_cast<std::size_t>(channels)};
             else master = {left.data(), right.data(), 1};
         }
-        cueBuffer->write(frames, cueLeft, cueRight, focusGain, master, previewGain);
+        if (buses[masterBus]) buses[masterBus]->write(frames, nullptr, nullptr, 0.0f, master, 1.0f);
+        if (sendCue && cueBuffer && !cueWritten)
+            cueBuffer->write(frames, cueLeft, cueRight, focusGain, master, previewGain);
     }
     return outputPeak;
 }
@@ -818,7 +919,12 @@ float Engine::masterPeak() const noexcept {
 EngineStats Engine::stats() {
     std::lock_guard<std::mutex> control(controls);
     EngineStats result;
-    result.running = running.load(std::memory_order_acquire);
+    // An unplugged stream can stop calling back without a stop request.
+    // Report that loss, but leave callback ownership to stopUnlocked().
+    result.streamOpen = stream != nullptr;
+    result.running = running.load(std::memory_order_acquire) &&
+                     failure.load(std::memory_order_acquire) != Failure::Ownership &&
+                     Pa_IsStreamActive(stream) == 1;
     result.eligibleTracks = eligibleTracks.load(std::memory_order_relaxed);
     result.underruns = underruns.load(std::memory_order_relaxed);
     result.renderErrors = renderErrors.load(std::memory_order_relaxed);
@@ -831,7 +937,8 @@ EngineStats Engine::stats() {
     result.backendLabel = backendLabel;
     result.outputName = outputName;
     result.outputIndex = outputIndex;
-    result.outputChannels = outputChannels;
+    result.outputChannels = deviceChannels.playback;
+    result.inputChannels = deviceChannels.capture;
     result.realtime = realtime.stats(outputRealtimePriority);
     return result;
 }

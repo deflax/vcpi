@@ -13,7 +13,8 @@
 
 namespace juce {
 // Provided by the build-local VST3 host adaptation, for VST3 instances only.
-const char* processVST3Block(AudioPluginInstance&, AudioBuffer<float>&, MidiBuffer&);
+bool hasMainVST3Input(AudioPluginInstance&);
+const char* processVST3Block(AudioPluginInstance&, AudioBuffer<float>&, MidiBuffer&, AudioBuffer<float>* = nullptr);
 }
 
 namespace vcpi {
@@ -145,21 +146,41 @@ Plugin::Plugin(const std::string& path, double rate, int size, const std::string
     juce::String error;
     instance = format.createInstanceFromDescription(*selected, rate, size, error);
     if (!instance) throw std::runtime_error("VST3 loading failed: " + error.toStdString());
-    // Disable sidechains/auxiliary buses. Prefer stereo but retain a plugin's
-    // supported default mono/multichannel layout if stereo is unavailable.
+    // Never use a sidechain for capture. Some instruments expose a main
+    // input but leave it inactive until the host requests a layout.
+    using Channels = juce::AudioChannelSet;
     auto layout = instance->getBusesLayout();
-    for (int i = 1; i < layout.inputBuses.size(); ++i) layout.inputBuses.set(i, juce::AudioChannelSet::disabled());
-    for (int i = 1; i < layout.outputBuses.size(); ++i) layout.outputBuses.set(i, juce::AudioChannelSet::disabled());
-    if (!layout.outputBuses.isEmpty()) layout.outputBuses.set(0, juce::AudioChannelSet::stereo());
-    if (!layout.inputBuses.isEmpty()) layout.inputBuses.set(0, effect ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::disabled());
-    if (instance->checkBusesLayoutSupported(layout)) instance->setBusesLayout(layout);
-    else {
-        layout = instance->getBusesLayout();
-        for (int i = 1; i < layout.inputBuses.size(); ++i) layout.inputBuses.set(i, juce::AudioChannelSet::disabled());
-        for (int i = 1; i < layout.outputBuses.size(); ++i) layout.outputBuses.set(i, juce::AudioChannelSet::disabled());
-        if (instance->checkBusesLayoutSupported(layout)) instance->setBusesLayout(layout);
+    if (layout.outputBuses.isEmpty()) throw std::invalid_argument("VST3 has no audio output bus");
+    const bool mainInput = !layout.inputBuses.isEmpty() && (effect || juce::hasMainVST3Input(*instance));
+    const auto stereo = Channels::stereo();
+    const auto defaultInput = layout.inputBuses.isEmpty() ? Channels::disabled() : layout.inputBuses[0];
+    const auto defaultOutput = layout.outputBuses[0];
+    for (int i = 1; i < layout.inputBuses.size(); ++i) layout.inputBuses.set(i, Channels::disabled());
+    for (int i = 1; i < layout.outputBuses.size(); ++i) layout.outputBuses.set(i, Channels::disabled());
+    const auto applyLayout = [&](const Channels& input, const Channels& output) {
+        if (!layout.inputBuses.isEmpty()) layout.inputBuses.set(0, input);
+        layout.outputBuses.set(0, output);
+        return instance->checkBusesLayoutSupported(layout) && instance->setBusesLayout(layout);
+    };
+    if (effect) {
+        if (!applyLayout(stereo, stereo)) applyLayout(defaultInput, defaultOutput);
+    } else {
+        const auto tryInput = [&](const Channels& input) {
+            return applyLayout(input, stereo)
+                || (defaultOutput != stereo && !defaultOutput.isDisabled() && applyLayout(input, defaultOutput));
+        };
+        bool configured = false;
+        if (mainInput) {
+            const auto nativeInput = instance->getBus(true, 0)->getLastEnabledLayout();
+            configured = tryInput(stereo);
+            if (!configured && !nativeInput.isDisabled() && nativeInput != stereo)
+                configured = tryInput(nativeInput);
+            if (!configured && nativeInput != Channels::mono())
+                configured = tryInput(Channels::mono());
+        }
+        if (!configured) tryInput(Channels::disabled());
     }
-    if (instance->getTotalNumOutputChannels() < 1)
+    if (instance->getMainBusNumOutputChannels() < 1)
         throw std::invalid_argument("VST3 has no audio output bus");
     const auto channels = std::max({2, instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels()});
     if (channels > 64) throw std::invalid_argument("VST3 exceeds 64 audio channels");
@@ -167,6 +188,8 @@ Plugin::Plugin(const std::string& path, double rate, int size, const std::string
     instance->setPlayConfigDetails(instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels(), rate, size);
     instance->setNonRealtime(false);
     instance->prepareToPlay(rate, size);
+    if (mainInput && instance->getTotalNumInputChannels() == instance->getMainBusNumInputChannels())
+        description.inputChannels = instance->getMainBusNumInputChannels();
     audio.setSize(channels, size, false, true, false);
     juce::MidiBuffer midi;
     midi.ensureSize(midiStorageBytes);
@@ -624,7 +647,8 @@ void Plugin::reorderDeck(const std::vector<int>& slots) {
     std::lock_guard<std::mutex> lock(deckMutex);
     deck->reorder(slots);
 }
-const char* Plugin::process(float* left, float* right, juce::MidiBuffer& midi) {
+const char* Plugin::process(float* left, float* right, juce::MidiBuffer& midi,
+                            juce::AudioBuffer<float>* sourceInput) {
     if (deck) { deck->render(left, right); return nullptr; }
     audio.clear();
     if (effect) {
@@ -636,10 +660,12 @@ const char* Plugin::process(float* left, float* right, juce::MidiBuffer& midi) {
             audio.copyFrom(1, 0, right, frames);
         }
     }
-    if (const auto* error = juce::processVST3Block(*instance, audio, midi)) return error;
+    // Captured samples live in the runner's scratch block, never in the
+    // cleared output. An instrument that leaves a channel unwritten is silent.
+    if (const auto* error = juce::processVST3Block(*instance, audio, midi, sourceInput)) return error;
     parametersPending = false;
     std::copy_n(audio.getReadPointer(0), frames, left);
-    std::copy_n(audio.getReadPointer(instance->getTotalNumOutputChannels() == 1 ? 0 : 1), frames, right);
+    std::copy_n(audio.getReadPointer(instance->getMainBusNumOutputChannels() == 1 ? 0 : 1), frames, right);
     return nullptr;
 }
 } // namespace vcpi

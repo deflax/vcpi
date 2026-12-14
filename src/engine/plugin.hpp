@@ -25,7 +25,7 @@ struct ParameterSnapshot {
 };
 struct PluginMetadata {
     std::string name, descriptiveName, manufacturer, category, version, identifier, path, infoType;
-    int latency = 0;
+    int latency = 0, inputChannels = 0;
 };
 class Plugin {
 public:
@@ -41,6 +41,7 @@ public:
     void loadState(const std::string& data);
     void loadSavedState(const std::string& data);
     bool isEffect() const noexcept { return effect; }
+    int inputChannels() const noexcept { return description.inputChannels; }
     DeckStatus deckStatus() const;
     std::optional<bool> deckCommand(const std::string& action, double value = 0, double seekScale = 1,
                                     const std::optional<std::string>& expectedSongId = std::nullopt);
@@ -54,7 +55,8 @@ public:
     void release() noexcept { ownership.release(); }
     // Caller owns this plugin; stereo is planar and exactly frames long.
     // Returns a static diagnostic on rejection, nullptr on success.
-    [[nodiscard]] const char* process(float* left, float* right, juce::MidiBuffer& midi);
+    [[nodiscard]] const char* process(float* left, float* right, juce::MidiBuffer& midi,
+                                      juce::AudioBuffer<float>* sourceInput = nullptr);
 private:
     struct ParameterInfo {
         juce::AudioProcessorParameter* parameter = nullptr;

@@ -259,14 +259,21 @@
      }
  
      void releaseResources() override
-@@ -2418,12 +2464,18 @@
+@@ -2418,12 +2464,25 @@
      //==============================================================================
      void processBlock (AudioBuffer<float>& buffer, MidiBuffer& midiMessages) override
      {
 +        processChecked (buffer, midiMessages);
 +    }
 +
-+    const char* processChecked (AudioBuffer<float>& buffer, MidiBuffer& midiMessages)
++    bool hasMainAudioInput() const
++    {
++        Vst::BusInfo info{};
++        return holder->component->getBusInfo (Vst::kAudio, Vst::kInput, 0, info) == kResultOk
++            && info.busType == Vst::kMain;
++    }
++
++    const char* processChecked (AudioBuffer<float>& buffer, MidiBuffer& midiMessages, AudioBuffer<float>* capture = nullptr)
 +    {
          jassert (! isUsingDoublePrecision());
  
@@ -276,20 +283,32 @@
 -            processAudio (buffer, midiMessages, Vst::kSample32, false);
 +        if (! isActive || processor == nullptr)
 +            return setupError != nullptr ? setupError : "VST3 processor inactive";
-+        return processAudio (buffer, midiMessages, Vst::kSample32, false);
++        return processAudio (buffer, midiMessages, Vst::kSample32, false, capture);
      }
  
      void processBlock (AudioBuffer<double>& buffer, MidiBuffer& midiMessages) override
-@@ -2472,7 +2524,7 @@
+@@ -2472,8 +2531,9 @@
  
      //==============================================================================
      template <typename FloatType>
 -    void processAudio (AudioBuffer<FloatType>& buffer, MidiBuffer& midiMessages,
+-                       Vst::SymbolicSampleSizes sampleSize, bool isProcessBlockBypassedCall)
 +    const char* processAudio (AudioBuffer<FloatType>& buffer, MidiBuffer& midiMessages,
-                        Vst::SymbolicSampleSizes sampleSize, bool isProcessBlockBypassedCall)
++                       Vst::SymbolicSampleSizes sampleSize, bool isProcessBlockBypassedCall,
++                       AudioBuffer<FloatType>* capture = nullptr)
      {
          using namespace Vst;
-@@ -2508,7 +2560,8 @@
+         auto numSamples = buffer.getNumSamples();
+@@ -2500,7 +2560,7 @@
+         inputParameterChanges->clear();
+         outputParameterChanges->clear();
+ 
+-        associateWith (data, buffer);
++        associateWith (data, capture != nullptr ? *capture : buffer, buffer);
+         associateWith (data, midiMessages);
+ 
+         cachedParamValues.ifSet ([&] (Steinberg::int32 index, float value)
+@@ -2508,7 +2568,8 @@
              inputParameterChanges->set (cachedParamValues.getParamID (index), value, 0);
          });
  
@@ -299,7 +318,7 @@
  
          outputParameterChanges->forEach ([&] (Steinberg::int32 vstParamIndex, Vst::ParamID id, float value)
          {
-@@ -2522,6 +2575,7 @@
+@@ -2522,6 +2583,7 @@
  
          midiMessages.clear();
          MidiEventList::toMidiBuffer (midiMessages, *midiOutputs);
@@ -307,7 +326,7 @@
      }
  
      //==============================================================================
-@@ -2815,11 +2869,11 @@
+@@ -2815,11 +2877,11 @@
  
          if (holder->component != nullptr && processor != nullptr)
          {
@@ -324,7 +343,7 @@
          }
      }
  
-@@ -2860,8 +2914,9 @@
+@@ -2860,8 +2922,9 @@
          {
              auto componentStream (createMemoryStreamForState (*head, "IComponent"));
  
@@ -336,7 +355,7 @@
  
              if (editController != nullptr)
              {
-@@ -3075,7 +3130,7 @@
+@@ -3075,7 +3138,7 @@
      };
  
      VSTComSmartPtr<MidiEventList> midiInputs { new MidiEventList, IncrementRef::yes };
@@ -345,7 +364,7 @@
      Vst::ProcessContext timingInfo; //< Only use this in processBlock()!
      bool isControllerInitialised = false, isActive = false, lastProcessBlockCallWasBypass = false;
      const bool hasMidiInput  = getNumSingleDirectionBusesFor (holder->component.get(), MediaKind::event, Direction::input) > 0,
-@@ -3211,10 +3266,11 @@
+@@ -3211,10 +3274,11 @@
          if (trackInfoListener == nullptr)   trackInfoListener.loadFrom (editController.get());
      }
  
@@ -361,13 +380,29 @@
      }
  
      std::vector<ChannelMapping> createChannelMappings (bool isInput) const
-@@ -3665,6 +3721,11 @@
+@@ -3318,7 +3382,7 @@
+     template <typename FloatType>
+-    void associateWith (Vst::ProcessData& destination, AudioBuffer<FloatType>& buffer)
++    void associateWith (Vst::ProcessData& destination, AudioBuffer<FloatType>& input, AudioBuffer<FloatType>& output)
+     {
+-        destination.inputs  = inputBusMap .getVst3LayoutForJuceBuffer (buffer);
+-        destination.outputs = outputBusMap.getVst3LayoutForJuceBuffer (buffer);
++        destination.inputs  = inputBusMap .getVst3LayoutForJuceBuffer (input);
++        destination.outputs = outputBusMap.getVst3LayoutForJuceBuffer (output);
+     }
+ 
+@@ -3665,6 +3729,16 @@
  
  JUCE_END_NO_SANITIZE
  
-+const char* processVST3Block (AudioPluginInstance& plugin, AudioBuffer<float>& buffer, MidiBuffer& midi)
++bool hasMainVST3Input (AudioPluginInstance& plugin)
 +{
-+    return static_cast<VST3PluginInstanceHeadless&> (plugin).processChecked (buffer, midi);
++    return static_cast<VST3PluginInstanceHeadless&> (plugin).hasMainAudioInput();
++}
++
++const char* processVST3Block (AudioPluginInstance& plugin, AudioBuffer<float>& buffer, MidiBuffer& midi, AudioBuffer<float>* capture)
++{
++    return static_cast<VST3PluginInstanceHeadless&> (plugin).processChecked (buffer, midi, capture);
 +}
 +
  } // namespace juce
