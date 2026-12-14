@@ -423,10 +423,54 @@ public:
     }
 };
 
+constexpr int phraseBeats = 32;
+
+std::optional<long long> bassPhraseAnchor(const BeatAnalysis& grid, const std::vector<double>& bass,
+                                         const std::atomic<bool>& cancel) {
+    constexpr int contextBeats = 4;
+    const double period = 60 / grid.bpm;
+    if (bass.size() < 2) return std::nullopt;
+    const double last = static_cast<double>(bass.size() - 1);
+    const double floor = std::max(1e-10, bass.back() / last * 0.25);
+    const auto energyAt = [&](double position) {
+        const auto frame = std::clamp(position / step, 0.0, last);
+        const auto index = static_cast<std::size_t>(frame);
+        if (index == bass.size() - 1) return bass.back();
+        return bass[index] + (frame - index) * (bass[index + 1] - bass[index]);
+    };
+    std::array<int, phraseBeats> votes{};
+    std::array<long long, phraseBeats> first{};
+    for (long long beat = contextBeats;; ++beat) {
+        if (cancel.load(std::memory_order_relaxed)) return std::nullopt;
+        const auto time = grid.offset + beat * period;
+        const auto span = contextBeats * period;
+        if (time + span >= last * step) break;
+        const auto center = energyAt(time);
+        const auto before = (center - energyAt(time - span)) / (span / step);
+        const auto after = (energyAt(time + span) - center) / (span / step);
+        if (after < std::max(floor, before * 6)) continue;
+        const auto previous = center - energyAt(time - period);
+        const auto current = energyAt(time + period) - center;
+        // A sustained increase is evidence for a new section; a single hit
+        // or a rise somewhere inside the lookahead window isn't enough.
+        if (current < std::max(previous * 2, after * (period / step) * 0.25)) continue;
+        const auto phase = static_cast<std::size_t>(beat % phraseBeats);
+        if (votes[phase]++ == 0) first[phase] = beat;
+    }
+    const auto winner = std::max_element(votes.begin(), votes.end());
+    if (*winner < 3) return std::nullopt;
+    // Only override the rhythm-entry count when several independent
+    // transitions agree on a phrase phase rather than competing for it.
+    for (auto vote = votes.begin(); vote != votes.end(); ++vote)
+        if (vote != winner && *vote * 2 >= *winner) return std::nullopt;
+    return first[static_cast<std::size_t>(winner - votes.begin())];
+}
+
 std::vector<double> findPhraseStarts(juce::AudioFormatReader& reader, const BeatAnalysis& grid,
                                      const std::vector<double>& novelty, const std::array<double, 2>& prefix,
+                                     const std::vector<double>& bass,
                                      const std::atomic<bool>& cancel) {
-    constexpr int phraseBeats = 32, attacksToStart = 3, beatsToBreak = 4, maxLeadBeats = 3;
+    constexpr int attacksToStart = 3, beatsToBreak = 4, maxLeadBeats = 3;
     constexpr double firstFrameTime = (window / 2.0 - hop / 2.0) / analysisRate;
     const double duration = reader.lengthInSamples / reader.sampleRate;
     const double period = 60 / grid.bpm;
@@ -440,6 +484,16 @@ std::vector<double> findPhraseStarts(juce::AudioFormatReader& reader, const Beat
     const auto timeAt = [&](long long beat) { return grid.offset + beat * period; };
     PhraseOnsetProbe onset(reader);
     std::vector<double> starts;
+    if (const auto anchor = bassPhraseAnchor(grid, bass, cancel)) {
+        for (auto beat = *anchor; timeAt(beat) < duration; beat += phraseBeats) {
+            if (cancel.load(std::memory_order_relaxed)) return {};
+            const auto time = timeAt(beat);
+            // A confirmed arrangement can start with a swell or a rest
+            // rather than a sharp kick. Keep that downbeat on the grid.
+            starts.push_back(onset(time).value_or(time));
+        }
+        return starts;
+    }
     int attacks = 0, missed = 0, lead = 0;
     long long firstBeat = 0, earliest = 0, nextPhrase = 0;
     // A fitted beat slightly before zero represents a file that starts on it.
@@ -491,7 +545,7 @@ std::vector<double> findPhraseStarts(juce::AudioFormatReader& reader, const Beat
 template<class Checkpoint>
 bool scanNovelty(juce::AudioFormatReader& reader, juce::int64 first, juce::int64 end,
                  Checkpoint checkpoint, std::vector<double>& novelty, std::vector<double>* colour,
-                 std::array<double, 2>* prefix = nullptr) {
+                 std::array<double, 2>* prefix = nullptr, std::vector<double>* bass = nullptr) {
     DFConfig config{hop, window, DF_COMPLEXSD, 3, false, -1, -1};
     DetectionFunction detector(config);
     juce::AudioBuffer<float> audio(2, decodeSize);
@@ -501,7 +555,26 @@ bool scanNovelty(juce::AudioFormatReader& reader, juce::int64 first, juce::int64
     const auto expected = std::ceil((end - first) / reader.sampleRate / step);
     if (expected < static_cast<double>(novelty.max_size())) novelty.reserve(static_cast<std::size_t>(expected));
     if (colour) colour->reserve(novelty.capacity());
+    if (bass) {
+        bass->reserve(novelty.capacity() + 1);
+        bass->push_back(0);
+    }
+    const double dcRate = 1 - std::exp(-2 * juce::MathConstants<double>::pi * 25 / analysisRate);
+    const double bassRate = 1 - std::exp(-2 * juce::MathConstants<double>::pi * 110 / analysisRate);
+    double dc = 0, low = 0, band = 0, bassPower = 0;
+    int bassSamples = 0;
     auto appendSample = [&](double sample) {
+        if (bass) {
+            dc += dcRate * (sample - dc);
+            low += bassRate * (sample - dc - low);
+            band += bassRate * (low - band);
+            bassPower += band * band;
+            if (++bassSamples == hop) {
+                bass->push_back(bass->back() + bassPower / hop);
+                bassPower = 0;
+                bassSamples = 0;
+            }
+        }
         samples[static_cast<std::size_t>(buffered++)] = sample;
         if (buffered != window) return;
         const bool silent = std::all_of(samples.begin(), samples.end(), [](double x) { return x == 0; });
@@ -567,11 +640,11 @@ BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<boo
                           const std::string& path, std::optional<double> bpmHint) {
     const auto source = juce::JSON::toString(juce::var(juce::String(path)), true).toStdString();
     Diagnostics diagnostic;
-    std::vector<double> novelty;
+    std::vector<double> novelty, bass;
     std::array<double, 2> prefix{};
     try {
         if (!scanNovelty(reader, 0, reader.lengthInSamples,
-                         [&] { return !cancel.load(std::memory_order_relaxed); }, novelty, nullptr, &prefix)) {
+                         [&] { return !cancel.load(std::memory_order_relaxed); }, novelty, nullptr, &prefix, &bass)) {
             diagnostic.log(source);
             return {};
         }
@@ -591,7 +664,7 @@ BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<boo
     }
     diagnostic.log(source);
     if (result.bpm > 0) {
-        auto starts = findPhraseStarts(reader, result, novelty, prefix, cancel);
+        auto starts = findPhraseStarts(reader, result, novelty, prefix, bass, cancel);
         if (cancel.load(std::memory_order_relaxed)) return {};
         if (!starts.empty()) result.phraseStarts = std::make_shared<const std::vector<double>>(std::move(starts));
     }

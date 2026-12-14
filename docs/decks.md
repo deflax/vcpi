@@ -234,6 +234,9 @@ beat returns after a break. Quieter opening hits can anchor a phrase once
 the following beats confirm the rhythm. The deck checks the waveform for
 the leading edge of each candidate and omits markers without a clear attack.
 These are navigation cues, not automatic verse or chorus labels.
+When several strong low-end entrances agree on the same eight-bar count,
+the deck uses that count from the first of those entrances. A downbeat on
+that count can still be a cue when the section opens with a swell or a rest.
 
 The deck parks on the measured attack when paused. Starting from that cue or
 jumping live fades in just before it so the attack isn't faded out. Synced

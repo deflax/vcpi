@@ -30,7 +30,7 @@ class NativeDeckSyncTests(unittest.TestCase):
             runner.shutdown()
 
     def percussion(self, name, bpm=120, offset=0.137, seconds=40, rate=None, intro=0,
-                   break_range=None, intro_bed=False, beat_offsets=None, beat_levels=None):
+                   break_range=None, intro_bed=False, beat_offsets=None, beat_levels=None, bass_entries=()):
         rate = rate or self.rate
         audio = np.zeros(int(seconds * rate), dtype=np.float64)
         if intro_bed:
@@ -49,6 +49,11 @@ class NativeDeckSyncTests(unittest.TestCase):
                 begin = round((beat + shift) * rate)
                 level = beat_levels.get(index, 1) if beat_levels else 1
                 audio[begin:begin + len(pulse)] += level * pulse
+        for entry in bass_entries:
+            begin = round((intro + offset + entry * 60 / bpm) * rate)
+            t = np.arange(round(6 * 60 / bpm * rate)) / rate
+            envelope = np.minimum(t / 0.12, 1)
+            audio[begin:begin + len(t)] += 0.25 * envelope * np.sin(2 * math.pi * 55 * t)
         path = self.root / f"{name}.wav"
         with wave.open(str(path), "wb") as output:
             output.setnchannels(1)
@@ -231,6 +236,18 @@ class NativeDeckSyncTests(unittest.TestCase):
             self.assertIs(plugin.deck_command("phrase_next"), True)
             self.assertAlmostEqual(self.settle_request(deck)["position"], expected, delta=0.003)
         self.assertIs(plugin.deck_command("phrase_next"), False)
+
+    def test_phrase_count_locks_to_repeated_bass_entries_over_an_earlier_pulse(self):
+        song = self.percussion("bass-entries", seconds=52, bass_entries=(13, 45, 77),
+                               beat_offsets=dict.fromkeys((13, 45, 77)))
+        deck = self.deck([song], bpm_hint=120, sync=False)
+        plugin, _ = deck
+        before = plugin.deck_status()
+        for target in (6.637, 22.637, 38.637):
+            self.assertIs(plugin.deck_command("phrase_next"), True)
+            status = self.settle_request(deck)
+            self.assertAlmostEqual(status["position"], target, delta=0.05)
+            self.assertEqual(status["beat_offset"], before["beat_offset"])
 
     def test_synced_phrase_jump_from_playing_intro_retains_cue_and_phase(self):
         song = self.percussion("scenes-live", intro=3, seconds=16)
