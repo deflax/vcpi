@@ -432,7 +432,7 @@ bool Deck::request(int track, double seconds, Mode mode) {
             if (seconds < 0 || seconds >= duration) return false;
         } else seconds = std::clamp(origin + seconds, 0.0, duration);
     }
-    if (mode != selection) {
+    if (mode != selection && mode != rewind) {
         const auto loop = savedLoop();
         if (loop.state == looping || loop.state == loopResizing) {
             const auto& stream = streams[current];
@@ -603,7 +603,7 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
         (live && mode != selection && (stream.grid.bpm != streams[current].grid.bpm ||
                                        stream.rate != streams[current].rate ||
                                        stream.length != streams[current].length));
-    const auto previousLoop = live && mode != selection ? savedLoop() : DeckLoopState{};
+    const auto previousLoop = live && mode != selection && mode != rewind ? savedLoop() : DeckLoopState{};
     if ((previousLoop.state == looping || previousLoop.state == loopResizing) && stream.grid.bpm > 0) {
         // The loop can start or shrink while a seek is being decoded or
         // waiting for phase. Keep the current head if the seek no longer fits.
@@ -647,7 +647,10 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
         nudge = 0;
         k2NudgeOwned = false;
     }
-    if (rebuildLoop) restoreLoop(previousLoop);
+    if (mode == rewind) {
+        resetLoop();
+        loopDownbeat = std::numeric_limits<double>::quiet_NaN();
+    } else if (rebuildLoop) restoreLoop(previousLoop);
     if (mode == catalogRefresh) restoreLoop(stream.request.song.loop);
     applyEnd(liveSeek(mode));
     buffering.store(false, std::memory_order_release);
@@ -657,7 +660,7 @@ void Deck::commit(int index, double& phase, bool live) noexcept {
     publishGrid(stream);
     finishedRequest.store(stream.request.id, std::memory_order_release);
     stream.state.store(active, std::memory_order_release);
-    if (replaceSlices) updateSliceLoop(true);
+    if (replaceSlices || mode == rewind) updateSliceLoop(replaceSlices);
     lastLeft = lastRight = 0;
     commitSequence.fetch_add(1, std::memory_order_release);
 }
@@ -1348,6 +1351,8 @@ std::optional<bool> Deck::command(const std::string& action, double value, doubl
         setPlaying(!playing.load(std::memory_order_relaxed));
     } else if (action == "beat_jump") {
         return value != 0 && request(appliedTrack.load(std::memory_order_relaxed), value, beatJump);
+    } else if (action == "rewind") {
+        request(appliedTrack.load(std::memory_order_relaxed), 0, rewind);
     } else if (action == "seek" || action == "cue_jump" || action == "cue" || action == "restore") {
         const auto mode = action == "cue" ? recall : action == "restore" ? restore
                          : action == "cue_jump" ? cueJump : seek;
@@ -1420,7 +1425,8 @@ DeckStatus Deck::status() const {
             result.requestedTrackSelect = requestedTrack.load(std::memory_order_acquire);
             result.requestId = latestRequest.load(std::memory_order_acquire);
             result.loading = result.requestId != finishedRequest.load(std::memory_order_acquire);
-            result.requestedSeek = result.loading && requested.mode == seek && requested.track == result.trackSelect
+            result.requestedSeek = result.loading && (requested.mode == seek || requested.mode == rewind) &&
+                requested.track == result.trackSelect
                 ? std::optional<double>{requested.seconds} : std::nullopt;
             reanalyzing = result.loading && requested.mode == reanalysis
                 ? &tracks[static_cast<std::size_t>(requested.track - 1)] : nullptr;

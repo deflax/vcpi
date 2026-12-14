@@ -15,7 +15,7 @@ HELP_TOPICS = {
               "track: 1-based track number. --name <label>: optional display label for every source and effect.",
               "Quote paths and labels containing spaces. Use help track <type> for source-specific usage."),
     "track deck": ("Edit or control a deck playlist",
-                   "track <1-16> deck <audio-file|directory> [--bpm-hint <bpm>] [--no-sync-filter] [--name <label>]\ntrack <1-16> deck reanalyze\ntrack <1-16> deck sort bpm\ntrack <1-16> deck seek <seconds>\ntrack <1-16> deck cue [set]\ntrack <1-16> deck phase reset\ntrack <1-16> deck loop",
+                   "track <1-16> deck <audio-file|directory> [--bpm-hint <bpm>] [--no-sync-filter] [--name <label>]\ntrack <1-16> deck reanalyze\ntrack <1-16> deck sort bpm\ntrack <1-16> deck seek <seconds>\ntrack <1-16> deck rewind\ntrack <1-16> deck cue [set]\ntrack <1-16> deck phase reset\ntrack <1-16> deck loop",
                    "audio-file|directory: WAV, AIFF, MP3 or FLAC file, or directory. Paths can contain spaces; use straight quotes to preserve repeated spaces or shell characters. Replaces the whole playlist and resets song memory; directories use filename order without scanning subdirectories. Sync-ready filtering is on by default: initial load skips entries without reliable beat grids, and controls skip pending/unavailable entries without renumbering. --no-sync-filter: allow manual/unreliable audio; saved with the deck. --bpm-hint: expected median tempo, finite 60–200 BPM, applied to every loaded song; guides analysis without forcing an exact BPM. --name: optional display label. Options may appear in any order. seconds: absolute source time.",
                    "\nLoading a playlist starts one beat-grid pass for entries without valid cached results. Session restore uses cached grids only.\n"
                    "Replacement retains the mixer, routing and inserts. Use track <1-16> clear to remove the whole deck. Each song remembers position, play/pause, cue, manual speed, sync, phase_offset and grid choice across selection and session restore. Unvisited songs start paused at zero. Decks follow global tempo and phase by default; momentary nudge is not saved."),
@@ -32,6 +32,9 @@ HELP_TOPICS = {
     "track deck seek": ("Seek a deck", "track <1-16> deck seek <seconds>",
                         "seconds: absolute source position in seconds.",
                         "Retains play state. While playing, blends to the new position as soon as it is ready. Seeking to the end wraps to the beginning while playing. Use show <track> to inspect applied transport."),
+    "track deck rewind": ("Rewind to the start of the current song", "track <1-16> deck rewind",
+                          "No additional arguments.",
+                          "Preserves play/pause and the cue point. Cancels any loop when the rewind takes effect."),
     "track deck cue": ("Recall or store a deck cue", "track <1-16> deck cue\ntrack <1-16> deck cue set",
                        "set: store current source position; omitted: recall cue.",
                        "Recalling a cue pauses playback. Transport requests are asynchronous."),

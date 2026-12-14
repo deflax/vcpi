@@ -491,6 +491,30 @@ class NativeDeckSyncTests(unittest.TestCase):
         self.assertEqual((restored["loop_state"], restored["loop_bars"]), ("armed", 2))
         self.assertFalse(restored["play"])
 
+    def test_rewind_clears_loop_at_commit_and_preserves_play_state_and_cue(self):
+        song = self.percussion("rewind-loop", seconds=12)
+        for play in (False, True):
+            with self.subTest(play=play):
+                deck = self.deck([song], bpm_hint=120, sync=False, play=play, position=2,
+                                 cue=1.5, phase_offset=0.25, loop_state="looping",
+                                 loop_start=1.25, loop_bars=1, active_loop_bars=1)
+                plugin, _ = deck
+                self.assertEqual(plugin.deck_status()["loop_state"], "looping")
+                plugin.deck_command("rewind")
+                pending = plugin.deck_status()
+                self.assertEqual((pending["requested_seek"], pending["loop_state"]), (0, "looping"))
+                status = self.settle_request(deck)
+                self.assertEqual((status["track_id"], status["play"], status["cue"], status["phase_offset"]),
+                                 ("0", play, 1.5, 0.25))
+                self.assertEqual((status["loop_state"], status["loop_bars"]), ("off", 1))
+                if play:
+                    self.assertLess(status["position"], self.frames / self.rate * 2)
+                    audio, = self.render([deck], 0.25)
+                    self.assertGreater(np.max(np.abs(audio)), 0.2)
+                else:
+                    self.assertEqual(status["position"], 0)
+                    np.testing.assert_array_equal(deck[1].render_once(), 0)
+
     def test_loop_shrink_retires_pending_seek_outside_new_bounds(self):
         start = 0.1
         deck = self.deck([self.percussion("shrink-seek", seconds=20)], bpm_hint=120,

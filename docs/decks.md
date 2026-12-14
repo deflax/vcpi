@@ -170,6 +170,7 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | `set 1 pitch -1.25` | Vinyl-style speed and pitch, -16 to +16 percent |
 | `set 1 nudge 1` / `set 1 nudge 0` | Move the phase target while synced; temporary ±2% speed when unsynced; release to zero |
 | `track 1 deck seek 90` | Seek in original-track seconds, bounded to track duration; retain play state |
+| `track 1 deck rewind` | Jump to the start of the current song, preserving play/pause and cue; cancel any loop as the rewind takes effect |
 | `track 1 deck cue set` | Store current source position without moving |
 | `track 1 deck cue` | Recall cue and pause |
 | `get 1 phase_offset` / `set 1 phase_offset 0.125` | Read / set per-song phase correction in beats, -0.5..+0.5; positive advances the deck |

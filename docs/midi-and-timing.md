@@ -275,8 +275,11 @@ or changing play/pause.
 |---|---|---|---|---|
 | 1 (A–D) | Play/pause | Cue jump | Tap to set cue; hold to clear | Sync |
 | 2 (E–H) | — | — | — | — |
-| 3 (I–L) | — | Jump back 1 bar (L: 4) | Jump forward 1 bar (L: 4) | Encoder Shift |
+| 3 (I–L) | Rewind to song start | Jump back 1 bar (L: 4) | Jump forward 1 bar (L: 4) | Encoder Shift |
 | 4 (M–P) | Hold nudge slower | Tap: cycle phase; hold paused: cycle grid | Hold nudge faster | Phones Shift |
+
+**I** jumps to the start of the focused song, even if a cue is set elsewhere.
+It preserves play/pause and cancels any loop when the rewind takes effect.
 
 Tap **L** or **P** to latch its shift; tap it again to unlatch. Hold it
 instead for a temporary shift, then release to return to the previous mode.

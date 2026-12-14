@@ -68,7 +68,7 @@ class DeckCLITests(unittest.TestCase):
 
     def test_invalid_transport_grammar_does_not_mutate_deck(self):
         for invalid in ("cue extra", "reanalyze extra", "seek", "seek xx", "seek 1 2",
-                        "phase", "phase extra", "phase reset extra", "loop extra"):
+                        "rewind extra", "phase", "phase extra", "phase reset extra", "loop extra"):
             self.cli.onecmd("track 1 deck " + invalid)
         self.engine.deck_command.assert_not_called()
         self.host.load_deck.assert_not_called()

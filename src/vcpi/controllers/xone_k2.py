@@ -36,14 +36,14 @@ PITCH_STEP = 0.1  # Percentage points per detent.
 TEMPO_STEP = 0.1  # BPM per detent.
 PAD_HOLD_DELAY = 0.6
 SHIFT_TAP_TIME = 0.3
-JUMP_BACK, JUMP_FORWARD = 29, 30
+REWIND, JUMP_BACK, JUMP_FORWARD = 28, 29, 30
 JUMP_BARS = {JUMP_BACK: -1, JUMP_FORWARD: 1}
 JUMP_FLASH_PERIOD = 0.25
 JUMP_REPEAT_DELAY = 0.35
 JUMP_REPEAT_INTERVALS = (0.26, 0.20, 0.16)
 PHONES_SHIFT = 27
 HANDLED_NOTES = {*LOOP_NOTES, *FOCUS_NOTES, *PAD_ACTIONS, *JUMP_BARS,
-                 PHASE_RESET, SONG_LOAD, ENCODER_SHIFT, PHONES_SHIFT, EXIT_SETUP}
+                 REWIND, PHASE_RESET, SONG_LOAD, ENCODER_SHIFT, PHONES_SHIFT, EXIT_SETUP}
 FEEDBACK_NOTES = (*LOOP_NOTES, PLAY, CUE_JUMP, SYNC, PHONES_SHIFT, ENCODER_SHIFT)
 
 
@@ -522,6 +522,8 @@ class XoneK2Controller:
                 self._grid_hold = hold
         elif note == SYNC:
             self._engine.enqueue_deck_command(index, "sync_toggle", generation=track.generation)
+        elif note == REWIND:
+            DeckTarget.capture(index, track).command(self._engine, "rewind")
         elif note in JUMP_BARS:
             beats = JUMP_BARS[note] * (16 if self._use_shift() == ENCODER_SHIFT else 4)
             jump = _JumpHold(DeckTarget.capture(index, track), revision,
@@ -737,6 +739,8 @@ class XoneK2Controller:
                      f"{label}: {action}", "-", index + 1, deck_available, "hold")
             else:
                 bind(f"Grid {action}", f"Note {note}", f"{label}: {action}", "-", index + 1, deck_available, "press")
+        bind("Grid I", f"Note {REWIND}", f"{label}: rewind to start", "-", index + 1,
+             deck_available, "press")
         jump_available = deck_available
         if deck is not None and not deck.get("bpm"):
             jump_available = ("unavailable", "requires beat grid")

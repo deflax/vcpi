@@ -8,7 +8,7 @@ from .help import HELP_TOPICS
 
 
 TRACK_TYPES = ("deck", "vcv", "pd", "fx", "clear")
-DECK_ACTIONS = ("reanalyze", "seek", "cue", "phase", "loop", "sort")
+DECK_ACTIONS = ("reanalyze", "seek", "rewind", "cue", "phase", "loop", "sort")
 
 
 def focus(ctx, arg):
@@ -143,7 +143,7 @@ def deck(ctx, track_num, parts, text):
     try:
         tokens = parts[2:]
         if not tokens:
-            raise ValueError("expected audio path, reanalyze, seek <seconds>, cue [set], phase reset, loop, or sort bpm")
+            raise ValueError("expected audio path, reanalyze, seek <seconds>, rewind, cue [set], phase reset, loop, or sort bpm")
         action = tokens[0]
         if action in DECK_ACTIONS:
             track = ctx.host.engine.tracks[idx]
@@ -167,12 +167,15 @@ def deck(ctx, track_num, parts, text):
             elif action == "seek" and len(tokens) == 2:
                 ctx.host.engine.deck_command(idx, "seek", float(tokens[1]))
                 ctx.emit("  seek accepted")
+            elif tokens == ["rewind"]:
+                ctx.host.engine.deck_command(idx, "rewind")
+                ctx.emit("  rewind accepted")
             elif tokens in (["cue"], ["cue", "set"]):
                 command = "cue_set" if len(tokens) == 2 else "cue"
                 ctx.host.engine.deck_command(idx, command)
                 ctx.emit(f"  {command} accepted")
             else:
-                raise ValueError("expected reanalyze, seek <seconds>, cue [set], phase reset, loop, or sort bpm")
+                raise ValueError("expected reanalyze, seek <seconds>, rewind, cue [set], phase reset, loop, or sort bpm")
         else:
             path_end = next((i for i, token in enumerate(tokens) if token.startswith("--")),
                             len(tokens))

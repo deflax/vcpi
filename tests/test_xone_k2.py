@@ -91,7 +91,8 @@ class XoneK2Tests(unittest.TestCase):
         self.tap(39)
         self.tap(39)
         self.tap(13)
-        for note in (28, 32, 33, 34, 35):  # E–I are all free.
+        self.tap(28)  # I rewinds the focused song, not the strip whose loop was toggled.
+        for note in (32, 33, 34, 35):  # E–H are free.
             self.tap(note)
         self.assertEqual(self.engine.enqueue_param_change.call_args_list, [
             call(0, "loop_bars", 8, generation=2), call(0, "loop_bars", 16, generation=2),
@@ -101,11 +102,12 @@ class XoneK2Tests(unittest.TestCase):
             call(0, "loop_toggle", generation=2), call(1, "play_toggle", generation=3),
             call(1, "cue_jump", generation=3), call(1, "cue_set", **self.two),
             call(1, "sync_toggle", generation=3), call(1, "sync_toggle", generation=3),
-            call(1, "phase_reset", generation=3),
+            call(1, "phase_reset", generation=3), call(1, "rewind", **self.two),
         ])
         self.focus.select(15)
         self.tap(36)  # Empty focus doesn't route to another deck.
-        self.assertEqual(self.engine.enqueue_deck_command.call_count, 7)
+        self.tap(28)
+        self.assertEqual(self.engine.enqueue_deck_command.call_count, 8)
 
     def test_intermediate_loop_echo_does_not_consume_later_detents(self):
         for _ in range(2):
