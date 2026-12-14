@@ -305,3 +305,51 @@ class StartupScreenTests(unittest.TestCase):
         region = transfers[1][1]
         self.assertNotEqual(region, full)
         self.assertTrue(all(bounds == region for _, bounds in transfers[2:]))
+
+    def test_cue_zoom_polls_faster_and_sends_only_changed_regions(self):
+        stopping = Event()
+        now = 0.0
+        frames = [(now, [])]
+        levels = bytes((130, 170, 20)) * 256
+        deck = dict(track_title="Track", play=True, position=30, duration=120, waveform=levels)
+        host = _deck_host(SimpleNamespace(name="Deck", source_type="deck", deck=deck))
+
+        def wait(delay):
+            nonlocal now
+            now += delay
+            match len(frames):
+                case 1:
+                    deck.update(play=False, waveform_detail=(levels, 0.5))
+                case 2:
+                    deck.update(position=30.15, waveform_detail=(levels, 0.54))
+                case 3:
+                    deck["waveform_detail"] = (levels[3:] + bytes((90, 130, 50)), 0.54)
+                case 4:
+                    pass  # The stationary sample should not write anything.
+                case 5:
+                    deck["play"] = True
+                case 7:
+                    stopping.set()
+            frames.append((now, []))
+
+        def write(data):
+            if len(data) == 6 and data[-1] == 197:
+                bounds = int.from_bytes(data[:5], "big")
+                frames[-1][1].append(tuple((bounds >> shift) & 1023 for shift in (30, 20, 10, 0)))
+            return len(data)
+
+        def sleep(delay):
+            nonlocal now
+            now += delay
+
+        clock = SimpleNamespace(monotonic=lambda: now, sleep=sleep)
+        with (patch.object(stopping, "wait", wait), patch("vcpi.presentation.turing_smart_screen.time", clock),
+              patch("vcpi.presentation.screen_state.psutil.cpu_percent", side_effect=OSError),
+              patch("vcpi.presentation.screen_state.psutil.virtual_memory", side_effect=OSError)):
+            _show_dashboard(write, host, stopping)
+
+        self.assertEqual([round(when, 2) for when, _ in frames[:-1]], [0, 0.25, 0.35, 0.45, 0.55, 0.65, 0.90])
+        self.assertEqual(frames[2][1], [(128, 250, 159, 254), (224, 256, 287, 313)])
+        self.assertEqual(frames[3][1], [(32, 256, 447, 313)])
+        self.assertEqual(frames[4][1], [])
+        self.assertEqual(frames[6][1], [])

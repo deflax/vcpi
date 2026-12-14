@@ -430,7 +430,7 @@ class ScreenDashboardTests(unittest.TestCase):
         pages = ScreenPages()
         pages.select("decks")
         overview = bytes((0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0))
-        detail = bytes((0, 0, 0, 255, 0, 255, 0, 0, 0, 0, 0, 0))
+        detail = bytes((20, 255, 0, 255, 0, 255, 0, 0, 0, 0, 0, 0))
         later = bytes((0, 0, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0))
         deck = {"track_title": "Cue check", "duration": 120, "position": 30, "play": True,
                 "waveform": overview}
@@ -446,9 +446,13 @@ class ScreenDashboardTests(unittest.TestCase):
             (False, 30, (detail, 0.5), 240, 160),
             # A scrub smaller than one overview pixel still updates the waveform.
             (False, 30.1, (detail, 0.52), 248, 160),
+            (False, 30.15, (detail, 0.54), 256, 160),  # Caps cross a USB tile boundary.
+            (False, 30.1, (detail, 0.52), 248, 160),  # Scrub backward within the same second.
             (False, 31, (later, 0.52), 248, 300),
+            (False, 0.2, (detail, 0.02), 40, 160),
             (False, 0, (detail, 0), 32, 160),
             (False, 120, (later, 1), 447, 300),
+            (False, 120, (overview, 1), 447, 400),  # Only styling changes when playback resumes.
             (True, 120, None, 447, 400),
         ):
             with self.subTest(playing=playing, seconds=seconds):
@@ -460,17 +464,27 @@ class ScreenDashboardTests(unittest.TestCase):
                 (_, _, fresh), = panel.updates(state)
                 self.assertIsNone(ImageChops.difference(image, fresh).getbbox())
                 self.assertEqual(image.getpixel((head, 257)), (255, 255, 255))
-                expected = "#00c600" if playing else "#ffe037"
+                if not playing:
+                    for x in range(max(32, head - 4), min(448, head + 5)):
+                        self.assertEqual(image.getpixel((x, 257)), (255, 255, 255))
+                        self.assertEqual(image.getpixel((x, 312)), (255, 255, 255))
+                    if zoom == (detail, 0.5):
+                        # The quiet bass is solid all the way to the next bin; silence stays flat.
+                        self.assertEqual(image.getpixel((135, 283)), ImageColor.getrgb("#c5a1ff"))
+                        self.assertEqual(image.getpixel((136, 283)), ImageColor.getrgb("#ffe16b"))
+                        self.assertEqual(image.getpixel((300, 283)), (0, 0, 0))
+                expected = "#00c600" if playing else "#59efa4" if peak == 400 else "#ffe16b"
                 self.assertEqual(image.getpixel((peak, 268)), ImageColor.getrgb(expected))
                 seek = 32 + round(round(seconds * 512 / 120) * 415 / 512)
                 colour = ImageColor.getrgb("#ffe037")
-                if seconds:
+                if seek > 32:
                     self.assertEqual(image.getpixel((seek, 252)), colour)
                 if seek < 447:
                     self.assertNotEqual(image.getpixel((seek + 1, 252)), colour)
                 frame = svg.frame(state, now=seconds)
                 assert frame is not None
                 self.assertEqual(b">CUE ZOOM</text>" in frame, not playing)
+                self.assertIn(f'fill="{expected}"'.encode(), frame)
                 previous = state
 
     def test_waveform_repaints_phrase_markers_without_changing_samples(self):

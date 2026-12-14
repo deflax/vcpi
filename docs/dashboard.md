@@ -50,8 +50,12 @@ across the whole song and inside the paused cue zoom.
 During playback, the waveform shows the whole song and the white playhead
 lines up with the seek bar. Pause the deck to show **CUE ZOOM**, an eight-second
 window around the playhead for finding a cue.
+Cue zoom uses brighter, solid strokes so quiet passages stand out, and tabs
+above and below the white playhead make the cue position easier to spot.
 The window follows seeks and stays inside the song at either end; the seek bar
 still shows your position in the whole song. The waveform appears once scanned.
+While Cue Zoom is visible, the USB screen checks for changes up to ten times
+per second instead of four. The browser refresh rate is unchanged.
 
 ![Decks showing Night Drive on track 2, its corrected ×2 grid at 166 BPM, a vertical pitch fader, and the track waveform](images/dashboard/decks.png)
 

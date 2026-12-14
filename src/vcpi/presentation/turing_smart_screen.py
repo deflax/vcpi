@@ -24,6 +24,8 @@ _VID, _PID = 0x1A86, 0x5722
 _SERIAL = "USB35INCHIPSV2"
 _WIDTH, _HEIGHT = 480, 320
 _CHUNK_SIZE = 4096  # Whole 64-byte USB packets for the Rev A firmware.
+_DASHBOARD_INTERVAL = 0.25
+_CUE_INTERVAL = 0.10  # Deck status is published at up to 10 Hz.
 _Write = Callable[[bytes | memoryview], int | None]
 
 
@@ -160,7 +162,7 @@ def _usb_writer() -> Iterator[_ScreenConnection | None]:
 def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event,
                     check_connected: Callable[[], None] | None = None) -> None:
     from vcpi.presentation.screen_dashboard import Dashboard, rgb565
-    from vcpi.presentation.screen_state import SAMPLE_ERRORS, ScreenSampler
+    from vcpi.presentation.screen_state import SAMPLE_ERRORS, DecksState, ScreenSampler
 
     dashboard = Dashboard((_WIDTH, _HEIGHT))
     sampler = ScreenSampler(host)
@@ -188,7 +190,9 @@ def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event,
             if not failed:
                 logger.exception("Turing dashboard sample failed")
             failed = True
-        next_poll = now + 0.25
+        state = previous.state if previous is not None else None
+        cueing = isinstance(state, DecksState) and state.waveform_progress is not None
+        next_poll = now + (_CUE_INTERVAL if cueing else _DASHBOARD_INTERVAL)
         stopping.wait(max(0.0, next_poll - time.monotonic()))
 
 

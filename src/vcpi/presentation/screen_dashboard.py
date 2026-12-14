@@ -51,6 +51,8 @@ _DECK_NUDGE_BASELINE = 223
 _PITCH_WIDTH, _PITCH_HEIGHT = 96, 110
 _WAVEFORM_Y, _WAVEFORM_HEIGHT = 256, 58
 _WAVEFORM_CHANNELS = tuple(zip(ImageColor.getrgb(_ACCENT), ImageColor.getrgb(_GREEN), ImageColor.getrgb(_TIMING)))
+_CUE_WAVEFORM_CHANNELS = tuple(zip(*(ImageColor.getrgb(colour) for colour in ("#c5a1ff", "#59efa4", "#ffe16b"))))
+_CUE_HEAD_RADIUS = 4
 _PHRASE_MARKER, _PHRASE_STEM = "#63cfe1", "#367783"
 _PITCH_METER_RANGE = 16  # Percent either side of original speed.
 _MARQUEE_SPEED = 16  # Pixels per second
@@ -230,7 +232,7 @@ class _Dashboard(Generic[_Tile]):
         self._wordmark, (left, top) = wordmark(self._fonts[26])
         self._wordmark_position = (32 + left, _HEADER_BASELINE + top)
         self._marquees: dict[int, _Marquee[_Tile]] = {}
-        self._waveform: tuple[bytes, tuple[float, ...], _Tile] | None = None
+        self._waveform: tuple[bytes, tuple[float, ...], bool, _Tile] | None = None
 
     @property
     def animating(self) -> bool:
@@ -606,15 +608,16 @@ class _Dashboard(Generic[_Tile]):
             draw.line((x - 6, y, x + 6, y), _TEXT)
         return tile
 
-    def _deck_waveform(self, levels: bytes, markers: tuple[float, ...]) -> _Tile:
+    def _deck_waveform(self, levels: bytes, markers: tuple[float, ...], cue_view: bool) -> _Tile:
         cached = self._waveform
-        if cached is not None and cached[0] == levels and cached[1] == markers:
-            return cached[2]
+        if cached is not None and cached[0] == levels and cached[1] == markers and cached[2] == cue_view:
+            return cached[3]
         width = self._content_width
         tile = self._image((width, _WAVEFORM_HEIGHT), _BACKGROUND)
         draw = self._draw(tile)
         center = _WAVEFORM_HEIGHT // 2
         draw.line((0, center, width - 1, center), _LINE)
+        palette = _CUE_WAVEFORM_CHANNELS if cue_view else _WAVEFORM_CHANNELS
         bin_count = len(levels) // 3
         for i in range(bin_count):
             offset = 3 * i
@@ -622,23 +625,29 @@ class _Dashboard(Generic[_Tile]):
             if not level:
                 continue
             left = i * width // bin_count
-            end = (i + 1) * width // bin_count
-            right = end - (2 if end - left >= 3 else 1)
-            half = 1 + round(level * (center - 3) / 255)
-            fade = max(1, half // 4)
+            right = (i + 1) * width // bin_count - 1
             bass, treble = levels[offset + 1], levels[offset + 2]
             mid = 255 - bass - treble
-            rgb = tuple((purple * bass + green * mid + yellow * treble + 127) // 255
-                        for purple, green, yellow in _WAVEFORM_CHANNELS)
-            glow = "#%02x%02x%02x" % tuple(c // 3 for c in rgb)
+            rgb = tuple((low * bass + middle * mid + high * treble + 127) // 255
+                        for low, middle, high in palette)
             ink = "#%02x%02x%02x" % rgb
-            draw.rectangle((left, center - half, right, center + half), fill=glow)
-            draw.rectangle((left, center - half + fade, right, center + half - fade), fill=ink)
+            if cue_view:
+                # Solid bins keep the envelope legible, with room for the playhead caps.
+                half = 2 + round(level * (center - 8) / 255)
+                draw.rectangle((left, center - half, right, center + half), fill=ink)
+            else:
+                if right - left >= 2:
+                    right -= 1
+                half = 1 + round(level * (center - 3) / 255)
+                fade = max(1, half // 4)
+                glow = "#%02x%02x%02x" % tuple(c // 3 for c in rgb)
+                draw.rectangle((left, center - half, right, center + half), fill=glow)
+                draw.rectangle((left, center - half + fade, right, center + half - fade), fill=ink)
         for marker in markers:
             x = round(marker * (width - 1))
             draw.line((x, 2, x, _WAVEFORM_HEIGHT - 3), _PHRASE_STEM)
             draw.line((max(0, x - 2), 2, min(width - 1, x + 2), 2), _PHRASE_MARKER)
-        self._waveform = levels, markers, tile
+        self._waveform = levels, markers, cue_view, tile
         return tile
 
     def _deck_tiles(self, state: DecksState, previous: DecksState | None, now: float, full: bool
@@ -734,7 +743,8 @@ class _Dashboard(Generic[_Tile]):
         old_seek = round(previous.progress * scale) if previous is not None else 0
         cue_view = state.waveform_progress is not None
         old_progress = previous.waveform_progress if previous is not None else None
-        if reset or state.timing != previous.timing or seek != old_seek or cue_view != (old_progress is not None):
+        if (reset or state.timing != previous.timing or cue_view != (old_progress is not None)
+                or (not cue_view and seek != old_seek)):
             tile = self._image((width, 24), _BACKGROUND)
             if state.timing is not None:
                 draw = self._draw(tile)
@@ -746,24 +756,41 @@ class _Dashboard(Generic[_Tile]):
                 if seek:
                     draw.rectangle((0, 18, seek, 22), fill=_TIMING)
                 if cue_view:
-                    draw.text((width // 2, 8), "CUE ZOOM", _ACCENT, font=self._fonts[13], anchor="mm")
+                    draw.text((width // 2, 8), "CUE ZOOM", _AMBER, font=self._fonts[15], anchor="mm")
             yield 32, 232, tile
+        elif seek != old_seek and state.timing is not None:
+            # During a scrub, move only the changed part of the song progress bar.
+            align = self._layout.alignment
+            left = min(seek, old_seek) // align * align
+            right = (max(seek, old_seek) // align + 1) * align
+            tile = self._image((right - left, 5), _LINE)
+            if seek:
+                self._draw(tile).rectangle((0, 0, seek - left, 4), fill=_TIMING)
+            yield 32 + left, 250, tile
 
         playhead = round(state.waveform_progress * scale) if state.waveform_progress is not None else seek
         old_playhead = round(old_progress * scale) if old_progress is not None else old_seek
         wave_changed = (reset or (deck is None) != (old_deck is None)
+                        or cue_view != (old_progress is not None)
                         or state.waveform != previous.waveform or state.waveform_markers != previous.waveform_markers)
         if wave_changed or (state.waveform and playhead != old_playhead):
             left, right = 0, width
             if not wave_changed:
                 align = self._layout.alignment
-                left = min(playhead, old_playhead) // align * align
-                right = (max(playhead, old_playhead) // align + 1) * align
+                radius = _CUE_HEAD_RADIUS if cue_view else 0
+                left = max(0, (min(playhead, old_playhead) - radius) // align * align)
+                right = min(width, ((max(playhead, old_playhead) + radius) // align + 1) * align)
             tile = self._image((right - left, _WAVEFORM_HEIGHT), _BACKGROUND)
             if state.waveform:
-                tile.paste(self._deck_waveform(state.waveform, state.waveform_markers), (-left, 0))
+                tile.paste(self._deck_waveform(state.waveform, state.waveform_markers, cue_view), (-left, 0))
                 x = playhead - left
-                self._draw(tile).line((x, 0, x, _WAVEFORM_HEIGHT - 1), _TEXT)
+                draw = self._draw(tile)
+                bottom = _WAVEFORM_HEIGHT - 1
+                if cue_view:
+                    draw.rectangle((x - 1, 0, x + 1, bottom), fill=_BACKGROUND)
+                    draw.rectangle((x - _CUE_HEAD_RADIUS, 0, x + _CUE_HEAD_RADIUS, 2), fill=_TEXT)
+                    draw.rectangle((x - _CUE_HEAD_RADIUS, bottom - 2, x + _CUE_HEAD_RADIUS, bottom), fill=_TEXT)
+                draw.line((x, 0, x, bottom), _TEXT)
             elif deck is not None:
                 draw = self._draw(tile)
                 draw.line((0, 28, width - 1, 28), _LINE)
