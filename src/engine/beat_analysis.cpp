@@ -368,74 +368,26 @@ BeatAnalysis fitGrid(const std::vector<double>& novelty, const std::atomic<bool>
     return {60 / period, std::fmod(std::fmod(offset, period) + period, period), confidence};
 }
 
-std::vector<double> findPhraseStarts(const BeatAnalysis& grid, const std::vector<double>& novelty,
-                                     const std::array<double, 2>& prefix, double duration,
-                                     const std::atomic<bool>& cancel) {
-    constexpr int phraseBeats = 32, attacksToStart = 3, beatsToBreak = 4;
-    constexpr double firstFrameTime = (window / 2.0 - hop / 2.0) / analysisRate;
-    const double period = 60 / grid.bpm;
-    const double minimumPeak = std::max(1e-4, 2 * std::accumulate(novelty.begin(), novelty.end(), 0.0) /
-                                                novelty.size());
-    const auto at = [&](long long frame) {
-        if (frame < 0) return frame >= -2 ? prefix[static_cast<std::size_t>(frame + 2)] : 0.0;
-        return static_cast<std::size_t>(frame) < novelty.size() ? novelty[static_cast<std::size_t>(frame)] : 0.0;
-    };
-    std::vector<double> starts;
-    int attacks = 0, missed = 0;
-    long long firstBeat = 0, nextPhrase = 0;
-    // A fitted beat slightly before zero represents a file that starts on it.
-    for (long long beat = grid.offset >= period - tolerance ? -1 : 0;; ++beat) {
-        if (cancel.load(std::memory_order_relaxed)) return {};
-        const double time = grid.offset + beat * period;
-        if (time >= duration) break;
-        const auto center = std::llround((time - firstFrameTime) / step) - 2;
-        double peak = 0, background = 0;
-        for (int delta = -12; delta <= 12; ++delta) {
-            if (std::abs(delta) <= 3) peak = std::max(peak, at(center + delta));
-            else background += at(center + delta);
-        }
-        const bool attack = peak >= minimumPeak && peak > 2 * (background / 18);
-        if (!attack) {
-            if (attacks && ++missed >= (attacks < attacksToStart ? 2 : beatsToBreak)) attacks = 0;
-            continue;
-        }
-        missed = 0;
-        if (attacks == 0) firstBeat = beat;
-        if (attacks < attacksToStart) {
-            if (++attacks == attacksToStart) {
-                const double start = grid.offset + firstBeat * period;
-                // A fitted onset within half an analysis hop of the file
-                // boundary is the opening beat, not a forward jump from zero.
-                starts.push_back(start < step * 0.5 ? 0 : start);
-                nextPhrase = firstBeat + phraseBeats;
-            }
-        } else if (beat >= nextPhrase) {
-            // Confirm the rhythm is still present before adding a phrase at
-            // the end of a run. A break resets the phrase count at re-entry.
-            starts.push_back(grid.offset + nextPhrase * period);
-            nextPhrase += phraseBeats;
-        }
-    }
-    return starts;
-}
-
-void refinePhraseStarts(juce::AudioFormatReader& reader, std::vector<double>& starts,
-                        const std::atomic<bool>& cancel) {
-    if (starts.empty()) return;
+class PhraseOnsetProbe {
     // The grid tells us which beat to look at. The source waveform tells us
     // where its attack begins, independently of the spectral novelty peak.
-    constexpr int search = 45, before = 12, after = 8;
-    constexpr int bins = before + 2 * search + after + 1;
-    const int stride = static_cast<int>(std::lround(reader.sampleRate / 1000));
-    const int frames = bins * stride;
-    juce::AudioBuffer<float> audio(static_cast<int>(reader.numChannels), frames);
-    auto kept = starts.begin();
-    for (double beat : starts) {
-        if (cancel.load(std::memory_order_relaxed)) return;
-        const auto first = std::llround(beat * reader.sampleRate) - (search + before) * stride;
+    static constexpr int search = 45, before = 12, after = 8;
+    static constexpr int bins = before + 2 * search + after + 1;
+    juce::AudioFormatReader& reader;
+    const int stride;
+    juce::AudioBuffer<float> audio;
+
+public:
+    explicit PhraseOnsetProbe(juce::AudioFormatReader& reader)
+        : reader(reader), stride(static_cast<int>(std::lround(reader.sampleRate / 1000))) {}
+
+    std::optional<double> operator()(double beat) {
+        const int frames = bins * stride;
+        if (audio.getNumSamples() == 0) audio.setSize(static_cast<int>(reader.numChannels), frames);
+        const auto first = std::llround(std::max(0.0, beat) * reader.sampleRate) - (search + before) * stride;
         const auto pad = static_cast<int>(std::max(0LL, -first));
         if (pad) audio.clear(0, pad);
-        if (!reader.read(&audio, pad, frames - pad, std::max(0LL, first), true, true)) continue;
+        if (!reader.read(&audio, pad, frames - pad, std::max(0LL, first), true, true)) return std::nullopt;
 
         // Millisecond power bins retain the leading edge and include both
         // channels without cancelling an out-of-phase transient.
@@ -460,17 +412,80 @@ void refinePhraseStarts(juce::AudioFormatReader& reader, std::vector<double>& st
                 contrast = increase;
             }
         }
-        if (rise < 0) continue;  // No clear attack on this beat; don't invent a cue.
+        if (rise < 0) return std::nullopt;
         const double edge = background + contrast * 0.04;
         const auto above = [&](int bin) { return power[bin + 1] - power[bin] > edge; };
         const int right = rise + after;
         const int left = rise - before;
         while (rise < right && !above(rise)) ++rise;
         while (rise > left && above(rise - 1)) --rise;
-        const auto onset = std::max(0LL, first + rise * stride);
-        *kept++ = onset / reader.sampleRate;
+        return std::max(0LL, first + rise * stride) / reader.sampleRate;
     }
-    starts.erase(kept, starts.end());
+};
+
+std::vector<double> findPhraseStarts(juce::AudioFormatReader& reader, const BeatAnalysis& grid,
+                                     const std::vector<double>& novelty, const std::array<double, 2>& prefix,
+                                     const std::atomic<bool>& cancel) {
+    constexpr int phraseBeats = 32, attacksToStart = 3, beatsToBreak = 4, maxLeadBeats = 3;
+    constexpr double firstFrameTime = (window / 2.0 - hop / 2.0) / analysisRate;
+    const double duration = reader.lengthInSamples / reader.sampleRate;
+    const double period = 60 / grid.bpm;
+    const double minimumPeak = std::max(1e-4, 2 * std::accumulate(novelty.begin(), novelty.end(), 0.0) /
+                                                novelty.size());
+    const double quietPeak = std::max(1e-4, minimumPeak * 0.1);
+    const auto at = [&](long long frame) {
+        if (frame < 0) return frame >= -2 ? prefix[static_cast<std::size_t>(frame + 2)] : 0.0;
+        return static_cast<std::size_t>(frame) < novelty.size() ? novelty[static_cast<std::size_t>(frame)] : 0.0;
+    };
+    const auto timeAt = [&](long long beat) { return grid.offset + beat * period; };
+    PhraseOnsetProbe onset(reader);
+    std::vector<double> starts;
+    int attacks = 0, missed = 0, lead = 0;
+    long long firstBeat = 0, earliest = 0, nextPhrase = 0;
+    // A fitted beat slightly before zero represents a file that starts on it.
+    for (long long beat = grid.offset >= period - tolerance ? -1 : 0;; ++beat) {
+        if (cancel.load(std::memory_order_relaxed)) return {};
+        const double time = timeAt(beat);
+        if (time >= duration) break;
+        const auto center = std::llround((time - firstFrameTime) / step) - 2;
+        double peak = 0, background = 0;
+        for (int delta = -12; delta <= 12; ++delta) {
+            if (std::abs(delta) <= 3) peak = std::max(peak, at(center + delta));
+            else background += at(center + delta);
+        }
+        const bool quietAttack = peak >= quietPeak && peak > 2 * (background / 18);
+        const bool confirmed = attacks == attacksToStart;
+        if (!(quietAttack && (confirmed || peak >= minimumPeak))) {
+            lead = quietAttack ? std::min(maxLeadBeats, lead + 1) : 0;
+            if (attacks && ++missed >= (confirmed ? beatsToBreak : 2)) attacks = 0;
+            continue;
+        }
+        missed = 0;
+        if (attacks == 0) {
+            firstBeat = beat;
+            earliest = beat - lead;
+        }
+        lead = 0;
+        if (!confirmed) {
+            if (++attacks != attacksToStart) continue;
+            // Confirm the pulse with strong hits, then recover the contiguous
+            // quieter lead-in. Anchor the phrase count at the recovered hit.
+            for (auto candidate = earliest; candidate <= beat; ++candidate) {
+                if (cancel.load(std::memory_order_relaxed)) return {};
+                if (const auto cue = onset(timeAt(candidate))) {
+                    starts.push_back(*cue);
+                    firstBeat = candidate;
+                    break;
+                }
+            }
+            nextPhrase = firstBeat + phraseBeats;
+        } else if (beat >= nextPhrase) {
+            // A missing downbeat leaves no cue, but doesn't shift the count.
+            if (const auto cue = onset(timeAt(nextPhrase))) starts.push_back(*cue);
+            nextPhrase += phraseBeats;
+        }
+    }
+    return starts;
 }
 
 template<class Checkpoint>
@@ -576,8 +591,7 @@ BeatAnalysis analyzeBeats(juce::AudioFormatReader& reader, const std::atomic<boo
     }
     diagnostic.log(source);
     if (result.bpm > 0) {
-        auto starts = findPhraseStarts(result, novelty, prefix, reader.lengthInSamples / reader.sampleRate, cancel);
-        refinePhraseStarts(reader, starts, cancel);
+        auto starts = findPhraseStarts(reader, result, novelty, prefix, cancel);
         if (cancel.load(std::memory_order_relaxed)) return {};
         if (!starts.empty()) result.phraseStarts = std::make_shared<const std::vector<double>>(std::move(starts));
     }

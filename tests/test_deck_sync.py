@@ -30,7 +30,7 @@ class NativeDeckSyncTests(unittest.TestCase):
             runner.shutdown()
 
     def percussion(self, name, bpm=120, offset=0.137, seconds=40, rate=None, intro=0,
-                   break_range=None, intro_bed=False, beat_offsets=None):
+                   break_range=None, intro_bed=False, beat_offsets=None, beat_levels=None):
         rate = rate or self.rate
         audio = np.zeros(int(seconds * rate), dtype=np.float64)
         if intro_bed:
@@ -47,7 +47,8 @@ class NativeDeckSyncTests(unittest.TestCase):
                 if shift is None:
                     continue
                 begin = round((beat + shift) * rate)
-                audio[begin:begin + len(pulse)] += pulse
+                level = beat_levels.get(index, 1) if beat_levels else 1
+                audio[begin:begin + len(pulse)] += level * pulse
         path = self.root / f"{name}.wav"
         with wave.open(str(path), "wb") as output:
             output.setnchannels(1)
@@ -220,6 +221,16 @@ class NativeDeckSyncTests(unittest.TestCase):
         plugin.set_parameter("loop", True)
         self.assertIs(plugin.deck_command("phrase_previous"), False)
         self.assertEqual(plugin.deck_status()["loop_state"], "armed")
+
+    def test_phrase_cues_keep_quiet_opening_beats_and_do_not_restart_on_quiet_runs(self):
+        soft = dict.fromkeys((0, 1, 30, 31, 38, 39, 40, 41), 0.03)
+        song = self.percussion("quiet-lead", intro=3, break_range=(13, 18), beat_levels=soft)
+        deck = self.deck([song], bpm_hint=120, sync=False)
+        plugin, _ = deck
+        for expected in (3.137, 18.137, 34.137):
+            self.assertIs(plugin.deck_command("phrase_next"), True)
+            self.assertAlmostEqual(self.settle_request(deck)["position"], expected, delta=0.003)
+        self.assertIs(plugin.deck_command("phrase_next"), False)
 
     def test_synced_phrase_jump_from_playing_intro_retains_cue_and_phase(self):
         song = self.percussion("scenes-live", intro=3, seconds=16)

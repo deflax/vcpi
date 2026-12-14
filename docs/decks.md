@@ -230,9 +230,10 @@ and **67** to buttons on the routed deck.
 
 The deck uses sustained rhythm to choose candidate phrase starts. It counts
 eight 4/4 bars while the beat continues and starts counting again when the
-beat returns after a break. For each candidate, it checks the source waveform
-for the leading edge of a nearby attack. If it can't find a clear attack, it
-omits that marker. These are navigation cues, not automatic verse or chorus labels.
+beat returns after a break. Quieter opening hits can anchor a phrase once
+the following beats confirm the rhythm. The deck checks the waveform for
+the leading edge of each candidate and omits markers without a clear attack.
+These are navigation cues, not automatic verse or chorus labels.
 
 The deck parks on the measured attack when paused. Starting from that cue or
 jumping live fades in just before it so the attack isn't faded out. Synced
@@ -246,8 +247,8 @@ steps back another phrase. While paused, Previous only skips the current
 marker if you're already on it.
 
 Jumps don't wrap at either end and are disabled while a loop is engaged.
-They require phrase analysis and a reliable beat grid. For songs with older
-cached analysis, run `track <n> deck reanalyze` once to measure their cue points.
+They require phrase analysis and a reliable beat grid. Run `track <n> deck
+reanalyze` to refresh cues for a song with older cached analysis or missed starts.
 
 #### Live break slicing
 
