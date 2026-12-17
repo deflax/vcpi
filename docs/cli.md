@@ -208,6 +208,8 @@ Channels start at 1 on each device. The first number is left, the second
 right. Routes on the same device share a stream and cannot share channels.
 `get` shows the preferred assignment even when the device is unplugged;
 `show audio` shows which outputs are active.
+`show <track>` lists a configured direct route separately from the master
+hardware output, including when either route is unavailable.
 
 A track's direct output is taken **after inserts, before EQ and fader**.
 Track mute and solo do not silence it. The track still feeds the internal
@@ -282,9 +284,11 @@ On every loaded strip (VCV, Pd or deck), the MIDI Mix knobs control high, mid
 and low track EQ from top to bottom. Each band spans −24 to +6 dB, with MIDI
 values 63 and 64 at 0 dB. EQ settings are saved with the session. Use
 `set <track> <parameter> <value>` to adjust instrument sound controls instead.
-Track mute, solo exclusion and zero mixer gains can block the internal master
-path without silencing a direct output. Disabled tracks, paused decks and
-worker/owner failures can block both paths.
+Track mute, solo exclusion and zero mixer gains can block a track from the
+master mix without silencing its direct output or focused headphone tap.
+Disabled tracks, paused decks and worker/owner failures can block all three.
+The overview lists a track's eligible paths; `show <track>` shows their
+individual states. This is cached routing eligibility, not a signal meter.
 
 MIDI Mix faders adjust track gains and the master gain. Adjacent queued mixer
 edits are combined into one snapshot at an audio callback boundary, keeping

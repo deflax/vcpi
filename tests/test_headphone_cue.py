@@ -234,7 +234,7 @@ class HeadphoneCueTests(unittest.TestCase):
     def test_start_follows_shared_focus_until_disarm_and_reopen(self):
         self.host.track_focus.select(3)
         self.command('set cue .out "Xone K2" 1 2')
-        self.assertIn('on (track 4) | level=0.1 | mix=0', self.cue_status())
+        self.assertIn('on: track 4 (post-EQ, pre-fader) | level=0.1 | mix=0', self.cue_status())
         self.engine.enqueue_cue.assert_called_once_with(3, 0.1, 0)
         self.command('set cue .level 0.25')
         self.assertIn('.mix = 0.5', self.command('set cue .mix 0.5'))
@@ -254,7 +254,7 @@ class HeadphoneCueTests(unittest.TestCase):
         self.assertIn('.enabled = on', self.command('set cue .enabled on'))
         self.engine.enqueue_cue.assert_called_once_with(0, 0.05, 0.5)
         self.command('set cue .out "Xone K2" 1 2')
-        self.assertIn('on (track 1) | level=0.05 | mix=0.5', self.cue_status())
+        self.assertIn('on: track 1 (post-EQ, pre-fader) + master mix | level=0.05 | mix=0.5', self.cue_status())
         self.engine.enqueue_cue.assert_called_with(0, 0.05, 0.5)
         self.assertEqual(self.engine.requests, [])
 
@@ -775,7 +775,7 @@ class HeadphoneCueTests(unittest.TestCase):
             call(3, generation=4, eq_high=6.0), call(3, generation=4, eq_mid=-24.0),
             call(3, generation=4, eq_low=0.0),
         ])
-        self.assertIn('on (track 1) | level=0.1 | mix=0', self.cue_status())
+        self.assertIn('on: track 1 (post-EQ, pre-fader) | level=0.1 | mix=0', self.cue_status())
 
         for cc, value in ((20, 5), (21, 10)):
             k2.on_midi(([0xBE, cc, value], 0))
@@ -787,7 +787,7 @@ class HeadphoneCueTests(unittest.TestCase):
             k2.on_midi(([0x9E, note, 127], 0))
             k2.on_midi(([0x8E, note, 127], 0))
         self.engine.enqueue_cue.assert_not_called()
-        self.assertIn('on (track 1) | level=0.2 | mix=0.5', self.cue_status())
+        self.assertIn('on: track 1 (post-EQ, pre-fader) + master mix | level=0.2 | mix=0.5', self.cue_status())
         for cc, value in ((20, 64), (21, 63)):
             k2.on_midi(([0xBE, cc, value], 0))  # Two's complement: -64 and +63.
         self.engine.enqueue_cue.assert_called_with(0, 0, 1)
@@ -809,7 +809,7 @@ class HeadphoneCueTests(unittest.TestCase):
                          '"Xone K2" 1 5', 'unknown 1 2'):
             with self.subTest(selector=selector):
                 self.assertIn('Error:', self.command('set cue .out ' + selector))
-                self.assertIn('Xone K2 (ALSA) ch 1 2 | on (track 1)', self.cue_status())
+                self.assertIn('Xone K2 (ALSA) ch 1 2 | on: track 1', self.cue_status())
         self.assertEqual(self.engine.requests, [])
 
     def test_isolated_directional_refresh_exposes_names_after_replug(self):
@@ -841,13 +841,13 @@ class HeadphoneCueTests(unittest.TestCase):
         self.host.outputs.stop_master()
         self.assertIsNone(self.host.outputs.master_route)
         self.assertEqual(self.engine.audio_output_name, 'Xone K2')
-        self.assertIn('Xone K2 (ALSA) ch 4 3 | on (track 1)', self.cue_status())
+        self.assertIn('Xone K2 (ALSA) ch 4 3 | on: track 1', self.cue_status())
         self.assertEqual(self.engine.pairs, (None, (4, 3)))
         self.assertIsNone(self.engine.buffer)
         self.assertNotIn(pid, [p.pid for p in mp.active_children()])
         self.host.outputs.start_master('Pi DAC')
         self.assertEqual(self.engine.audio_output_name, 'Pi DAC')
-        self.assertIn('Xone K2 (ALSA) ch 4 3 | on (track 1)', self.cue_status())
+        self.assertIn('Xone K2 (ALSA) ch 4 3 | on: track 1', self.cue_status())
         self.host.outputs.stop_cue()
         self.assertIn('closed', self.cue_status())
         self.assertEqual(self.engine.pairs, ((1, 2), None))

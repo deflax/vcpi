@@ -25,6 +25,14 @@ def format_audio_route(route) -> str:
     return f"{route.name} ({route.hostapi_name}) ch {left} {right}"
 
 
+def cue_source_label(mix, focused):
+    """Name the taps that actually make up the configured headphone mix."""
+    if mix == 1:
+        return "master mix"
+    focused = f"{focused} (post-EQ, pre-fader)"
+    return focused if mix == 0 else f"{focused} + master mix"
+
+
 def format_headphone_cue(health: OutputHealth, focus) -> str:
     """Describe the headphone path using the same sample as the master row."""
     cue = health.cue
@@ -37,11 +45,8 @@ def format_headphone_cue(health: OutputHealth, focus) -> str:
 
     source = "off"
     if cue.armed:
-        if cue.mix == 1:
-            source = "on (master)"
-        else:
-            index, _ = focus.snapshot()
-            source = f"on (track {index + 1})"
+        index, _ = focus.snapshot()
+        source = f"on: {cue_source_label(cue.mix, f'track {index + 1}')}"
     device = format_audio_route(cue.route)
     return f"{device} | {source} | level={cue.level:g} | mix={cue.mix:g}"
 

@@ -99,7 +99,10 @@ class ScreenDashboardTests(unittest.TestCase):
                                  _failure="audio callback stopped making progress; owner stopped",
                                  tracks=[None, track])
         host = cast("VcpiCore", SimpleNamespace(timeline=SimpleNamespace(cached_snapshot=sample),
-                                                engine=engine, outputs=SimpleNamespace(master_route=AudioRoute("Studio USB", "ALSA"), cue=SimpleNamespace(snapshot=CueStatus))))
+                                                engine=engine, outputs=SimpleNamespace(
+                                                    master_route=AudioRoute("Studio USB", "ALSA"),
+                                                    route_is_active=lambda route, *, running: running,
+                                                    cue=SimpleNamespace(snapshot=CueStatus))))
 
         def warning():
             notice = dashboard_state(host, recent_underrun=True).warning
@@ -186,7 +189,10 @@ class ScreenDashboardTests(unittest.TestCase):
         phones = AudioRoute("USB Headphones", "ALSA")
         engine = SimpleNamespace(_closed=False, _health=[1, 0], _failure=None, audio_output_name="Master DAC", tracks=())
         host = cast("VcpiCore", SimpleNamespace(timeline=SimpleNamespace(cached_snapshot=sample),
-                                                engine=engine, outputs=SimpleNamespace(master_route=AudioRoute("Master DAC", "ALSA"), cue=SimpleNamespace(snapshot=lambda: cue))))
+                                                engine=engine, outputs=SimpleNamespace(
+                                                    master_route=AudioRoute("Master DAC", "ALSA"),
+                                                    route_is_active=lambda route, *, running: running,
+                                                    cue=SimpleNamespace(snapshot=lambda: cue))))
         ui = Dashboard((480, 320))
         before = dashboard_state(host)
         self.assertEqual(before.cue_output, _CLOSED_CUE)
@@ -862,6 +868,7 @@ class ScreenDashboardTests(unittest.TestCase):
                                  audio_output_index=3)
         host = cast("VcpiCore", SimpleNamespace(screen_pages=pages, track_focus=focus, engine=engine,
                                                outputs=SimpleNamespace(master_route=AudioRoute("Stage Box", "ALSA"),
+                                                                       route_is_active=lambda route, *, running: running,
                                                                        cue=SimpleNamespace(snapshot=CueStatus)),
                                                channel_map={0: 1},
                                                sequencer=SimpleNamespace(banks=[]),

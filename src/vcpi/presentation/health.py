@@ -49,8 +49,11 @@ class OutputHealth:
 
 def output_health(host) -> OutputHealth:
     stream = stream_health(host.engine)
-    master = host.outputs.master_route if stream.running else None
-    cue = host.outputs.cue.snapshot()
+    outputs = host.outputs
+    master = outputs.master_route
+    if master is not None and not outputs.route_is_active(master, running=stream.running):
+        master = None
+    cue = outputs.cue.snapshot()
     if cue.error:
         state = "failed"
     elif stream.running and cue.route:
@@ -59,8 +62,8 @@ def output_health(host) -> OutputHealth:
         state = "waiting"
     else:
         state = "closed"
-    direct = {index: route for index, route in getattr(host.outputs, "direct_routes", {}).copy().items()
-              if host.outputs.route_is_active(route, running=stream.running)}
+    direct = {index: route for index, route in getattr(outputs, "direct_routes", {}).copy().items()
+              if outputs.route_is_active(route, running=stream.running)}
     return OutputHealth(stream, master, cue, state, direct)
 
 
@@ -75,33 +78,49 @@ def deck_selection_failed(deck: dict) -> bool:
                 and deck.get("requested_track_id") and deck["requested_track_id"] != deck["track_id"])
 
 
-def track_blockers(track, solo, health: OutputHealth, master_gain, *, index, detailed=False):
-    """Yield known blockers in display priority order (errors before warnings)."""
+def track_source_blocker(track, health: OutputHealth, *, detailed=False):
+    """Return the first known blocker common to all taps on a track."""
     if failure := health.stream.failure:
-        yield (f"audio owner failed: {failure}" if detailed else "audio owner failed"), "error"
-    if track is not None and track.worker_failure:
-        yield f"worker failed: {track.worker_failure}", "error"
-    if (track is not None and track.source_type == "deck" and track.deck.get("error")
-            and not deck_selection_failed(track.deck)):
-        yield f"deck error: {track.deck['error']}", "error"
-    direct = index in health.direct
-    if health.master is None and not failure and not direct:
-        yield ("master output closed" if health.stream.running else "audio stopped"), "warning"
+        return (f"audio owner failed: {failure}" if detailed else "audio owner failed"), "error"
     if track is None:
-        yield "empty track", "warning"
-        return
+        return "empty track", "warning"
+    if track.worker_failure:
+        return f"worker failed: {track.worker_failure}", "error"
+    if track.source_type == "deck" and track.deck.get("error") and not deck_selection_failed(track.deck):
+        return f"deck error: {track.deck['error']}", "error"
     if not track.enabled:
-        yield "disabled", "warning"
+        return "disabled", "warning"
     if track.source_type != "deck" and track.plugin is None:
-        yield "no instrument", "warning"
-    if not direct:
-        if track.muted:
-            yield "muted", "warning"
-        if solo is not None and not track.solo:
-            yield (f"solo on track {solo[0]:02d}: {solo[1]}" if detailed else "solo-excluded"), "warning"
-        if track.gain == 0:
-            yield "track gain zero", "warning"
+        return "no instrument", "warning"
     if track.source_type == "deck" and not track.deck.get("play", False):
-        yield "deck paused", "warning"
-    if master_gain == 0 and not direct:
-        yield "master gain zero", "warning"
+        return "deck paused", "warning"
+    return None
+
+
+def master_mix_blocker(track, solo, master_gain, *, detailed=False):
+    """Return the first mixer control preventing this track from reaching the finished master mix."""
+    if track.muted:
+        return "muted"
+    if solo is not None and not track.solo:
+        return f"solo on track {solo[0]:02d}: {solo[1]}" if detailed else "solo-excluded"
+    if track.gain == 0:
+        return "track gain zero"
+    if master_gain == 0:
+        return "master gain zero"
+    return None
+
+
+def track_path_blocker(track, solo, health: OutputHealth, master_gain, *, index):
+    """Describe the direct or master route selected by the focused screen."""
+    source = track_source_blocker(track, health, detailed=True)
+    if source and source[1] == "error":
+        return source
+    if index in health.direct:
+        return source
+    if health.master is None:
+        return ("master output closed" if health.stream.running else "audio stopped"), "warning"
+    if source:
+        return source
+    if reason := master_mix_blocker(track, solo, master_gain, detailed=True):
+        return reason, "warning"
+    return None

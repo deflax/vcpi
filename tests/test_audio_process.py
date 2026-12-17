@@ -142,9 +142,10 @@ class AudioProcessTests(unittest.TestCase):
         for cue, expected, detail in (
             (CueStatus(), "closed", "not opened"),
             (CueStatus(route=route, armed=True, level=0.25, mix=0.5),
-             "USB Phones (ALSA) ch 3 4 | on (track 4) | level=0.25 | mix=0.5", "pre-fader"),
+             "USB Phones (ALSA) ch 3 4 | on: track 4 (post-EQ, pre-fader) + master mix | level=0.25 | mix=0.5",
+             "+ master mix"),
             (CueStatus(route=route, armed=True, level=0.25, mix=1),
-             "USB Phones (ALSA) ch 3 4 | on (master) | level=0.25 | mix=1", "master mix"),
+             "USB Phones (ALSA) ch 3 4 | on: master mix | level=0.25 | mix=1", "master mix"),
             (CueStatus(route=route, level=0.25, mix=0.5),
              "USB Phones (ALSA) ch 3 4 | off | level=0.25 | mix=0.5", "disarmed"),
             (CueStatus(error="cue device disconnected"),
@@ -159,7 +160,7 @@ class AudioProcessTests(unittest.TestCase):
                     line for line in self.command_output("status").splitlines() if "Headphone cue" in line))
                 diagnose = self.command_output("show audio")
                 self.assertIn(detail, diagnose)
-                self.assertRegex(diagnose, r"Output peak\s+\|\s+\d")
+                self.assertRegex(diagnose, r"Primary output peak\s+\|\s+\d")
                 self.assertRegex(diagnose.splitlines()[-1], r"^Problems\s+\|")
 
         self.load_track(0, "First deck")

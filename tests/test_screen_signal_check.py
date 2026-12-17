@@ -24,6 +24,7 @@ class SignalCheckTests(unittest.TestCase):
                                       audio_output_name="Stage Box", audio_output_index=3)
         self.host = SimpleNamespace(engine=self.engine, track_focus=TrackFocus(),
                                     outputs=SimpleNamespace(master_route=AudioRoute("Stage Box", "ALSA"),
+                                                            route_is_active=lambda route, *, running: running,
                                                             cue=SimpleNamespace(snapshot=CueStatus)),
                                     channel_map={}, sequencer=SimpleNamespace(banks=[]),
                                     midi=SimpleNamespace(inputs=[], beatstep=SimpleNamespace(input_port_name=None)))

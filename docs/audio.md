@@ -155,9 +155,9 @@ state, worker failure, missing blocks, and:
   accepted the note or produced sound.
 - **Track audio peak:** highest absolute rendered sample after track inserts,
   before mixer gain/mute/solo.
-- **Output peak:** highest absolute final sample submitted to the output
-  callback's device buffer, after mixing, master FX/gain, clipping, and failure
-  silencing. This does not measure what the physical speakers play.
+- **Primary output peak:** highest absolute final sample submitted to the primary
+  device's callback buffer. It includes the output pairs on that device, not
+  outputs on separate devices. It does not measure what the speakers play.
 
 Long worker errors are shortened in status and diagnostics, preserving both
 the opening context and the final cause.

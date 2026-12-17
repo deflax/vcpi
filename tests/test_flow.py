@@ -11,6 +11,7 @@ from unittest.mock import Mock, PropertyMock, patch
 from rich.console import Console
 
 from vcpi.audio.cue import CueStatus
+from vcpi.audio.outputs import OutputRouting
 from vcpi.audio.routes import AudioRoute
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.commands.cli import HostCLI
@@ -70,7 +71,8 @@ class FlowTests(unittest.TestCase):
             sequencer=SimpleNamespace(banks=[SequenceBank([60], linked_track=15)] + [None]*15,
                                       _running=True),
             link=LinkSync(),
-            outputs=SimpleNamespace(master_route=AudioRoute("Output", "ALSA"), cue=SimpleNamespace(snapshot=CueStatus)),
+            outputs=SimpleNamespace(master_route=AudioRoute("Output", "ALSA"), cue=SimpleNamespace(snapshot=CueStatus),
+                                    route_is_active=lambda route, *, running: running),
         )
         self.host.timeline = MusicalTimeline(self.host.link)
         self.host.track_focus = TrackFocus()
@@ -185,7 +187,7 @@ class FlowTests(unittest.TestCase):
                     self.assertEqual(re.findall(heading, text), expected)
                     _, midi, source, *rest = re.split(heading, text)
                     general = rest[-1]
-                    self.assertIn("Output", general)
+                    self.assertIn("Master output", general)
                     self.assertNotIn("MIDI channels", general)
                     self.assertIn("MIDI channels", midi)
                     if source_type is not None:
@@ -221,7 +223,7 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(overview["cell_states"][0][-1], "error")
         text = render_flow_snapshot({"title": "Cached", "sections": [overview]}, "overview")
         self.assertIn("worker failed", text)
-        self.assertIn("blocked track", text)
+        self.assertRegex(text, r"\b1 blocked track\b")
 
     def test_deck_view_includes_operational_state_and_grid_diagnostics(self):
         self.track.source_type = "deck"
@@ -237,7 +239,7 @@ class FlowTests(unittest.TestCase):
             "tracks": [{"id": "opening", "title": "Opening title", "path": "/music/opening.wav"}],
         }
         by_label = {row[0]: row for row in self.rows("track1")}
-        self.assertIn("deck paused", self.track_state())
+        self.assertEqual(by_label["Deck transport"][1], "paused")
         self.assertEqual(by_label["Grid BPM"][1:], ["123.5 BPM", "source grid: x1/2"])
         self.assertIn("loading", by_label["Deck transport"][2])
         self.assertEqual(by_label["Deck loop"][1:], ["resize queued", "1/2 bars active; 1/8 selected"])
@@ -442,46 +444,107 @@ class FlowTests(unittest.TestCase):
         self.assertIn("audio owner failed", self.track_state())
         self.assertEqual(self.section("track1")["cell_states"][0][-1], "error")
 
-    def test_cue_only_clock_does_not_make_the_master_or_track_path_healthy(self):
+    def test_track_output_separates_direct_hardware_from_the_master_mix(self):
+        outputs = self.host.outputs
+        route = AudioRoute("Mixer USB", "ALSA", (3, 4))
+        outputs.direct_preferences = {}
+        outputs.direct_routes = {}
+        outputs.direct_errors = {}
+        outputs.route_is_active = lambda route, *, running: running
+
+        def output_rows():
+            return {row[0]: row[1:] for row in self.rows("track1")
+                    if row[0] in {"Direct output", "Master output"}}
+
+        master = ["Output (ALSA) ch 1 2", "via track mixer and master bus"]
+        direct = ["Mixer USB (ALSA) ch 3 4", "active; post-insert, pre-EQ/fader"]
+        self.assertEqual(output_rows(), {"Master output": master})
+        outputs.direct_preferences[0] = route
+        outputs.direct_routes[0] = route
+        self.assertEqual(output_rows(), {"Direct output": direct, "Master output": master})
+        outputs.master_route = None
+        self.assertEqual(output_rows(), {"Direct output": direct, "Master output": ["closed", "internal mix only"]})
+        # A saved route does not count as active when the audio stream stops.
+        self.engine._health[0] = 0
+        self.assertEqual(output_rows(), {"Direct output": [direct[0], "waiting"],
+                                        "Master output": ["closed", "audio stopped"]})
+        self.engine._health[0] = 1
+        outputs.direct_routes.clear()
+        outputs.direct_errors[0] = "device disconnected"
+        self.assertEqual(output_rows(), {"Direct output": [direct[0], "waiting: device disconnected"],
+                                        "Master output": ["closed", "internal mix only"]})
+
+    def test_cue_only_reports_eligible_track_without_master_hardware(self):
         self.host.outputs.master_route = None
+        self.track.muted = True
         self.host.outputs.cue.snapshot = lambda: CueStatus(route=AudioRoute("Phones", "ALSA"), armed=True)
         section = self.section("audio")
         states = {row[0]: (row[1:], tokens[-1])
                   for row, tokens in zip(section["rows"], section["cell_states"])}
         self.assertEqual(states["Master output"], (["closed", "stopped"], "warning"))
         self.assertEqual(states["Headphone cue"][1], "healthy")
-        self.assertIn("master output closed", self.track_state())
+        self.assertEqual(self.track_state(), "eligible")
+        rows = {row[0]: row[1:] for row in self.rows("track1")}
+        self.assertEqual(rows["Headphone cue"], ["Phones (ALSA) ch 1 2", "eligible via focused track"])
+        overview = {row[0]: row[-1] for row in self.rows("overview")}
+        self.assertEqual(overview["Track 1"], "eligible: cue")
+        self.assertEqual(overview["Problems"], "-")
+
+    def test_failed_secondary_master_is_not_active_while_direct_runs(self):
+        outputs = OutputRouting(self.engine, self.host.track_focus)
+        self.host.outputs = outputs
+        mixer = AudioRoute("Mixer USB", "ALSA", (3, 4))
+        master = AudioRoute("Main DAC", "ALSA")
+        outputs.master_route = outputs.master_preference = master
+        outputs._primary = (mixer.endpoint,)
+        outputs.direct_routes[0] = outputs.direct_preferences[0] = mixer
+        sink = SimpleNamespace(error=None)
+        outputs._secondary[master.hostapi_name, master.name] = sink
+        rows = {row[0]: row[1:] for row in self.rows("overview")}
+        self.assertEqual(rows["Track 1"][-1], "eligible: master/direct")
+        self.assertEqual(rows["Master output"][0], "Main DAC (ALSA) ch 1 2")
+        sink.error = "device disconnected"
+        rows = {row[0]: row[1:] for row in self.rows("overview")}
+        self.assertEqual(rows["Track 1"][-1], "eligible: direct")
+        self.assertEqual(rows["Master output"][0], "closed")
+        rows = {row[0]: row[1:] for row in self.rows("master")}
+        self.assertEqual(rows["Master output"][0], "closed")
+        self.assertTrue(rows["Chain"][-1].endswith("-> master mix"))
 
     def test_headphone_cue_failure_does_not_mark_master_failed(self):
         self.track.muted = True
         self.host.outputs.cue.snapshot = lambda: CueStatus(route=AudioRoute("K2", "ALSA"), armed=True)
         cue = next(row for row in self.rows("audio") if row[0] == "Headphone cue")
-        self.assertIn("Track 1: Lead; pre-fader; level 0.1", cue[-1])
-        self.assertNotIn("silent", cue[-1])
+        self.assertIn("Track 1: Lead (post-EQ, pre-fader); level 0.1", cue[-1])
+        self.assertNotIn("no eligible track input", cue[-1])
         self.host.outputs.cue.snapshot = lambda: CueStatus(error="cue output disconnected")
         rows = {row[0]: row[1:] for row in self.rows("audio")}
         self.assertEqual(rows["Headphone cue"][-1], "cue output disconnected")
         self.assertEqual(rows["Master output"][-1], "running")
 
-    def test_headphone_cue_warns_only_when_neither_tap_can_contribute(self):
+    def test_headphone_cue_handles_each_tap_and_zero_level(self):
         self.track.muted = True
-        self.track.gain = 0
         self.engine.tracks[1] = InstrumentTrack("Solo", "", PluginSnapshot(3), solo=True, source_type="vcv")
-        for enabled, master_gain, mix, silent in (
-            (False, 1, 0, True), (True, 0, 1, True), (False, 0, 0.5, True),
-            (False, 1, 0.5, False), (True, 0, 0.5, False), (True, 0, 0, False),
+        for enabled, master_gain, mix, level, has_input in (
+            (False, 1, 0, 0.1, False), (True, 0, 1, 0.1, False),
+            (False, 0, 0.5, 0.1, False), (False, 1, 0.5, 0.1, True),
+            (True, 0, 0.5, 0.1, True), (True, 1, 0, 0.1, True),
+            (True, 1, 1, 0, False),
         ):
-            with self.subTest(enabled=enabled, master_gain=master_gain, mix=mix):
+            with self.subTest(enabled=enabled, master_gain=master_gain, mix=mix, level=level):
                 self.track.enabled = enabled
                 self.engine.master_gain = master_gain
-                cue = CueStatus(route=AudioRoute("Phones", "ALSA"), armed=True, mix=mix)
+                cue = CueStatus(route=AudioRoute("Phones", "ALSA"), armed=True, mix=mix, level=level)
                 self.host.outputs.cue.snapshot = lambda: cue
                 section = self.section("audio")
                 state, token = next((row[-1], tokens[-1])
                                     for row, tokens in zip(section["rows"], section["cell_states"])
                                     if row[0] == "Headphone cue")
-                self.assertEqual("silent" in state, silent)
-                self.assertEqual(token, "warning" if silent else "healthy")
+                self.assertEqual("post-EQ, pre-fader" in state, mix < 1)
+                self.assertEqual("master mix" in state, mix > 0)
+                self.assertEqual("no eligible track input" in state, level > 0 and not has_input)
+                self.assertEqual("level zero" in state, level == 0)
+                self.assertEqual(token, "healthy" if has_input else "warning")
 
     def test_mapping_targets_survive_muting_and_controller_disconnect(self):
         self.track.muted = True
@@ -626,7 +689,7 @@ class FlowTests(unittest.TestCase):
     def test_track_view_includes_metadata_and_worker_diagnostics(self):
         rows = self.rows("track1")
         labels = {row[0] for row in rows}
-        self.assertTrue({"State", "Chain", "MIDI channels", "Sequencer banks", "Mixer", "Output"} <= labels)
+        self.assertTrue({"State", "Chain", "MIDI channels", "Sequencer banks", "Mixer", "Master output"} <= labels)
         self.assertTrue({"Worker", "Worker buffering"} <= labels)
         self.assertNotIn("Source path", labels)
         self.assert_plugin_metadata(rows, self.track.plugin, (4, 3, 1, 2))
@@ -668,7 +731,7 @@ class FlowTests(unittest.TestCase):
 
     def test_audio_is_output_configuration_not_repeated_track_chains(self):
         rows = self.rows("audio")
-        self.assertTrue({"Master output", "Backend", "Stream", "Problems", "Scope"} <= {row[0] for row in rows})
+        self.assertTrue({"Master output", "Backend", "Primary stream", "Problems", "Scope"} <= {row[0] for row in rows})
         self.assertFalse(any(row[0].startswith("Track ") for row in rows))
         self.assertNotIn(self.track.plugin.name, str(rows))
 

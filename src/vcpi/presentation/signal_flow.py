@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from pathlib import Path
 from textwrap import wrap
+from typing import NamedTuple
 
 from vcpi.controllers.akai_midimix import midimix_bindings
 from vcpi.controllers.beatstep_pro import PROFILE_NOTE, SEQUENCE_TRACKS
@@ -16,10 +17,12 @@ from vcpi.deck_bank import (
     DECK_GRID_LABELS, DECK_LOOP_BARS_BY_LABEL, current_song_label, deck_loop_bars_label, playlist_by_bpm,
 )
 from vcpi.models import NUM_TRACKS
-from vcpi.presentation.health import deck_selection_failed, first_solo, output_health, track_blockers
+from vcpi.presentation.health import (
+    deck_selection_failed, first_solo, master_mix_blocker, output_health, track_source_blocker,
+)
 from vcpi.presentation.plugin_info import plugin_metadata_rows
 from vcpi.presentation.show_request import select_flow_sections
-from vcpi.presentation.status import format_audio_route, format_realtime
+from vcpi.presentation.status import cue_source_label, format_audio_route, format_realtime
 from vcpi.presentation.terminal_text import terminal_literal
 from vcpi.sequencer import NUM_SEQ_BANKS, midi_to_note_name
 
@@ -84,13 +87,39 @@ def effect_chain(effects) -> str:
     return " -> ".join(map(plugin_name, effects)) or "no FX"
 
 
-def _track_status(track, solo, health, master_gain, index) -> tuple[str, str]:
+class _TrackFlow(NamedTuple):
+    state: tuple[str, str]
+    mix_blocker: str | None = None
+    direct: bool = False
+    master: bool = False
+    cue_tap: str = ""
+
+
+def _track_flow(track, solo, health, master_gain, index, focus) -> _TrackFlow:
     if track is None:
-        return "empty", "neutral"
-    blocked = list(track_blockers(track, solo, health, master_gain, index=index))
-    if blocked:
-        return "; ".join(reason for reason, _ in blocked), blocked[0][1]
-    return "eligible", "healthy"
+        return _TrackFlow(("empty", "neutral"))
+    if blocker := track_source_blocker(track, health):
+        return _TrackFlow(blocker)
+    if not health.stream.running:
+        return _TrackFlow(("audio stopped", "warning"))
+    mix_blocker = master_mix_blocker(track, solo, master_gain)
+    direct = index in health.direct
+    master = health.master is not None and mix_blocker is None
+    cue_tap = ""
+    if health.cue_state == "on" and health.cue.level > 0:
+        focused_tap = index == focus and health.cue.mix < 1
+        master_tap = health.cue.mix > 0 and mix_blocker is None
+        if focused_tap:
+            cue_tap = "focused track + master mix" if master_tap else "focused track"
+        elif master_tap:
+            cue_tap = "master mix"
+    if direct or master or cue_tap:
+        state = "eligible", "healthy"
+    elif mix_blocker and (health.master or (health.cue_state == "on" and health.cue.mix > 0)):
+        state = mix_blocker, "warning"
+    else:
+        state = "no active output path", "warning"
+    return _TrackFlow(state, mix_blocker, direct, master, cue_tap)
 
 
 def _pattern(bank) -> str:
@@ -153,7 +182,7 @@ def build_audio_snapshot(host) -> dict:
         ("Render errors", output["render_errors"]),
         ("Underruns", output["underruns"]),
         ("Deadline misses", output["deadline_misses"]),
-        ("Output peak", _value(output["output_peak"])),
+        ("Primary output peak", _value(output["output_peak"])),
     ]
     if output.get("input_channels"):
         rows.insert(3, ("Primary input channels", output["input_channels"]))
@@ -161,9 +190,9 @@ def build_audio_snapshot(host) -> dict:
         rows.append(("Tracks", "No loaded tracks."))
     live = _section("audiolive", "Live audio diagnostics", columns, rows, parent="audio")
     live["description"] = (
-        "Peaks are absolute-sample high-water marks, not current levels. Output peak is measured "
-        "at the final device samples since audio-owner creation; track peaks are measured before "
-        "mixer gain, mute and solo since each track was created."
+        "Peaks are absolute-sample high-water marks, not current levels. Primary output peak covers "
+        "only the primary device's final samples since audio-owner creation, not separate outputs. "
+        "Track peaks are measured before mixer gain, mute and solo since each track was created."
     )
     for track in diagnosis["tracks"]:
         index = track["index"]
@@ -193,8 +222,10 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
     health = output_health(host)
     running, failure = health.stream.running, health.stream.failure
     solo = first_solo(tracks)
-    statuses = [_track_status(track, solo, health, master_gain, index)
-                for index, track in enumerate(tracks)]
+    focus, _ = host.track_focus.snapshot()
+    track_flows = [_track_flow(track, solo, health, master_gain, index, focus)
+                   for index, track in enumerate(tracks)]
+    statuses = [flow.state for flow in track_flows]
     inputs = [ctrl.port_name for ctrl in host.midi.inputs]
     open_names = [name for name in inputs if name]
     midimix_input = host.midi.midimix.input_port_name
@@ -204,7 +235,7 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
     xonek2_output = xonek2.output_port_name
     bindings = {
         "midimix": midimix_bindings(engine, midimix_input, midimix_output,
-                                   host.track_focus.snapshot()[0], host.midi.midimix.bank_offset),
+                                   focus, host.midi.midimix.bank_offset),
         "beatstep": beatstep_bindings,
         "xonek2": xonek2_bindings,
     }
@@ -244,26 +275,33 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
             gain_values[stage] = _value(track.gain)
             if track.source_type == "deck" and deck_selection_failed(track.deck):
                 problem_parts.append(f"{stage}: deck selection failed")
-        overview.append([stage, source, "; ".join(route) or "-", statuses[index][0]])
-        overview_states.append(statuses[index][1])
+        flow = track_flows[index]
+        state, token = flow.state
+        paths = [name for name, eligible in (("master", flow.master), ("direct", flow.direct),
+                                             ("cue", flow.cue_tap)) if eligible]
+        if paths:
+            state = "eligible: " + "/".join(paths)
+        overview.append([stage, source, "; ".join(route) or "-", state])
+        overview_states.append(token)
     connected = [_CONTROLLER_NAMES[key] for key, port in ports.items() if port]
-    problems = sum(state in {"warning", "error"} for _, state in statuses)
+    problems = sum(track is not None and token in {"warning", "error"}
+                   for track, (_, token) in zip(tracks, statuses))
     if failure:
         problem_parts.append("audio owner failed")
-    elif health.master is None:
-        problem_parts.append("master output stopped")
+    elif not running:
+        problem_parts.append("audio stopped")
     if master_gain == 0:
         problem_parts.append("master gain zero")
     if problems:
         problem_parts.append(f"{problems} blocked track{'s' if problems != 1 else ''}")
     overview.extend([
-        ["Master", master_chain, f"gain {gain_values['Master']}", "gain zero" if master_gain == 0 else master_state],
+        ["Master", master_chain, f"gain {gain_values['Master']}", "gain zero" if master_gain == 0 else audio_state],
         ["Master output", output, f"{engine.sample_rate} Hz", master_state],
         ["Controls", ", ".join(connected) or "none connected", f"{len(open_names)} MIDI inputs", "connected" if connected else "-"],
         ["Clock", clock, "sequencer", "running" if sequencer_running else "stopped"],
         ["Problems", "; ".join(problem_parts) or "none cached", "", "see track/audio" if problem_parts else "-"],
     ])
-    overview_states.extend(["warning" if master_gain == 0 else master_token, master_token,
+    overview_states.extend(["warning" if master_gain == 0 else audio_token, master_token,
                             "healthy" if connected else "neutral",
                             None,
                             "error" if failure else "warning" if problem_parts else "neutral"])
@@ -369,7 +407,8 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
         sections.append(section)
 
     audio_rows = [["Backend", backend, "cached configuration"],
-                  ["Master", f"{master_chain} -> gain {_value(master_gain)}", "gain zero" if master_gain == 0 else "track sum -> output"]]
+                  ["Master mix", f"track sum -> {master_chain} -> gain {_value(master_gain)}",
+                   "gain zero" if master_gain == 0 else "internal bus; before hardware routing"]]
     audio_states = [None, "warning" if master_gain == 0 else None]
     cue = health.cue
     cue_device = format_audio_route(cue.route or cue.preferred_route)
@@ -382,27 +421,29 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
     elif health.cue_state == "off":
         cue_state, cue_token = "disarmed", "neutral"
     else:
-        focus_available = False
-        if cue.mix == 1:
-            source = "master mix"
-        else:
-            focus, _ = host.track_focus.snapshot()
-            focused = tracks[focus]
-            focus_available = focused is not None and focused.enabled and not focused.worker_failure
-            source = f"{_target(tracks, focus)}; pre-fader"
+        source = cue_source_label(cue.mix, _target(tracks, focus))
         cue_state = f"{source}; level {_value(cue.level)}; mix {_value(cue.mix)}"
         cue_token = "healthy"
-        master_available = cue.mix > 0 and master_gain != 0
-        if cue.level == 0 or not (focus_available or master_available):
-            cue_state += "; silent"
+        if cue.level == 0:
+            cue_state += "; level zero"
+            cue_token = "warning"
+        elif not any(flow.cue_tap for flow in track_flows):
+            cue_state += "; no eligible track input"
             cue_token = "warning"
     preferences = getattr(host.outputs, "direct_preferences", {}).copy()
     errors = getattr(host.outputs, "direct_errors", {})
-    for index, preference in sorted(preferences.items()):
+    direct_outputs = {}
+    for index in sorted(preferences.keys() | health.direct.keys()):
         route = health.direct.get(index)
-        audio_rows.append([f"Track {index + 1} direct", format_audio_route(route or preference),
-                           "active; pre-EQ / fader" if route else errors.get(index, "waiting")])
-        audio_states.append("healthy" if route else "warning")
+        destination = format_audio_route(route or preferences[index])
+        if route:
+            state, token = "active; post-insert, pre-EQ/fader", "healthy"
+        else:
+            error = errors.get(index)
+            state, token = f"waiting: {error}" if error else "waiting", "warning"
+        direct_outputs[index] = (destination, state, token)
+        audio_rows.append([f"Track {index + 1} direct", destination, state])
+        audio_states.append(token)
     input_preferences = getattr(host.outputs, "input_preferences", {}).copy()
     for index, preference in sorted(input_preferences.items()):
         state = host.outputs.input_status(index, running=running)
@@ -410,9 +451,9 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
         audio_states.append("healthy" if state == "feeding source plugin" else "warning")
     audio_rows.append(["Scope", "cached owner health", "no live meters"])
     audio_states.append(None)
-    mode = "full duplex" if getattr(engine, "input_channels", 0) else "output only"
+    mode = "full duplex" if getattr(engine, "input_channels", 0) else "playback only"
     audio_rows.extend([
-        ["Stream", stream, f"{audio_state}; {mode}"],
+        ["Primary stream", stream, f"{audio_state}; {mode}"],
         ["Master output", output, master_state],
         ["Headphone cue", cue_device, cue_state],
         ["Problems", failure or ("audio stopped" if not running else "none cached"), audio_state],
@@ -420,6 +461,8 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
     audio_states.extend([audio_token, master_token, cue_token, audio_token])
     sections.append(_section("audio", "Audio output", ["Field", "Value", "State"], audio_rows, states=audio_states))
 
+    master_path = ("via track mixer and master bus" if health.master else
+                   "audio owner failed" if failure else "internal mix only" if running else "audio stopped")
     track_columns = ["Field / control", "Value / target", "State / route"]
     for index, track in enumerate(tracks):
         section_id = f"track{index + 1}"
@@ -430,15 +473,34 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
             rows.append([label, value, note])
             states.append(state)
 
-        track_row("State", statuses[index][0], "cached eligibility, not signal level", statuses[index][1])
-        track_row("Chain", _chain(track), "-> track mixer -> master")
+        flow = track_flows[index]
+        state, token = flow.state
+        track_row("State", state, "cached eligibility, not signal level", token)
+        track_row("Chain", _chain(track))
         if track is not None:
             track_row("Mixer", f"gain {_value(track.gain)}; mute {_value(track.muted)}; solo {_value(track.solo)}",
                       f"enabled {_value(track.enabled)}")
             track_row("Worker", f"PID {track.worker_pid if track.worker_pid is not None else 'none'}",
                       f"failure: {track.worker_failure or 'none'}; missed blocks: {track.worker_misses}")
             track_row("Worker buffering", f"{track.buffering_samples} samples")
-        track_row("Output", "master sum -> master FX -> master gain -> output")
+        if index in direct_outputs:
+            device, state, token = direct_outputs[index]
+            if token == "healthy" and track is not None and not flow.direct:
+                state, token = f"{state}; source blocked", flow.state[1]
+            track_row("Direct output", device, state, token)
+        track_master_path, track_master_token = master_path, master_token
+        if health.master and track is not None and not flow.master:
+            track_master_path = flow.mix_blocker or "source blocked"
+            track_master_token = flow.state[1] if flow.state[1] != "healthy" else "warning"
+        track_row("Master output", output, track_master_path, track_master_token)
+        if (cue.route or cue.preferred_route or cue.error) and (index == focus or cue.mix > 0):
+            if health.cue_state != "on":
+                track_row("Headphone cue", cue_device, cue_state, cue_token)
+            elif flow.cue_tap:
+                track_row("Headphone cue", cue_device, f"eligible via {flow.cue_tap}", "healthy")
+            elif track is not None:
+                detail = "level zero" if cue.level == 0 else "no eligible contribution from this track"
+                track_row("Headphone cue", cue_device, detail, "warning")
         sections.append(_section(section_id, f"{title} — General", track_columns, rows, states=states))
 
         rows, states = [], []
@@ -560,15 +622,15 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
             for effect_index, effect in enumerate(track.effects, 1):
                 sections.append(_effect_section(f"{section_id}fx{effect_index}", f"Track {index + 1} FX {effect_index}", effect))
 
-    master_rows = [["Input", "sum of eligible track outputs", "after track gain / mute / solo"],
-                   ["Chain", master_chain, "-> master gain -> output"],
+    master_rows = [["Input", "sum of eligible tracks", "after track EQ, fader, mute and solo"],
+                   ["Chain", master_chain, "-> master gain -> master mix"],
                    ["Master gain", _value(master_gain), "gain zero" if master_gain == 0 else "range 0 .. 1"],
-                   ["Output", output, master_state]]
+                   ["Master output", output, master_state]]
     master_states = [None, None, "warning" if master_gain == 0 else "healthy", master_token]
     for (control, message, target, value, state), token in master_bindings:
         master_rows.append([control, f"{target}: {value}", f"{message}; {state}"])
         master_states.append(token)
-    master_rows.append(["Stream", stream, backend])
+    master_rows.append(["Primary stream", stream, backend])
     master_states.append(None)
     sections.append(_section("master", "Master bus", ["Field", "Value", "State / route"], master_rows, states=master_states))
     for index, effect in enumerate(master_effects, 1):
