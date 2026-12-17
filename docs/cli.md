@@ -245,7 +245,7 @@ Inspection is read-only; parameters belong to `get`, not another parameter dump.
 | `show midi beatstep` | BeatStep Pro input, fixed note routes, focus selectors, focused rotaries, performance pads and inactive slots |
 | `show midi xonek2` | Xone:K2 red-layer controls, focused deck and staged song, and LED output |
 | `show audio` | Audio diagnostics first, followed by routing and stream status, ending with master output, headphone cue, and problems |
-| `show 1` … `show 16` | MIDI routes and controller bindings, then source details (deck and playlist, or patch path and plugin metadata), then General track details (chain, mixer, worker, output) |
+| `show 1` … `show 16` | MIDI routes and controller bindings, source details, a separate BPM-sorted playlist table for decks, then General track details (chain, mixer, worker, output) |
 | `show <track> playlist` | Full titles, song IDs and source paths for a deck playlist |
 | `show <track> fx <index>` | Selected track effect and its plugin metadata |
 | `show master` | Master chain, gain, control, output and stream format |

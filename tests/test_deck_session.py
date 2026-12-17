@@ -132,7 +132,7 @@ class DeckSessionTests(unittest.TestCase):
             with self.subTest(stage="saved", command=command):
                 self.assertIn("DJ - Cut", output)
                 if command == "show 1":
-                    self.assertRegex(output, r"Playlist 1 \(current\)\s*\|\s*DJ - Cut")
+                    self.assertRegex(output, r"1 \(current\)\s*\|\s*DJ - Cut")
 
         host.load_deck(0, str(self.root / "second.wav"), sync_filter=False)
         for command, output in commands():

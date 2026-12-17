@@ -117,8 +117,9 @@ set 1 index 2
 save live-set
 ```
 
-`show 1` lists playlist titles, paths, 1-based indexes and source grid BPMs,
-marking the current entry and any different requested selection.
+`show 1` lists playlist titles, folders, 1-based slots and source grid BPMs in
+a separate table, marking the current entry and any different requested
+selection. Use `show 1 playlist` for full source paths.
 To change the songs, replace the whole playlist with `track 1 deck <path>`.
 Use `track 1 clear` to remove the whole deck.
 
@@ -163,7 +164,7 @@ and `set <track> nudge 0`. Sync and manual speed changes still change pitch.
 | Command | Behaviour |
 |---|---|
 | `get 1` | Deck controls (including seek position), followed by mixer controls including `.focus` |
-| `show 1` | Cached deck transport and grid diagnostics, requested versus applied selection, and ordered playlist with paths and source grid BPMs |
+| `show 1` | Cached deck transport and grid diagnostics, requested versus applied selection, and a BPM-sorted playlist table |
 | `track 1 deck reanalyze` | Pause at the current position, discard this song's cached grid and run detection again |
 | `track 1 deck sort bpm` | Renumber playlist slots by source grid BPM, slowest first, without changing the current song |
 | `set 1 index 2` | Request playlist entry 2 on mixer track 1; acknowledgement means accepted, not loaded |
@@ -340,9 +341,9 @@ Both playlist views sort by source grid BPM,
 slowest first. Songs with the same BPM keep their playlist order, and songs
 without a usable BPM appear last. Each row shows its playlist slot for
 `set <track> index <n>`; displaying the list does not renumber it.
-The compact view shows the last directory in each source path once per consecutive run. If an
-`Artist - Album` folder name repeats at the start of a title, the row shows
-`Artist - Song`.
+The compact table shows one song per entry, with its source folder in the
+Folder column. If an `Artist - Album` folder name repeats at the start of a
+title, the row shows `Artist - Song`.
 `(current)` marks the applied entry, even while another entry is `(requested)`.
 Playlist entries show `pending analysis`, `analyzing` or `unavailable` until a
 reliable BPM is known; unreadable or beatless entries never display 0 BPM.

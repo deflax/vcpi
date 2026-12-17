@@ -162,7 +162,7 @@ class FlowTests(unittest.TestCase):
         console = Console(width=120)
         output = io.StringIO()
         cli = HostCLI(self.host, stdout=output, owns_host=False)
-        heading = r"Track \d+ — (?:General|MIDI|Deck details|Patch details|Source details)"
+        heading = r"Track \d+ — (?:General|MIDI|Deck details|Patch details|Source details|Playlist)"
         for number, source_type, source_heading, detail in (
                 (1, "deck", "Deck details", "Opening"),
                 (1, "vcv", "Patch details", "Sound controls"),
@@ -176,10 +176,15 @@ class FlowTests(unittest.TestCase):
                 cli.onecmd(f"show {number}")
                 with console.capture() as capture:
                     flow_display.display_flow(console, build_flow_snapshot(self.host), f"track{number}")
-                expected = [f"Track {number} — {label}" for label in ("MIDI", source_heading, "General")]
+                labels = ["MIDI", source_heading]
+                if source_type == "deck":
+                    labels.append("Playlist")
+                labels.append("General")
+                expected = [f"Track {number} — {label}" for label in labels]
                 for text in (output.getvalue(), capture.get()):
                     self.assertEqual(re.findall(heading, text), expected)
-                    _, midi, source, general = re.split(heading, text)
+                    _, midi, source, *rest = re.split(heading, text)
+                    general = rest[-1]
                     self.assertIn("Output", general)
                     self.assertNotIn("MIDI channels", general)
                     self.assertIn("MIDI channels", midi)
@@ -187,7 +192,11 @@ class FlowTests(unittest.TestCase):
                         self.assertIn("Bank 1", midi)
                         self.assertIn("MIDI Mix:", midi)
                     self.assertNotIn(detail, midi)
-                    self.assertIn(detail, source)
+                    if source_type == "deck":
+                        self.assertIn(detail, rest[0])
+                        self.assertNotIn(detail, source)
+                    else:
+                        self.assertIn(detail, source)
                     self.assertNotIn("MIDI channels", source)
                     self.assertNotIn(f"Track {number} FX 1", text)
                     self.assertNotIn(f"Track {number} Playlist", text)
@@ -237,8 +246,7 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(by_label["Deck error"][1], "Could not load next song")
         self.assertEqual(by_label["Deck track_id"][1], "opening")
         self.assertEqual(by_label["Deck requested_track_id"][1], "next")
-        self.assertEqual(by_label["Playlist 1 (current)"][1], "Opening title")
-        self.assertEqual(by_label["Playlist 1 (current)"][2], "123.5 BPM")
+        self.assertEqual(self.rows("track1songs"), [["1 (current)", "Opening title", "123.5", "music"]])
         for field, expected in (("beat_offset", "0.125"), ("beat_confidence", "0.9"),
                                 ("playback_speed", "1.02"), ("beat_phase_error", "-0.01")):
             self.assertEqual(by_label[f"Deck {field}"][1], expected)
@@ -327,7 +335,7 @@ class FlowTests(unittest.TestCase):
         self.assertNotIn("session:previous", text)
         self.assertNotIn("Source path", text)
         self.assertIn("125 BPM", text)
-        self.assertRegex(text, r"Playlist folder\s*\|\s*music")
+        self.assertRegex(text, r"1 \(current\)\s*\|\s*opening\.wav\s*\|\s*125\s*\|\s*music")
         self.assertNotIn("/music/opening.wav", text)
         self.assertIn("second", text)
         output.seek(0)
@@ -361,14 +369,13 @@ class FlowTests(unittest.TestCase):
         }
         routes = {row[0]: row[1] for row in self.rows("midi")}
         self.assertEqual(routes["MIDI channel 1"], "Track 1: DJ - Playing")
-        rows = [row for row in self.rows("track1") if re.match(r"Playlist \d", row[0])]
-        self.assertEqual(rows, [
-            ["Playlist 3", "Slow", "83 BPM"],
-            ["Playlist 6", "Same Tempo", "83 BPM"],
-            ["Playlist 1 (current)", "DJ - Playing", "166 BPM"],
-            ["Playlist 2 (requested)", "DJ - Next", "analyzing"],
-            ["Playlist 4", "Silent", "unavailable; excluded"],
-            ["Playlist 5", "Waiting", "pending analysis"],
+        self.assertEqual(self.rows("track1songs"), [
+            ["3", "Slow", "83", "music"],
+            ["6", "Same Tempo", "83", "music"],
+            ["1 (current)", "DJ - Playing", "166", "music"],
+            ["2 (requested)", "DJ - Next", "analyzing", "music"],
+            ["4", "Silent", "unavailable; excluded", "music"],
+            ["5", "Waiting", "pending analysis", "music"],
         ])
         self.assertEqual([row[0] for row in self.rows("track1playlist")],
                          ["3", "6", "1 (current)", "2 (requested)", "4", "5"])
@@ -377,39 +384,41 @@ class FlowTests(unittest.TestCase):
                                track_title="Next", state="ready", bpm=174,
                                analyzing_track_id="")
         self.track.deck["song_bpms"]["next"] = 174
-        rows = [row for row in self.rows("track1") if re.match(r"Playlist \d", row[0])]
-        self.assertEqual(rows[2][0], "Playlist 1")
-        self.assertEqual(rows[3], ["Playlist 2 (current)", "DJ - Next", "174 BPM"])
+        rows = self.rows("track1songs")
+        self.assertEqual(rows[2][0], "1")
+        self.assertEqual(rows[3], ["2 (current)", "DJ - Next", "174", "music"])
         routes = {row[0]: row[1] for row in self.rows("midi")}
         self.assertEqual(routes["MIDI channel 1"], "Track 1: DJ - Next")
         self.track.deck["sync_filter"] = False
         rows = {row[0]: row for row in self.rows("track1")}
         self.assertEqual(rows["Deck selection filter"][1], "off")
-        self.assertEqual(rows["Playlist 4"][2], "unavailable")
+        self.assertEqual(self.rows("track1songs")[4][2], "unavailable")
 
     def test_playlist_keeps_artist_and_order_across_source_folders(self):
         self.track.source_type = "deck"
-        self.track.deck = {"tracks": [
-            {"id": "a", "title": "DJ Koncept - Pacific Perception LP - 01 Black Ice",
-             "path": "/music/DJ Koncept - Pacific Perception LP/black-ice.flac"},
-            {"id": "b", "title": "DJ Koncept - Pacific Perception LP - 02 Inspiration",
-             "path": "/music/DJ Koncept - Pacific Perception LP/inspiration.flac"},
-            {"id": "c", "title": "DJ Mix - Separate Title", "path": "/music/Singles/mix.flac"},
-            {"id": "d", "title": "DJ Koncept - Pacific Perception LP - 03 Sunray",
-             "path": "/music/DJ Koncept - Pacific Perception LP/sunray.flac"},
-        ]}
-        rows = [row[:2] for row in self.rows("track1")
-                if row[0].startswith("Playlist ") and row[0] != "Playlist locator"]
-        self.assertEqual(rows, [
-            ["Playlist folder", "DJ Koncept - Pacific Perception LP"],
-            ["Playlist 1", "DJ Koncept - 01 Black Ice"],
-            ["Playlist 2", "DJ Koncept - 02 Inspiration"],
-            ["Playlist folder", "Singles"],
-            ["Playlist 3", "DJ Mix - Separate Title"],
-            ["Playlist folder", "DJ Koncept - Pacific Perception LP"],
-            ["Playlist 4", "DJ Koncept - 03 Sunray"],
+        album = "DJ Koncept - Pacific Perception LP"
+        self.track.deck = {
+            "song_bpms": {"a": 120, "b": 122, "c": 121},
+            "tracks": [
+                {"id": "a", "title": f"{album} - Black Ice", "path": f"/music/{album}/black-ice.flac"},
+                {"id": "b", "title": f"{album} - Inspiration", "path": f"/music/{album}/inspiration.flac"},
+                {"id": "c", "title": "DJ Mix - Separate Title", "path": "/music/Singles/mix.flac"},
+                {"id": "d", "title": "No cached path"},
+            ],
+        }
+        snapshot = build_flow_snapshot(self.host)
+        console = Console(width=100)
+        with console.capture() as capture:
+            flow_display.display_flow(console, snapshot, "track1")
+        playlist = capture.get().split("Track 1 — Playlist", 1)[1].split("Track 1 — General", 1)[0]
+        self.assertEqual([line.split() for line in playlist.splitlines() if re.match(r"\s*\d+\s", line)], [
+            f"1 DJ Koncept - Black Ice 120 {album}".split(),
+            "3 DJ Mix - Separate Title 121 Singles".split(),
+            f"2 DJ Koncept - Inspiration 122 {album}".split(),
+            "4 No cached path pending analysis —".split(),
         ])
-        self.assertEqual(self.rows("track1playlist")[0][1], self.track.deck["tracks"][0]["title"])
+        self.assertNotIn("/music/", playlist)
+        self.assertEqual(self.rows("track1playlist")[0][1], f"{album} - Black Ice")
 
     def test_output_eligibility_tracks_independent_blockers(self):
         self.assertEqual(self.track_state(), "eligible")

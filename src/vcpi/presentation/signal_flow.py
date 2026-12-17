@@ -456,6 +456,7 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
 
         rows, states = [], []
         playlist_details = None
+        playlist_rows = []
         if track is None:
             source_title = "Source details"
             track_row("Source", "empty")
@@ -504,14 +505,14 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
                     track_row(f"Deck {field}", _value(deck.get(field, "not cached")))
                 playlist_details = []
                 labels = deck.get("song_labels", {})
-                previous_folder = None
                 for ordinal, entry, song_bpm in playlist_by_bpm(deck):
                     song_id = entry["id"]
                     current = song_id == deck.get("track_id")
                     requested = not current and song_id == deck.get("requested_track_id")
                     marker = " (current)" if current else " (requested)" if requested else ""
+                    slot = f"{ordinal}{marker}"
                     if song_bpm is not None:
-                        analysis = f"{_value(song_bpm)} BPM" if song_bpm > 0 else "unavailable"
+                        analysis = _value(song_bpm) if song_bpm > 0 else "unavailable"
                     else:
                         analysis = ("analyzing" if song_id == deck.get("analyzing_track_id")
                                     else "pending analysis")
@@ -520,22 +521,20 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
                     source = entry.get("path")
                     path = Path(source) if source else None
                     folder = path.parent if path is not None else None
-                    if not playlist_details or folder != previous_folder:
-                        folder_name = (folder.name or folder.anchor) if folder is not None else "not cached"
-                        track_row("Playlist folder", folder_name)
-                        previous_folder = folder
-                        prefix = f"{folder_name} - "
-                        artist, _, album = folder_name.partition(" - ")
+                    folder_name = (folder.name or folder.anchor) if folder is not None else ""
                     tagged_title = labels.get(song_id)
                     song_title = tagged_title or entry.get("title") or (path.name if path is not None else song_id)
                     compact_title = song_title
-                    # The folder already shows the album in "Artist - Album - Song" filenames.
-                    if (not tagged_title and artist and album
-                            and song_title.startswith(prefix) and len(song_title) > len(prefix)):
-                        compact_title = f"{artist} - {song_title[len(prefix):]}"
-                    track_row(f"Playlist {ordinal}{marker}", compact_title, analysis)
-                    playlist_details.append([f"{ordinal}{marker}", song_title,
-                                             f"{analysis}; {song_id} — {source or 'not cached'}"])
+                    # The folder column already shows the album in "Artist - Album - Song" filenames.
+                    artist, _, album = folder_name.partition(" - ")
+                    if not tagged_title and artist and album:
+                        prefix = f"{folder_name} - "
+                        if song_title.startswith(prefix) and len(song_title) > len(prefix):
+                            compact_title = f"{artist} - {song_title[len(prefix):]}"
+                    playlist_rows.append([slot, compact_title, analysis, folder_name or "—"])
+                    detail_analysis = f"{analysis} BPM" if song_bpm is not None and song_bpm > 0 else analysis
+                    playlist_details.append([slot, song_title,
+                                             f"{detail_analysis}; {song_id} — {source or 'not cached'}"])
             if track.plugin is not None:
                 for field, value in plugin_metadata_rows(track.plugin, include_path=not is_deck):
                     track_row(field, value)
@@ -544,6 +543,14 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
                     track_row(field, path)
         sections.append(_section(f"{section_id}source", f"{title} — {source_title}", track_columns, rows,
                                  states=states, parent=section_id))
+        if playlist_rows:
+            playlist = _section(f"{section_id}songs", f"{title} — Playlist",
+                                ["Slot", "Title", "BPM / status", "Folder"], playlist_rows, parent=section_id)
+            playlist["description"] = (
+                f"Sorted by source BPM. To select a song, use set {index + 1} index <slot>."
+            )
+            playlist["fit_width"] = True
+            sections.append(playlist)
         if playlist_details is not None:
             details = _section(f"{section_id}playlist", f"Track {index + 1} Playlist",
                                ["Slot", "Title", "Analysis / source"], playlist_details)

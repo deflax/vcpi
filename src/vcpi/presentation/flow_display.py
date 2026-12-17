@@ -39,7 +39,7 @@ def _section_table(section: dict, width: int) -> Table:
     table = Table(
         title=Text(terminal_literal(section["title"])),
         box=None if compact else box.SIMPLE, border_style="cyan",
-        padding=(0, 0 if stacked else 1), expand=True,
+        padding=(0, 0 if stacked else 1), expand=not section.get("fit_width"),
     )
     states = section.get("cell_states", [])
 
