@@ -27,6 +27,7 @@ from prompt_toolkit.application import get_app
 from prompt_toolkit.completion import Completer, Completion, CompleteEvent
 from prompt_toolkit.document import Document
 from prompt_toolkit.enums import DEFAULT_BUFFER
+from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.styles import Style
 from rich.console import Console
@@ -34,6 +35,7 @@ from rich.console import Console
 from vcpi.commands.hints import command_hint
 from vcpi.presentation.client_display import display_response
 from vcpi.presentation.flow_display import display_flow
+from vcpi.presentation.logo import logo_colour
 from vcpi.presentation.show_request import parse_show
 from vcpi.presentation.terminal_text import terminal_literal
 from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
@@ -41,6 +43,12 @@ from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
 # Must match the sentinel used by server.py
 END_OF_RESPONSE = "\x00"
 CONFIRMATION_REQUEST = "\x04"
+
+_PROMPT_TEXT = "vcpi> "
+_PROMPT = FormattedText([
+    (f"#{bytes(logo_colour(i, i, 3, 3)).hex()}", letters)
+    for i, letters in enumerate(("v", "c", "pi"))
+] + [("", "> ")])
 
 
 def _prompt_hint() -> str:
@@ -98,7 +106,7 @@ def connect(sock_path: str | Path | None = None):
         )
         while True:
             try:
-                line = session.prompt("vcpi> ") if session else input("vcpi> ")
+                line = session.prompt(_PROMPT) if session else input(_PROMPT_TEXT)
             except KeyboardInterrupt:
                 # Ctrl-C: cancel current input line and keep the client open.
                 print()
