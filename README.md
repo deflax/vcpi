@@ -1,5 +1,7 @@
 # vcpi
 
+![vcpi terminal logo in yellow, green, and purple](docs/images/vcpi-logo.png)
+
 vcpi hosts Cardinal/VCV and plugdata/Pure Data patches alongside audio decks,
 with VST3 effects, a native C++ audio engine, Python control plane, and Ableton
 Link tempo sync for hardware-centric live setups (for example Arturia BeatStep
