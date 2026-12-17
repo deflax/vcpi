@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from typing import Literal, NamedTuple, Sequence
 
 from vcpi.audio.cue import CueStatus
-from vcpi.audio.protocol import MASTER_PEAK_INDEX, TRACK_PEAKS_OFFSET
+from vcpi.audio.protocol import (
+    CUE_PEAKS_OFFSET, DIRECT_PEAKS_OFFSET, MASTER_PEAK_INDEX, TRACK_PEAKS_OFFSET,
+)
 from vcpi.audio.routes import AudioRoute
 
 
@@ -36,6 +38,30 @@ def stream_health(engine) -> StreamHealth:
     failure = engine._failure
     active = not engine._closed and failure is None and engine._health[0]
     return StreamHealth(engine._health if active else None, failure)
+
+
+def build_signal_snapshot(host) -> dict:
+    """Read only published levels and labels, without entering the control path."""
+    engine = host.engine
+    stream = stream_health(engine)
+    counters = stream.counters
+    tracks = []
+    if counters is not None:
+        for index, track in enumerate(engine.tracks):
+            if track is None:
+                continue
+            master = stream.track_peak(index)
+            cue = counters[CUE_PEAKS_OFFSET + index]
+            direct = counters[DIRECT_PEAKS_OFFSET + index]
+            if master or cue or direct:
+                tracks.append([index + 1, (track.name or "")[:48], master, cue, direct])
+    return {
+        "running": stream.running,
+        "fault": stream.failure is not None,
+        "master_routed": stream.running and host.outputs.master_route is not None,
+        "master_peak": stream.master_peak,
+        "tracks": tracks,
+    }
 
 
 @dataclass(frozen=True, slots=True)

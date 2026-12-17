@@ -14,7 +14,7 @@ from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageChops, ImageColor
 
-from vcpi.audio.protocol import MASTER_PEAK_INDEX, TRACK_PEAKS_OFFSET
+from vcpi.audio.protocol import HEALTH_SIZE, MASTER_PEAK_INDEX, TRACK_PEAKS_OFFSET
 from vcpi.audio.cue import CueStatus
 from vcpi.audio.routes import AudioRoute
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
@@ -929,7 +929,7 @@ class ScreenDashboardTests(unittest.TestCase):
         focus.select(9)
         tracks: list[SimpleNamespace | None] = [None] * 16
         tracks[9] = SimpleNamespace(gain=0.46, eq_low=-12, eq_mid=2.5, eq_high=0, muted=False, solo=True)
-        health = [0.0] * (TRACK_PEAKS_OFFSET + 16)
+        health = [0.0] * HEALTH_SIZE
         health[0], health[MASTER_PEAK_INDEX], health[TRACK_PEAKS_OFFSET + 9] = 1, 0.5, 0.25
         engine = SimpleNamespace(tracks=tracks, master_gain=0.72, _health=health, _closed=False, _failure=None)
         controller = SimpleNamespace(input_port_name="MIDI Mix", bank_offset=0)
@@ -964,7 +964,8 @@ class ScreenDashboardTests(unittest.TestCase):
         dashboard = Dashboard((480, 320))
         focus = TrackFocus()
         track = SimpleNamespace(gain=1.0, eq_low=0, eq_mid=0, eq_high=0, muted=False, solo=False)
-        health = [0.0] * TRACK_PEAKS_OFFSET + [0.25] * 16
+        health = [0.0] * HEALTH_SIZE
+        health[TRACK_PEAKS_OFFSET] = health[TRACK_PEAKS_OFFSET + 15] = 0.25
         health[0], health[MASTER_PEAK_INDEX] = 1, 0.25
         engine = SimpleNamespace(tracks=[track, *([None] * 14), track], master_gain=0.5,
                                  _health=health, _closed=False, _failure=None)

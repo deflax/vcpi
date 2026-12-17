@@ -25,25 +25,31 @@ from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.control import AudioEngine
 from vcpi.audio.cue import CueStatus
 from vcpi.audio.owner import _OwnerRuntime
-from vcpi.audio.protocol import AudioProcessError, INPUT_CAPACITY, TRACK_PEAKS_OFFSET
+from vcpi.audio.protocol import AudioProcessError, HEALTH_SIZE, INPUT_CAPACITY
 from vcpi.audio.routes import AudioRoute
 from vcpi.audio.backend import require_native
+from vcpi.audio_state import PluginSnapshot, TrackSnapshot
 from vcpi.commands.cli import HostCLI
 from vcpi.deck_bank import make_catalog
 from vcpi.host import VcpiCore
 from vcpi.models import NUM_TRACKS
 from vcpi.audio.plugin_host import NativePlugin
+from vcpi.presentation.health import build_signal_snapshot
 from vcpi.sessions.snapshot import SESSION_VERSION
 
 
 class MeterCacheTests(unittest.TestCase):
     def test_running_peaks_do_not_survive_stop_restart_or_owner_failure(self):
-        health = multiprocessing.RawArray("d", TRACK_PEAKS_OFFSET + NUM_TRACKS)
+        health = multiprocessing.RawArray("d", HEALTH_SIZE)
         client = RemoteAudioEngine.__new__(RemoteAudioEngine)
         client._health = health
         client._closing = client._closed = False
         client._failure = None
         client._process = SimpleNamespace(exitcode=None)
+        client.tracks = [None] * NUM_TRACKS
+        for index, name in ((0, "Bass"), (1, "Phones"), (15, "Drums")):
+            client.tracks[index] = TrackSnapshot(name, "", PluginSnapshot(index + 1), source_type="vcv")
+        host = SimpleNamespace(engine=client, outputs=SimpleNamespace(master_route=AudioRoute("USB", "ALSA")))
         with patch("vcpi.audio.control.require_native") as backend:
             device = backend.return_value.Engine.return_value
             stats = {"running": False, "realtime": {}}
@@ -58,13 +64,24 @@ class MeterCacheTests(unittest.TestCase):
         levels = [0.0] * NUM_TRACKS
         levels[0], levels[-1] = 0.125, 1.25
         device.track_peaks.return_value = levels
+        cue, direct = [0.0] * NUM_TRACKS, [0.0] * NUM_TRACKS
+        cue[0], cue[1] = 0.25, 0.5
+        direct[0], direct[-1] = 0.75, 0.375
+        device.route_peaks.return_value = cue, direct
         device.master_peak.return_value = 1.5
         engine.start()
         owner.publish_track_health()
         self.assertSequenceEqual(client.track_peaks, levels)
         self.assertEqual(client.track_peak(NUM_TRACKS - 1), 1.25)
+        with self.assertRaises(ValueError):
+            client.track_peak(NUM_TRACKS)  # Must not return track one's cue level.
         self.assertEqual(engine.master_peak, 1.5)
         self.assertEqual(client.master_peak, 1.5)
+        self.assertEqual(build_signal_snapshot(host), {
+            "running": True, "fault": False, "master_routed": True, "master_peak": 1.5,
+            "tracks": [[1, "Bass", 0.125, 0.25, 0.75], [2, "Phones", 0.0, 0.5, 0.0],
+                       [16, "Drums", 1.25, 0.0, 0.375]],
+        })
 
         silence = [0.0] * NUM_TRACKS
         engine.stop()
@@ -73,9 +90,20 @@ class MeterCacheTests(unittest.TestCase):
         self.assertEqual(client.track_peak(NUM_TRACKS - 1), 0.0)
         self.assertEqual(engine.master_peak, 0.0)
         self.assertEqual(client.master_peak, 0.0)
+        self.assertEqual(build_signal_snapshot(host), {
+            "running": False, "fault": False, "master_routed": False, "master_peak": 0.0, "tracks": [],
+        })
         engine.start()
         self.assertSequenceEqual(client.track_peaks, silence)
         self.assertEqual(client.master_peak, 0.0)
+        self.assertEqual(build_signal_snapshot(host)["tracks"], [])
+
+        # A driver stop can also be detected by an ordinary non-meter refresh.
+        engine.refresh_health(include_peaks=True)
+        stats["running"] = False
+        engine.refresh_health()
+        engine.start()
+        self.assertEqual(build_signal_snapshot(host)["tracks"], [])
 
         engine.refresh_health(include_peaks=True)
         self.assertSequenceEqual(client.track_peaks, levels)
@@ -84,6 +112,9 @@ class MeterCacheTests(unittest.TestCase):
         self.assertSequenceEqual(client.track_peaks, silence)
         self.assertEqual(client.track_peak(NUM_TRACKS - 1), 0.0)
         self.assertEqual(client.master_peak, 0.0)
+        self.assertEqual(build_signal_snapshot(host), {
+            "running": False, "fault": True, "master_routed": False, "master_peak": 0.0, "tracks": [],
+        })
         engine.stream_error = RuntimeError("output unavailable")
         self.assertEqual(engine.master_peak, 0.0)
 

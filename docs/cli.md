@@ -46,6 +46,15 @@ track numbers, ranges and other measurements aren't switches.
 Numeric `get` values with a usable range have ASCII bars; choices and switches
 keep their existing display.
 
+Above the input, the interactive signal strip shows recent peaks for tracks
+with signal at or above −60 dBFS. A short hold keeps transients visible.
+`M` means the track is feeding the master mix after its fader; `CUE` means the
+track's own contribution to headphone preview (not the master blend); `OUT`
+means the track is sending to its direct hardware route. A muted track can
+still show `CUE` or `OUT`. The master readout shows the finished mix level or
+warns that no master output is routed. The strip distinguishes quiet audio
+from a stopped stream or a fault.
+
 - Up/Down recall commands from the current client session.
 - `Ctrl-C` cancels the current input without disconnecting.
 - `Ctrl-D` on an empty prompt disconnects; `quit` and `exit` also disconnect.

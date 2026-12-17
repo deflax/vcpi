@@ -21,6 +21,9 @@ instance.  The protocol is line-oriented text:
   A ``\\x04`` line at the start of a response requests confirmation.
   Answer with ``\\x04yes`` or ``\\x04no`` on the same connection.
 
+  The exact ``\\x05`` request returns a cached signal snapshot as one JSON
+  object, served by the reader thread even while the command queue is busy.
+
 The sentinel is a NUL byte on its own line (``\\x00\\n``).  The client reads
 lines until it sees the sentinel, then prints everything before it and
 prompts for the next command.
@@ -52,6 +55,7 @@ from vcpi.host import VcpiCore
 from vcpi.commands.cli import Confirmation, HostCLI
 from vcpi.commands.completion import complete_line
 from vcpi.paths import DEFAULT_SOCK_PATH, socket_directory_owner
+from vcpi.presentation.health import build_signal_snapshot
 from vcpi.presentation.signal_flow import build_audio_snapshot, build_flow_snapshot
 
 if TYPE_CHECKING:
@@ -316,7 +320,7 @@ class VcpiServer:
             threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
 
     def _handle_client(self, conn: socket.socket):
-        """Serve one connected CLI client (reader thread — I/O only)."""
+        """Serve one client; only cached meter reads bypass command dispatch."""
         client_id = f"client-{uuid.uuid4().hex}"
         logger.info("%s connected", client_id)
         reply_sent = threading.Event()
@@ -335,6 +339,13 @@ class VcpiServer:
                     self._write_response(
                         wfile, f"Error: incomplete or oversized request (limit {MAX_REQUEST_BYTES} bytes).")
                     break
+                if frame.startswith(b"\x05"):
+                    if frame not in (b"\x05\n", b"\x05\r\n"):
+                        self._write_response(wfile, "Error: invalid signal request.")
+                    else:
+                        snapshot = build_signal_snapshot(self.host)
+                        self._write_response(wfile, json.dumps(snapshot, separators=(",", ":")))
+                    continue
                 line = frame.rstrip(b"\r\n").decode("utf-8", errors="replace")
 
                 if not line:

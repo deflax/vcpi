@@ -140,9 +140,4 @@ int namedDevice(const std::string& name, const std::string& backend, DeviceChann
 // On success, channels contains the actual interleaved strides negotiated.
 OutputFormat openDevice(PaStream** stream, int index, DeviceChannels& channels,
                         double graphRate, int frames, OutputRole role, PaStreamCallback* callback, void* context);
-
-inline float cueSample(float focused, float focusGain, float master, float masterGain) noexcept {
-    const float mixed = (std::isfinite(focused) ? focused * focusGain : 0.0f) + master * masterGain;
-    return std::isfinite(mixed) ? std::clamp(mixed, -1.0f, 1.0f) : 0.0f;
-}
 } // namespace vcpi

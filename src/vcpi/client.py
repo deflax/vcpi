@@ -20,7 +20,9 @@ import json
 import socket
 import sys
 from collections.abc import Iterable
+from contextlib import nullcontext
 from pathlib import Path
+from threading import Event, Lock, Thread
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.application import get_app
@@ -35,6 +37,7 @@ from vcpi.commands.hints import command_hint
 from vcpi.presentation.client_display import display_response
 from vcpi.presentation.flow_display import display_flow
 from vcpi.presentation.show_request import parse_show
+from vcpi.presentation.signal_strip import read_signal_snapshot, signal_prompt
 from vcpi.presentation.terminal_text import terminal_literal
 from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
 
@@ -73,6 +76,7 @@ def connect(sock_path: str | Path | None = None):
 
     interactive = sys.stdin.isatty() and sys.stdout.isatty()
     console = Console() if interactive else None
+    monitor = None
 
     try:
         # Keep socket cleanup active during banner and completion requests too.
@@ -83,9 +87,12 @@ def connect(sock_path: str | Path | None = None):
         if interactive:
             history_path = Path("~/.config/vcpi/history").expanduser()
             history_path.parent.mkdir(parents=True, exist_ok=True)
+        completer = CommandCompleter(rfile, wfile) if interactive else None
+        stream_lock = completer.stream_lock if completer is not None else nullcontext()
+        monitor = _SignalMonitor(completer) if completer is not None else None
         session = (
             PromptSession(
-                completer=CommandCompleter(rfile, wfile),
+                completer=completer,
                 history=FileHistory(history_path),
                 complete_while_typing=False,
                 bottom_toolbar=_prompt_hint,
@@ -94,11 +101,17 @@ def connect(sock_path: str | Path | None = None):
                     "bottom-toolbar.text": "dim",
                 }),
             )
-            if interactive else None
+            if monitor is not None else None
         )
         while True:
             try:
-                line = session.prompt("vcpi> ") if session else input("vcpi> ")
+                if session is not None and monitor is not None:
+                    try:
+                        line = session.prompt(monitor.message, pre_run=monitor.resume)
+                    finally:
+                        monitor.pause()
+                else:
+                    line = input("vcpi> ")
             except KeyboardInterrupt:
                 # Ctrl-C: cancel current input line and keep the client open.
                 print()
@@ -117,18 +130,19 @@ def connect(sock_path: str | Path | None = None):
             if console is not None and command and command[0] == "show":
                 try:
                     view = parse_show(command[1] if len(command) > 1 else "")
-                    snapshot = _fetch_flow_snapshot(rfile, wfile, live_audio=view == "audio")
+                    with stream_lock:
+                        snapshot = _fetch_flow_snapshot(rfile, wfile, live_audio=view == "audio")
                     display_flow(console, snapshot, view)
                     continue
                 except ValueError as error:
                     console.print(terminal_literal(f"Error: {error}"), markup=False, style="bold red")
                     continue
 
-            wfile.write(line + "\n")
-            wfile.flush()
-
-            if not _read_response(rfile, console, line, wfile=wfile):
-                raise ConnectionError("daemon closed the connection before completing its response")
+            with stream_lock:
+                wfile.write(line + "\n")
+                wfile.flush()
+                if not _read_response(rfile, console, line, wfile=wfile):
+                    raise ConnectionError("daemon closed the connection before completing its response")
 
             if len(command) == 1 and command[0] in {"quit", "exit", "shutdown", "EOF"}:
                 # Explicit disconnect command completed.
@@ -140,6 +154,8 @@ def connect(sock_path: str | Path | None = None):
     except KeyboardInterrupt:
         print()
     finally:
+        if monitor is not None:
+            monitor.close(sock)
         try:
             wfile.close()
         except OSError:
@@ -154,6 +170,71 @@ def connect(sock_path: str | Path | None = None):
             pass
 
 
+class _SignalMonitor:
+    """Sample on the existing stream without doing I/O on redraw."""
+
+    def __init__(self, completer: CommandCompleter):
+        self._stream = completer
+        self._stop = Event()
+        self._worker = None
+        self._app = None
+        self._snapshot = None
+
+    def resume(self):
+        self._app = get_app()
+        if self._worker is None:
+            self._worker = Thread(target=self._poll, name="vcpi-signal-strip", daemon=True)
+            self._worker.start()
+
+    def pause(self):
+        self._app = None
+
+    def close(self, sock: socket.socket):
+        if self._worker is not None:
+            self._stop.set()
+            # Unblock a pending frame before closing its buffered reader.
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self._worker.join()
+
+    def message(self):
+        app = get_app()
+        snapshot = self._snapshot
+        if snapshot is None or app.is_done:
+            return "vcpi> "
+        return signal_prompt(snapshot, app.output.get_size().columns)
+
+    def _poll(self):
+        stream = self._stream
+        while not self._stop.is_set():
+            snapshot = None
+            with stream.stream_lock:
+                if self._stop.is_set():
+                    return
+                app = self._app
+                if app is not None:
+                    try:
+                        stream.wfile.write("\x05\n")
+                        stream.wfile.flush()
+                        snapshot = read_signal_snapshot(_read_response_lines(stream.rfile))
+                    except (OSError, ValueError):
+                        snapshot = None
+            if app is not None and not self._stop.is_set():
+                if snapshot != self._snapshot:
+                    self._snapshot = snapshot
+                    loop = app.loop
+                    if loop is not None:
+                        try:
+                            loop.call_soon_threadsafe(app.invalidate)
+                        except RuntimeError:
+                            pass  # The prompt's event loop closed after the sample.
+                if snapshot is None:
+                    return  # Unsupported reply or disconnected stream; leave the plain prompt.
+            self._stop.wait(0.125)
+
+
 class CommandCompleter(Completer):
     """Request the daemon's cached-state completions over the command stream."""
 
@@ -161,17 +242,18 @@ class CommandCompleter(Completer):
         super().__init__()
         self.rfile = rfile
         self.wfile = wfile
+        self.stream_lock = Lock()
 
     def get_completions(
         self, document: Document, complete_event: CompleteEvent,
     ) -> Iterable[Completion]:
         before = document.text_before_cursor
         try:
-            self.wfile.write("\x01" + json.dumps(before) + "\n")
-            self.wfile.flush()
-            # Always consume the entire framed response, including errors,
-            # before deciding whether it contains usable suggestions.
-            lines = _read_response_lines(self.rfile)
+            with self.stream_lock:
+                self.wfile.write("\x01" + json.dumps(before) + "\n")
+                self.wfile.flush()
+                # Consume the entire frame (including errors) before yielding.
+                lines = _read_response_lines(self.rfile)
         except (OSError, ValueError):
             return
 

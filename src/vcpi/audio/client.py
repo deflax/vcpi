@@ -25,9 +25,10 @@ from vcpi.state_transport import (
 
 from .owner import _audio_owner
 from .protocol import (
-    AudioProcessError, CALLBACK_STALL_TIMEOUT, CONTROL_LIMIT, FrameExchange, INPUT_CAPACITY,
-    INPUT_LIMIT, MASTER_PEAK_INDEX, OWNER_SHUTDOWN_TIMEOUT, OWNER_STARTUP_TIMEOUT, REMOTE_ERRORS,
-    SILENT_TRACK_PEAKS, STATE_LIMIT, TRACK_PEAKS_OFFSET, UPDATE_LIMIT, _encode, owner_timeout,
+    AudioProcessError, CALLBACK_STALL_TIMEOUT, CONTROL_LIMIT, CUE_PEAKS_OFFSET, FrameExchange,
+    HEALTH_SIZE, INPUT_CAPACITY, INPUT_LIMIT, MASTER_PEAK_INDEX, OWNER_SHUTDOWN_TIMEOUT,
+    OWNER_STARTUP_TIMEOUT, REMOTE_ERRORS, SILENT_TRACK_PEAKS, STATE_LIMIT, TRACK_PEAKS_OFFSET,
+    UPDATE_LIMIT, _encode, owner_timeout,
 )
 
 logger = logging.getLogger(__name__)
@@ -81,7 +82,7 @@ class RemoteAudioEngine:
         self._received_update = 0
         self._threads = []
         context = mp.get_context("spawn")
-        self._health = context.RawArray("d", TRACK_PEAKS_OFFSET + NUM_TRACKS)
+        self._health = context.RawArray("d", HEALTH_SIZE)
         # Native callback progress and the first still-valid cue input sequence.
         self._signals = context.RawArray("Q", 2)
         self._cancelled = context.RawValue("b", 0)
@@ -146,10 +147,11 @@ class RemoteAudioEngine:
         """Latest post-fader linear peaks, indexed by track; no owner request."""
         if self._closing or not self.running:
             return SILENT_TRACK_PEAKS
-        return self._health[TRACK_PEAKS_OFFSET:]
+        return self._health[TRACK_PEAKS_OFFSET:CUE_PEAKS_OFFSET]
 
     def track_peak(self, index):
         """Read one post-fader linear peak without copying the meter bank."""
+        validate_track_index(index)
         if self._closing or not self.running:
             return 0.0
         return self._health[TRACK_PEAKS_OFFSET + index]

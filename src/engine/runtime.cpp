@@ -21,6 +21,9 @@ void checkPa(PaError error, const char* operation) {
 float finiteOrZero(float sample) noexcept {
     return std::isfinite(sample) ? sample : 0.0f;
 }
+float clampedSample(float sample) noexcept {
+    return std::clamp(finiteOrZero(sample), -1.0f, 1.0f);
+}
 static double validateTrackDelay(double ms) {
     if (!(ms >= -1000.0 && ms <= 1000.0))
         throw std::invalid_argument("Track delay must be between -1000 and 1000 ms");
@@ -256,14 +259,24 @@ void Engine::PeakWindow::accumulate(int frames, int bucketFrames, Process proces
     for (int first = 0; first < frames;) {
         const int count = std::min(frames - first, bucketFrames - elapsed);
         current = process(first, first + count, current);
-        elapsed += count;
-        if (elapsed == bucketFrames) {
-            previous = current;
-            current = 0;
-            elapsed = 0;
-        }
+        advance(count, bucketFrames);
         first += count;
     }
+}
+void Engine::PeakWindow::advance(int count, int bucketFrames) noexcept {
+    elapsed += count;
+    if (elapsed == bucketFrames) {
+        previous = current;
+        current = 0;
+        elapsed = 0;
+    }
+}
+void Engine::PeakWindow::push(float peak, int bucketFrames) noexcept {
+    current = std::max(current, peak);
+    advance(1, bucketFrames);
+}
+void Engine::PeakWindow::silence(int frames, int bucketFrames) noexcept {
+    accumulate(frames, bucketFrames, [](int, int, float peak) { return peak; });
 }
 void Engine::PeakWindow::publish() noexcept {
     published.store(std::max(current, previous), std::memory_order_relaxed);
@@ -274,7 +287,11 @@ void Engine::PeakWindow::reset() noexcept {
     published.store(0, std::memory_order_relaxed);
 }
 void Engine::resetPeaks() noexcept {
-    for (auto& track : tracks) track.meter.reset();
+    for (auto& track : tracks) {
+        track.meter.reset();
+        track.cueMeter.reset();
+        track.directMeter.reset();
+    }
     masterMeter.reset();
 }
 void Engine::resetSource(std::size_t index) noexcept {
@@ -291,7 +308,11 @@ void Engine::resetSource(std::size_t index) noexcept {
 void Engine::resetOutput(std::size_t index) noexcept {
     outputDelays[index].reset();
     if (buses[index]) buses[index]->reset();
-    if (index == cueBus) std::fill(cueBlock.begin(), cueBlock.end(), 0.0f);
+    if (index < trackCount) tracks[index].directMeter.reset();
+    if (index == cueBus) {
+        if (cueIndex >= 0) tracks[cueIndex].cueMeter.reset();
+        std::fill(cueBlock.begin(), cueBlock.end(), 0.0f);
+    }
 }
 void Engine::applyOutputChannels(const OutputRouting& routes) noexcept {
     auto update = [&](std::size_t index, StereoChannels& current, StereoChannels next) {
@@ -441,6 +462,8 @@ void Engine::applyControls() noexcept {
                 if ((cueIndex != command.index &&
                      (cueIndex < 0 || command.index < 0 || cueMix < 1.0f || command.cueMix < 1.0f)) ||
                     (cueGain != 0.0f && command.gain == 0.0f)) resetOutput(cueBus);
+                else if (cueIndex >= 0 && (cueGain != command.gain || cueMix != command.cueMix))
+                    tracks[cueIndex].cueMeter.reset();
                 cueIndex = command.index;
                 cueGain = command.gain;
                 cueMix = command.cueMix;
@@ -598,7 +621,7 @@ void Engine::start(int deviceIndex, const std::string& deviceName, const std::st
     // With no playback routes an input can clock the graph on its own. An
     // output-only configuration still opens at least the legacy stereo pair.
     DeviceChannels channels{routes.minimumWidth(nextCapture.minimumWidth() ? 0 : 2), nextCapture.minimumWidth()};
-    masterMeter.reset();
+    resetPeaks();
     PortAudioSession session;
     const auto selected = !deviceName.empty() ? namedDevice(deviceName, backend, channels) :
                           deviceIndex != -1 ? deviceIndex :
@@ -783,7 +806,16 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
     float outputPeak = 0.0f;
     auto* const cueBuffer = buses[cueBus];
     const bool sendCue = (routes.cue.active() || cueBuffer) && cueIndex >= 0 && cueGain > 0.0f;
-    const auto* cued = sendCue && cueMix < 1.0f ? &tracks[cueIndex] : nullptr;
+    auto* cued = sendCue && cueMix < 1.0f ? &tracks[cueIndex] : nullptr;
+    const float focusGain = cueGain * (1.0f - cueMix), previewGain = cueGain * cueMix;
+    const auto cueSample = [&](float l, float r, float masterL, float masterR) {
+        // The per-track contribution ends before preview, clamping and the
+        // shared phones delay, including on the focus-only ring fast path.
+        const float focusL = finiteOrZero(l) * focusGain, focusR = finiteOrZero(r) * focusGain;
+        if (cued) cued->cueMeter.push(std::max(std::abs(focusL), std::abs(focusR)), peakBucketFrames);
+        return outputDelays[cueBus].push({clampedSample(focusL + masterL * previewGain),
+                                          clampedSample(focusR + masterR * previewGain)});
+    };
     const float* cueLeft = nullptr;
     const float* cueRight = nullptr;
     bool cueWritten = false;
@@ -821,28 +853,36 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
                 }
             }
         }
-        if (track.enabled) {
-            auto* ring = buses[i];
-            const auto pair = routes.direct[i];
-            const auto* directL = end ? trackLeft.data() : nullptr;
-            const auto* directR = end ? trackRight.data() : nullptr;
+        const auto pair = routes.direct[i];
+        auto* ring = buses[i];
+        if (track.enabled && (pair.active() || ring)) {
             auto& delay = outputDelays[i];
-            if (pair.active() && (directL || delay.active())) {
-                for (int frame = 0; frame < frames; ++frame) {
-                    auto* dest = output + static_cast<std::size_t>(frame) * channels;
-                    const auto [l, r] = delay.push(directL
-                        ? Stereo{std::clamp(finiteOrZero(directL[frame]), -1.0f, 1.0f),
-                                 std::clamp(finiteOrZero(directR[frame]), -1.0f, 1.0f)}
-                        : Stereo{});
-                    dest[pair.left] = l;
-                    dest[pair.right] = r;
-                    outputPeak = std::max(outputPeak, std::max(std::abs(l), std::abs(r)));
+            const auto directSample = [&](int frame) {
+                // Meter exactly what leaves the calibrated direct send,
+                // including a delayed tail when the next transport block misses.
+                const auto sample = delay.push(end ? Stereo{clampedSample(trackLeft[frame]),
+                                                            clampedSample(trackRight[frame])} : Stereo{});
+                const float peak = std::max(std::abs(sample.left), std::abs(sample.right));
+                track.directMeter.push(peak, peakBucketFrames);
+                if (pair.active()) outputPeak = std::max(outputPeak, peak);
+                return sample;
+            };
+            if (!pair.active()) {
+                ring->writeFrames(frames, directSample);
+            } else {
+                if (end || delay.active()) {
+                    for (int frame = 0; frame < frames; ++frame) {
+                        auto* dest = output + static_cast<std::size_t>(frame) * channels;
+                        const auto sample = directSample(frame);
+                        dest[pair.left] = sample.left;
+                        dest[pair.right] = sample.right;
+                    }
+                } else {
+                    track.directMeter.silence(frames, peakBucketFrames);
                 }
+                if (ring) ring->writeMix(frames, output + pair.left, output + pair.right, channels);
             }
-            if (ring) {
-                if (pair.active()) ring->writeMix(frames, output + pair.left, output + pair.right, channels);
-                else ring->writeTrack(frames, directL, directR, 1.0f, delay);
-            }
+            track.directMeter.publish();
         }
         const bool cueThisTrack = &track == cued && track.enabled;
         if (track.eligible) ++eligible;
@@ -851,7 +891,7 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
             if (track.eligible) {
                 // A miss advances the meter's silence window, but feeding
                 // zeros through the recursive EQ would emit its previous tail.
-                track.meter.accumulate(frames, peakBucketFrames, [](int, int, float peak) { return peak; });
+                track.meter.silence(frames, peakBucketFrames);
                 track.meter.publish();
             }
             continue;
@@ -872,7 +912,9 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
         }
         if (cueThisTrack && cueBuffer && !routes.cue.active()) {
             if (cueMix == 0.0f) {
-                cueBuffer->writeTrack(frames, trackLeft.data(), trackRight.data(), cueGain, outputDelays[cueBus]);
+                cueBuffer->writeFrames(frames, [&](unsigned long frame) {
+                    return cueSample(trackLeft[frame], trackRight[frame], 0, 0);
+                });
                 cueWritten = true;
             } else {
                 // This track block would otherwise be overwritten by the
@@ -933,7 +975,6 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
             std::fill(right.begin(), right.end(), 0.0f);
         }
     }
-    const float focusGain = cueGain * (1.0f - cueMix), previewGain = cueGain * cueMix;
     const bool finishCue = sendCue && !cueWritten;
     const bool sendMaster = routes.master.active() || buses[masterBus];
     masterMeter.accumulate(frames, peakBucketFrames, [&](int first, int end, float peak) {
@@ -960,8 +1001,7 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
                 // goes through the phones' delay, before any resampling.
                 const float l = routes.cue.active() ? dest[routes.cue.left] : cueLeft ? cueLeft[frame] : 0.0f;
                 const float r = routes.cue.active() ? dest[routes.cue.right] : cueRight ? cueRight[frame] : 0.0f;
-                const auto sample = outputDelays[cueBus].push({cueSample(l, focusGain, finalLeft, previewGain),
-                                                               cueSample(r, focusGain, finalRight, previewGain)});
+                const auto sample = cueSample(l, r, finalLeft, finalRight);
                 if (routes.cue.active()) {
                     dest[routes.cue.left] = sample.left;
                     dest[routes.cue.right] = sample.right;
@@ -975,6 +1015,7 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
         }
         return peak;
     });
+    if (cued) cued->cueMeter.publish();
     if ((buses[masterBus] || (finishCue && cueBuffer)) && failure.load(std::memory_order_acquire) == Failure::None) {
         const auto write = [&](CueBuffer* ring, StereoChannels pair, const float* l, const float* r) {
             if (pair.active()) ring->writeMix(frames, output + pair.left, output + pair.right, channels);
@@ -1012,10 +1053,19 @@ std::vector<float> Engine::renderBlock(OutputRouting routes, std::optional<doubl
     render(result.data(), channels, routes);
     return result;
 }
-std::array<float, Engine::trackCount> Engine::trackPeaks() const noexcept {
-    std::array<float, trackCount> result;
+Engine::TrackPeaks Engine::trackPeaks() const noexcept {
+    TrackPeaks result;
     for (std::size_t i = 0; i < tracks.size(); ++i)
         result[i] = tracks[i].meter.published.load(std::memory_order_relaxed);
+    return result;
+}
+std::pair<Engine::TrackPeaks, Engine::TrackPeaks> Engine::routePeaks() const noexcept {
+    std::pair<TrackPeaks, TrackPeaks> result{};
+    if (failure.load(std::memory_order_acquire) != Failure::None) return result;
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        result.first[i] = tracks[i].cueMeter.published.load(std::memory_order_relaxed);
+        result.second[i] = tracks[i].directMeter.published.load(std::memory_order_relaxed);
+    }
     return result;
 }
 float Engine::masterPeak() const noexcept {

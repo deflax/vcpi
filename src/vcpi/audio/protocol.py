@@ -14,9 +14,12 @@ from vcpi.state_transport import receive_frame, send_frame
 
 from .track_protocol import PARAMETER_TIMEOUT, REQUEST_TIMEOUT, SHUTDOWN_TIMEOUT
 
-# Nine output/callback health fields, then the live master peak and per-track peaks.
+# Nine output/callback health fields, then the master and three per-track meter banks.
 MASTER_PEAK_INDEX = 9
 TRACK_PEAKS_OFFSET = MASTER_PEAK_INDEX + 1
+CUE_PEAKS_OFFSET = TRACK_PEAKS_OFFSET + NUM_TRACKS
+DIRECT_PEAKS_OFFSET = CUE_PEAKS_OFFSET + NUM_TRACKS
+HEALTH_SIZE = DIRECT_PEAKS_OFFSET + NUM_TRACKS
 SILENT_TRACK_PEAKS = (0.0,) * NUM_TRACKS
 
 INPUT_CAPACITY = 4096

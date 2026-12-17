@@ -9,6 +9,7 @@
 #include <mutex>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace vcpi {
@@ -91,7 +92,9 @@ public:
     void shutdown();
     void barrier();
     EngineStats stats();
-    std::array<float, trackCount> trackPeaks() const noexcept;
+    using TrackPeaks = std::array<float, trackCount>;
+    TrackPeaks trackPeaks() const noexcept;
+    std::pair<TrackPeaks, TrackPeaks> routePeaks() const noexcept;
     float masterPeak() const noexcept;
     std::vector<float> renderBlock(OutputRouting routes, std::optional<double> outputRate);
 private:
@@ -145,6 +148,9 @@ private:
         static_assert(std::atomic<float>::is_always_lock_free, "Live meters must be lock free");
         std::atomic<float> published{0};
         template<typename Process> void accumulate(int frames, int bucketFrames, Process process) noexcept;
+        void advance(int count, int bucketFrames) noexcept;
+        void push(float peak, int bucketFrames) noexcept;
+        void silence(int frames, int bucketFrames) noexcept;
         void publish() noexcept;
         void reset() noexcept;
     };
@@ -155,7 +161,7 @@ private:
         bool failureReported = false;
         bool eligible = false;
         bool filterInterrupted = false;
-        PeakWindow meter;
+        PeakWindow meter, cueMeter, directMeter;
         AudioDelay<TrackSample> delay;
         Eq eq{};
         std::array<std::array<EqMemory, 2>, 3> eqMemory{};
