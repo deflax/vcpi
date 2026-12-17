@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-import re
 import shlex
 from typing import TYPE_CHECKING
 
@@ -21,6 +20,7 @@ from vcpi.deck_bank import selectable_indexes
 
 
 from . import assets, mixer
+from ._words import COMMAND_HEAD, Word, shell_words
 from .devices import MIDI_CONTROLLER_PORTS, MIDI_CONTROLLERS, MIDI_ROLES, quote_endpoint
 from .help import HELP_TOPICS, command_entries
 from .parameters import (
@@ -36,52 +36,6 @@ if TYPE_CHECKING:
 _TRACKS = tuple(str(i) for i in range(1, NUM_TRACKS + 1))
 _CHANNELS = tuple(str(i) for i in range(1, 17))
 _BANKS = tuple(str(i) for i in range(1, NUM_SEQ_BANKS + 1))
-
-
-@dataclass(frozen=True)
-class _Word:
-    value: str
-    start: int
-
-
-def _words(text: str) -> list[_Word] | None:
-    """Keep raw replacement offsets while tolerating an unfinished last quote."""
-    words = []
-    start = None
-    quote = None
-    escaped = False
-    for i, char in enumerate(text):
-        if start is None:
-            if char.isspace():
-                continue
-            start = i
-        if escaped:
-            escaped = False
-        elif char == "\\" and quote != "'":
-            escaped = True
-        elif quote:
-            if char == quote:
-                quote = None
-        elif char in ("'", '"'):
-            quote = char
-        elif char.isspace():
-            try:
-                words.append(_Word(shlex.split(text[start:i])[0], start))
-            except (ValueError, IndexError):
-                return None
-            start = None
-    if start is not None:
-        if escaped:
-            return None
-        try:
-            words.append(_Word(shlex.split(text[start:] + (quote or ""))[0], start))
-        except (ValueError, IndexError):
-            return None
-        # Whitespace inside an open quote belongs to that word.
-        return words
-    if not words or text[-1:].isspace():
-        words.append(_Word("", len(text)))
-    return words
 
 
 def _cached_track(host, target):
@@ -125,7 +79,7 @@ class _CompletionContext:
     before: str
     command: str
     args: list[str]
-    words: list[_Word]
+    words: list[Word]
     rest: str
     rest_start: int
     prefix: str
@@ -306,7 +260,7 @@ def _complete_track(ctx):
             # complete name fragment, including already typed words.
             plugin_start = words[2].start if len(words) > 2 else len(rest)
             fragment = rest[plugin_start:]
-            plugin_words = _words(fragment)
+            plugin_words = shell_words(fragment)
             if plugin_words is None:
                 return empty
             tokens = [word.value for word in plugin_words]
@@ -492,7 +446,7 @@ def complete_line(cli: HostCLI, before: str) -> dict:
     if not isinstance(before, str) or any(
             (ord(c) < 32 and c != "\t") or ord(c) == 127 for c in before):
         return empty
-    head = re.match(r"\s*(\S+)(\s*)", before)
+    head = COMMAND_HEAD.match(before)
     commands = [name for name, _ in command_entries(cli)]
     if head is None:
         return {"start_position": 0, "matches": commands}
@@ -505,7 +459,7 @@ def complete_line(cli: HostCLI, before: str) -> dict:
 
     rest_start = head.end()
     rest = before[rest_start:]
-    words = _words(rest)
+    words = shell_words(rest)
     if words is None:
         return empty
     args = [word.value for word in words[:-1]]

@@ -19,6 +19,7 @@ from _test_context import enter_context
 
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.client import CommandCompleter, _read_response_lines, connect
+from vcpi.commands.hints import command_hint
 from vcpi.host import VcpiCore
 from vcpi.server import VcpiServer
 
@@ -161,6 +162,37 @@ class CompletionProtocolTests(unittest.TestCase):
                 self.assertIn("mode = Quiet Mode", "\n".join(self._request("get 1 mode")))
         self.assertEqual(self._request("quit"), ["[Host] Disconnected."])
         self.assertIsNone(_read_response_lines(self.rfile))
+
+
+class CommandHintTests(unittest.TestCase):
+    def test_hints_describe_targets_parameters_and_values(self):
+        examples = {
+            "set ": "track 1–16, master, or cue",
+            "set 3 ": "Choose a parameter",
+            "set 3 .mute o": "Set mute: on or off",
+            "set 3 .gain ": "gain (0 to 1)",
+            "set 3 fx ": "1-based effect index",
+            'set 3 fx 2 "Dry Wet" ': "Enter a value",
+            "set master 2 ": "Choose a parameter",
+            "set cue .mix ": "mix (0 to 1)",
+            "track 3 deck seek 2": "position in seconds",
+            'track 3 deck "song.wav" --bpm-hint ': "60–200 BPM",
+        }
+        for before, fragment in examples.items():
+            with self.subTest(before=before):
+                self.assertIn(fragment, command_hint(before))
+
+    def test_route_hints_handle_partial_and_complete_quoted_endpoints(self):
+        self.assertIn("audio endpoint", command_hint('set master .out "USB '))
+        self.assertIn("left channel", command_hint('set master .out "USB Interface" '))
+        self.assertIn("right channel", command_hint('set master .out "USB Interface" 1 '))
+        self.assertEqual(command_hint("set master .out off "), "")
+
+    def test_no_hint_when_there_is_no_argument_to_describe(self):
+        for before in ("", " ", "set", "unknown ", "status ", "set 17 ",
+                       "set 3 .gain 0.5 ", "track 3 deck seek 12 ", "track master deck seek "):
+            with self.subTest(before=before):
+                self.assertEqual(command_hint(before), "")
 
 
 class ClientSubmissionTests(unittest.TestCase):

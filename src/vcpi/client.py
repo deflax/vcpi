@@ -23,11 +23,15 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from prompt_toolkit import PromptSession
+from prompt_toolkit.application import get_app
 from prompt_toolkit.completion import Completer, Completion, CompleteEvent
 from prompt_toolkit.document import Document
+from prompt_toolkit.enums import DEFAULT_BUFFER
 from prompt_toolkit.history import FileHistory
+from prompt_toolkit.styles import Style
 from rich.console import Console
 
+from vcpi.commands.hints import command_hint
 from vcpi.presentation.client_display import display_response
 from vcpi.presentation.flow_display import display_flow
 from vcpi.presentation.show_request import parse_show
@@ -37,6 +41,13 @@ from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
 # Must match the sentinel used by server.py
 END_OF_RESPONSE = "\x00"
 CONFIRMATION_REQUEST = "\x04"
+
+
+def _prompt_hint() -> str:
+    buffer = get_app().current_buffer
+    if buffer.name != DEFAULT_BUFFER or buffer.complete_state is not None:
+        return ""
+    return command_hint(buffer.document.text_before_cursor)
 
 
 def connect(sock_path: str | Path | None = None):
@@ -77,6 +88,11 @@ def connect(sock_path: str | Path | None = None):
                 completer=CommandCompleter(rfile, wfile),
                 history=FileHistory(history_path),
                 complete_while_typing=False,
+                bottom_toolbar=_prompt_hint,
+                style=Style.from_dict({
+                    "bottom-toolbar": "noreverse",
+                    "bottom-toolbar.text": "dim",
+                }),
             )
             if interactive else None
         )

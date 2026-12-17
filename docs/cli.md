@@ -50,6 +50,10 @@ keep their existing display.
 - `Ctrl-C` cancels the current input without disconnecting.
 - `Ctrl-D` on an empty prompt disconnects; `quit` and `exit` also disconnect.
 - Redirected input or output uses the plain-text client, without Rich formatting.
+- As you type, a hint below the input describes the argument at the cursor
+  for common commands, including values Tab can't fill in. The hint hides
+  while the completion menu is open. It doesn't select a target or change
+  what a command acts on.
 - For direct Python startup, install the package with `.venv/bin/python -m pip install -e .`.
 
 The daemon accepts up to 16 simultaneous clients, including benchmark sessions.
