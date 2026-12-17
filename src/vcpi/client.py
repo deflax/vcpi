@@ -36,6 +36,7 @@ from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
 
 # Must match the sentinel used by server.py
 END_OF_RESPONSE = "\x00"
+CONFIRMATION_REQUEST = "\x04"
 
 
 def connect(sock_path: str | Path | None = None):
@@ -110,7 +111,7 @@ def connect(sock_path: str | Path | None = None):
             wfile.write(line + "\n")
             wfile.flush()
 
-            if not _read_response(rfile, console, line):
+            if not _read_response(rfile, console, line, wfile=wfile):
                 raise ConnectionError("daemon closed the connection before completing its response")
 
             if len(command) == 1 and command[0] in {"quit", "exit", "shutdown", "EOF"}:
@@ -178,17 +179,30 @@ class CommandCompleter(Completer):
                 yield Completion(name + " ", start_position=start, display=name)
 
 
-def _read_response(rfile, console: Console | None = None, command: str = "") -> bool:
-    """Display one response, preserving the daemon's line breaks."""
-    lines = _read_response_lines(rfile)
-    if lines is None:
-        return False
-    if console is not None:
-        display_response(console, command, lines)
-    else:
-        for line in lines:
-            print(terminal_literal(line))
-    return True
+def _read_response(rfile, console: Console | None = None, command: str = "", *, wfile=None) -> bool:
+    """Display one response and answer a playlist confirmation if requested."""
+    while True:
+        lines = _read_response_lines(rfile)
+        if lines is None:
+            return False
+        confirm = wfile is not None and lines[:1] == [CONFIRMATION_REQUEST]
+        if confirm:
+            lines = lines[1:]
+        if console is not None:
+            display_response(console, command, lines)
+        else:
+            for line in lines:
+                print(terminal_literal(line))
+        if not confirm:
+            return True
+
+        try:
+            answer = input("Load playlist? [y/N] ").strip().lower()
+        except (KeyboardInterrupt, EOFError):
+            print()
+            answer = ""
+        wfile.write(CONFIRMATION_REQUEST + ("yes" if answer in {"y", "yes"} else "no") + "\n")
+        wfile.flush()
 
 
 def _fetch_flow_snapshot(rfile, wfile, *, live_audio: bool = False) -> dict:

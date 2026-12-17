@@ -1000,8 +1000,14 @@ class DeckSessionTests(unittest.TestCase):
             self.assertEqual(len(track.deck["tracks"]), 1)
             self.assertEqual(track.plugin.parameters["index"].range, (1, 1))
             self.assertEqual(list(track.plugin.parameters)[:3], ["index", "seek", "nudge"])
-            self.assertNotIn("Error:", command(
-                f'track 1 deck "{self.root}" --name Renamed --no-sync-filter'))
+            load_directory = f'track 1 deck "{self.root}" --name Renamed --no-sync-filter'
+            summary = command(load_directory)
+            self.assertTrue(summary.startswith("\x04\n"))
+            self.assertIn("2 audio files found recursively", summary)
+            self.assertIn("cancelled", command("\x04no"))
+            self.assertEqual(host.engine.tracks[0].deck["track_id"], track.deck["track_id"])
+            self.assertTrue(command(load_directory).startswith("\x04\n"))
+            self.assertIn("track 1 = Renamed", command("\x04yes"))
             first_id = host.engine.tracks[0].deck["track_id"]
             self.assertEqual(host.engine.tracks[0].name, "Renamed")
             self.assertIn("pitch =", command("set 1 pitch -1.25"))

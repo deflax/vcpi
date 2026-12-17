@@ -18,6 +18,9 @@ instance.  The protocol is line-oriented text:
   ``\\x03`` followed by a JSON object is the connection-owned benchmark
   control protocol (start/sample/stop), using the same sentinel framing.
 
+  A ``\\x04`` line at the start of a response requests confirmation.
+  Answer with ``\\x04yes`` or ``\\x04no`` on the same connection.
+
 The sentinel is a NUL byte on its own line (``\\x00\\n``).  The client reads
 lines until it sees the sentinel, then prints everything before it and
 prompts for the next command.
@@ -46,7 +49,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from vcpi.host import VcpiCore
-from vcpi.commands.cli import HostCLI
+from vcpi.commands.cli import Confirmation, HostCLI
 from vcpi.commands.completion import complete_line
 from vcpi.paths import DEFAULT_SOCK_PATH, socket_directory_owner
 from vcpi.presentation.signal_flow import build_audio_snapshot, build_flow_snapshot
@@ -56,6 +59,7 @@ if TYPE_CHECKING:
 
 # Sentinel that marks the end of a command's output.
 END_OF_RESPONSE = "\x00"
+CONFIRMATION_REQUEST = "\x04"
 MAX_CLIENTS = 16
 MAX_REQUEST_BYTES = 64 * 1024  # Includes the terminating newline.
 
@@ -94,6 +98,7 @@ class VcpiServer:
         # Commands enqueued by reader threads, executed on the main thread.
         self._cmd_queue: queue.Queue[_CommandRequest] = queue.Queue()
         self._benchmark_owner: str | None = None
+        self._confirmations: dict[str, Confirmation] = {}
 
     # ------------------------------------------------------------------
 
@@ -191,6 +196,7 @@ class VcpiServer:
                 return
             try:
                 if req.disconnected:
+                    self._confirmations.pop(req.client_id, None)
                     self._release_benchmark(req.client_id)
                     req.result_box[:] = [None, False]
                     continue
@@ -429,8 +435,10 @@ class VcpiServer:
             return self._benchmark_request(line, client_id)
         buf = io.StringIO()
 
-        # Build a throw-away HostCLI that prints into our buffer.
-        cli = HostCLI(self.host, stdout=buf, owns_host=False)
+        def defer_confirmation(action: Confirmation):
+            self._confirmations[client_id] = action
+
+        cli = HostCLI(self.host, stdout=buf, owns_host=False, confirm=defer_confirmation)
         cli.use_rawinput = False
 
         if line.startswith("\x01"):
@@ -449,10 +457,20 @@ class VcpiServer:
             except Exception as exc:
                 return f"Error: {exc}\n", False
 
+        confirmation = self._confirmations.pop(client_id, None)
+        if line.startswith(CONFIRMATION_REQUEST):
+            if confirmation is None:
+                return "Error: no deck load is awaiting confirmation.\n", False
+            if line == CONFIRMATION_REQUEST + "yes":
+                return confirmation().replace(CONFIRMATION_REQUEST, r"\x04"), False
+            return "  Deck load cancelled.\n", False
+
         # cmd.Cmd.onecmd() returns True when the command wants to exit.
         stop = cli.onecmd(line)
 
-        output = buf.getvalue()
+        output = buf.getvalue().replace(CONFIRMATION_REQUEST, r"\x04")
+        if client_id in self._confirmations:
+            output = CONFIRMATION_REQUEST + "\n" + output
         shutdown_requested = bool(getattr(cli, "_shutdown_requested", False))
 
         if shutdown_requested:

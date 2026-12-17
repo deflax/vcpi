@@ -170,8 +170,8 @@ class DeckOwnerTests(unittest.TestCase):
         track = host.load_deck(0, str(folder), "Directory deck", bpm_hint=174, sync_filter=False)
         original = [dict(entry) for entry in track.deck["tracks"]]
         self.assertEqual([entry["path"] for entry in original],
-                         [str(folder / "a.wav"), str(folder / "b.WAV")])
-        self.assertEqual([entry["bpm_hint"] for entry in original], [174, 174])
+                         [str(folder / "a.wav"), str(folder / "b.WAV"), str(nested / "hidden.wav")])
+        self.assertEqual([entry["bpm_hint"] for entry in original], [174, 174, 174])
         self.assertNotIn("bpm_hint", track.deck)
         self.assertFalse(track.deck["play"])
         selected = track.deck["track_id"]
@@ -183,7 +183,7 @@ class DeckOwnerTests(unittest.TestCase):
         (folder / "c.wav").write_bytes(self.wav.read_bytes())
         updated = host.load_deck(0, str(folder), sync_filter=False)
         self.assertEqual([entry["path"] for entry in updated.deck["tracks"]],
-                         [str(folder / name) for name in ("a.wav", "b.WAV", "c.wav")])
+                         [str(folder / name) for name in ("a.wav", "b.WAV", "c.wav", "nested.wav/hidden.wav")])
         self.assertTrue(all("bpm_hint" not in entry for entry in updated.deck["tracks"]))
         self.assertNotEqual(updated.deck["track_id"], selected)
         self.assertTrue({entry["id"] for entry in original}.isdisjoint(

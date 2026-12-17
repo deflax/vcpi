@@ -37,12 +37,17 @@ If the deck worker has failed, loading a playlist starts a new worker. The
 track keeps its name, mixer settings and MIDI routes, but the failed worker's
 inserts are not carried over. Load a saved session to restore their saved state.
 
-Use `track 1 deck "/music/Live Set"` to load a directory's supported WAV, AIFF,
-MP3 and FLAC files in filename order. A deck path can contain spaces without
-quotes; use straight quotes to preserve repeated spaces or shell characters.
-Subdirectories and unsupported files are ignored; a directory with no
-supported audio files reports an error. Symlinks resolving to the same file
-produce only one entry within the new list.
+Use `track 1 deck "/music/Live Set"` to scan a directory and its subdirectories
+for WAV, AIFF, MP3 and FLAC files. Entries are ordered by relative path.
+The CLI shows the file count and playlist metadata size before asking for
+confirmation. Enter `y` or `yes` to load; Enter alone cancels without changing
+the track. A single audio file loads without confirmation.
+
+Unsupported files are ignored, symlinked subdirectories are not followed,
+and file symlinks resolving to the same file produce only one entry. A
+directory with no supported audio files reports an error. A deck path can
+contain spaces without quotes; use straight quotes to preserve repeated spaces
+or shell characters.
 
 **Sync-ready filtering is enabled by default.** Loading scans from the initial
 entry for a readable file with a reliable detected beat grid. Unreadable files

@@ -37,7 +37,7 @@ def track_usage():
             + "\nUse 'help track <type>' for source-specific options and examples.")
 
 
-def track(ctx, arg):
+def track(ctx, arg, confirm):
     """Load or clear track sources and effects, or control a deck."""
     text = arg.strip()
     if not text:
@@ -75,7 +75,9 @@ def track(ctx, arg):
         ctx.emit("Error: master only supports 'fx' subcommand")
         ctx.emit(f"Usage: {track_usage()}")
         return
-    handlers = {"deck": deck, "vcv": vcv, "pd": pd}
+    if mode == "deck":
+        return deck(ctx, track_num, parts, text, confirm)
+    handlers = {"vcv": vcv, "pd": pd}
     handler = handlers.get(mode)
     if handler is None:
         ctx.emit(f"Error: unknown subcommand '{mode}'")
@@ -139,7 +141,7 @@ def effect(ctx, track_num, parts, text):
     return
 
 
-def deck(ctx, track_num, parts, text):
+def deck(ctx, track_num, parts, text, confirm):
     idx = track_index(track_num)
     try:
         tokens = parts[2:]
@@ -208,11 +210,20 @@ def deck(ctx, track_num, parts, text):
                 tokens = tokens[:marker] + tokens[marker + 2:]
             tokens = [token for token in tokens if token != "--no-sync-filter"]
             sources, name = source_args(tokens, 1)
-            track = ctx.host.load_deck(
-                idx, str(Path(sources[0]).expanduser()), name,
-                bpm_hint=bpm_hint, sync_filter=sync_filter)
-            ctx.emit(f"  track {track_num} = {track.name}")
-            ctx.emit(f"  Use show {track_num} for playback state and the playlist.")
+            catalog, summary = ctx.host.prepare_deck_load(
+                sources[0], bpm_hint=bpm_hint, sync_filter=sync_filter)
+
+            def load():
+                track = ctx.host.load_deck_catalog(idx, catalog, name)
+                return (f"  track {track_num} = {track.name}\n"
+                        f"  Use show {track_num} for playback state and the playlist.")
+
+            if summary is None:
+                ctx.emit(load())
+            else:
+                ctx.emit(summary)
+                ctx.emit(f"  This replaces the playlist on track {track_num} and resets song memory.")
+                confirm(load)
     except Exception as error:
         ctx.emit(f"Error: {error}")
     return

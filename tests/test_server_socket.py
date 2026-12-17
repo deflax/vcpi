@@ -1,5 +1,6 @@
 """Daemon socket trust, session limits and shutdown."""
 
+import json
 import os
 import socket
 import tempfile
@@ -11,6 +12,7 @@ from unittest.mock import Mock, patch
 
 from _test_context import enter_context
 from vcpi.client import _read_response_lines
+from vcpi.host import VcpiCore
 from vcpi.paths import connect_socket
 from vcpi.server import VcpiServer, _CommandRequest
 
@@ -234,6 +236,56 @@ class SocketSessionTests(unittest.TestCase):
             client.sendall("éééé".encode())
             self.assertIn("oversized request", "\n".join(_read_response_lines(stream)))
             self.assertEqual(stream.readline(), "")
+
+    def test_recursive_deck_confirmation_is_owned_and_loads_reviewed_catalog(self):
+        root = Path(enter_context(self, tempfile.TemporaryDirectory()))
+        folder = root / "Set"
+        nested = folder / "Nested"
+        nested.mkdir(parents=True)
+        first, second = nested / "01.wav", folder / "02.FLAC"
+        for path in (first, second, nested / "notes.txt"):
+            path.touch()
+        (nested / "alias.wav").symlink_to(first)
+        (nested / "loop").symlink_to(folder, target_is_directory=True)
+        self.server.host.prepare_deck_load = VcpiCore.prepare_deck_load
+        self.server.host.load_deck_catalog.return_value.name = "Set"
+        command = f'track 1 deck "{folder}" --no-sync-filter --name Set'
+
+        def run(line, client="first"):
+            return self.server._run_command(line, client)[0]
+
+        summary = run(command)
+        self.assertTrue(summary.startswith("\x04\n"))
+        self.assertIn("2 audio files found recursively", summary)
+        self.assertIn("playlist metadata bytes", summary)
+        self.assertIn("track 1", summary)
+        self.assertIn("no deck load is awaiting confirmation", run("\x04yes", "other"))
+        self.assertIn("cancelled", run("\x04no"))
+        self.assertIn("no deck load is awaiting confirmation", run("\x04yes"))
+        self.server.host.load_deck_catalog.assert_not_called()
+
+        run(command)
+        (nested / "new.wav").touch()
+        self.assertIn("track 1 = Set", run("\x04yes"))
+        (index, catalog, name), _ = self.server.host.load_deck_catalog.call_args
+        self.assertEqual((index, name), (0, "Set"))
+        catalog = json.loads(catalog)
+        self.assertFalse(catalog["sync_filter"])
+        self.assertEqual([song["path"] for song in catalog["tracks"]], [str(second), str(first)])
+        self.assertIn("no deck load is awaiting confirmation", run("\x04yes"))
+
+    def test_oversized_recursive_deck_is_rejected_before_confirmation(self):
+        root = Path(enter_context(self, tempfile.TemporaryDirectory()))
+        nested = root.joinpath(*("albums" * 36,) * 3)
+        nested.mkdir(parents=True)
+        for index in range(500):
+            (nested / f"{index:03d}{'x' * 230}.wav").touch()
+        self.server.host.prepare_deck_load = VcpiCore.prepare_deck_load
+        reply, _ = self.server._run_command(f'track 1 deck "{root}"', "first")
+        self.assertEqual(reply.strip(), "Error: resolved deck catalog exceeds 524288 bytes")
+        reply, _ = self.server._run_command("\x04yes", "first")
+        self.assertIn("no deck load is awaiting confirmation", reply)
+        self.server.host.load_deck_catalog.assert_not_called()
 
     def test_control_byte_and_undecodable_filename_do_not_break_reply_framing(self):
         replies = [("Before\n\x00\nCafé-\udcff.vst3", False), ("Next reply", False)]

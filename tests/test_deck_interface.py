@@ -64,7 +64,8 @@ class DeckCLITests(unittest.TestCase):
         self.host = SimpleNamespace(engine=self.engine, track_focus=TrackFocus(),
                                     outputs=SimpleNamespace(input_preference=lambda index: None,
                                                             output_preference=lambda target: None),
-                                    load_deck=Mock(return_value=self.track))
+                                    prepare_deck_load=Mock(return_value=("catalog", None)),
+                                    load_deck_catalog=Mock(return_value=self.track))
         self.output = io.StringIO()
         self.cli = HostCLI(self.host, stdout=self.output, owns_host=False)
 
@@ -74,7 +75,7 @@ class DeckCLITests(unittest.TestCase):
                         "phase", "phase extra", "phase reset extra", "loop extra"):
             self.cli.onecmd("track 1 deck " + invalid)
         self.engine.deck_command.assert_not_called()
-        self.host.load_deck.assert_not_called()
+        self.host.load_deck_catalog.assert_not_called()
         self.assertIn("Error:", self.output.getvalue())
 
     def test_phrase_jump_reports_whether_a_target_was_accepted(self):
@@ -103,7 +104,7 @@ class DeckCLITests(unittest.TestCase):
         self.cli.onecmd("track 2 deck sort bpm")
         self.assertIn("Track 2 is not a deck", self.output.getvalue())
         self.engine.request.assert_not_called()
-        self.host.load_deck.assert_not_called()
+        self.host.load_deck_catalog.assert_not_called()
 
     def test_loop_size_completion_set_and_cached_state(self):
         self.assertEqual(set(complete_line(self.cli, "set 1 loop_bars ")["matches"]),
@@ -145,9 +146,11 @@ class DeckCLITests(unittest.TestCase):
                 self.cli.onecmd(
                     f'track 1 deck {path} --name "Room A" --no-sync-filter --bpm-hint 174')
                 self.assertIn("track 1 = Deck A", self.output.getvalue())
-                self.host.load_deck.assert_called_once_with(
-                    0, expected, "Room A", bpm_hint=174, sync_filter=False)
-                self.host.load_deck.reset_mock()
+                self.host.prepare_deck_load.assert_called_once_with(
+                    expected, bpm_hint=174, sync_filter=False)
+                self.host.load_deck_catalog.assert_called_once_with(0, "catalog", "Room A")
+                self.host.prepare_deck_load.reset_mock()
+                self.host.load_deck_catalog.reset_mock()
 
     def test_malformed_analysis_hint_options_do_not_replace_loaded_deck(self):
         for suffix in ("--bpm-hint", "--bpm-hint nope",
@@ -160,7 +163,8 @@ class DeckCLITests(unittest.TestCase):
                 self.output.truncate()
                 self.cli.onecmd(f'track 1 deck "/music/Live Set" {suffix}')
                 self.assertIn("Error:", self.output.getvalue())
-                self.host.load_deck.assert_not_called()
+                self.host.prepare_deck_load.assert_not_called()
+                self.host.load_deck_catalog.assert_not_called()
 
     def test_get_follows_phase_changes_from_render_status(self):
         metadata = {name: replace(parameter)
@@ -203,7 +207,7 @@ class DeckCLITests(unittest.TestCase):
         self.assertIn("257", complete_line(self.cli, "set 1 index ")["matches"])
         self.engine.request.assert_not_called()
         self.engine.deck_command.assert_not_called()
-        self.host.load_deck.assert_not_called()
+        self.host.prepare_deck_load.assert_not_called()
 
     def test_get_lists_deck_and_mixer_controls_without_playlist_data(self):
         self.cli.onecmd("get 1")

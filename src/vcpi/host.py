@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import importlib
+import os
 import threading
 import time
 from pathlib import Path
@@ -152,20 +153,33 @@ class VcpiCore:
     def load_deck(self, track_index: int, audio_path: str,
                   name: Optional[str] = None, *, bpm_hint=None,
                   sync_filter=True) -> TrackSnapshot:
-        """Replace the playlist in place unless its deck worker has failed."""
-        from uuid import uuid4
-        from vcpi.deck_bank import AUDIO_SUFFIXES, audio_entry, make_catalog
-
+        """Load a single file or a directory playlist without prompting."""
         if not 0 <= track_index < NUM_TRACKS:
             raise ValueError(f"track must be 1-{NUM_TRACKS}")
+        catalog, _ = self.prepare_deck_load(audio_path, bpm_hint=bpm_hint, sync_filter=sync_filter)
+        return self.load_deck_catalog(track_index, catalog, name)
+
+    @staticmethod
+    def prepare_deck_load(audio_path: str, *, bpm_hint=None, sync_filter=True):
+        """Validate the exact catalog before a directory load is confirmed."""
+        from uuid import uuid4
+        from vcpi.deck_bank import AUDIO_SUFFIXES, CATALOG_LIMIT, audio_entry, make_catalog
+
         if type(sync_filter) is not bool:
             raise ValueError("deck sync_filter must be a boolean")
         path = Path(audio_path).expanduser().resolve()
-        if path.is_dir():
+        directory = path.is_dir()
+        if directory:
+            def raise_scan_error(error):
+                raise error
+
             paths = sorted(
-                (child for child in path.iterdir()
-                 if child.suffix.lower() in AUDIO_SUFFIXES and child.is_file()),
-                key=lambda child: child.name,
+                (candidate
+                 for root, _, files in os.walk(path, onerror=raise_scan_error)
+                 for filename in files
+                 if Path(filename).suffix.lower() in AUDIO_SUFFIXES
+                 and (candidate := Path(root) / filename).is_file()),
+                key=str,
             )
             if not paths:
                 raise ValueError(f"no supported deck audio files in directory: {path}")
@@ -181,6 +195,15 @@ class VcpiCore:
             for entry in entries:
                 entry["bpm_hint"] = bpm_hint
         catalog = make_catalog(uuid4().hex, entries, sync_filter=sync_filter)
+        summary = None
+        if directory:
+            size = len(catalog.encode("utf-8"))
+            summary = (f"  {str(path)!r}: {len(entries):,} audio files found recursively "
+                       f"({size:,} of {CATALOG_LIMIT:,} playlist metadata bytes).")
+        return catalog, summary
+
+    def load_deck_catalog(self, track_index: int, catalog: str, name: str | None) -> TrackSnapshot:
+        """Apply a prepared catalog without rescanning the source directory."""
         track = self.engine.tracks[track_index]
         previous_deck = track if track is not None and track.source_type == "deck" else None
         if previous_deck is not None and previous_deck.worker_failure is None:

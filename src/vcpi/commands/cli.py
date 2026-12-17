@@ -6,6 +6,7 @@ Track numbers and MIDI channels are presented 1-based and converted internally.
 from __future__ import annotations
 
 import cmd
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from vcpi.presentation.banner import STARTUP_BANNER
@@ -18,6 +19,9 @@ if TYPE_CHECKING:
     from vcpi.host import VcpiCore
 
 
+Confirmation = Callable[[], str]
+
+
 class HostCLI(cmd.Cmd):
     intro = (
         "\n"
@@ -27,9 +31,11 @@ class HostCLI(cmd.Cmd):
     )
     prompt = "vcpi> "
 
-    def __init__(self, host: VcpiCore, stdout=None, owns_host: bool = True):
+    def __init__(self, host: VcpiCore, stdout=None, owns_host: bool = True, *,
+                 confirm: Callable[[Confirmation], None] | None = None):
         super().__init__(stdout=stdout)
         self.host = host
+        self._confirm = confirm if confirm is not None else self._prompt_confirmation
         # When True, quit/exit will call host.shutdown().
         # Set to False when running behind the socket server (the server
         # manages the host lifecycle).
@@ -41,6 +47,18 @@ class HostCLI(cmd.Cmd):
         """Print to self.stdout so output is captured in server mode."""
         kwargs.setdefault("file", self.stdout)
         print(*args, **kwargs)
+
+    def _prompt_confirmation(self, action: Confirmation):
+        if not self.use_rawinput:
+            self._print("Load playlist? [y/N]")
+            answer = self.stdin.readline()
+        else:
+            try:
+                answer = input("Load playlist? [y/N] ")
+            except (EOFError, KeyboardInterrupt):
+                self._print()
+                answer = ""
+        self._print(action() if answer.strip().lower() in {"y", "yes"} else "  Deck load cancelled.")
 
 
     def cmdloop(self, intro=None):
@@ -109,7 +127,7 @@ class HostCLI(cmd.Cmd):
 
     def do_track(self, arg):
         """Load or clear track sources and effects, or control a deck."""
-        return tracks.track(CommandContext(self.host, self._print), arg)
+        return tracks.track(CommandContext(self.host, self._print), arg, self._confirm)
 
     def do_get(self, arg):
         """Read source, effect, or mixer parameters."""
