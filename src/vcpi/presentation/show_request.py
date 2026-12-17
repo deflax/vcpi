@@ -47,4 +47,6 @@ def select_flow_sections(snapshot: dict, target: str | None) -> list[dict]:
                 if section["id"] == target or section.get("parent") == target]
     if not sections:
         raise ValueError(f"No loaded show target: {target}")
+    if target == "midi" or (target.startswith("track") and target[5:].isdecimal()):
+        sections.sort(key=lambda section: section["id"] == target)
     return sections

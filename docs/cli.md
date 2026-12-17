@@ -226,7 +226,7 @@ omits VST3 step counts. `raw_value` remains normalized.
 
 **`show`** prints a compact operational overview in both interactive and piped
 clients. The overview includes all sixteen tracks, routes, source/FX summaries,
-master/output, connected controllers, problems and clock. It does not enter a
+master/output, connected controllers, and clock, with Problems last. It does not enter a
 full-screen interface.
 In the interactive view, ASCII gain gauges appear in the existing route/value
 column. They show cached gain settings for loaded tracks and the master bus,
@@ -236,12 +236,12 @@ Inspection is read-only; parameters belong to `get`, not another parameter dump.
 | Command | View |
 |---|---|
 | `show` | Compact whole-system overview |
-| `show midi` | General MIDI inputs, channel and sequencer-bank routes, clock, and deck MIDI bindings, followed by separate controller groups |
+| `show midi` | Separate controller groups, then general MIDI inputs, channel and sequencer-bank routes, clock, and deck MIDI bindings |
 | `show midi midimix` | MIDI Mix input, LED output, and mappings, including ranges, feedback and inactive slots |
 | `show midi beatstep` | BeatStep Pro input, fixed note routes, focus selectors, focused rotaries, performance pads and inactive slots |
 | `show midi xonek2` | Xone:K2 red-layer controls, focused deck and staged song, and LED output |
-| `show audio` | Track inputs, active master, cue and direct outputs, stream format, signal paths and audio diagnostics |
-| `show 1` … `show 16` | General track details (chain, mixer, worker, output), then MIDI routes and controller bindings, then source details (deck and playlist, or patch path and plugin metadata) |
+| `show audio` | Audio diagnostics first, followed by routing and stream status, ending with master output, headphone cue, and problems |
+| `show 1` … `show 16` | MIDI routes and controller bindings, then source details (deck and playlist, or patch path and plugin metadata), then General track details (chain, mixer, worker, output) |
 | `show <track> playlist` | Full titles, song IDs and source paths for a deck playlist |
 | `show <track> fx <index>` | Selected track effect and its plugin metadata |
 | `show master` | Master chain, gain, control, output and stream format |
@@ -417,6 +417,8 @@ running flags. `Render` distinguishes maximum track-process capacity from the
 eligible track count in the last callback. `Track buffering` states added latency.
 Each `Track N worker` row shows its PID, failure, and cumulative missing blocks;
 these cached worker-health fields refresh approximately every 100 ms.
+The last rows summarize the audio stream, master and cue outputs, clock,
+transport, and failures.
 
 Preferred inputs and outputs are stored by endpoint and channels, not by position
 in a hardware list. Inspect active routes with `show audio`.

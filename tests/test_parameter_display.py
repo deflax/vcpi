@@ -195,6 +195,8 @@ class ParameterDisplayTests(unittest.TestCase):
                 section = sections.setdefault(line, [])
             elif " = " in line:
                 section.append(line[2:].split(" = ", 1)[0])
+        self.assertEqual(list(sections), ["Plugin settings:", "MIDI parameters:",
+                                          "Unused parameters:", "Controls:", "Mixer:"])
         self.assertIn(".delay", sections.pop("Mixer:"))
         self.assertEqual(sections, {
             "Controls:": expected["controls"], "Plugin settings:": expected["settings"],
@@ -275,9 +277,11 @@ class ParameterDisplayTests(unittest.TestCase):
         rendered = io.StringIO()
         display_response(Console(file=rendered, width=140, color_system=None),
                          "get 1 --all", lines)
-        for heading in ("Controls:", "Plugin settings:", "MIDI parameters:", "Unused parameters:",
-                        "Mixer:", ".gain", ".delay", ".focus"):
-            self.assertIn(heading, rendered.getvalue())
+        text = rendered.getvalue()
+        headings = ("Plugin settings:", "MIDI parameters:", "Unused parameters:", "Controls:", "Mixer:")
+        self.assertEqual(sorted(headings, key=text.index), list(headings))
+        for name in (".gain", ".delay", ".focus"):
+            self.assertIn(name, text)
         self.assertRegex(rendered.getvalue(), r"\.midi_in\s+10\b")
         self.assertIn("Range / choices", rendered.getvalue())
         lines = self.execute("get master --all").splitlines()

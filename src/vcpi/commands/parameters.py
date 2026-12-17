@@ -215,10 +215,10 @@ def get(ctx, arg):
         track = ctx.host.engine.tracks[idx] if idx is not None and fx_idx is None else None
         deck = track.deck if track is not None and track.source_type == "deck" else None
         groups = {
-            "controls": "Controls:",
             "settings": "Plugin settings:",
             "midi": "MIDI parameters:",
             "unused": "Unused parameters:",
+            "controls": "Controls:",
         }
         group = "controls"
         if len(remaining) > 1:

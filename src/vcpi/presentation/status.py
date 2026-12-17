@@ -105,22 +105,15 @@ def render_status(host: VcpiCore) -> str:
     health = output_health(host)
 
     rows: list[tuple[str, str]] = []
+    track_failures: list[tuple[str, str]] = []
 
-    # -- Audio ---------------------------------------------------------------
-    # Failure wins over the last shared running flag: an owner failure is
-    # explicitly stopped, even if its final callback could not publish health.
-    failure = health.stream.failure
-    audio_state = "RUNNING" if health.stream.running else "STOPPED"
-    rows.append(("Audio", f"{audio_state}  (sr={host.sample_rate} buf={host.buffer_size})"))
+    # -- Audio configuration -------------------------------------------------
     rows.append(("Audio owner", f"PID {engine.owner_pid} (output mixer and master effects)"))
-    rows.append(("Audio failure", str(failure) if failure else "(none)"))
-    rows.append(("Master output", format_audio_route(health.master)))
     preferred = host.outputs.master_preference
     rows.append(("Preferred master", f"pending | {preferred}" if isinstance(preferred, str)
                  else format_audio_route(preferred)))
     rows.append(("Backend", engine.backend_label))
     rows.append(("Output realtime", format_realtime(engine.output_realtime)))
-    rows.append(("Headphone cue", format_headphone_cue(health, host.track_focus)))
 
     # -- Render capacity and callback health ---------------------------------
     # Capacity is the maximum worker count, not active threads/eligible tracks.
@@ -148,8 +141,9 @@ def render_status(host: VcpiCore) -> str:
         if track is None:
             continue
         state = f"FAILED: {track.worker_failure}" if track.worker_failure else "ready"
-        rows.append((f"Track {index + 1} worker",
-                     f"PID {track.worker_pid}  {state}  missing blocks: {track.worker_misses}"))
+        worker_row = (f"Track {index + 1} worker",
+                      f"PID {track.worker_pid}  {state}  missing blocks: {track.worker_misses}")
+        (track_failures if track.worker_failure else rows).append(worker_row)
         rows.append((f"Track {index + 1} realtime", format_realtime(track.worker_realtime)))
         if track.source_type == "deck":
             deck = track.deck
@@ -160,7 +154,7 @@ def render_status(host: VcpiCore) -> str:
                          f"{deck.get('position', 0):.2f}/{deck.get('duration', 0):.2f}s | "
                          f"pitch {deck.get('pitch', 0):+.2f}%"))
             if deck.get("error"):
-                rows.append((f"Track {index + 1} deck error", str(deck["error"])))
+                track_failures.append((f"Track {index + 1} deck error", str(deck["error"])))
 
     rows.append(("", ""))  # spacer
 
@@ -183,11 +177,6 @@ def render_status(host: VcpiCore) -> str:
     timeline = host.timeline
     sample = timeline.cached_snapshot
     rows.append(("Link", "disabled" if sample.link_peers is None else f"enabled ({sample.link_peers} peers)"))
-    rows.append(("Clock", f"{sample.bpm:.2f} BPM | selected={sample.source} "
-                 f"active={sample.active_source} | {sample.status}"))
-    rows.append(("Transport", f"{'running' if sample.running else 'stopped'} | "
-                 f"beat {sample.beat:.3f} | bar phase {sample.beat % timeline.BAR:.3f}/{timeline.BAR:g} | "
-                 f"position {'confirmed' if sample.position_confirmed else 'unconfirmed'}"))
 
     # -- Session -------------------------------------------------------------
     if host.loaded_session_path:
@@ -205,6 +194,21 @@ def render_status(host: VcpiCore) -> str:
     rows.append(("Dependencies", " | ".join(
         f"{name}: {'OK' if available else 'MISSING'}" for name, available in dependencies
     )))
+
+    # -- Operational summary -------------------------------------------------
+    rows.append(("", ""))
+    failure = health.stream.failure
+    audio_state = "RUNNING" if health.stream.running else "STOPPED"
+    rows.append(("Audio", f"{audio_state}  (sr={host.sample_rate} buf={host.buffer_size})"))
+    rows.append(("Master output", format_audio_route(health.master)))
+    rows.append(("Headphone cue", format_headphone_cue(health, host.track_focus)))
+    rows.append(("Clock", f"{sample.bpm:.2f} BPM | selected={sample.source} "
+                 f"active={sample.active_source} | {sample.status}"))
+    rows.append(("Transport", f"{'running' if sample.running else 'stopped'} | "
+                 f"beat {sample.beat:.3f} | bar phase {sample.beat % timeline.BAR:.3f}/{timeline.BAR:g} | "
+                 f"position {'confirmed' if sample.position_confirmed else 'unconfirmed'}"))
+    rows.append(("Audio failure", str(failure) if failure else "(none)"))
+    rows.extend(track_failures)
 
     # -- render box ----------------------------------------------------------
     title = "vcpi Status"

@@ -127,7 +127,8 @@ def build_flow_snapshot(host) -> dict:
 
 def build_audio_snapshot(host) -> dict:
     """Fetch live diagnostics only for an explicit audio view."""
-    sections = select_flow_sections(build_flow_snapshot(host), "audio")
+    output_summary, = select_flow_sections(build_flow_snapshot(host), "audio")
+    sections = []
     snapshot = {"title": "vcpi Audio", "sections": sections}
     columns = ("Field", "Value")
     try:
@@ -135,6 +136,7 @@ def build_audio_snapshot(host) -> dict:
     except Exception as error:
         sections.append(_section("audiolive", "Live audio diagnostics", columns,
                                  [("Unavailable", str(error))], states=["warning"], parent="audio"))
+        sections.append(output_summary)
         return snapshot
 
     output = diagnosis["output"]
@@ -179,7 +181,7 @@ def build_audio_snapshot(host) -> dict:
         ]
         sections.append(_section(f"audiotrack{index}", f"Track {index} — {track['name']}",
                                  columns, rows, parent="audio"))
-    sections.append(live)
+    sections.extend((live, output_summary))
     return snapshot
 
 
@@ -258,16 +260,16 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
         ["Master", master_chain, f"gain {gain_values['Master']}", "gain zero" if master_gain == 0 else master_state],
         ["Master output", output, f"{engine.sample_rate} Hz", master_state],
         ["Controls", ", ".join(connected) or "none connected", f"{len(open_names)} MIDI inputs", "connected" if connected else "-"],
+        ["Clock", clock, "sequencer", "running" if sequencer_running else "stopped"],
         ["Problems", "; ".join(problem_parts) or "none cached", "", "see track/audio" if problem_parts else "-"],
     ])
     overview_states.extend(["warning" if master_gain == 0 else master_token, master_token,
                             "healthy" if connected else "neutral",
+                            None,
                             "error" if failure else "warning" if problem_parts else "neutral"])
-    overview.extend([["Clock", clock, "sequencer", "running" if sequencer_running else "stopped"],
-                     ["Scope", "cached eligibility only", "not live meters", "hardware not verified"]])
-    overview_states.extend([None, None])
     overview_section = _section("overview", "Overview", ["Stage", "Source / path", "Routes / value", "State"],
                                 overview, states=overview_states)
+    overview_section["description"] = "Cached eligibility only; not live meters or hardware verification."
     overview_section["gain_values"] = gain_values
     sections = [overview_section]
 
@@ -366,11 +368,9 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
         }[key]
         sections.append(section)
 
-    audio_rows = [["Master output", output, master_state], ["Backend", backend, "cached configuration"],
-                  ["Stream", stream, "full duplex" if getattr(engine, "input_channels", 0) else "output only"],
-                  ["Master", f"{master_chain} -> gain {_value(master_gain)}", "gain zero" if master_gain == 0 else "track sum -> output"],
-                  ["Problems", failure or ("audio stopped" if not running else "none cached"), audio_state]]
-    audio_states = [master_token, None, None, "warning" if master_gain == 0 else None, audio_token]
+    audio_rows = [["Backend", backend, "cached configuration"],
+                  ["Master", f"{master_chain} -> gain {_value(master_gain)}", "gain zero" if master_gain == 0 else "track sum -> output"]]
+    audio_states = [None, "warning" if master_gain == 0 else None]
     cue = health.cue
     cue_device = format_audio_route(cue.route or cue.preferred_route)
     if health.cue_state == "failed":
@@ -396,8 +396,6 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
         if cue.level == 0 or not (focus_available or master_available):
             cue_state += "; silent"
             cue_token = "warning"
-    audio_rows.append(["Headphone cue", cue_device, cue_state])
-    audio_states.append(cue_token)
     preferences = getattr(host.outputs, "direct_preferences", {}).copy()
     errors = getattr(host.outputs, "direct_errors", {})
     for index, preference in sorted(preferences.items()):
@@ -412,6 +410,14 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
         audio_states.append("healthy" if state == "feeding source plugin" else "warning")
     audio_rows.append(["Scope", "cached owner health", "no live meters"])
     audio_states.append(None)
+    mode = "full duplex" if getattr(engine, "input_channels", 0) else "output only"
+    audio_rows.extend([
+        ["Stream", stream, f"{audio_state}; {mode}"],
+        ["Master output", output, master_state],
+        ["Headphone cue", cue_device, cue_state],
+        ["Problems", failure or ("audio stopped" if not running else "none cached"), audio_state],
+    ])
+    audio_states.extend([audio_token, master_token, cue_token, audio_token])
     sections.append(_section("audio", "Audio output", ["Field", "Value", "State"], audio_rows, states=audio_states))
 
     track_columns = ["Field / control", "Value / target", "State / route"]

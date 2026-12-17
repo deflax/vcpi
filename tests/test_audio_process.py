@@ -160,28 +160,39 @@ class AudioProcessTests(unittest.TestCase):
                 diagnose = self.command_output("show audio")
                 self.assertIn(detail, diagnose)
                 self.assertRegex(diagnose, r"Output peak\s+\|\s+\d")
+                self.assertRegex(diagnose.splitlines()[-1], r"^Problems\s+\|")
 
         self.load_track(0, "First deck")
         self.load_track(1, "Second deck")
-        headings = [line for line in self.command_output("show audio").splitlines()
-                    if line.startswith("== ") and ("Track " in line or "Live audio diagnostics" in line)]
+        headings = [line for line in self.command_output("show audio").splitlines() if line.startswith("== ")]
         self.assertEqual(headings, [
             "== Track 1 — First deck ==",
             "== Track 2 — Second deck ==",
             "== Live audio diagnostics ==",
+            "== Audio output ==",
         ])
 
-        with patch.object(self.host.engine, "request", side_effect=AudioProcessError("owner unavailable")):
+        with (
+            patch.object(self.host.engine, "_failure", "owner unavailable"),
+            patch.object(self.host.engine, "request", side_effect=AudioProcessError("owner unavailable")),
+        ):
             diagnose = self.command_output("show audio")
+            status = self.command_output("status")
         self.assertRegex(diagnose, r"Headphone cue\s+\|\s+closed")
         self.assertIn("== Live audio diagnostics ==", diagnose)
         self.assertRegex(diagnose, r"Unavailable\s+\|\s+owner unavailable")
+        self.assertRegex(diagnose.splitlines()[-1], r"^Problems\s+\|\s+owner unavailable\s+\|\s+failed")
+        self.assertRegex(status, r"Audio\s+: STOPPED")
+        self.assertRegex(status.splitlines()[-2], r"Audio failure\s+: owner unavailable")
 
     def test_status_shows_unresolved_startup_master_as_pending(self):
         self.host.outputs.resume(master_override="Unavailable USB Interface")
         status = self.command_output("status")
         self.assertRegex(status, r"Master output\s+: closed\s+\|")
         self.assertRegex(status, r"Preferred master\s+: pending \| Unavailable USB Interface")
+        labels = [line.split(":", 1)[0].strip("| ") for line in status.splitlines() if " : " in line]
+        self.assertEqual(labels[-6:], ["Audio", "Master output", "Headphone cue",
+                                       "Clock", "Transport", "Audio failure"])
 
     def test_status_reports_xonek2_midi_ports_independently(self):
         self.host._stop_deck_clock()

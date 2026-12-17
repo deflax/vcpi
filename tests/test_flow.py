@@ -98,8 +98,15 @@ class FlowTests(unittest.TestCase):
         labels = [row[0] for row in overview["rows"]]
         self.assertEqual([label for label in labels if label.startswith("Track ")],
                          [f"Track {index}" for index in range(1, 17)])
-        self.assertTrue({"Master", "Master output", "Controls", "Problems", "Clock", "Scope"} <= set(labels))
+        self.assertTrue({"Master", "Master output", "Controls", "Clock"} <= set(labels))
         rendered = render_flow_snapshot(snapshot, "overview")
+        self.assertLess(rendered.index("not live meters"), rendered.index("Track 1"))
+        self.assertTrue(rendered.splitlines()[-1].startswith("Problems "))
+        output = io.StringIO()
+        flow_display.display_flow(Console(file=output, width=100), snapshot)
+        rich = output.getvalue().rstrip()
+        self.assertLess(rich.index("not live meters"), rich.index("Track 1 "))
+        self.assertTrue(rich.splitlines()[-1].lstrip().startswith("Problems "))
         self.assertNotIn("/plugins/", rendered)
         self.assertNotIn("worker", rendered.lower())
         self.assertNotIn(self.track.plugin.identifier, rendered)
@@ -169,10 +176,10 @@ class FlowTests(unittest.TestCase):
                 cli.onecmd(f"show {number}")
                 with console.capture() as capture:
                     flow_display.display_flow(console, build_flow_snapshot(self.host), f"track{number}")
-                expected = [f"Track {number} — {label}" for label in ("General", "MIDI", source_heading)]
+                expected = [f"Track {number} — {label}" for label in ("MIDI", source_heading, "General")]
                 for text in (output.getvalue(), capture.get()):
                     self.assertEqual(re.findall(heading, text), expected)
-                    _, general, midi, source = re.split(heading, text)
+                    _, midi, source, general = re.split(heading, text)
                     self.assertIn("Output", general)
                     self.assertNotIn("MIDI channels", general)
                     self.assertIn("MIDI channels", midi)
@@ -551,7 +558,7 @@ class FlowTests(unittest.TestCase):
         midimix = ("MIDI Mix", "Mixer LEDs")
         beatstep = ("BeatStep Pro", "SEQ1")
         xonek2 = ("Xone:K2", "Tap tempo")
-        for args, groups in (("midi", (general, midimix, beatstep, xonek2)),
+        for args, groups in (("midi", (midimix, beatstep, xonek2, general)),
                              ("midi midimix", (midimix,)), ("midi beatstep", (beatstep,)),
                              ("midi xonek2", (xonek2,)), ("all", (general, midimix, beatstep, xonek2))):
             with self.subTest(args=args):

@@ -305,8 +305,8 @@ Each parameter prints a line `  name = value`, with units when available.
 When metadata is available, the same line ends with either
 `  (range low .. high)` or `  (choices choice1, choice2)`. There are no
 slider bars. An empty parameter list prints `  No parameters`.
-`--all` emits `Controls:`, `Plugin settings:`, `MIDI parameters:`, and
-`Unused parameters:`, followed by `Mixer:` only for track sources.
+`--all` emits `Plugin settings:`, `MIDI parameters:`, `Unused parameters:`,
+and `Controls:` in that order. Track sources keep `Mixer:` at the end.
 The interactive Rich table retains the section headings. Single-group flags
 use the ungrouped format, including `No parameters` if empty.
 
