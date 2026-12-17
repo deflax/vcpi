@@ -68,9 +68,14 @@ def _port_choices(direction: str) -> list[str]:
     return [name for name, count in Counter(ports).items() if count == 1]
 
 
-def _filter_prefix(values, prefix):
+def _filter_prefix(values, prefix, *, sort_key=None):
     wanted = prefix.lower()
-    return sorted(value for value in values if value.lower().startswith(wanted))
+    return sorted((value for value in values if value.lower().startswith(wanted)),
+                  key=sort_key)
+
+
+def _numbered_choice_sort_key(value: str):
+    return (1, int(value)) if value.isdecimal() else (0, value)
 
 
 @dataclass
@@ -85,14 +90,14 @@ class _CompletionContext:
     prefix: str
     start: int
 
-    def choices(self, values, *, quoted=True, wanted=None, replace=None):
+    def choices(self, values, *, quoted=True, wanted=None, replace=None, sort_key=None):
         if wanted is None:
             wanted = self.prefix
         if replace is None:
             replace = self.start
         values = [str(value) for value in values
                   if not any(ord(c) < 32 or ord(c) == 127 for c in str(value))]
-        matches = _filter_prefix(sorted(set(values)), wanted)
+        matches = _filter_prefix(set(values), wanted, sort_key=sort_key)
         return {"start_position": replace - len(self.before),
                 "matches": [shlex.quote(value) if quoted else value for value in matches]}
 
@@ -110,7 +115,7 @@ def _complete_general(ctx):
     if command == "debug":
         return choices(("on", "off")) if not args else empty
     if command == "focus":
-        return choices(_TRACKS) if not args else empty
+        return choices(_TRACKS, sort_key=_numbered_choice_sort_key) if not args else empty
     if command == "screen":
         return choices(SCREEN_MODES) if not args else empty
     if command == "ps":
@@ -127,7 +132,7 @@ def _complete_note(ctx):
     args = ctx.args
     empty = {"start_position": 0, "matches": []}
     if not args:
-        return ctx.choices(_TRACKS)
+        return ctx.choices(_TRACKS, sort_key=_numbered_choice_sort_key)
     if len(args) >= 2 and args[0] in _TRACKS:
         flags = ("--velocity", "--duration-ms")
         options = args[2:]
@@ -145,7 +150,7 @@ def _complete_inspection(ctx):
     empty = {"start_position": 0, "matches": []}
     if command == "show":
         if not args:
-            return choices(SHOW_TARGETS)
+            return choices(SHOW_TARGETS, sort_key=_numbered_choice_sort_key)
         if args == ["midi"]:
             return choices(SHOW_CONTROLLERS)
         if args[0] in (*_TRACKS, "master"):
@@ -157,7 +162,8 @@ def _complete_inspection(ctx):
                         options.append("playlist")
                 return choices(options)
             if len(args) == 2 and args[1] == "fx":
-                return choices(_indexes(_effects(ctx.host, args[0])))
+                return choices(_indexes(_effects(ctx.host, args[0])),
+                               sort_key=_numbered_choice_sort_key)
         return empty
     if command == "audio" and not args:
         return choices(("input", "output"))
@@ -182,9 +188,10 @@ def _complete_audio_route(ctx, direction):
     if count < 2:
         return empty
     if len(args) == 3:
-        return ctx.choices(range(1, count + 1))
+        return ctx.choices(range(1, count + 1), sort_key=_numbered_choice_sort_key)
     if args[3].isdecimal() and 1 <= (left := int(args[3])) <= count:
-        return ctx.choices(ch for ch in range(1, count + 1) if ch != left)
+        return ctx.choices((ch for ch in range(1, count + 1) if ch != left),
+                           sort_key=_numbered_choice_sort_key)
     return empty
 
 
@@ -227,11 +234,12 @@ def _complete_sequencing(ctx):
         return choices(("link", "cut")) if not args else empty
     if command == "seq":
         if not args:
-            return choices((*_BANKS, "link", "cut", "clear"))
+            return choices(("link", "cut", "clear", *_BANKS), sort_key=_numbered_choice_sort_key)
         if len(args) == 1 and args[0] in ("link", "clear", "cut"):
-            return choices(_TRACKS if args[0] == "cut" else _BANKS)
+            return choices(_TRACKS if args[0] == "cut" else _BANKS,
+                           sort_key=_numbered_choice_sort_key)
         if len(args) == 2 and args[0] == "link" and args[1] in _BANKS:
-            return choices(_TRACKS)
+            return choices(_TRACKS, sort_key=_numbered_choice_sort_key)
         return empty
     return empty
 
@@ -244,7 +252,7 @@ def _complete_track(ctx):
     empty = {"start_position": 0, "matches": []}
     if command == "track":
         if not args:
-            return choices((*_TRACKS, "master"))
+            return choices(("master", *_TRACKS), sort_key=_numbered_choice_sort_key)
         target = args[0]
         if target not in (*_TRACKS, "master"):
             return empty
@@ -252,7 +260,7 @@ def _complete_track(ctx):
             return choices(("fx",) if target == "master" else TRACK_TYPES)
         mode = args[1].lower()
         if mode == "fx" and len(args) == 3 and args[2].lower() == "clear":
-            return choices(_indexes(_effects(ctx.host, target)))
+            return choices(_indexes(_effects(ctx.host, target)), sort_key=_numbered_choice_sort_key)
         if mode == "fx" and len(args) > 2 and args[2].lower() == "clear":
             return empty
         if mode in ("fx", "pd") and (target != "master" or mode == "fx"):
@@ -328,10 +336,12 @@ def _complete_midi_channels(ctx, track_index):
                  if routes.get(index, track_index) == track_index]
     if any(channel not in available for channel in used):
         return ctx.choices(())
-    channels = [f"{head}{sep}{channel}" for channel in available if channel not in used]
     if not sep:
-        channels.append("off")
-    return ctx.choices(channels)
+        return ctx.choices(("off", *available),
+                           sort_key=_numbered_choice_sort_key)
+    channel_start = len(head) + 1
+    return ctx.choices((f"{head},{channel}" for channel in available if channel not in used),
+                       sort_key=lambda value: int(value[channel_start:]))
 
 
 def _complete_parameters(ctx):
@@ -340,7 +350,7 @@ def _complete_parameters(ctx):
     empty = {"start_position": 0, "matches": []}
     if command in ("get", "set"):
         if not args:
-            return choices((*_TRACKS, "master", "cue"))
+            return choices(("master", "cue", *_TRACKS), sort_key=_numbered_choice_sort_key)
         target = args[0]
         if target not in (*_TRACKS, "master", "cue"):
             return empty
@@ -376,7 +386,7 @@ def _complete_parameters(ctx):
         if master and len(args) == 1:
             target_choices = [*indexes, *mixer_names, OUTPUT_CONTROL, OUTPUT_DELAY_CONTROL]
             if command == "set":
-                return choices(target_choices)
+                return choices(target_choices, sort_key=_numbered_choice_sort_key)
             if not effects:
                 return choices((*target_choices, "--all"))
         elif not master and len(args) == 1:
@@ -389,7 +399,7 @@ def _complete_parameters(ctx):
             if effects:
                 target_choices.append("fx")
         elif not master and args[1] == "fx" and len(args) == 2:
-            return choices(indexes)
+            return choices(indexes, sort_key=_numbered_choice_sort_key)
         else:
             target_choices = []
         try:
@@ -412,7 +422,8 @@ def _complete_parameters(ctx):
                 flags = ("--controls", "--settings", "--midi", "--unused", "--all")
                 names = [name for name in names if name not in flags]
                 names.extend(flags)
-            return choices([*target_choices, *names])
+            sort_key = _numbered_choice_sort_key if master and len(args) == 1 else None
+            return choices([*target_choices, *names], sort_key=sort_key)
         if command == "set" and len(remaining) == 1:
             parameter = plugin.parameters.get(remaining[0])
             if parameter is not None and plugin.parameter_group(remaining[0]) == "unused":
@@ -420,7 +431,7 @@ def _complete_parameters(ctx):
             if parameter is not None:
                 if remaining[0] == "index" and index is not None and fx_index is None:
                     if track.source_type == "deck":
-                        return choices(str(index) for index in selectable_indexes(track.deck))
+                        return choices(selectable_indexes(track.deck), sort_key=_numbered_choice_sort_key)
                 if parameter.kind == "bool":
                     return choices(("true", "false"))
                 if parameter.valid_values:

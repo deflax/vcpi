@@ -124,21 +124,25 @@ class CompletionTests(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertEqual(self.matches(before), [])
 
-    def test_finite_command_branches(self):
-        tracks = {str(i) for i in range(1, NUM_TRACKS + 1)}
-        channels = {str(i) for i in range(1, 17)}
-        banks = {str(i) for i in range(1, NUM_SEQ_BANKS + 1)}
-        for before in ("note ", "seq link 16 ", "seq cut ", "focus "):
-            self.assertEqual(set(self.matches(before)), tracks, before)
-        self.assertEqual(set(self.matches("track ")), tracks | {"master"})
-        for before in ("get ", "set "):
-            self.assertEqual(set(self.matches(before)), tracks | {"master", "cue"}, before)
-        self.assertEqual(set(self.matches("set 1 .midi_in ")), channels | {"off"})
+    def test_track_targets_list_names_before_tracks_in_numeric_order(self):
+        tracks = [str(i) for i in range(1, NUM_TRACKS + 1)]
+        for before, names in (("show ", ["all", "audio", "master", "midi"]),
+                              ("track ", ["master"]), ("focus ", []), ("note ", []),
+                              ("get ", ["cue", "master"]), ("set ", ["cue", "master"]),
+                              ("seq cut ", []), ("seq link 16 ", [])):
+            with self.subTest(before=before):
+                self.assertEqual(self.matches(before), [*names, *tracks])
+                self.assertEqual(self.matches(before + "1"),
+                                 [track for track in tracks if track.startswith("1")])
+
+    def test_sequencer_banks_are_ordered_numerically(self):
+        banks = [str(i) for i in range(1, NUM_SEQ_BANKS + 1)]
+        self.assertEqual(self.matches("seq "), ["clear", "cut", "link", *banks])
         for before in ("seq link ", "seq clear "):
-            self.assertEqual(set(self.matches(before)), banks)
-        self.assertEqual(set(self.matches("seq ")), banks | {"link", "cut", "clear"})
+            self.assertEqual(self.matches(before), banks, before)
+
+    def test_finite_command_branches(self):
         for before, expected in (
-                ("show ", tracks | {"all", "midi", "audio", "master"}),
                 ("audio ", {"input", "output"}),
                 ("help audio ", {"input", "output"}),
                 ("set cue .out ", {"'Output With Spaces'", "off"}),
@@ -186,6 +190,15 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(set(self.matches('set cue .out "New output" 3 ')), {"1", "2", "4"})
         self.assertEqual(set(self.matches('set 1 .out "ALSA::New output" ')), {"1", "2", "3", "4"})
         self.assertEqual(self.matches('set cue .out "New output" 3 4 '), [])
+
+    def test_multichannel_audio_routes_sort_both_channel_choices_numerically(self):
+        self.engine.audio_devices[0]["max_input_channels"] = 12
+        self.engine.audio_devices[2]["max_output_channels"] = 12
+        channels = [str(i) for i in range(1, 13)]
+        for before in ('set 1 .in "USB In" ', 'set cue .out "Output With Spaces" '):
+            with self.subTest(before=before):
+                self.assertEqual(self.matches(before), channels)
+                self.assertEqual(self.matches(before + "9 "), [ch for ch in channels if ch != "9"])
 
     def test_input_completion_uses_only_selectable_stereo_capture_channels(self):
         self.assertEqual(set(self.matches("set 16 .in ")), {"'USB In'", "off"})
@@ -255,6 +268,19 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(self.matches("show master "), [])
         self.assertEqual(self.matches("show master fx "), [])
 
+    def test_double_digit_fx_slots_follow_named_options_in_numeric_order(self):
+        self.track.effects *= 12
+        self.engine.master_effects *= 6
+        slots = [str(i) for i in range(1, 13)]
+        for before in ("show master fx ", "show 1 fx ", "get 1 fx ", "set 1 fx ",
+                       "track 1 fx clear ", "track master fx clear "):
+            self.assertEqual(self.matches(before), slots, before)
+        controls = [".gain", ".out", ".out_delay"]
+        self.assertEqual(self.matches("set master "), [*controls, *slots])
+        self.assertEqual(self.matches("get master "),
+                         ["--all", "--controls", "--midi", "--settings", "--unused",
+                          *controls, "enabled", *slots])
+
     def test_show_playlist_completion_is_deck_only(self):
         self.assertEqual(self.matches("show 1 pl"), [])
         self.track.source_type = "deck"
@@ -288,8 +314,10 @@ class CompletionTests(unittest.TestCase):
 
     def test_midi_channel_completion_keeps_own_channels_and_skips_conflicts(self):
         self.engine.channel_map.update({0: 0, 9: 1})
-        self.assertIn("1", self.matches("set 1 .midi_in "))
-        self.assertNotIn("10", self.matches("set 1 .midi_in "))
+        available = [str(i) for i in range(1, 17) if i != 10]
+        self.assertEqual(self.matches("set 1 .midi_in "), ["off", *available])
+        self.assertEqual(self.matches("set 1 .midi_in 1,"),
+                         [f"1,{channel}" for channel in available if channel != "1"])
         self.assertEqual(self.matches("set 1 .midi_in 1,1"),
                          ["1,11", "1,12", "1,13", "1,14", "1,15", "1,16"])
         self.assertEqual(self.matches("set 2 .midi_in 2,10"), ["2,10"])
@@ -481,14 +509,14 @@ class CompletionTests(unittest.TestCase):
 
     def test_deck_index_completion_skips_unready_entries_unless_filter_disabled(self):
         self.track.source_type = "deck"
-        self.track.plugin.parameters["index"] = ParameterSnapshot(kind="int", range=(1, 4))
+        self.track.plugin.parameters["index"] = ParameterSnapshot(kind="int", range=(1, 12))
         self.track.deck = {
-            "tracks": [{"id": str(i)} for i in range(1, 5)],
-            "song_bpms": {"1": 120.0, "2": None, "3": 0, "4": 166.0},
+            "tracks": [{"id": str(i)} for i in range(1, 13)],
+            "song_bpms": {"1": 120.0, "2": None, "3": 0, "4": 166.0, "10": 145.0},
         }
-        self.assertEqual(self.matches("set 1 index "), ["1", "4"])
+        self.assertEqual(self.matches("set 1 index "), ["1", "4", "10"])
         self.track.deck["sync_filter"] = False
-        self.assertEqual(self.matches("set 1 index "), ["1", "2", "3", "4"])
+        self.assertEqual(self.matches("set 1 index "), [str(i) for i in range(1, 13)])
         self.track.deck["sync_filter"] = True
         self.track.deck["song_bpms"] = {}
         self.assertEqual(self.matches("set 1 index "), [])
