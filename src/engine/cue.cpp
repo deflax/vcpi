@@ -15,6 +15,7 @@
 
 namespace vcpi {
 namespace {
+constexpr std::uint64_t cueMagic = 0x5643504943554531ULL; // VCPI CUE1
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free, "Cue transport requires lock-free 64-bit atomics");
 static_assert(sizeof(Stereo) == sizeof(std::uint64_t));
 std::uint64_t ringCapacity(int frames) {
@@ -38,6 +39,13 @@ void checkCuePa(PaError error, const char* operation) {
 }
 }
 
+// No pointers or consumer-owned fields in the mapping. Position counters are
+// absolute producer-frame numbers; individual frames are atomic stereo pairs so
+// even a producer lapping a suspended reader never races a non-atomic access.
+struct alignas(64) CueBuffer::Header {
+    std::uint64_t magic = cueMagic, frames, bytes;
+    std::atomic<std::uint64_t> reserved{0}, committed{0}, resetFloor{0};
+};
 CueBuffer::CueBuffer(const std::string& filePath, int frames, bool create)
     : path(filePath), blockSize(frames), capacity(ringCapacity(frames)) {
     static_assert(alignof(Header) >= alignof(Slot));
@@ -81,8 +89,30 @@ CueBuffer::~CueBuffer() { ::munmap(header, mappedBytes); }
 void CueBuffer::reset() noexcept {
     header->resetFloor.store(header->committed.load(std::memory_order_relaxed), std::memory_order_release);
 }
+template<typename SampleAt>
+void CueBuffer::writeFrames(unsigned long frames, SampleAt sampleAt) noexcept {
+    if (!frames) return;
+    const auto begin = header->committed.load(std::memory_order_relaxed);
+    const auto end = begin + frames;
+    header->reserved.store(end, std::memory_order_relaxed);
+    // If a reader sees *any* overwritten slot, its trailing acquire fence must
+    // also see this reservation, even before the whole write is committed.
+    std::atomic_thread_fence(std::memory_order_release);
+    for (unsigned long i = frames > capacity ? frames - capacity : 0; i < frames; ++i) {
+        const auto sample = sampleAt(i);
+        std::uint64_t bits;
+        std::memcpy(&bits, &sample, sizeof(bits));
+        slots[(begin + i) & (capacity - 1)].store(bits, std::memory_order_relaxed);
+    }
+    header->committed.store(end, std::memory_order_release);
+}
 void CueBuffer::writeMix(int frames, const float* left, const float* right, int stride) noexcept {
     writeFrames(frames, [&](unsigned long i) { return Stereo{left[i * stride], right[i * stride]}; });
+}
+void CueBuffer::writeTrack(int frames, const float* left, const float* right, float gain, AudioDelay<Stereo>& delay) noexcept {
+    writeFrames(frames, [&](unsigned long i) {
+        return delay.push(left ? Stereo{cueSample(left[i], gain, 0, 0), cueSample(right[i], gain, 0, 0)} : Stereo{});
+    });
 }
 void CueBuffer::writeCapture(const float* input, unsigned long frames, int channels, StereoChannels pair) noexcept {
     writeFrames(frames, [&](unsigned long i) {

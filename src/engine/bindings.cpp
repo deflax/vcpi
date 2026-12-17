@@ -435,10 +435,6 @@ PYBIND11_MODULE(_vcpi_native, module) {
         .def("shutdown", &Engine::shutdown, py::call_guard<py::gil_scoped_release>())
         .def("barrier", &Engine::barrier, py::call_guard<py::gil_scoped_release>())
         .def("track_peaks", &Engine::trackPeaks, "Recent post-fader stereo sample peaks, before master processing.")
-        .def("route_peaks", &Engine::routePeaks,
-             "Recent (cue, direct) stereo sample peaks by track. Cue is post-EQ, pre-fader focus scaled by "
-             "level and mix before master preview, clamping and phones delay. Direct is the clamped, calibrated "
-             "post-insert, pre-EQ send to device channels or a secondary ring.")
         .def("master_peak", &Engine::masterPeak, "Recent stereo sample peak after master processing and gain, before output clamping.")
         .def("stats", [](Engine& engine) {
             EngineStats result;

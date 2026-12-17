@@ -3,7 +3,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -23,38 +22,17 @@ public:
     void reset() noexcept;
     // Finished, clamped output, either interleaved or planar.
     void writeMix(int frames, const float* left, const float* right, int stride) noexcept;
-    // Generate a standalone send in place so the same tap can feed either
-    // device channels or this ring. Commit the entire block together.
-    template<typename SampleAt> void writeFrames(unsigned long frames, SampleAt sampleAt) noexcept {
-        if (!frames) return;
-        const auto begin = header->committed.load(std::memory_order_relaxed);
-        const auto end = begin + frames;
-        header->reserved.store(end, std::memory_order_relaxed);
-        // If a reader sees *any* overwritten slot, its trailing acquire fence must
-        // also see this reservation, even before the whole write is committed.
-        std::atomic_thread_fence(std::memory_order_release);
-        for (unsigned long i = frames > capacity ? frames - capacity : 0; i < frames; ++i) {
-            const Stereo sample = sampleAt(i);
-            std::uint64_t bits;
-            std::memcpy(&bits, &sample, sizeof(bits));
-            slots[(begin + i) & (capacity - 1)].store(bits, std::memory_order_relaxed);
-        }
-        header->committed.store(end, std::memory_order_release);
-    }
+    // A standalone direct or focus tap. Null inputs advance with silence.
+    void writeTrack(int frames, const float* left, const float* right, float gain, AudioDelay<Stereo>& delay) noexcept;
     // The caller clears any unused channels once, before reading all pairs.
     void read(float* interleaved, unsigned long frames, int channels, double ratio,
               StereoChannels pair) noexcept;
     void writeCapture(const float* interleaved, unsigned long frames, int channels, StereoChannels pair) noexcept;
     void readCapture(float* left, float* right, unsigned long frames) noexcept;
 private:
+    template<typename SampleAt> void writeFrames(unsigned long frames, SampleAt sampleAt) noexcept;
     void readStereo(float* left, float* right, unsigned long frames, int stride, double ratio) noexcept;
-    // No process-local pointers in the mapping. Absolute producer-frame
-    // positions and atomic stereo pairs allow a writer to lap a stalled reader.
-    static constexpr std::uint64_t cueMagic = 0x5643504943554531ULL; // VCPI CUE1
-    struct alignas(64) Header {
-        std::uint64_t magic = cueMagic, frames, bytes;
-        std::atomic<std::uint64_t> reserved{0}, committed{0}, resetFloor{0};
-    };
+    struct Header;
     using Slot = std::atomic<std::uint64_t>;
     Header* header = nullptr;
     Slot* slots = nullptr;

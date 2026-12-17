@@ -11,12 +11,12 @@ from unittest.mock import patch
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.control import AudioEngine
 from vcpi.audio.owner import _OwnerRuntime
-from vcpi.audio.protocol import HEALTH_SIZE, INPUT_BARRIER_TIMEOUT, SILENT_TRACK_PEAKS, UPDATE_LIMIT
+from vcpi.audio.protocol import INPUT_BARRIER_TIMEOUT, TRACK_PEAKS_OFFSET, UPDATE_LIMIT
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot, TrackSnapshot, capture_plugin
 from vcpi.controllers.akai_midimix import MidiMixController, MUTE_NOTES
 from vcpi.controllers.beatstep_pro import BeatStepProController
 from vcpi.deps import HAS_MIDO
-from vcpi.models import InstrumentTrack, ScreenPages, TrackFocus
+from vcpi.models import InstrumentTrack, NUM_TRACKS, ScreenPages, TrackFocus
 from vcpi.link import LinkSync
 from vcpi.state_transport import receive_frame
 from vcpi.timeline import MusicalTimeline
@@ -177,7 +177,7 @@ class EffectControlLifecycleTests(unittest.TestCase):
         self.assertTrue(self.output.tracks[0].muted)
 
     def test_cue_burst_keeps_watchdog_callback_counter_fresh(self):
-        self.output.health_buffer = [0.0] * HEALTH_SIZE
+        self.output.health_buffer = [0.0] * 9
         observed = []
         callbacks = 0
 
@@ -215,7 +215,7 @@ class EffectControlLifecycleTests(unittest.TestCase):
         self.assertEqual((self.first.amount, self.second.amount), (0.0, 1.0))
 
     def test_reaping_stalled_workers_keeps_callback_watchdog_current(self):
-        self.output.health_buffer = self.client._health = [0.0] * HEALTH_SIZE
+        self.output.health_buffer = self.client._health = [0.0] * (TRACK_PEAKS_OFFSET + NUM_TRACKS)
         callbacks = []
 
         def reap():
@@ -224,8 +224,7 @@ class EffectControlLifecycleTests(unittest.TestCase):
 
         device = SimpleNamespace(
             stats=lambda: {"running": True, "callback_count": len(callbacks), "realtime": {}},
-            track_peaks=lambda: SILENT_TRACK_PEAKS, master_peak=lambda: 0.0,
-            route_peaks=lambda: (SILENT_TRACK_PEAKS, SILENT_TRACK_PEAKS))
+            track_peaks=lambda: [0.0] * NUM_TRACKS, master_peak=lambda: 0.0)
         for index in range(6):
             worker = SimpleNamespace(pid=index, misses=0, realtime={},
                                      failure="stalled", poll_failure=reap)

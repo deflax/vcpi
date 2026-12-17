@@ -137,10 +137,8 @@ class NativeOutputRoutingTests(unittest.TestCase):
         for _ in range(16):
             previous = listen()
         self.assertGreater(float(previous[:, 0].min()), 0.1)
-        self.assertGreater(engine.route_peaks()[0][0], 0.1)
         signals[1] = 4
         np.testing.assert_array_equal(listen(), 0)
-        self.assertEqual(engine.route_peaks()[0][0], 0)
         engine.set_cue(0, 1, 0, 2)
         np.testing.assert_array_equal(listen(), 0)
         engine.set_cue(0, 1, 0, 4)
@@ -176,7 +174,6 @@ class NativeOutputRoutingTests(unittest.TestCase):
         np.testing.assert_allclose(shared[:, [4, 1]], master, atol=1e-6)
         np.testing.assert_allclose(shared[:, [3, 0]], cue, atol=1e-6)
         np.testing.assert_array_equal(shared[:, 2], 0)
-        self.assertAlmostEqual(engine.route_peaks()[0][0], float(np.abs(reference).max()) * 0.375)
         physical_peak = float(np.abs(shared).max())  # The direct cue is louder than master.
         self.assertAlmostEqual(engine.stats()["output_peak"], physical_peak)
 
@@ -198,7 +195,6 @@ class NativeOutputRoutingTests(unittest.TestCase):
         np.testing.assert_allclose(remote[:, [3, 1]], reference * 0.5, atol=1e-6)
         self.assertGreater(float(np.abs(remote).max()), physical_peak)
         self.assertAlmostEqual(engine.stats()["output_peak"], physical_peak)
-        self.assertEqual(engine.route_peaks()[0][0], 0)  # No focus in master-only preview.
         np.testing.assert_array_equal(remote[:, [0, 2, 4]], 0)
 
     def test_direct_is_pre_eq_and_independent_of_master_cue_mute_and_solo(self):
@@ -228,38 +224,26 @@ class NativeOutputRoutingTests(unittest.TestCase):
         np.testing.assert_allclose(block[:, :2], block[:, 4:6] * 0.125, atol=1e-6)
 
         engine.set_track(0, 0, True, False)
-        engine.set_cue(0, 0.5, 0.25)
-        muted = render((1, 2), (5, 6), direct_channels={0: (3, 4)})
+        muted = render(direct_channels={0: (3, 4)})
         np.testing.assert_array_equal(muted[:, :2], 0)
-        np.testing.assert_allclose(muted[:, 2:4], reference, atol=1e-6)
-        np.testing.assert_allclose(muted[:, 4:6], block[:, 4:6] * 0.375, atol=1e-5)
-        cue, direct = engine.route_peaks()
-        self.assertEqual(engine.track_peaks()[0], 0)
-        self.assertAlmostEqual(cue[0], float(np.abs(muted[:, 4:6]).max()))
-        self.assertAlmostEqual(direct[0], float(np.abs(reference).max()))
+        np.testing.assert_allclose(muted[:, 2:], reference, atol=1e-6)
         engine.set_track(0, 1, False, False)
         engine.attach(15, other, gain=0, solo=True)
         routes = {0: (1, 2), 15: (3, 4)}
         first = render(None, direct_channels=routes)
         np.testing.assert_allclose(first[:, :2], reference, atol=1e-6)
         np.testing.assert_array_equal(first[:, 2:], 0)
-        cue, direct = engine.route_peaks()
-        self.assertEqual(cue, [0] * 16)
-        self.assertEqual(direct[15], 0)  # Routed, but not yet producing audio.
         for _ in range(16):
             both = render(None, direct_channels=routes)
         np.testing.assert_allclose(both[:, :2], reference, atol=1e-6)
         np.testing.assert_allclose(both[:, 2:], reference, atol=1e-6)
         self.assertEqual(engine.track_peaks()[0], 0)
-        self.assertAlmostEqual(engine.route_peaks()[1][15], float(np.abs(reference).max()))
         engine.attach(0, source, enabled=False)
-        self.assertEqual(engine.route_peaks()[1][0], 0)
         disabled = render(None, direct_channels=routes)
         np.testing.assert_array_equal(disabled[:, :2], 0)
         np.testing.assert_allclose(disabled[:, 2:], reference, atol=1e-6)
         other.set_failure("source failed")
         np.testing.assert_array_equal(engine.render_block(None, direct_channels=routes), 0)
-        self.assertEqual(engine.route_peaks()[1][15], 0)
 
     def test_signed_track_and_independent_output_delays(self):
         self.check_impulse_routes(secondary=False)
@@ -325,18 +309,6 @@ class NativeOutputRoutingTests(unittest.TestCase):
             expected[shift:] = reference[:-shift] * gain
             with self.subTest(role=role):
                 np.testing.assert_allclose(output[:, pair], expected, atol=1e-6)
-        cue, direct = engine.route_peaks()
-        peak = float(np.abs(reference).max())
-        self.assertAlmostEqual(cue[15], peak * 0.25)  # The remaining 0.0625 is preview.
-        self.assertAlmostEqual(direct[0], peak)
-        self.assertAlmostEqual(direct[15], peak)
-        # Continue submitting real silent blocks, not transport misses.
-        sends = (None, None) if secondary else routes
-        for _ in range(self.rate // (2 * self.frames) + 1):
-            engine.render_block(*sends)
-            first.barrier()
-            second.barrier()
-        self.assertEqual(engine.route_peaks(), ([0] * 16, [0] * 16))
 
     def test_track_delay_membership_and_missing_blocks(self):
         source, runner = self.track(0)
@@ -373,43 +345,6 @@ class NativeOutputRoutingTests(unittest.TestCase):
         np.testing.assert_array_equal(tail[16:], 0)  # No repeated audio or recursive EQ tail.
         np.testing.assert_array_equal(engine.render_block(), 0)
 
-    def test_muted_ring_meters_follow_focus_and_calibrated_direct_send(self):
-        source, runner = self.track(0)
-        engine = self.native.Engine(self.rate, self.frames)
-        self.addCleanup(engine.shutdown)
-        engine.attach(0, source)
-        for _ in range(16):
-            reference = engine.render_block()
-            runner.barrier()
-        peak = float(np.abs(reference).max())
-        self.assertGreater(peak, 0.1)
-        engine.set_track(0, 0, True, False)
-        engine.set_cue(0, 0.25, 0)
-        engine.render_block(None, None)
-        runner.barrier()
-        self.assertEqual(engine.route_peaks(), ([0] * 16, [0] * 16))  # No destinations.
-
-        engine.attach_output_buses({i: str(self.root / f"bus-{i}") for i in (-1, 0)})
-        engine.set_output_delays({0: self.frames * 1000 / self.rate})
-        engine.render_block(None, None)
-        runner.barrier()
-        focus, direct = engine.route_peaks()
-        self.assertAlmostEqual(focus[0], peak * 0.25)  # Focus-only ring fast path.
-        self.assertEqual(direct[0], 0)
-        engine.set_cue(0, 0.25, 1)
-        self.assertEqual(engine.route_peaks()[0], [0] * 16)
-        engine.set_cue(0, 1, 0.5)
-        engine.render_block(None, None)
-        runner.barrier()
-        focus, direct = engine.route_peaks()
-        self.assertAlmostEqual(focus[0], peak * 0.5)
-        self.assertAlmostEqual(direct[0], peak)
-        self.assertEqual(engine.track_peaks()[0], 0)
-        engine.set_cue(15, 1, 0)
-        self.assertEqual(engine.route_peaks()[0], [0] * 16)
-        engine.attach(0, None)
-        self.assertEqual(engine.route_peaks()[1], [0] * 16)
-
     def test_delay_reset_on_route_changes_stop_and_source_failure(self):
         source, runner = self.track(0)
         engine = self.native.Engine(self.rate, self.frames)
@@ -429,14 +364,11 @@ class NativeOutputRoutingTests(unittest.TestCase):
         changed = listen((6, 5))
         np.testing.assert_allclose(changed[:, :4], reference[:, :4], atol=1e-6)
         np.testing.assert_array_equal(changed[:, 4:], 0)
-        self.assertEqual(engine.route_peaks()[1][0], 0)  # Calibration has not emitted the new send.
         engine.stop()
-        self.assertEqual(engine.route_peaks(), ([0] * 16, [0] * 16))
         np.testing.assert_array_equal(listen((6, 5)), 0)
         np.testing.assert_allclose(listen((6, 5))[:, [0, 1, 2, 3, 5, 4]], reference, atol=1e-6)
         source.set_failure("no more audio")
         np.testing.assert_array_equal(engine.render_block((1, 2), (3, 4), direct_channels={0: (6, 5)}), 0)
-        self.assertEqual(engine.route_peaks(), ([0] * 16, [0] * 16))
 
     def test_reject_invalid_delays_without_partial_publication(self):
         source, runner = self.track(0)
@@ -502,15 +434,9 @@ class NativeOutputRoutingTests(unittest.TestCase):
         np.testing.assert_allclose(audio[:, [0, 3]], cue, atol=1e-6)
         np.testing.assert_allclose(audio[:, [4, 2]], reference, atol=1e-6)
         np.testing.assert_array_equal(audio[:, [5, 7, 8]], 0)
-        focus, direct = engine.route_peaks()
-        peak = float(np.abs(reference).max())
-        self.assertAlmostEqual(focus[0], peak * 0.375)
-        self.assertAlmostEqual(direct[0], peak)
-        self.assertEqual(direct[15], 0)
 
         # Unchanged readers must keep playing from their queued frames.
         engine.attach_output_buses({i: path for i, path in paths.items() if i != 0})
-        self.assertEqual(engine.route_peaks()[1][0], 0)
         remaining = sink.render_block()
         np.testing.assert_allclose(remaining[:, [6, 1]], master, atol=1e-6)
         np.testing.assert_allclose(remaining[:, [0, 3]], cue, atol=1e-6)
@@ -567,13 +493,9 @@ class NativeOutputRoutingTests(unittest.TestCase):
         self.assertEqual(after["sequence"], before["sequence"] + 1)
         self.assertEqual(engine.stats()["eligible_tracks"], 1)
         self.assertGreater(engine.track_peaks()[0], 0.4)
-        cue, direct = engine.route_peaks()
-        self.assertGreater(cue[0], 0.4)
-        self.assertGreater(direct[0], 0.1)
         for _ in range(self.rate // (2 * self.frames) + 1):
             engine.render_block(*routes)
         self.assertEqual(engine.track_peaks()[0], 0)
-        self.assertEqual(engine.route_peaks(), ([0] * 16, [0] * 16))
 
         # A real, silent block after the gap must not revive the old EQ tail.
         paused = self.native.Plugin(self.catalog, self.rate, self.frames, "deck")
@@ -692,7 +614,6 @@ class NativeOutputRoutingTests(unittest.TestCase):
         solo, phones = listen()
         np.testing.assert_allclose(solo, master * 0.25, atol=1e-6)
         np.testing.assert_allclose(phones, master, atol=1e-6)
-        self.assertGreater(engine._native.route_peaks()[0][1], 0.1)
         engine.enqueue_track_change(1, enabled=False)
         engine.enqueue_track_change(1, gain=0.5)
         engine.flush_controls()
@@ -700,6 +621,5 @@ class NativeOutputRoutingTests(unittest.TestCase):
         np.testing.assert_allclose(restored, master, atol=1e-6)
         np.testing.assert_array_equal(phones, 0)
         self.assertEqual(engine._native.track_peaks()[1], 0)
-        self.assertEqual(engine._native.route_peaks()[0][1], 0)
         engine.set_track_state(1, enabled=True)
         np.testing.assert_allclose(listen()[0], master * 0.5, atol=1e-6)

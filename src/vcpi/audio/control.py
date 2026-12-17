@@ -16,10 +16,7 @@ from vcpi.models import (
     MAX_DELAY_MS, InstrumentTrack, NUM_TRACKS,
 )
 
-from .protocol import (
-    CUE_PEAKS_OFFSET, DIRECT_PEAKS_OFFSET, HEALTH_SIZE, MASTER_PEAK_INDEX,
-    SILENT_TRACK_PEAKS, TRACK_PEAKS_OFFSET,
-)
+from .protocol import MASTER_PEAK_INDEX, SILENT_TRACK_PEAKS, TRACK_PEAKS_OFFSET
 
 logger = logging.getLogger(__name__)
 
@@ -641,9 +638,6 @@ class AudioEngine:
                 # Retire an inactive driver's handle before accepting control.
                 self._native.stop()
                 stats = self._native.stats()
-            # A device can stop between meter ticks. Clear its held peaks before a restart.
-            if self._running and not stats["running"]:
-                include_peaks = True
             self._running = bool(stats["running"])
             for name in ("eligible_tracks", "underruns", "render_errors", "callback_count",
                          "last_callback_ms", "peak_callback_ms", "deadline_misses",
@@ -659,13 +653,7 @@ class AudioEngine:
         if self.health_buffer is not None:
             if include_peaks:
                 self.health_buffer[MASTER_PEAK_INDEX] = self.master_peak
-                self.health_buffer[TRACK_PEAKS_OFFSET:CUE_PEAKS_OFFSET] = self.track_peaks
-                if self._running and self.stream_error is None:
-                    cue, direct = self._native.route_peaks()
-                else:
-                    cue = direct = SILENT_TRACK_PEAKS
-                self.health_buffer[CUE_PEAKS_OFFSET:DIRECT_PEAKS_OFFSET] = cue
-                self.health_buffer[DIRECT_PEAKS_OFFSET:HEALTH_SIZE] = direct
+                self.health_buffer[TRACK_PEAKS_OFFSET:] = self.track_peaks
             for index, value in enumerate((self._running, self.eligible_tracks, self.underruns,
                     self.render_errors, self.callback_count, self.last_callback_ms,
                     self.peak_callback_ms, self.deadline_misses, self.block_period_ms)):

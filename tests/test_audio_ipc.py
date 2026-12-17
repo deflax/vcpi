@@ -20,7 +20,7 @@ from unittest.mock import Mock, patch
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.control import AudioEngine
 from vcpi.audio.owner import _OwnerRuntime, _audio_owner
-from vcpi.audio.protocol import AudioProcessError, SILENT_TRACK_PEAKS, owner_timeout
+from vcpi.audio.protocol import AudioProcessError, owner_timeout
 from vcpi.audio.track_client import TrackWorker
 from vcpi.audio.track_owner import _execute, _track_owner
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
@@ -133,8 +133,7 @@ def _device_owner(rate, frames, health, control, inputs, updates, cancelled, out
         device.stats.return_value = stats
         device.start.side_effect = start
         device.stop.side_effect = stop
-        device.track_peaks.return_value = SILENT_TRACK_PEAKS
-        device.route_peaks.return_value = (SILENT_TRACK_PEAKS, SILENT_TRACK_PEAKS)
+        device.track_peaks.return_value = [0.0] * NUM_TRACKS
         device.master_peak.return_value = 0.0
         if block == "startup":
             discover.side_effect = blocked

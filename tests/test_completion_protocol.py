@@ -17,7 +17,6 @@ from prompt_toolkit.document import Document
 
 from _test_context import enter_context
 
-from vcpi.audio.protocol import CUE_PEAKS_OFFSET, DIRECT_PEAKS_OFFSET, HEALTH_SIZE
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.client import CommandCompleter, _read_response_lines, connect
 from vcpi.commands.hints import command_hint
@@ -112,31 +111,6 @@ class CompletionProtocolTests(unittest.TestCase):
         self.assertEqual([item.text for item in options], ["off ", "on "])
         self.assertIn("mode = Quiet Mode", "\n".join(self._request("get 1 mode")))
         self.assertEqual(self._complete(Document("status ")), [])
-        self.assertIn("mode = Quiet Mode", "\n".join(self._request("get 1 mode")))
-
-    def test_signal_reads_bypass_dispatch_and_keep_command_framing(self):
-        self.engine._closed = False
-        self.engine._failure = None
-        self.host.outputs.master_route = None
-        self.engine.tracks[0].name = "A\n\x00" + "b" * 1000
-        self.engine.tracks[2] = SimpleNamespace(name="")
-        health = self.engine._health = [0.0] * HEALTH_SIZE
-        health[0] = 1.0
-        health[CUE_PEAKS_OFFSET + 1] = 1.0  # No longer a loaded track.
-        self.sock.sendall(b"\x05\n")
-        self.assertEqual(json.loads(_read_response_lines(self.rfile)[0]), {
-            "running": True, "fault": False, "master_routed": False, "master_peak": 0.0, "tracks": [],
-        })
-
-        health[CUE_PEAKS_OFFSET] = 0.5
-        health[DIRECT_PEAKS_OFFSET + 2] = 0.25
-        self.sock.sendall(b"\x05\r\n\x05shutdown\n")
-        lines = _read_response_lines(self.rfile)
-        self.assertEqual(len(lines), 1)
-        self.assertEqual(json.loads(lines[0])["tracks"], [
-            [1, "A\n\x00" + "b" * 45, 0.0, 0.5, 0.0], [3, "", 0.0, 0.0, 0.25],
-        ])
-        self.assertTrue(_read_response_lines(self.rfile)[0].startswith("Error:"))
         self.assertIn("mode = Quiet Mode", "\n".join(self._request("get 1 mode")))
 
     def test_current_cached_state_is_read_only_on_dispatch_thread(self):
