@@ -478,26 +478,26 @@ class NativeAudioTests(unittest.TestCase):
         self.track(15)
         self.block()
         flat = (0.0, 0.0, 0.0)
-        states = [(1.0, False, False, flat, True)] * 16
-        states[0] = (0.5, False, False, flat, True)
-        states[15] = (0.25, False, True, flat, True)
+        states = [(1.0, False, False, flat, True, 0.0)] * 16
+        states[0] = (0.5, False, False, flat, True, 0.0)
+        states[15] = (0.25, False, True, flat, True, 0.0)
         self.engine._native.set_mixer(states, 0.5)
         np.testing.assert_allclose(self.block(), self.level * 0.125, atol=1e-6)
         for invalid in (-1.0, float("nan"), float("inf"), 1e39):
             with self.subTest(gain=invalid):
                 rejected = list(states)
-                rejected[0] = (0.0, True, False, flat, True)
-                rejected[15] = (invalid, False, False, flat, True)
+                rejected[0] = (0.0, True, False, flat, True, 0.0)
+                rejected[15] = (invalid, False, False, flat, True, 0.0)
                 with self.assertRaises(ValueError):
                     self.engine._native.set_mixer(rejected, 0.1)
                 np.testing.assert_allclose(self.block(), self.level * 0.125, atol=1e-6)
         with self.assertRaises(ValueError):
-            self.engine._native.set_mixer([(0.0, True, False, flat, True)] * 16, float("nan"))
+            self.engine._native.set_mixer([(0.0, True, False, flat, True, 0.0)] * 16, float("nan"))
         np.testing.assert_allclose(self.block(), self.level * 0.125, atol=1e-6)
         for count in (8, 15, 17):
             with self.subTest(count=count):
                 with self.assertRaises(TypeError):
-                    self.engine._native.set_mixer([(0.0, True, False, flat, True)] * count, 0.1)
+                    self.engine._native.set_mixer([(0.0, True, False, flat, True, 0.0)] * count, 0.1)
                 np.testing.assert_allclose(self.block(), self.level * 0.125, atol=1e-6)
 
     def test_gain_burst_preserves_fields_and_track_replacement_order(self):

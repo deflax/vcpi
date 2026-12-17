@@ -245,6 +245,149 @@ class NativeOutputRoutingTests(unittest.TestCase):
         other.set_failure("source failed")
         np.testing.assert_array_equal(engine.render_block(None, direct_channels=routes), 0)
 
+    def test_signed_track_and_independent_output_delays(self):
+        self.check_impulse_routes(secondary=False)
+
+    def test_signed_track_and_independent_secondary_delays(self):
+        self.check_impulse_routes(secondary=True)
+
+    def check_impulse_routes(self, *, secondary):
+        path = self.root / "click.wav"
+        audio = np.zeros((self.rate, 2), dtype="<i2")
+        audio[1031] = (16384, -8192)
+        with wave.open(str(path), "wb") as sample:
+            sample.setnchannels(2)
+            sample.setsampwidth(2)
+            sample.setframerate(self.rate)
+            sample.writeframes(audio.tobytes())
+        self.catalog = make_catalog("click", [{"id": "click", "path": str(path)}],
+                                    sync=False, sync_filter=False, play=True)
+        early, first = self.track(0)
+        late, second = self.track(15)
+        engine = self.native.Engine(self.rate, self.frames)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, early, muted=True, delay_ms=-1.25)
+        engine.attach(15, late, gain=0.5, delay_ms=0.75)
+        engine.set_cue(15, 0.5, 0.5)
+        engine.set_master_gain(0.5)
+        calibrations = {-2: 1.75, -1: 0.25, 15: 0.65}
+        engine.set_output_delays(calibrations)
+        routes = ((2, 1), (3, 4), None, {0: (5, 6), 15: (8, 7)})
+        if secondary:
+            paths = {i: str(self.root / f"bus-{i}") for i in (-2, -1, 0, 15)}
+            engine.attach_output_buses(paths)
+            readers = [(self.native.CueBuffer(paths[i], self.frames, False), pair)
+                       for i, pair in zip(paths, ((2, 1), (3, 4), (5, 6), (8, 7)))]
+            sink = self.native.MultiOutput(readers, self.rate, self.frames)
+            self.addCleanup(sink.stop)
+
+        flat = (0, 0, 0)
+        settings = [(1, False, False, flat, True, -1000)] * 16  # Empty slots don't count.
+        settings[0] = (1, True, False, flat, True, -1.25)
+        settings[15] = (0.5, False, False, flat, True, 0.75)
+        blocks = []
+        for i in range(30):
+            # Republishing unchanged settings must not flush a pending click.
+            engine.set_mixer(settings, 0.5)
+            engine.set_output_delays(calibrations)
+            if secondary:
+                engine.render_block(None, None)
+                if i >= 2:  # The independent reader primes at three graph blocks.
+                    blocks.append(sink.render_block())
+            else:
+                blocks.append(engine.render_block(*routes))
+            first.barrier()
+            second.barrier()
+        output = np.concatenate(blocks)
+        reference = output[:, 4:6]  # Earliest loaded strip, pre-mute and undelayed.
+        self.assertGreater(reference[:, 0].max(), 0.25)
+        self.assertLess(reference[:, 1].min(), -0.125)
+        track_frames = round(2.0 * self.rate / 1000)
+        for role, pair, gain in ((-2, [1, 0], 0.25), (-1, [2, 3], 0.3125), (15, [7, 6], 1)):
+            shift = track_frames + round(calibrations[role] * self.rate / 1000)
+            expected = np.zeros_like(reference)
+            expected[shift:] = reference[:-shift] * gain
+            with self.subTest(role=role):
+                np.testing.assert_allclose(output[:, pair], expected, atol=1e-6)
+
+    def test_track_delay_membership_and_missing_blocks(self):
+        source, runner = self.track(0)
+        engine = self.native.Engine(self.rate, self.frames)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, source)
+
+        def listen():
+            block = engine.render_block()
+            runner.barrier()
+            return block
+
+        for _ in range(16):
+            reference = listen()
+        self.assertGreater(reference[:, 0].min(), 0.1)
+        other = self.native.Transport(str(self.root / "disabled"), self.frames, True)
+        delay = 40 * 1000 / self.rate
+        engine.attach(1, other, enabled=False, delay_ms=-delay)
+        block = listen()
+        np.testing.assert_array_equal(block[:40], 0)
+        np.testing.assert_allclose(block[40:], reference[:24], atol=1e-6)
+        engine.attach(1, None)
+        np.testing.assert_allclose(listen(), reference, atol=1e-6)
+
+        engine.attach(0, source, delay_ms=delay, eq=(6, 0, 0))
+        engine.set_output_delays({-2: delay})
+        for _ in range(32):
+            steady = listen()
+        runner.shutdown()
+        engine.render_block()  # Last submitted block.
+        np.testing.assert_allclose(engine.render_block(), steady, atol=1e-5)
+        tail = engine.render_block()
+        np.testing.assert_allclose(tail[:16], steady[:16], atol=1e-5)
+        np.testing.assert_array_equal(tail[16:], 0)  # No repeated audio or recursive EQ tail.
+        np.testing.assert_array_equal(engine.render_block(), 0)
+
+    def test_delay_reset_on_route_changes_stop_and_source_failure(self):
+        source, runner = self.track(0)
+        engine = self.native.Engine(self.rate, self.frames)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, source)
+        engine.set_cue(0, 1, 0)
+        engine.set_output_delays({i: self.frames * 1000 / self.rate for i in (-2, -1, 0)})
+
+        def listen(pair):
+            block = engine.render_block((1, 2), (3, 4), direct_channels={0: pair})
+            runner.barrier()
+            return block
+
+        for _ in range(16):
+            reference = listen((5, 6))
+        self.assertGreater(reference[:, ::2].min(), 0.1)
+        changed = listen((6, 5))
+        np.testing.assert_allclose(changed[:, :4], reference[:, :4], atol=1e-6)
+        np.testing.assert_array_equal(changed[:, 4:], 0)
+        engine.stop()
+        np.testing.assert_array_equal(listen((6, 5)), 0)
+        np.testing.assert_allclose(listen((6, 5))[:, [0, 1, 2, 3, 5, 4]], reference, atol=1e-6)
+        source.set_failure("no more audio")
+        np.testing.assert_array_equal(engine.render_block((1, 2), (3, 4), direct_channels={0: (6, 5)}), 0)
+
+    def test_reject_invalid_delays_without_partial_publication(self):
+        source, runner = self.track(0)
+        engine = self.native.Engine(self.rate, self.frames)
+        self.addCleanup(engine.shutdown)
+        engine.attach(0, source)
+        for _ in range(16):
+            reference = engine.render_block()
+            runner.barrier()
+        for bad in (-1000.1, 1000.1, float("inf"), float("nan")):
+            with self.assertRaises(ValueError):
+                engine.attach(0, None, delay_ms=bad)
+            with self.assertRaises(ValueError):
+                engine.set_mixer([(1, False, False, (0, 0, 0), True, bad)] * 16, 0)
+        for role, bad in ((-3, 0), (16, 0), (0, -0.1), (15, 1001), (-1, float("nan"))):
+            with self.assertRaises(ValueError):
+                engine.set_output_delays({-2: 1000, role: bad})
+        np.testing.assert_allclose(engine.render_block(), reference, atol=1e-6)
+
     def test_direct_requires_disjoint_pairs_and_graph_clock_even_with_cue(self):
         engine = self.native.Engine(self.rate, self.frames)
         self.addCleanup(engine.shutdown)
@@ -405,6 +548,7 @@ class NativeOutputRoutingTests(unittest.TestCase):
         start = transport.stats()["sequence"]
         sink_rate = 48000
         engine.set_cue(0, 0.5, 0.5)
+        engine.set_output_delays({-1: 2.5})
         for cue in (None, (3, 4)):
             with self.subTest(cue=cue), self.assertRaisesRegex(ValueError, "graph sample rate"):
                 engine.render_block((1, 2), cue, output_rate=sink_rate)
@@ -423,9 +567,9 @@ class NativeOutputRoutingTests(unittest.TestCase):
         self.assertEqual(transport.stats()["misses"], 0)
         self.assertAlmostEqual(engine.stats()["block_period_ms"], len(periods[0]) * 1000 / sink_rate)
         np.testing.assert_array_equal(audio[:, [0, 2]], 0)
-        # The causal interpolator starts with one silent frame of history,
-        # so the first fractional sample blends silence into the graph.
-        graph = np.concatenate([np.zeros((1, 2)), *(
+        # Calibrate in graph frames before device-rate interpolation, which
+        # adds its own silent frame of history at startup.
+        graph = np.concatenate([np.zeros((1 + round(2.5 * self.rate / 1000), 2)), *(
             reference * (0.3125 if i % 2 else 0.5) for i in range(requested)
         )])
         positions = np.arange(len(audio)) * self.rate / sink_rate

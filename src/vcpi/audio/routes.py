@@ -27,13 +27,21 @@ class AudioRoute:
     name: str
     hostapi_name: str
     channels: tuple[int, int] = (1, 2)
+    delay_ms: float = 0.0
+
+    def __post_init__(self):
+        if type(self.delay_ms) not in (int, float) or not 0 <= self.delay_ms <= 1000:
+            raise ValueError('output delay_ms must be a number between 0 and 1000')
 
     @property
     def endpoint(self):
         return {'name': self.name, 'hostapi_name': self.hostapi_name}
 
     def saved(self):
-        return {**self.endpoint, 'channels': list(self.channels)}
+        value = {**self.endpoint, 'channels': list(self.channels)}
+        if self.delay_ms:
+            value['delay_ms'] = self.delay_ms
+        return value
 
     def shares_device(self, other):
         return self.name == other.name and self.hostapi_name == other.hostapi_name
@@ -50,14 +58,17 @@ class AudioRoute:
                 (self.channels[0] in other.channels or self.channels[1] in other.channels))
 
     @classmethod
-    def from_saved(cls, value):
+    def from_saved(cls, value, *, is_input=False):
         if value is None:
             return None
-        if (not isinstance(value, dict) or set(value) != {'name', 'hostapi_name', 'channels'}
+        if (not isinstance(value, dict) or value.keys() - {'delay_ms'} != {'name', 'hostapi_name', 'channels'}
                 or any(not isinstance(value[k], str) or not value[k].strip()
                        for k in ('name', 'hostapi_name'))):
             raise ValueError('audio route must specify name, hostapi_name and channels, or be null')
-        return cls(value['name'], value['hostapi_name'], channel_pair(value['channels']))
+        if is_input and 'delay_ms' in value:
+            raise ValueError('delay_ms applies to output routes only')
+        return cls(value['name'], value['hostapi_name'], channel_pair(value['channels']),
+                   value.get('delay_ms', 0.0))
 
 
 def directional_catalog(devices, direction):
@@ -105,4 +116,8 @@ def _resolve_route(devices, endpoint, channels, direction):
     capacity = device[f'max_{direction}_channels']
     if max(channels) > capacity:
         raise ValueError(f"{device['name']} has only {capacity} {direction} channels")
-    return AudioRoute(device['name'], device['hostapi_name'], channels)
+    # A saved route resolved by identity may have a new ALSA card number.
+    # Its calibration belongs only to that output's ordered channel pair.
+    calibrated = direction == 'output' and isinstance(endpoint, AudioRoute) and channels == endpoint.channels
+    return AudioRoute(device['name'], device['hostapi_name'], channels,
+                      endpoint.delay_ms if calibrated else 0.0)

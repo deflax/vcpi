@@ -21,6 +21,11 @@ void checkPa(PaError error, const char* operation) {
 float finiteOrZero(float sample) noexcept {
     return std::isfinite(sample) ? sample : 0.0f;
 }
+static double validateTrackDelay(double ms) {
+    if (!(ms >= -1000.0 && ms <= 1000.0))
+        throw std::invalid_argument("Track delay must be between -1000 and 1000 ms");
+    return ms;
+}
 void validateOutputRate(double rate, double graphRate, int frames, OutputRole role) {
     validateAudio(rate, frames);
     if (role == OutputRole::master && rate != graphRate)
@@ -176,6 +181,12 @@ void Engine::checkOperational() const {
 void Engine::validateTrack(int index) {
     if (index < 0 || index >= static_cast<int>(trackCount)) throw std::invalid_argument("Track index must be 0..15");
 }
+std::size_t Engine::outputSlot(int role) {
+    if (role == -2) return masterBus;
+    if (role == -1) return cueBus;
+    validateTrack(role);
+    return static_cast<std::size_t>(role);
+}
 float Engine::validateGain(double gain) {
     if (!std::isfinite(gain) || gain < 0.0 || gain > static_cast<double>(std::numeric_limits<float>::max()))
         throw std::invalid_argument("Gain must be a finite nonnegative float");
@@ -266,13 +277,38 @@ void Engine::resetPeaks() noexcept {
     for (auto& track : tracks) track.meter.reset();
     masterMeter.reset();
 }
-void Engine::resetCue() noexcept {
-    if (buses[cueBus]) buses[cueBus]->reset();
-    std::fill(cueBlock.begin(), cueBlock.end(), 0.0f);
+void Engine::resetSource(std::size_t index) noexcept {
+    auto& track = tracks[index];
+    track.delay.reset();
+    track.filterInterrupted = true;
+    resetOutput(index);
+    if (track.transport && track.enabled) {
+        // A finished mix can't have just one source removed retroactively.
+        resetOutput(masterBus);
+        if (cueMix > 0.0f || static_cast<int>(index) == cueIndex) resetOutput(cueBus);
+    }
+}
+void Engine::resetOutput(std::size_t index) noexcept {
+    outputDelays[index].reset();
+    if (buses[index]) buses[index]->reset();
+    if (index == cueBus) std::fill(cueBlock.begin(), cueBlock.end(), 0.0f);
+}
+void Engine::applyOutputChannels(const OutputRouting& routes) noexcept {
+    auto update = [&](std::size_t index, StereoChannels& current, StereoChannels next) {
+        if (current.left == next.left && current.right == next.right) return;
+        resetOutput(index);
+        current = next;
+    };
+    update(masterBus, outputRoutes.master, routes.master);
+    update(cueBus, outputRoutes.cue, routes.cue);
+    for (std::size_t i = 0; i < trackCount; ++i) update(i, outputRoutes.direct[i], routes.direct[i]);
 }
 void Engine::resetBuses() noexcept {
-    for (auto* buffer : buses) if (buffer) buffer->reset();
-    std::fill(cueBlock.begin(), cueBlock.end(), 0.0f);
+    for (std::size_t i = 0; i < buses.size(); ++i) resetOutput(i);
+    for (auto& track : tracks) {
+        track.delay.reset();
+        track.filterInterrupted = true;
+    }
 }
 void Engine::updateEligibility() noexcept {
     const bool hasSolo = std::any_of(tracks.begin(), tracks.end(), [](const Track& track) {
@@ -312,12 +348,30 @@ void Engine::submitControl(const Command& command) {
     }
     reconcileRetained();
 }
+void Engine::submitTrackControl(Command& command, const std::array<double, trackCount>& delays) {
+    // Muting, soloing or disabling a loaded strip must not move the time
+    // origin. Only attaching/detaching a source changes membership.
+    const auto loaded = [&](std::size_t i) {
+        return command.type == CommandType::Attach && static_cast<int>(i) == command.index
+            ? command.transport != nullptr : retained[i] != nullptr;
+    };
+    double earliest = 0;
+    for (std::size_t i = 0; i < trackCount; ++i)
+        if (loaded(i)) earliest = std::min(earliest, delays[i]);
+    for (std::size_t i = 0; i < trackCount; ++i) {
+        const auto ms = loaded(i) ? delays[i] - earliest : 0.0;
+        command.delayFrames[i] = static_cast<int>(std::lround(ms * sampleRate / 1000.0));
+        tracks[i].delay.prepare(command.delayFrames[i]);
+    }
+    submitControl(command);
+    trackDelaysMs = delays;
+}
 void Engine::applyControls() noexcept {
     // Disarm has priority over the input FIFO and control RPCs. The fence
     // also invalidates commands still in transit, but not a later reopening.
     const auto firstCue = sharedSignals ? __atomic_load_n(sharedSignals.get() + 1, __ATOMIC_RELAXED) : 0;
     if (cueIndex >= 0 && cueSequence < firstCue) {
-        resetCue();
+        resetOutput(cueBus);
         cueIndex = -1;
     }
     auto read = commandRead.load(std::memory_order_relaxed);
@@ -330,14 +384,19 @@ void Engine::applyControls() noexcept {
             acknowledged.store(command.ticket, std::memory_order_release);
             continue;
         }
+        if (command.type == CommandType::Attach || command.type == CommandType::Mixer) {
+            for (std::size_t i = 0; i < trackCount; ++i) {
+                const bool changed = tracks[i].delay.configure(command.delayFrames[i]);
+                const bool replaced = command.type == CommandType::Attach
+                    ? static_cast<int>(i) == command.index : tracks[i].enabled && !command.mixerTracks[i].enabled;
+                if (changed || replaced) resetSource(i);
+            }
+        }
         switch (command.type) {
             case CommandType::Attach:
-                if (cueIndex == command.index && cueMix < 1.0f) resetCue();
-                if (buses[command.index]) buses[command.index]->reset();
                 tracks[command.index].transport = command.transport;
                 tracks[command.index].enabled = command.enabled;
                 tracks[command.index].failureReported = false;
-                tracks[command.index].eqMemory = {};
                 tracks[command.index].applyEq(command.attachEq);
                 tracks[command.index].meter.reset();
                 [[fallthrough]];
@@ -350,10 +409,6 @@ void Engine::applyControls() noexcept {
             case CommandType::MasterGain: masterGain = command.gain; break;
             case CommandType::Mixer:
                 for (std::size_t i = 0; i < tracks.size(); ++i) {
-                    if (tracks[i].enabled && !command.mixerTracks[i].enabled) {
-                        if (cueMix > 0.0f || static_cast<int>(i) == cueIndex) resetCue();
-                        if (buses[i]) buses[i]->reset();
-                    }
                     tracks[i].enabled = command.mixerTracks[i].enabled;
                     tracks[i].gain = command.mixerTracks[i].gain;
                     tracks[i].muted = command.mixerTracks[i].muted;
@@ -365,28 +420,32 @@ void Engine::applyControls() noexcept {
                 break;
             case CommandType::OutputBuses:
                 if (command.disarmCue) {
-                    resetCue();
+                    resetOutput(cueBus);
                     cueIndex = -1;
                 }
                 for (std::size_t i = 0; i < buses.size(); ++i) {
                     auto* next = pendingBuses[i].get();
                     if (buses[i] == next) continue;
-                    if (buses[i]) buses[i]->reset();
+                    resetOutput(i);
                     if (next) next->reset();
                     buses[i] = next;
                 }
+                break;
+            case CommandType::OutputDelays:
+                for (std::size_t i = 0; i < outputDelays.size(); ++i)
+                    if (outputDelays[i].configure(command.delayFrames[i])) resetOutput(i);
                 break;
             case CommandType::CueRoute:
                 if (command.cueSequence < firstCue) break;
                 cueSequence = command.cueSequence;
                 if ((cueIndex != command.index &&
                      (cueIndex < 0 || command.index < 0 || cueMix < 1.0f || command.cueMix < 1.0f)) ||
-                    (cueGain != 0.0f && command.gain == 0.0f)) resetCue();
+                    (cueGain != 0.0f && command.gain == 0.0f)) resetOutput(cueBus);
                 cueIndex = command.index;
                 cueGain = command.gain;
                 cueMix = command.cueMix;
                 break;
-            case CommandType::OutputChannels: outputRoutes = command.routes; break;
+            case CommandType::OutputChannels: applyOutputChannels(command.routes); break;
             case CommandType::Barrier: break;
         }
         // Release publishes completed raw-pointer replacement; no old callback
@@ -410,11 +469,13 @@ void Engine::reconcileRetained() {
     pendingRetirement.clear();
 }
 void Engine::attach(int index, std::shared_ptr<Transport> transport, double gain, bool muted, bool solo,
-                    const EqGains& eq, bool enabled) {
+                    const EqGains& eq, bool enabled, double delayMs) {
     validateTrack(index);
     const auto scalar = validateGain(gain);
     if (transport && transport->frameCount() != frames) throw std::invalid_argument("Transport block size differs from engine");
     std::lock_guard<std::mutex> control(controls);
+    auto delays = trackDelaysMs;
+    delays[index] = validateTrackDelay(delayMs);
     checkOperational();
     Command command{CommandType::Attach, index, transport.get(), scalar, muted, solo, enabled};
     command.attachEq = prepareEq(eq, tracks[index].eq);
@@ -424,7 +485,7 @@ void Engine::attach(int index, std::shared_ptr<Transport> transport, double gain
                 throw std::invalid_argument("A transport can be attached to only one output track");
         pendingRetirement.push_back(transport);
     }
-    submitControl(command);
+    submitTrackControl(command, delays);
 }
 void Engine::setTrack(int index, double gain, bool muted, bool solo) {
     validateTrack(index);
@@ -443,12 +504,14 @@ void Engine::setMixer(const std::array<MixerSettings, trackCount>& mixing, doubl
     command.gain = validateGain(gain);
     std::lock_guard<std::mutex> control(controls);
     checkOperational();
+    std::array<double, trackCount> delays;
     // The previous command was acknowledged; render only reads coefficients.
     for (std::size_t i = 0; i < mixing.size(); ++i) {
-        const auto& [trackGain, muted, solo, eq, enabled] = mixing[i];
+        const auto& [trackGain, muted, solo, eq, enabled, delayMs] = mixing[i];
+        delays[i] = validateTrackDelay(delayMs);
         command.mixerTracks[i] = {validateGain(trackGain), muted, solo, enabled, prepareEq(eq, tracks[i].eq)};
     }
-    submitControl(command);
+    submitTrackControl(command, delays);
 }
 void Engine::setMasterEffects(const std::vector<std::shared_ptr<Plugin>>& chain) {
     validateEffects(chain, sampleRate, frames);
@@ -481,8 +544,7 @@ void Engine::attachOutputBuses(const std::map<int, std::string>& paths) {
     BusOwners next{};
     if (legacyCue) next[cueBus] = retainedBuses[cueBus];
     for (const auto& [role, path] : paths) {
-        if (role != -2 && role != -1) validateTrack(role);
-        const auto slot = role == -2 ? masterBus : role == -1 ? cueBus : static_cast<std::size_t>(role);
+        const auto slot = outputSlot(role);
         if (next[slot]) throw std::invalid_argument("Cue output is already attached");
         for (const auto& buffer : next)
             if (buffer && buffer->filePath() == path)
@@ -492,6 +554,19 @@ void Engine::attachOutputBuses(const std::map<int, std::string>& paths) {
         else next[slot] = std::make_shared<CueBuffer>(path, frames, !std::filesystem::exists(path));
     }
     publishBuses(std::move(next), false);
+}
+void Engine::setOutputDelays(const std::map<int, double>& delays) {
+    Command command{CommandType::OutputDelays};
+    for (const auto& [role, ms] : delays) {
+        if (!(ms >= 0.0 && ms <= 1000.0))
+            throw std::invalid_argument("Output delay must be between 0 and 1000 ms");
+        command.delayFrames[outputSlot(role)] = static_cast<int>(std::lround(ms * sampleRate / 1000.0));
+    }
+    std::lock_guard<std::mutex> control(controls);
+    checkOperational();
+    for (std::size_t i = 0; i < outputDelays.size(); ++i)
+        outputDelays[i].prepare(command.delayFrames[i]);
+    submitControl(command);
 }
 void Engine::setCue(int index, double gain, double mix, std::uint64_t sequence) {
     if (index != -1) validateTrack(index);
@@ -722,36 +797,56 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
                 renderErrors.fetch_add(1, std::memory_order_relaxed);
             track.failureReported = true;
             track.meter.reset();
-            if (&track == cued) resetCue();
-            if (buses[i]) buses[i]->reset();
+            resetSource(i);
         }
         // A failed source remains a mixer strip (notably for solo exclusion),
         // but even a previously submitted block must not reach any bus.
         if (track.failureReported) continue;
         const bool received = track.transport->consumePrevious(trackLeft.data(), trackRight.data());
         track.transport->request();
-        // The transport already contains the track's inserts. Split before
-        // EQ modifies the samples, independently of mixer mute, solo and gain.
-        if (track.enabled) {
-            if (auto* ring = buses[i]) {
-                ring->write(frames, received ? trackLeft.data() : nullptr, received ? trackRight.data() : nullptr,
-                            1.0f, {}, 0.0f);
+        // Delay post-insert audio once, before the pre-EQ direct tap and
+        // the master/cue split. Keep gaps on that same sample timeline.
+        int first = 0, end = received ? frames : 0;
+        if (track.enabled && track.delay.active()) {
+            first = frames;
+            end = 0;
+            for (int frame = 0; frame < frames; ++frame) {
+                const auto sample = track.delay.push(received ? TrackSample{trackLeft[frame], trackRight[frame], true}
+                                                              : TrackSample{});
+                trackLeft[frame] = sample.left;
+                trackRight[frame] = sample.right;
+                if (sample.valid) {
+                    first = std::min(first, frame);
+                    end = frame + 1;
+                }
             }
+        }
+        if (track.enabled) {
+            auto* ring = buses[i];
             const auto pair = routes.direct[i];
-            if (received && pair.active()) {
+            const auto* directL = end ? trackLeft.data() : nullptr;
+            const auto* directR = end ? trackRight.data() : nullptr;
+            auto& delay = outputDelays[i];
+            if (pair.active() && (directL || delay.active())) {
                 for (int frame = 0; frame < frames; ++frame) {
                     auto* dest = output + static_cast<std::size_t>(frame) * channels;
-                    const auto l = std::clamp(finiteOrZero(trackLeft[frame]), -1.0f, 1.0f);
-                    const auto r = std::clamp(finiteOrZero(trackRight[frame]), -1.0f, 1.0f);
+                    const auto [l, r] = delay.push(directL
+                        ? Stereo{std::clamp(finiteOrZero(directL[frame]), -1.0f, 1.0f),
+                                 std::clamp(finiteOrZero(directR[frame]), -1.0f, 1.0f)}
+                        : Stereo{});
                     dest[pair.left] = l;
                     dest[pair.right] = r;
                     outputPeak = std::max(outputPeak, std::max(std::abs(l), std::abs(r)));
                 }
             }
+            if (ring) {
+                if (pair.active()) ring->writeMix(frames, output + pair.left, output + pair.right, channels);
+                else ring->writeTrack(frames, directL, directR, 1.0f, delay);
+            }
         }
         const bool cueThisTrack = &track == cued && track.enabled;
         if (track.eligible) ++eligible;
-        if (!received || (!track.eligible && !cueThisTrack)) {
+        if (!end || (!track.eligible && !cueThisTrack)) {
             track.filterInterrupted = true;
             if (track.eligible) {
                 // A miss advances the meter's silence window, but feeding
@@ -761,11 +856,11 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
             }
             continue;
         }
-        if (track.filterInterrupted) {
-            track.eqMemory = {};
-            track.filterInterrupted = false;
-        }
-        track.filter(trackLeft.data(), trackRight.data(), frames);
+        // A fixed delay straddles at most two transport blocks, so a
+        // missing block can only trim a prefix or suffix of this one.
+        if (track.filterInterrupted || first) track.eqMemory = {};
+        track.filterInterrupted = end < frames;
+        track.filter(trackLeft.data() + first, trackRight.data() + first, end - first);
         if (cueThisTrack && routes.cue.active()) {
             // Keep the post-EQ, pre-fader tap in its own destination channels
             // until the post-limiter master is available, without a ring hop.
@@ -775,9 +870,9 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
                 dest[routes.cue.right] = trackRight[frame];
             }
         }
-        if (cueThisTrack && cueBuffer) {
+        if (cueThisTrack && cueBuffer && !routes.cue.active()) {
             if (cueMix == 0.0f) {
-                cueBuffer->write(frames, trackLeft.data(), trackRight.data(), cueGain, {}, 0.0f);
+                cueBuffer->writeTrack(frames, trackLeft.data(), trackRight.data(), cueGain, outputDelays[cueBus]);
                 cueWritten = true;
             } else {
                 // This track block would otherwise be overwritten by the
@@ -832,13 +927,15 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
         if (failed) {
             renderErrors.fetch_add(1, std::memory_order_relaxed);
             masterMeter.reset();
+            resetOutput(masterBus);
+            if (cueMix > 0.0f) resetOutput(cueBus);
             std::fill(left.begin(), left.end(), 0.0f);
             std::fill(right.begin(), right.end(), 0.0f);
         }
     }
     const float focusGain = cueGain * (1.0f - cueMix), previewGain = cueGain * cueMix;
-    const bool directCue = sendCue && routes.cue.active();
-    const bool ringNeedsMaster = buses[masterBus] || (sendCue && cueBuffer && cueMix > 0.0f);
+    const bool finishCue = sendCue && !cueWritten;
+    const bool sendMaster = routes.master.active() || buses[masterBus];
     masterMeter.accumulate(frames, peakBucketFrames, [&](int first, int end, float peak) {
         for (int frame = first; frame < end; ++frame) {
             const auto l = left[frame] * masterGain, r = right[frame] * masterGain;
@@ -847,36 +944,44 @@ float Engine::renderGraph(float* output, int channels, const OutputRouting& rout
             const auto finalLeft = std::clamp(finiteLeft, -1.0f, 1.0f);
             const auto finalRight = std::clamp(finiteRight, -1.0f, 1.0f);
             auto* dest = output ? output + static_cast<std::size_t>(frame) * channels : nullptr;
-            if (routes.master.active()) {
-                dest[routes.master.left] = finalLeft;
-                dest[routes.master.right] = finalRight;
-                outputPeak = std::max(outputPeak, std::max(std::abs(finalLeft), std::abs(finalRight)));
-            } else if (ringNeedsMaster) {
-                // A separate device consumes the finished master or a preview.
-                left[frame] = finalLeft;
-                right[frame] = finalRight;
+            if (sendMaster) {
+                const auto sample = outputDelays[masterBus].push({finalLeft, finalRight});
+                if (routes.master.active()) {
+                    dest[routes.master.left] = sample.left;
+                    dest[routes.master.right] = sample.right;
+                    outputPeak = std::max(outputPeak, std::max(std::abs(sample.left), std::abs(sample.right)));
+                } else {
+                    left[frame] = sample.left;
+                    right[frame] = sample.right;
+                }
             }
-            if (directCue) {
-                const auto cueL = cueSample(dest[routes.cue.left], focusGain, finalLeft, previewGain);
-                const auto cueR = cueSample(dest[routes.cue.right], focusGain, finalRight, previewGain);
-                dest[routes.cue.left] = cueL;
-                dest[routes.cue.right] = cueR;
-                if (cueBlock.empty()) outputPeak = std::max(outputPeak, std::max(std::abs(cueL), std::abs(cueR)));
+            if (finishCue) {
+                // Preview the uncalibrated master; only the completed blend
+                // goes through the phones' delay, before any resampling.
+                const float l = routes.cue.active() ? dest[routes.cue.left] : cueLeft ? cueLeft[frame] : 0.0f;
+                const float r = routes.cue.active() ? dest[routes.cue.right] : cueRight ? cueRight[frame] : 0.0f;
+                const auto sample = outputDelays[cueBus].push({cueSample(l, focusGain, finalLeft, previewGain),
+                                                               cueSample(r, focusGain, finalRight, previewGain)});
+                if (routes.cue.active()) {
+                    dest[routes.cue.left] = sample.left;
+                    dest[routes.cue.right] = sample.right;
+                    if (cueBlock.empty())
+                        outputPeak = std::max(outputPeak, std::max(std::abs(sample.left), std::abs(sample.right)));
+                } else {
+                    cueScratch[frame] = sample.left;
+                    cueScratch[frames + frame] = sample.right;
+                }
             }
         }
         return peak;
     });
-    if ((buses[masterBus] || (sendCue && cueBuffer && !cueWritten)) &&
-        failure.load(std::memory_order_acquire) == Failure::None) {
-        CueBuffer::MasterView master{};
-        if (ringNeedsMaster) {
-            if (routes.master.active())
-                master = {output + routes.master.left, output + routes.master.right, static_cast<std::size_t>(channels)};
-            else master = {left.data(), right.data(), 1};
-        }
-        if (buses[masterBus]) buses[masterBus]->write(frames, nullptr, nullptr, 0.0f, master, 1.0f);
-        if (sendCue && cueBuffer && !cueWritten)
-            cueBuffer->write(frames, cueLeft, cueRight, focusGain, master, previewGain);
+    if ((buses[masterBus] || (finishCue && cueBuffer)) && failure.load(std::memory_order_acquire) == Failure::None) {
+        const auto write = [&](CueBuffer* ring, StereoChannels pair, const float* l, const float* r) {
+            if (pair.active()) ring->writeMix(frames, output + pair.left, output + pair.right, channels);
+            else ring->writeMix(frames, l, r, 1);
+        };
+        if (buses[masterBus]) write(buses[masterBus], routes.master, left.data(), right.data());
+        if (finishCue && cueBuffer) write(cueBuffer, routes.cue, cueScratch.data(), cueScratch.data() + frames);
     }
     return outputPeak;
 }
@@ -901,6 +1006,7 @@ std::vector<float> Engine::renderBlock(OutputRouting routes, std::optional<doubl
                                            [rate](OutputFormat candidate) { return candidate.rate == rate; });
     if (!format) throw std::invalid_argument("Unsupported sample rate for selected output routes");
     if (rate != outputFormat.rate) prepareOutput(*format);
+    applyOutputChannels(routes);
     const auto channels = routes.minimumWidth();
     std::vector<float> result(outputFormat.period * channels);
     render(result.data(), channels, routes);

@@ -9,7 +9,7 @@ from .plugin_state import _saved_plugin_state
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
 
-SESSION_VERSION = 6
+SESSION_VERSION = 7
 
 
 def _saved_effect(plugin, native_states=None) -> dict:
@@ -42,6 +42,7 @@ def _snapshot_cached(host: VcpiCore, sequences, bpm: float, native_states) -> di
             "name": track.name,
             "gain": track.gain,
             "trim_db": track.trim_db,
+            "delay_ms": track.delay_ms,
             "enabled": track.enabled,
             "muted": track.muted,
             "solo": track.solo,

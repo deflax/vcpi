@@ -31,7 +31,7 @@ from .protocol import (
 )
 
 logger = logging.getLogger(__name__)
-_MIXER_FIELDS = frozenset(("gain", "trim_db", "muted", "solo", *MIXER_EQ_BANDS))
+_MIXER_FIELDS = frozenset(("gain", "trim_db", "delay_ms", "muted", "solo", *MIXER_EQ_BANDS))
 
 
 def validate_track_index(index):
@@ -586,7 +586,7 @@ class RemoteAudioEngine:
                     if track is not None:
                         track.midi_channels = {channel for channel, target in result.items() if target == index}
         if (notify := self.on_control_activity) is not None:
-            if operation in {"start_audio", "stop_audio", "set_output_channels"}:
+            if operation in {"start_audio", "stop_audio", "set_output_channels", "set_output_delays"}:
                 notify("overview", None, None)
             elif (operation == "set_master_gain" or
                   (operation == "set_track_state" and not _MIXER_FIELDS.isdisjoint(arguments))):

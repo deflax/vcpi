@@ -103,6 +103,7 @@ class MasterOwner:
         self.buffer = None
         self.cue_detached = threading.Event()
         self.requests = []
+        self.delays = {}
 
     _closed = False
     _failure = None
@@ -141,6 +142,8 @@ class MasterOwner:
                 self.output_channels = max(*(master or (0, 0)), *(phones or (0, 0)))
             self.pairs = master, phones
             self.running = True
+        elif operation == 'set_output_delays':
+            self.delays = kwargs['delays']
         elif operation == 'stop_audio':
             self.running = False
             self.output_channels = 0
@@ -343,6 +346,25 @@ class HeadphoneCueTests(unittest.TestCase):
                         self.assertTrue(skipped_engine.running)
                         self.assertIsNone(skipped.outputs.cue.snapshot().route)
                         skipped_engine.enqueue_cue.assert_not_called()
+
+    def test_secondary_cue_calibration_does_not_reopen_and_survives_session_restore(self):
+        outputs = self.host.outputs
+        outputs.start_cue('Xone K2', (4, 3))
+        buffer = self.engine.buffer
+        self.engine.requests.clear()
+        self.assertIn('7.25 ms', self.command('set cue .out_delay 7.25'))
+        self.assertIs(buffer, self.engine.buffer)
+        self.assertEqual(self.engine.requests, ['set_output_delays'])
+        self.assertEqual(self.engine.delays, {-1: 7.25})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.json'
+            self.host.save_session(str(path))
+            engine = MasterOwner()
+            restored = self.boot(path, engine)
+            self.assertEqual(engine.delays, {-1: 7.25})
+            self.assertEqual(restored.outputs.cue.snapshot().route.delay_ms, 7.25)
+            restored.outputs.stop_cue()
+            self.assertEqual(engine.delays, {})
 
     def test_conflicting_output_override_checkpoints_and_restores_the_set(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -617,15 +639,16 @@ class HeadphoneCueTests(unittest.TestCase):
                 with self.subTest(master=master):
                     outputs.pause()
                     self.engine.audio_devices[0]['max_output_channels'] = 2
-                    outputs.cue.restore_settings(level=0.25, mix=0.5, route=AudioRoute(old, 'ALSA', phones),
+                    outputs.cue.restore_settings(level=0.25, mix=0.5, route=AudioRoute(old, 'ALSA', phones, 5),
                                                  armed=True)
-                    errors = outputs.resume(master_override=AudioRoute(old, 'ALSA', master))
+                    errors = outputs.resume(master_override=AudioRoute(old, 'ALSA', master, 12))
                     self.assertIn('only 2', '; '.join(errors))
-                    self.assertEqual(outputs.master_preference, AudioRoute(new, 'ALSA', master))
-                    self.assertEqual(outputs.cue.snapshot().preferred_route, AudioRoute(new, 'ALSA', phones))
+                    self.assertEqual(outputs.master_preference, AudioRoute(new, 'ALSA', master, 12))
+                    self.assertEqual(outputs.cue.snapshot().preferred_route, AudioRoute(new, 'ALSA', phones, 5))
                     self.engine.audio_devices[0]['max_output_channels'] = 4
                     outputs.retry_pending()
                     self.assertEqual(self.engine.pairs, (master, phones))
+                    self.assertEqual(self.engine.delays, {-2: 12, -1: 5})
 
     def test_stopped_shared_pairs_wait_for_unique_alsa_identity_and_reopen_together(self):
         old, new = 'USB (hw:1,0)', 'USB (hw:3,0)'

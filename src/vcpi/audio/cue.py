@@ -341,6 +341,13 @@ class HeadphoneCue:
     def set_mix(self, mix: float):
         self._set_knob("mix", mix)
 
+    def update_preference(self, route):
+        """Update saved route metadata without reopening or changing focus/arm state."""
+        with self._state_lock:
+            state = self._state
+            active = route if state.route is not None else None
+            self._state = replace(state, preferred_route=route, route=active)
+
     def restore_settings(self, *, level, mix, route, armed, error=None):
         """Record controls and the desired route while the outputs are paused."""
         with self._state_lock:

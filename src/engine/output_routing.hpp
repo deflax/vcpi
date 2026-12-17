@@ -16,6 +16,43 @@ using ChannelPair = std::array<int, 2>; // Public device-local channels are one-
 using DirectChannels = std::map<int, ChannelPair>;
 class CueBuffer;
 using CaptureSources = std::vector<std::pair<std::shared_ptr<CueBuffer>, ChannelPair>>;
+struct Stereo { float left, right; };
+
+// The control thread stages storage before publishing the command. Swap
+// only on the render thread, never allocate or free there. Value-initialized
+// frames are silence (and for track audio, a gap in the input timeline).
+template<typename Frame>
+class AudioDelay {
+public:
+    bool active() const noexcept { return !samples.empty(); }
+    void prepare(int count) {
+        if (static_cast<int>(samples.size()) != count) staged.resize(count);
+    }
+    bool configure(int count) noexcept {
+        if (static_cast<int>(samples.size()) == count) return false;
+        samples.swap(staged);
+        reset();
+        return true;
+    }
+    void reset() noexcept {
+        // Invalidate even a two-second history in constant time.
+        cursor = 0;
+        priming = static_cast<int>(samples.size());
+    }
+    Frame push(Frame input) noexcept {
+        if (!active()) return input;
+        auto& slot = samples[cursor];
+        const auto result = priming ? Frame{} : slot;
+        if (priming) --priming;
+        slot = input;
+        if (++cursor == static_cast<int>(samples.size())) cursor = 0;
+        return result;
+    }
+private:
+    std::vector<Frame> samples, staged;
+    int cursor = 0, priming = 0;
+};
+
 struct StereoChannels {
     int left = -1, right = -1; // Callback offsets; -1 disables the role.
     bool active() const noexcept { return left >= 0; }

@@ -208,9 +208,10 @@ class DeckCLITests(unittest.TestCase):
     def test_get_lists_deck_and_mixer_controls_without_playlist_data(self):
         self.cli.onecmd("get 1")
         lines = self.output.getvalue().splitlines()
-        names = [line.strip().split(" = ", 1)[0] for line in lines if " = " in line]
-        self.assertEqual(names, [*self.track.plugin.parameters, ".gain",
-                                 ".low", ".mid", ".high", ".mute", ".solo", ".focus", ".midi_in", ".in", ".out"])
+        source, mixer = self.output.getvalue().split("Mixer:\n", 1)
+        names = [line.strip().split(" = ", 1)[0] for line in source.splitlines() if " = " in line]
+        self.assertEqual(names, list(self.track.plugin.parameters))
+        self.assertIn(".delay = 0.0 ms", mixer)
         rendered = io.StringIO()
         display_response(Console(file=rendered, width=140, color_system=None), "get 1", lines)
         text = rendered.getvalue()

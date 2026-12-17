@@ -39,18 +39,18 @@ valid named session also makes it the next checkpoint.
 
 Saved/restored session state includes:
 
-- Per-track instruments, native VST3 state, effects, gain, mute/solo
+- Per-track instruments, native VST3 state, effects, gain, mute/solo and track delay
 - Shared track focus (1–16)
 - Native master-effect state and master gain
 - MIDI channel routing
 - BPM, timing-source selection and Ableton Link enabled state (not live position/transport)
 - Sequencer banks and links
 - Per-track hardware inputs for compatible VCV or Pd source plugins
-- Master, headphone and per-track direct outputs with their local channel pairs
+- Master, headphone and per-track direct outputs with their local channel pairs and output delays
 - MIDI connections, including the BeatStep Pro target or explicit disabled state
   and Xone:K2 control and LED ports
 
-Sessions use only format **6**: each Cardinal/VCV or plugdata/Pd instrument, track
+Sessions use only format **7**: each Cardinal/VCV or plugdata/Pd instrument, track
 insert, and master effect stores a base64-encoded native state chunk. This preserves plugin-owned
 settings, including settings not exposed as parameters, without replaying MIDI
 helpers or action controls.

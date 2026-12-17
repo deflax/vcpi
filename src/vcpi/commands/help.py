@@ -76,9 +76,10 @@ HELP_TOPICS = {
     "get": ("Read source, effect and mixer parameters",
             "get <1-16> [name|listing_flag]\nget <1-16> fx <fx_index> [name|listing_flag]\n"
             "get master [fx_index] [name|listing_flag]\nget master .gain\n"
-            "get <1-16> .in\nget <1-16|master|cue> .out\nget cue [.enabled|.level|.mix|--all]",
+            "get <1-16> .in\nget <1-16> .delay\nget <1-16|master|cue> .out\n"
+            "get <1-16|master|cue> .out_delay\nget cue [.enabled|.level|.mix|--all]",
             "name: exact parameter name. Numbered tracks expose .focus, .midi_in, .in and .out, including empty tracks. "
-            "Loaded tracks also expose .gain, .low, .mid, .high, .mute and .solo. "
+            "Loaded tracks also expose .gain, .low, .mid, .high, .mute, .solo and .delay. "
             "Use one name or one listing flag: --controls, --settings, --midi, --unused, --all.",
             "Loaded tracks show Source controls then Mixer. With --all, Mixer follows the four source groups. "
             "Empty tracks list only focus and routing. "
@@ -86,16 +87,21 @@ HELP_TOPICS = {
             "Bare get master shows mixer gain, output and effect 1 controls if loaded. "
             "Use get master .gain to read just mixer gain. get cue lists the headphone controls. "
             ".in and .out show preferred endpoints and channels, even when disconnected; show audio shows active routes. "
+            ".delay is a relative track offset in ms; .out_delay is calibration for the assigned output pair. "
             "Reads show units, ranges or choices where available. For decks, get reads seek position; "
             "use show <track> for playback and diagnostics or show <track> playlist for full paths."),
     "set": ("Set a source, effect or mixer parameter",
             "set <1-16> <name> <value>\nset <1-16> fx <fx_index> <name> <value>\n"
             "set master <fx_index> <name> <value>\nset master .gain <value>\n"
             "set <1-16> .in <endpoint> <left> <right>\nset <1-16> .in off\n"
+            "set <1-16> .delay <-1000..1000>\n"
             "set <1-16|master|cue> .out <endpoint> <left> <right>\nset <1-16|master|cue> .out off\n"
+            "set <1-16|master|cue> .out_delay <0..1000>\n"
             "set cue .enabled <on|off>\nset cue .level <0..1>\nset cue .mix <0..1>",
             "Loaded tracks: .gain is linear 0–1; .low, .mid and .high are EQ in dB (−24 to +6); "
-            ".mute and .solo require on or off. Master has .gain and .out. For effects, fx_index is 1-based and required. "
+            ".mute and .solo require on or off. .delay is a signed track offset in ms. "
+            "Master has .gain and .out. .out_delay calibrates an assigned output pair in ms. "
+            "For effects, fx_index is 1-based and required. "
             "Plugin values use native units; booleans accept true/false. Quote enum values containing spaces.",
             "Reports applied value. Mute and solo update controller LEDs. Use set <track> .focus on to select a track, "
             "or focus to read or change the global selection. There is no .focus off. "
@@ -103,6 +109,12 @@ HELP_TOPICS = {
             "Use set <track> .midi_in to assign generic MIDI channels. Unused slots cannot be set. "
             "Deck seek sets position in source seconds while preserving play/pause; track <track> deck seek <seconds> "
             "is equivalent. Deck index reports request acceptance, not completed loading. Example: set 1 index 2."),
+    "set .delay": ("Offset a loaded track relative to the other tracks",
+                   "set <1-16> .delay <-1000..1000>\nget <1-16> .delay",
+                   "Milliseconds after inserts, before the signal splits to master, cue and direct outputs.",
+                   "A negative offset delays the other tracks instead of predicting future audio. "
+                   "For example, with track 1 at -10 and all others at zero, track 1 plays immediately "
+                   "and the others wait 10 ms. Does not move the deck grid or phase. Saved in the session."),
     "set .in": ("Assign or clear a stereo hardware input for a track's source plugin",
                 "set <1-16> .in <endpoint> <left> <right>\n"
                 "set <1-16> .in off\nget <1-16> .in",
@@ -117,11 +129,18 @@ HELP_TOPICS = {
                  "Use an exact selector from audio output and two distinct 1-based local channels. "
                  "Quote names containing spaces. Pairs on one endpoint cannot overlap.",
                  "A track's direct output follows inserts but bypasses EQ, fader, mute and solo. "
-                 "The track still feeds the internal master. off clears only the selected route. "
+                 "The track still feeds the internal master. off forgets the route and its .out_delay. "
                  'Example: set 1 .out "USB Interface" 3 4. Use show audio to inspect active routes.'),
+    "set .out_delay": ("Calibrate one hardware output pair",
+                       "set <1-16|master|cue> .out_delay <0..1000>\nget <1-16|master|cue> .out_delay",
+                       "Milliseconds added after mixing the selected master, cue or direct output. "
+                       "Use .out first. Example: set cue .out_delay 7.5.",
+                       "Saved with the endpoint and ordered channels, even when disconnected. "
+                       "Selecting another endpoint or pair resets calibration to zero. "
+                       "For a relative offset across every output of a track, use .delay."),
     "set cue": ("Monitor the focused track on headphones",
                 "set cue .out <endpoint> <left> <right>\nset cue .out off\nset cue .enabled <on|off>\n"
-                "set cue .level <0..1>\nset cue .mix <0..1>\nget cue",
+                "set cue .out_delay <0..1000>\nset cue .level <0..1>\nset cue .mix <0..1>\nget cue",
                 "Open an output before adjusting preview. .level sets linear gain; start low. "
                 ".mix blends focused track (0) and master (1), with an equal blend at 0.5.",
                 "The focused signal follows inserts and EQ but precedes the fader. "

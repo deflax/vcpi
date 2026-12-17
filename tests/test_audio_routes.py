@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from vcpi.audio.routes import AudioRoute, directional_catalog, resolve_output
+from vcpi.audio.routes import AudioRoute, directional_catalog, resolve_input, resolve_output
 from vcpi.host import VcpiCore
 from vcpi.models import InstrumentTrack, NUM_TRACKS
 
@@ -33,6 +33,19 @@ class AudioIdentityTests(unittest.TestCase):
         self.assertIsNone(devices[0]['selector'])
         with self.assertRaisesRegex(ValueError, 'ambiguous'):
             resolve_output(devices, AudioRoute.from_saved(route.saved()), route.channels)
+
+    def test_calibration_follows_renumbering_but_not_another_pair_or_input(self):
+        route = AudioRoute('USB (hw:1,0)', 'ALSA', (2, 1), delay_ms=12.25)
+        devices = [dict(endpoint('USB (hw:3,0)', 'ALSA', 1), max_input_channels=2)]
+        restored = AudioRoute.from_saved(route.saved())
+        self.assertEqual(resolve_output(devices, restored, (2, 1)).delay_ms, 12.25)
+        self.assertEqual(resolve_output(devices, restored, (1, 2)).delay_ms, 0)
+        self.assertEqual(resolve_input(devices, restored, (2, 1)).delay_ms, 0)
+        with self.assertRaises(ValueError):
+            AudioRoute.from_saved(route.saved(), is_input=True)
+        for value in (True, None, '10', -0.5, 1001, float('nan'), float('inf')):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                AudioRoute.from_saved(dict(route.saved(), delay_ms=value))
 
     def test_saved_route_does_not_match_another_device_or_backend_at_the_old_card_number(self):
         route = AudioRoute('USB Audio (hw:1,0)', 'ALSA')
@@ -71,6 +84,7 @@ class RouteReplacementTests(unittest.TestCase):
                            audio_devices=[endpoint('USB', 'ALSA', 5), endpoint('DAC', 'ALSA', 2)])
         self.available = {'USB'}
         self.active = None
+        self.delays = {}
 
         def request(operation, **arguments):
             if operation in ('start_audio', 'set_output_channels'):
@@ -91,6 +105,8 @@ class RouteReplacementTests(unittest.TestCase):
             elif operation == 'stop_audio':
                 self.engine.running = False
                 self.active = None
+            elif operation == 'set_output_delays':
+                self.delays = arguments['delays']
             elif operation in ('attach_output_buses', 'set_track_input'):
                 pass  # The device edge is simulated in this fixture.
             else:
@@ -107,6 +123,65 @@ class RouteReplacementTests(unittest.TestCase):
             self.host.outputs.start_master('DAC')
         self.assertEqual(self.active, 'USB')
         self.assertEqual(self.host.outputs.master_route, AudioRoute('USB', 'ALSA', (2, 1)))
+
+    def test_live_calibration_is_independent_for_all_pairs_and_clears_on_reassignment(self):
+        outputs = self.host.outputs
+        self.engine.audio_devices[0]['max_output_channels'] = 6
+        outputs.set_output(15, 'USB', (3, 4))
+        outputs.start_cue('USB', (5, 6), armed=False)
+        self.engine.request.reset_mock()
+        outputs.set_output_delay('master', 7.5)
+        outputs.set_output_delay(15, 1000)
+        outputs.set_output_delay('cue', 20)
+        self.assertEqual(self.delays, {-2: 7.5, 15: 1000, -1: 20})
+        self.assertFalse(outputs.cue.snapshot().armed)
+        self.assertEqual([call.args[0] for call in self.engine.request.call_args_list],
+                         ['set_output_delays'] * 3)
+        outputs.set_output(15, 'ALSA::USB', (3, 4))
+        self.assertEqual(outputs.output_preference(15).delay_ms, 1000)
+        outputs.set_output(15, 'USB', (4, 3))
+        self.assertEqual(self.delays, {-2: 7.5, -1: 20})
+        self.assertEqual(outputs.output_preference(15).delay_ms, 0)
+        outputs.stop_cue()
+        self.assertEqual(self.delays, {-2: 7.5})
+        outputs.set_output_delay('master', 0)
+        self.assertEqual(self.delays, {})
+
+    def test_failed_delay_or_device_change_keeps_old_master_calibration(self):
+        outputs = self.host.outputs
+        outputs.set_output_delay('master', 3)
+        with patch.object(self.engine, 'request', side_effect=RuntimeError('owner refused')):
+            with self.assertRaisesRegex(RuntimeError, 'owner refused'):
+                outputs.set_output_delay('master', 42)
+        self.assertEqual(outputs.master_route.delay_ms, 3)
+        self.assertEqual(outputs.master_preference.delay_ms, 3)
+        with self.assertRaisesRegex(ValueError, 'DAC unavailable'):
+            outputs.start_master('DAC', (2, 1))
+        self.assertEqual(self.delays, {-2: 3})
+        self.assertEqual(outputs.master_route.delay_ms, 3)
+        self.available.add('DAC')
+        outputs.start_master('DAC', (2, 1))
+        self.assertEqual(self.delays, {})
+        self.assertEqual(outputs.master_route.delay_ms, 0)
+
+    def test_renumbered_direct_pair_keeps_its_calibration_while_waiting_for_more_channels(self):
+        outputs = self.host.outputs
+        old, new = 'USB (hw:1,0)', 'USB (hw:3,0)'
+        outputs.pause()
+        outputs.master_preference = AudioRoute(old, 'ALSA', (2, 1), 2)
+        outputs.direct_preferences[0] = AudioRoute(old, 'ALSA', (3, 4), 8)
+        self.engine.audio_devices = [endpoint(new, 'ALSA', 5, outputs=2)]
+        self.available.add(new)
+        self.engine.failure = None
+        self.assertIn('only 2', '; '.join(outputs.resume()))
+        self.assertEqual(self.delays, {-2: 2})
+        self.assertEqual(outputs.output_preference(0), AudioRoute(new, 'ALSA', (3, 4), 8))
+        outputs.set_output_delay(0, 9.5)
+        self.assertEqual(self.delays, {-2: 2})
+        with patch('vcpi.audio.cue._probe_devices', return_value=[endpoint(new, 'ALSA', 5)]):
+            outputs.retry_pending()
+        self.assertTrue(outputs.direct_is_active(0))
+        self.assertEqual(self.delays, {-2: 2, 0: 9.5})
 
     def test_device_recovery_reopens_a_stopped_master_with_its_existing_route(self):
         self.engine.running = False  # A master edit stopped playback and failed to reopen it.
@@ -214,6 +289,8 @@ class RouteReplacementTests(unittest.TestCase):
             worker.capture_routes = {}
 
             def open_sink(engine, directory, routes, paths):
+                worker.routes = routes
+                worker.paths = paths
                 worker.close.side_effect = directory.cleanup
                 return worker
 
@@ -221,6 +298,11 @@ class RouteReplacementTests(unittest.TestCase):
             outputs.set_output(0, 'USB', (3, 4))
             self.assertEqual(self.active, 'USB')
             self.assertEqual(outputs.master_name, 'DAC')
+            outputs.set_output_delay('master', 5)
+            outputs.set_output_delay(0, 10)
+            outputs.set_output(0, 'USB', (4, 3))
+            self.assertEqual(self.delays, {-2: 5})
+            worker.close.assert_not_called()
 
             worker.error = 'device disconnected'
             self.engine.audio_devices = [endpoint('USB', 'ALSA', 5)]
@@ -232,7 +314,10 @@ class RouteReplacementTests(unittest.TestCase):
             self.assertTrue(outputs.direct_is_active(0))
             self.assertIsNone(outputs.master_name)
             self.assertEqual(outputs.output_preference('master').name, 'DAC')
-            self.engine.request.assert_called_once_with('attach_output_buses', paths={})
+            self.assertEqual(self.delays, {})
+            self.assertEqual(outputs.master_preference.delay_ms, 5)
+            self.assertEqual([call.args[0] for call in self.engine.request.call_args_list],
+                             ['attach_output_buses', 'set_output_delays'])
 
     def test_saved_input_waits_for_a_source_and_shares_its_playback_device(self):
         outputs = self.host.outputs

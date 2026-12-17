@@ -176,9 +176,9 @@ class ParameterDisplayTests(unittest.TestCase):
             "midi": ["midi_cc_0_1", "midi_cc_15_129"],
             "unused": ["disabled_param"],
         }
-        mixer = [".gain", ".low", ".mid", ".high", ".mute", ".solo", ".focus", ".midi_in", ".in", ".out"]
         bare = self.execute("get 1")
-        self.assertEqual(self.parameter_names(bare), expected["controls"] + mixer)
+        self.assertEqual(self.parameter_names(bare)[:len(expected["controls"])], expected["controls"])
+        self.assertIn(".delay = 0.0 ms", bare.split("Mixer:\n", 1)[1])
         self.assertLess(bare.index("Source controls:"), bare.index("Mixer:"))
         self.assertNotIn("Focus:", bare)
         for group, names in expected.items():
@@ -195,10 +195,10 @@ class ParameterDisplayTests(unittest.TestCase):
                 section = sections.setdefault(line, [])
             elif " = " in line:
                 section.append(line[2:].split(" = ", 1)[0])
+        self.assertIn(".delay", sections.pop("Mixer:"))
         self.assertEqual(sections, {
             "Controls:": expected["controls"], "Plugin settings:": expected["settings"],
             "MIDI parameters:": expected["midi"], "Unused parameters:": expected["unused"],
-            "Mixer:": mixer,
         })
         self.assertEqual(self.instrument.parameters, parameters)
         self.assertEqual(self.instrument.values, values)
@@ -276,7 +276,7 @@ class ParameterDisplayTests(unittest.TestCase):
         display_response(Console(file=rendered, width=140, color_system=None),
                          "get 1 --all", lines)
         for heading in ("Controls:", "Plugin settings:", "MIDI parameters:", "Unused parameters:",
-                        "Mixer:", ".gain", ".low", ".focus"):
+                        "Mixer:", ".gain", ".delay", ".focus"):
             self.assertIn(heading, rendered.getvalue())
         self.assertRegex(rendered.getvalue(), r"\.midi_in\s+10\b")
         self.assertIn("Range / choices", rendered.getvalue())

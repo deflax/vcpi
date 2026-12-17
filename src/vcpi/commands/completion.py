@@ -24,7 +24,8 @@ from . import assets, mixer
 from .devices import MIDI_CONTROLLER_PORTS, MIDI_CONTROLLERS, MIDI_ROLES, quote_endpoint
 from .help import HELP_TOPICS, command_entries
 from .parameters import (
-    INPUT_CONTROL, OUTPUT_CONTROL, TRACK_FOCUS_CONTROL, TRACK_MIDI_IN_CONTROL, parameter_target,
+    INPUT_CONTROL, OUTPUT_CONTROL, OUTPUT_DELAY_CONTROL, TRACK_FOCUS_CONTROL,
+    TRACK_MIDI_IN_CONTROL, parameter_target,
 )
 from .tracks import DECK_ACTIONS, TRACK_TYPES
 
@@ -396,7 +397,7 @@ def _complete_parameters(ctx):
                 return _complete_audio_route(ctx, "input")
         if target == "cue":
             if len(args) == 1:
-                names = [OUTPUT_CONTROL, *mixer.CUE_CONTROLS]
+                names = [OUTPUT_CONTROL, OUTPUT_DELAY_CONTROL, *mixer.CUE_CONTROLS]
                 if command == "get":
                     names.append("--all")
                 return choices(names)
@@ -419,14 +420,14 @@ def _complete_parameters(ctx):
         effects = ctx.host.engine.master_effects if master else track.effects if track is not None else ()
         indexes = _indexes(effects)
         if master and len(args) == 1:
-            target_choices = [*indexes, *mixer_names, OUTPUT_CONTROL]
+            target_choices = [*indexes, *mixer_names, OUTPUT_CONTROL, OUTPUT_DELAY_CONTROL]
             if command == "set":
                 return choices(target_choices)
             if not effects:
                 return choices((*target_choices, "--all"))
         elif not master and len(args) == 1:
             target_choices = [*mixer_names, TRACK_FOCUS_CONTROL, TRACK_MIDI_IN_CONTROL,
-                              INPUT_CONTROL, OUTPUT_CONTROL]
+                              INPUT_CONTROL, OUTPUT_CONTROL, OUTPUT_DELAY_CONTROL]
             if track is None:
                 if command == "get":
                     target_choices.append("--all")

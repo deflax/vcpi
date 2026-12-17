@@ -70,18 +70,19 @@ class Engine {
     using BusOwners = std::array<std::shared_ptr<CueBuffer>, trackCount + 2>;
 public:
     using EqGains = std::array<double, 3>; // low, mid, high in dB
-    using MixerSettings = std::tuple<double, bool, bool, EqGains, bool>;
+    using MixerSettings = std::tuple<double, bool, bool, EqGains, bool, double>;
     Engine(double sampleRate, int frames);
     ~Engine();
     void setSharedSignals(std::shared_ptr<std::uint64_t> signals);
     void attach(int index, std::shared_ptr<Transport> transport, double gain, bool muted, bool solo,
-                const EqGains& eq, bool enabled);
+                const EqGains& eq, bool enabled, double delayMs);
     void setTrack(int index, double gain, bool muted, bool solo);
     void setMasterGain(double gain);
     void setMixer(const std::array<MixerSettings, trackCount>& mixing, double masterGain);
     void setMasterEffects(const std::vector<std::shared_ptr<Plugin>>& effects);
     void attachCue(std::shared_ptr<CueBuffer> buffer);
     void attachOutputBuses(const std::map<int, std::string>& paths);
+    void setOutputDelays(const std::map<int, double>& delays);
     void setCue(int index, double gain, double mix, std::uint64_t sequence);
     void start(int deviceIndex, const std::string& deviceName, const std::string& backend, OutputRouting routes,
                CaptureSources capture = {});
@@ -95,7 +96,11 @@ public:
     std::vector<float> renderBlock(OutputRouting routes, std::optional<double> outputRate);
 private:
     static constexpr std::size_t commandCapacity = 128;
-    enum class CommandType { Attach, Track, MasterGain, Mixer, OutputBuses, CueRoute, OutputChannels, Barrier };
+    enum class CommandType { Attach, Track, MasterGain, Mixer, OutputBuses, OutputDelays, CueRoute, OutputChannels, Barrier };
+    struct TrackSample {
+        float left, right;
+        bool valid;
+    };
     struct EqCoefficients {
         double db = 0;
         double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
@@ -131,6 +136,7 @@ private:
         float cueMix = 0.0f;
         std::uint64_t cueSequence = 0;
         OutputRouting routes{};
+        std::array<int, trackCount + 2> delayFrames{};
     };
     struct PeakWindow {
         // Only the render owner advances the two sample-clock buckets.
@@ -150,16 +156,20 @@ private:
         bool eligible = false;
         bool filterInterrupted = false;
         PeakWindow meter;
+        AudioDelay<TrackSample> delay;
         Eq eq{};
         std::array<std::array<EqMemory, 2>, 3> eqMemory{};
         void applyEq(const Eq& next) noexcept;
         void filter(float* left, float* right, int frames) noexcept;
     };
     void submitControl(const Command& command);
+    void submitTrackControl(Command& command, const std::array<double, trackCount>& delays);
     void applyControls() noexcept;
     void updateEligibility() noexcept;
     void resetPeaks() noexcept;
-    void resetCue() noexcept;
+    void resetSource(std::size_t index) noexcept;
+    void resetOutput(std::size_t index) noexcept;
+    void applyOutputChannels(const OutputRouting& routes) noexcept;
     void resetBuses() noexcept;
     void publishBuses(BusOwners&& next, bool disarmCue);
     void reconcileRetained();
@@ -173,6 +183,7 @@ private:
     [[noreturn]] void ownershipFailure(PaError error, const char* operation);
     static int callback(const void*, void*, unsigned long, const PaStreamCallbackTimeInfo*, PaStreamCallbackFlags, void*) noexcept;
     static void validateTrack(int index);
+    static std::size_t outputSlot(int role);
     static float validateGain(double gain);
     Eq prepareEq(const EqGains& gains, const Eq& previous) const;
     const double sampleRate;
@@ -180,6 +191,8 @@ private:
     const int peakBucketFrames;
     std::mutex controls;
     std::array<Track, trackCount> tracks{};
+    std::array<double, trackCount> trackDelaysMs{}; // Control thread, before normalization.
+    std::array<AudioDelay<Stereo>, trackCount + 2> outputDelays{};
     // Lifetimes retained/reclaimed only by the control thread after callback ACK.
     std::array<std::shared_ptr<Transport>, trackCount> retained{};
     std::vector<std::shared_ptr<Transport>> pendingRetirement;

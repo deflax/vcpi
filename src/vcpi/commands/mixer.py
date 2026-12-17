@@ -1,6 +1,6 @@
 """Built-in mixer controls exposed through get and set."""
 
-from vcpi.models import MIXER_EQ_MAX_DB, MIXER_EQ_MIN_DB
+from vcpi.models import MAX_DELAY_MS, MIXER_EQ_MAX_DB, MIXER_EQ_MIN_DB
 
 from .context import track_index
 
@@ -13,6 +13,7 @@ CONTROLS = {
     ".low": ("eq_low", _EQ_RANGE, " dB"),
     ".mid": ("eq_mid", _EQ_RANGE, " dB"),
     ".high": ("eq_high", _EQ_RANGE, " dB"),
+    ".delay": ("delay_ms", (-MAX_DELAY_MS, MAX_DELAY_MS), " ms"),
     ".mute": ("muted", None, ""),
     ".solo": ("solo", None, ""),
 }

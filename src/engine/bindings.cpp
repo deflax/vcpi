@@ -397,13 +397,14 @@ PYBIND11_MODULE(_vcpi_native, module) {
         })
         .def("attach", &Engine::attach, py::arg("index"), py::arg("transport"), py::arg("gain") = 1.0,
              py::arg("muted") = false, py::arg("solo") = false, py::arg("eq") = Engine::EqGains{},
-             py::arg("enabled") = true, py::call_guard<py::gil_scoped_release>())
+             py::arg("enabled") = true, py::arg("delay_ms") = 0.0, py::call_guard<py::gil_scoped_release>())
         .def("set_track", &Engine::setTrack, py::arg("index"), py::arg("gain"), py::arg("muted"), py::arg("solo"), py::call_guard<py::gil_scoped_release>())
         .def("set_master_gain", &Engine::setMasterGain, py::arg("gain"), py::call_guard<py::gil_scoped_release>())
         .def("set_mixer", &Engine::setMixer, py::arg("tracks"), py::arg("master_gain"), py::call_guard<py::gil_scoped_release>())
         .def("set_master_effects", &Engine::setMasterEffects, py::arg("effects"), py::call_guard<py::gil_scoped_release>())
         .def("attach_cue", &Engine::attachCue, py::arg("buffer"), py::call_guard<py::gil_scoped_release>())
         .def("attach_output_buses", &Engine::attachOutputBuses, py::arg("paths"), py::call_guard<py::gil_scoped_release>())
+        .def("set_output_delays", &Engine::setOutputDelays, py::arg("delays"), py::call_guard<py::gil_scoped_release>())
         .def("set_cue", &Engine::setCue, py::arg("index"), py::arg("gain"), py::arg("mix"),
              py::arg("sequence") = 0, py::call_guard<py::gil_scoped_release>())
         .def("start", [](Engine& engine, const py::object& device,

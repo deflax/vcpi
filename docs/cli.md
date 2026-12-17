@@ -122,10 +122,12 @@ mixer from the source: `set 1 .gain 0.5` sets track gain, not a plugin control.
 |---|---|---|
 | `.gain` | Linear gain, 0 to 1 | Loaded track or `master` |
 | `.low`, `.mid`, `.high` | EQ cut/boost, −24 to +6 dB; 0 is flat | Loaded track |
+| `.delay` | Relative track delay in milliseconds, −1000 to +1000; 0 is neutral | Loaded track |
 | `.mute`, `.solo` | `on` or `off`; an explicit state is required | Loaded track |
 | `.focus` | `on` selects the track; reads report `on` or `off` | Any numbered track, even empty |
 | `.in` | `<endpoint> <left> <right>` or `off` | Any numbered track, even empty |
 | `.out` | `<endpoint> <left> <right>` or `off` | Any numbered track, even empty, `master` or `cue` |
+| `.out_delay` | Added delay in milliseconds, 0 to 1000 | Any assigned numbered, `master` or `cue` output |
 | `.enabled` | `on` or `off` | `cue` |
 | `.level` | Linear headphone gain, 0 to 1 | `cue` |
 | `.mix` | 0 for focused track, 0.5 for equal blend, 1 for master only | `cue` |
@@ -137,7 +139,17 @@ for source controls alone, or `--all` for all four source groups plus mixer.
 On empty tracks, `get <track>` and `get <track> --all` list only `.focus`,
 `.midi_in`, `.in` and `.out` in the mixer group.
 `get master` lists gain, output and, if loaded, the first master effect's controls.
-`get cue` lists the headphone output and its three controls.
+`get cue` lists the headphone output and its controls.
+
+Track delay changes when the track's audio is heard on all of its routes,
+without changing MIDI timestamps or the deck's beat grid. For example,
+`set 3 .delay 8` delays track 3 by 8 ms. A negative value makes that track
+earlier *relative to the other loaded tracks* by adding delay to them, not by
+triggering live notes before they arrive.
+
+Output delay is separate: `set cue .out_delay 6` adds 6 ms to the selected
+headphone output only. To align two sound cards, measure the same click on
+both and delay the faster output. Use `0` to remove the correction.
 
 ### Hardware inputs
 

@@ -192,6 +192,27 @@ class CLICommandTests(unittest.TestCase):
         self.assertIn(".out = off", self.execute("get 16 .out")[1])
         self.assertIn("ALSA::Studio 2 1", self.execute("get 1 .out")[1])
 
+    def test_output_delay_edits_saved_routes_without_a_device_or_loaded_source(self):
+        outputs = self.host.outputs
+        self.assert_rejected("set 1 .out_delay 5")
+        self.assertIn(".out_delay = off", self.execute("get 1 .out_delay")[1])
+        outputs.direct_preferences[15] = AudioRoute("USB", "ALSA")
+        outputs.master_preference = AudioRoute("Studio", "ALSA")
+        outputs.cue.restore_settings(level=0.1, mix=0.7, armed=True, route=AudioRoute("Phones", "ALSA"))
+        for target, delay in (("16", 4.25), ("master", 1000.0), ("cue", 8.5)):
+            with self.subTest(target=target):
+                expected = f".out_delay = {delay} ms"
+                self.assertIn(expected, self.execute(f"set {target} .out_delay {delay}")[1])
+                self.assertIn(expected, self.execute(f"get {target} .out_delay")[1])
+                for bad in ("-1", "1000.1", "inf", "nan", "slow", "1 2"):
+                    self.assert_rejected(f"set {target} .out_delay {bad}")
+                self.assertIn(expected, self.execute(f"get {target} .out_delay")[1])
+        self.assertTrue(outputs.cue.snapshot().preferred_armed)
+        self.assertIn(".out_delay = 8.5 ms", self.execute("get cue")[1])
+        self.assertIn(".out_delay = 1000.0 ms", self.execute("get master")[1])
+        self.execute("set 16 .out off")
+        self.assertIn(".out_delay = off", self.execute("get 16 .out_delay")[1])
+
     def test_invalid_input_commands_preserve_disconnected_track_assignment(self):
         self.host.outputs.input_preferences = {15: AudioRoute("User's USB", "ALSA", (8, 7))}
         for command in ("get master .in", "get cue .in", "set master .in off", "set cue .in off",

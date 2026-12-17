@@ -20,14 +20,10 @@ public:
     CueBuffer& operator=(const CueBuffer&) = delete;
     const std::string& filePath() const noexcept { return path; }
     void reset() noexcept;
-    struct MasterView {
-        const float* left;
-        const float* right;
-        std::size_t stride;
-    };
-    // Null inputs are silent. Master samples include master gain and clipping.
-    void write(int frames, const float* left, const float* right, float cueGain,
-               MasterView master, float masterGain) noexcept;
+    // Finished, clamped output, either interleaved or planar.
+    void writeMix(int frames, const float* left, const float* right, int stride) noexcept;
+    // A standalone direct or focus tap. Null inputs advance with silence.
+    void writeTrack(int frames, const float* left, const float* right, float gain, AudioDelay<Stereo>& delay) noexcept;
     // The caller clears any unused channels once, before reading all pairs.
     void read(float* interleaved, unsigned long frames, int channels, double ratio,
               StereoChannels pair) noexcept;

@@ -28,7 +28,7 @@ from vcpi.presentation.terminal_text import terminal_literal
 
 OUTPUT_COUNTERS = ("callback_count", "underruns", "render_errors", "deadline_misses")
 TRACK_COUNTERS = ("sequence", "submitted", "progress", "misses", "midi_sent", "midi_consumed")
-TRACK_MIXER = ("name", "gain", "trim_db", *MIXER_EQ_BANDS, "enabled", "muted", "solo")
+TRACK_MIXER = ("name", "gain", "trim_db", "delay_ms", *MIXER_EQ_BANDS, "enabled", "muted", "solo")
 
 
 @dataclass(frozen=True)

@@ -14,6 +14,7 @@ MIXER_EQ_BANDS = ("eq_low", "eq_mid", "eq_high")
 MIXER_EQ_MIN_DB = -24.0
 MIXER_EQ_MAX_DB = 6.0
 MIXER_TRIM_MAX_DB = 6.0
+MAX_DELAY_MS = 1000.0
 _AUTO_SCREEN_PAGES = ("overview", "decks", "mixer", "playlist", "track", "session")
 SCREEN_PAGES = (*_AUTO_SCREEN_PAGES, "signal")
 SCREEN_MODES = (*SCREEN_PAGES, "auto", "follow")
@@ -169,6 +170,7 @@ class TrackFields(Generic[_Plugin]):
     eq_mid: float = 0.0
     eq_high: float = 0.0
     trim_db: float = 0.0  # independent of the track fader
+    delay_ms: float = 0.0  # signed relative to the other loaded tracks
 
     @property
     def display_label(self) -> str:

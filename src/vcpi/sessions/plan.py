@@ -6,7 +6,7 @@ from typing import Any
 from vcpi.audio.cue import DEFAULT_CUE_STATUS
 from vcpi.audio.routes import AudioRoute
 from vcpi.link import validate_bpm
-from vcpi.models import NUM_TRACKS
+from vcpi.models import MAX_DELAY_MS, NUM_TRACKS
 
 from .snapshot import SESSION_VERSION
 
@@ -50,15 +50,15 @@ def _array(value, field, *, entries=None):
     return value
 
 
-def _number(value, field, maximum):
-    if type(value) not in (int, float) or not 0 <= value <= maximum:
-        raise ValueError(f"{field} must be a number between 0 and {maximum:g}")
+def _number(value, field, maximum, *, minimum=0):
+    if type(value) not in (int, float) or not minimum <= value <= maximum:
+        raise ValueError(f"{field} must be a number between {minimum:g} and {maximum:g}")
     return value
 
 
-def _route(value, field):
+def _route(value, field, *, is_input=False):
     try:
-        return AudioRoute.from_saved(value)
+        return AudioRoute.from_saved(value, is_input=is_input)
     except ValueError as exc:
         raise ValueError(f"{field}: {exc}") from exc
 
@@ -69,7 +69,7 @@ def _track_routes(connections, name):
     for track, value in _object(connections.get(name, {}), field).items():
         if track not in _TRACK_INDICES:
             raise ValueError(f"{field}: invalid track {track!r}; expected 1 to {NUM_TRACKS}")
-        route = _route(value, f"{field}.{track}")
+        route = _route(value, f"{field}.{track}", is_input=name == "track_inputs")
         if route is None:
             raise ValueError(f"{field}.{track} requires an audio route")
         routes[_TRACK_INDICES[track]] = route
@@ -108,6 +108,8 @@ def parse_session(data, skip_settings=()) -> RestorePlan:
         for field in ("enabled", "muted", "solo"):
             if field in track and type(track[field]) is not bool:
                 raise ValueError(f"track {i} {field} must be a boolean")
+        if "delay_ms" in track:
+            _number(track["delay_ms"], f"track {i} delay_ms", MAX_DELAY_MS, minimum=-MAX_DELAY_MS)
         _array(track.get("effects", []), f"track {i} effects", entries=dict)
         if track.get("kind") == "deck":
             deck = track.get("deck")

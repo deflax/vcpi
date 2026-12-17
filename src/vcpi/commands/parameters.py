@@ -2,6 +2,7 @@
 
 import shlex
 
+from vcpi.audio.routes import AudioRoute
 from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, deck_loop_bars_label
 
 from . import mixer
@@ -12,6 +13,7 @@ TRACK_FOCUS_CONTROL = ".focus"
 TRACK_MIDI_IN_CONTROL = ".midi_in"
 INPUT_CONTROL = ".in"
 OUTPUT_CONTROL = ".out"
+OUTPUT_DELAY_CONTROL = ".out_delay"
 
 
 def parameter_target(host, parts, *, require_master_index=False):
@@ -95,6 +97,21 @@ def _emit_route(ctx, control, route):
     ctx.emit(f"  {control} = {value}")
 
 
+def _emit_output_delay(ctx, route, *, writing=False):
+    if not isinstance(route, AudioRoute):
+        ctx.emit(f"  {OUTPUT_DELAY_CONTROL} = off")
+        return
+    bounds = "" if writing else "  (range 0 .. 1000)"
+    ctx.emit(f"  {OUTPUT_DELAY_CONTROL} = {route.delay_ms} ms{bounds}")
+
+
+def _list_output(ctx, target):
+    route = ctx.host.outputs.output_preference(target)
+    _emit_route(ctx, OUTPUT_CONTROL, route)
+    if isinstance(route, AudioRoute):
+        _emit_output_delay(ctx, route)
+
+
 def _route_control(ctx, tokens, writing):
     target, control = tokens[0], tokens[1]
     is_input = control == INPUT_CONTROL
@@ -127,7 +144,7 @@ def _list_track_assignments(ctx, index):
     _emit_track_focus(ctx, index)
     _emit_track_midi_in(ctx, index)
     _emit_route(ctx, INPUT_CONTROL, ctx.host.outputs.input_preference(index))
-    _emit_route(ctx, OUTPUT_CONTROL, ctx.host.outputs.output_preference(index))
+    _list_output(ctx, index)
 
 
 def _builtin_control(ctx, tokens, *, writing=False):
@@ -138,7 +155,14 @@ def _builtin_control(ctx, tokens, *, writing=False):
         if len(tokens) != (3 if writing else 2):
             raise ValueError("expected one built-in control name" + (" and one value" if writing else ""))
         target, name = tokens[0], tokens[1]
-        if name == TRACK_FOCUS_CONTROL:
+        if name == OUTPUT_DELAY_CONTROL:
+            if target not in ("master", "cue"):
+                target = track_index(int(target))
+            outputs = ctx.host.outputs
+            if writing:
+                outputs.set_output_delay(target, float(tokens[2]))
+            _emit_output_delay(ctx, outputs.output_preference(target), writing=writing)
+        elif name == TRACK_FOCUS_CONTROL:
             if target in ("master", "cue"):
                 raise ValueError(".focus applies to numbered tracks only")
             index = track_index(int(target))
@@ -169,16 +193,16 @@ def get(ctx, arg):
         listing = len(tokens) == 1 or (len(tokens) == 2 and tokens[1] == "--all")
         if tokens and tokens[0] == "cue":
             if not listing:
-                raise ValueError("expected .out, .enabled, .level or .mix for cue")
+                raise ValueError("expected .out, .out_delay, .enabled, .level or .mix for cue")
             ctx.emit("Mixer:")
-            _emit_route(ctx, OUTPUT_CONTROL, ctx.host.outputs.output_preference("cue"))
+            _list_output(ctx, "cue")
             mixer.list_cue_controls(ctx)
             return
         master_listing = listing and tokens[0] == "master"
         if master_listing:
             ctx.emit("Mixer:")
             mixer.control(ctx, "master", mixer.MASTER_CONTROL)
-            _emit_route(ctx, OUTPUT_CONTROL, ctx.host.outputs.output_preference("master"))
+            _list_output(ctx, "master")
             if not ctx.host.engine.master_effects:
                 return
         elif listing:
@@ -258,7 +282,7 @@ def set(ctx, arg):
         if _builtin_control(ctx, tokens, writing=True):
             return
         if tokens and tokens[0] == "cue":
-            raise ValueError("expected .out, .enabled, .level or .mix for cue")
+            raise ValueError("expected .out, .out_delay, .enabled, .level or .mix for cue")
         idx, fx_idx, plugin, remaining = parameter_target(ctx.host, tokens, require_master_index=True)
         if len(remaining) != 2:
             raise ValueError("expected a parameter name and one value")
@@ -291,6 +315,7 @@ def set(ctx, arg):
         ctx.emit("Usage: set <track> [fx <index>] <name> <value> | set master .gain <value> | "
                  "set master <index> <name> <value> | set cue <name> <value> | "
                  "set <1-16> .in <endpoint> <left> <right> | set <1-16> .in off | "
-                 "set <1-16|master|cue> .out <endpoint> <left> <right> | set <1-16|master|cue> .out off")
+                 "set <1-16|master|cue> .out <endpoint> <left> <right> | set <1-16|master|cue> .out off | "
+                 "set <1-16|master|cue> .out_delay <ms>")
     except Exception as error:
         ctx.emit(f"Error: {error}")

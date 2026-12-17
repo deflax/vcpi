@@ -1,5 +1,6 @@
 """Current-format session state and rejection boundaries."""
 
+import io
 import json
 import struct
 import tempfile
@@ -11,8 +12,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from vcpi.audio.cue import HeadphoneCue
+from vcpi.audio.routes import AudioRoute
 from vcpi.audio.protocol import _encode
 from vcpi.audio_state import PluginSnapshot
+from vcpi.commands.cli import HostCLI
 from vcpi.host import VcpiCore
 from vcpi.models import InstrumentTrack, NUM_TRACKS, TrackFocus
 from vcpi.audio.plugin_host import PluginHost
@@ -34,10 +37,26 @@ class TrackSessionTests(unittest.TestCase):
                 audio.writeframes(struct.pack("<h", 4096) * 64)
             path = root / "session.json"
             host = VcpiCore(session_path=str(path))
+            master = AudioRoute("Mixer", "Test", (1, 2), delay_ms=2.5)
+            cue = AudioRoute("Headphones", "Test", (2, 1), delay_ms=6)
+            direct = AudioRoute("Mixer", "Test", (3, 4), delay_ms=10)
             try:
                 host.load_deck(1, str(sample), "Bass", sync_filter=False)
                 track = host.engine.set_track_state(1, gain=0.35, muted=True, solo=True)
+                output = io.StringIO()
+                cli = HostCLI(host, stdout=output, owns_host=False)
+                cli.onecmd("set 2 .delay -8.5")
+                self.assertIn(".delay = -8.5 ms", output.getvalue())
+                for value in ("nan", "-1001", "1001"):
+                    before = output.tell()
+                    cli.onecmd(f"set 2 .delay {value}")
+                    self.assertTrue(output.getvalue()[before:].startswith("Error: .delay must be between"))
+                cli.onecmd("get 2 .delay")
+                self.assertIn(".delay = -8.5 ms", output.getvalue().splitlines()[-1])
                 host.engine.enqueue_track_change(1, generation=track.generation, trim_db=4.25)
+                host.outputs.master_preference = master
+                host.outputs.direct_preferences = {1: direct}
+                host.outputs.cue.restore_settings(level=0.8, mix=0.5, route=cue, armed=True)
                 host.route(3, 1)
                 host.sequencer.set_bank(0, ["C4", "E4"], velocity=73)
                 host.sequencer.link(0, 1)
@@ -54,6 +73,11 @@ class TrackSessionTests(unittest.TestCase):
                 self.assertEqual(track.source_type, "deck")
                 self.assertAlmostEqual(track.gain, 0.35)
                 self.assertEqual(track.trim_db, 4.25)
+                self.assertEqual(track.delay_ms, -8.5)
+                self.assertEqual(track.deck["phase_offset"], 0)
+                self.assertEqual(restored.outputs.master_preference, master)
+                self.assertEqual(restored.outputs.direct_preferences, {1: direct})
+                self.assertEqual(restored.outputs.cue.snapshot().preferred_route, cue)
                 self.assertTrue(track.muted)
                 self.assertTrue(track.solo)
                 self.assertEqual(restored.channel_map, {3: 1})
@@ -124,6 +148,7 @@ class TrackSessionTests(unittest.TestCase):
             for fields in ({"routing": []}, {"routing": {"17": 1}}, {"routing": {"1": True}},
                            {"master_gain": "bad"}, {"tracks": ["bad"]}, {"sequences": {}},
                            *({"tracks": [{"name": value}]} for value in (0, True, [], {})),
+                           *({"tracks": [{"delay_ms": value}]} for value in ("8", True, -1001, 1001)),
                            *({"tracks": [{field: value}]}
                              for field in ("enabled", "muted", "solo")
                              for value in ("false", 0, None))):

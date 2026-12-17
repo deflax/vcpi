@@ -248,7 +248,7 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(self.matches("show 1 fx "), [])
         self.assertEqual(self.matches("track 1 fx clear "), [])
         self.assertEqual(self.matches("show master fx "), ["1"])
-        self.assertEqual(self.matches("set master "), [".gain", ".out", "1"])
+        self.assertEqual(self.matches("set master "), [".gain", ".out", ".out_delay", "1"])
         for before in ("show 1 fx 1 ", "set 1 fx 1 ", "get master 2 "):
             self.assertEqual(self.matches(before), [])
         self.engine.master_effects.clear()
@@ -263,19 +263,20 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(self.matches("show 1 playlist "), [])
 
     def test_built_in_completion_keeps_mixer_focus_and_plugins_distinct(self):
-        mixer = {".gain", ".low", ".mid", ".high", ".mute", ".solo"}
+        mixer = {".gain", ".low", ".mid", ".high", ".mute", ".solo", ".delay"}
         for command in ("get", "set"):
-            track_settings = {".focus", ".midi_in", ".in", ".out"}
-            self.assertEqual(set(self.matches(f"{command} cue .")), {".out", ".enabled", ".level", ".mix"})
+            track_settings = {".focus", ".midi_in", ".in", ".out", ".out_delay"}
+            self.assertEqual(set(self.matches(f"{command} cue .")),
+                             {".out", ".out_delay", ".enabled", ".level", ".mix"})
             self.assertEqual(set(self.matches(f"{command} 1 .")), mixer | track_settings)
             self.assertEqual(set(self.matches(f"{command} 2 .")), track_settings)
             self.assertEqual(self.matches(f"{command} 1 fx 1 ."), [])
             self.assertEqual(self.matches(f"{command} master 1 ."), [])
         self.assertEqual(self.matches("get 2 --"), ["--all"])
-        self.assertEqual(self.matches("set master "), [".gain", ".out", "1", "2"])
+        self.assertEqual(self.matches("set master "), [".gain", ".out", ".out_delay", "1", "2"])
         self.engine.master_effects.clear()
-        self.assertEqual(self.matches("get master "), ["--all", ".gain", ".out"])
-        self.assertEqual(self.matches("set master "), [".gain", ".out"])
+        self.assertEqual(self.matches("get master "), ["--all", ".gain", ".out", ".out_delay"])
+        self.assertEqual(self.matches("set master "), [".gain", ".out", ".out_delay"])
         self.assertEqual(self.matches("set 1 .mute "), ["off", "on"])
         self.assertEqual(self.matches("set 1 .solo of"), ["off"])
         self.assertEqual(self.matches("set 2 .focus "), ["on"])
@@ -496,6 +497,7 @@ class CompletionTests(unittest.TestCase):
         for before, match, expected in (
                 ("help set .i", ".in", "help set .in"),
                 ("help set .ou", ".out", "help set .out"),
+                ("help set .out_d", ".out_delay", "help set .out_delay"),
                 ("help set cu", "cue", "help set cue"),
                 ("help track de", "deck", "help track deck"),
                 ("help midi generic st", "stop", "help midi generic stop"),

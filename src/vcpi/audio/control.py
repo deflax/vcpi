@@ -13,7 +13,7 @@ from vcpi.audio.backend import require_native
 from vcpi.audio_state import plain_value
 from vcpi.models import (
     MIXER_EQ_BANDS, MIXER_EQ_MAX_DB, MIXER_EQ_MIN_DB, MIXER_TRIM_MAX_DB,
-    InstrumentTrack, NUM_TRACKS,
+    MAX_DELAY_MS, InstrumentTrack, NUM_TRACKS,
 )
 
 from .protocol import MASTER_PEAK_INDEX, SILENT_TRACK_PEAKS, TRACK_PEAKS_OFFSET
@@ -28,7 +28,7 @@ def _trimmed_gain(gain, trim_db):
 
 def _mixer_state(track):
     return (_trimmed_gain(track.gain, track.trim_db), track.muted, track.solo,
-            (track.eq_low, track.eq_mid, track.eq_high), track.enabled)
+            (track.eq_low, track.eq_mid, track.eq_high), track.enabled, track.delay_ms)
 
 
 class _Control:
@@ -47,9 +47,9 @@ class AudioEngine:
 
     _track_fields = frozenset((
         "gain", "muted", "solo", "enabled", "source_type", "vcv_patch_path", "pd_patch_path",
-        "trim_db", *MIXER_EQ_BANDS,
+        "trim_db", "delay_ms", *MIXER_EQ_BANDS,
     ))
-    _mixer_log_fields = ("gain", "muted", "solo", "trim_db", *MIXER_EQ_BANDS)
+    _mixer_log_fields = ("gain", "muted", "solo", "trim_db", "delay_ms", *MIXER_EQ_BANDS)
     _mixer_log_quiet_seconds = 0.3
 
     def __init__(self, sample_rate=44100, buffer_size=512, *, health_buffer=None, track_mode=False):
@@ -295,8 +295,8 @@ class AudioEngine:
 
     def _apply_mixer_controls(self, controls):
         """Publish adjacent mixer edits with one callback acknowledgment."""
-        states = [_mixer_state(track) if track is not None else (1.0, False, False, (0.0, 0.0, 0.0), True)
-                  for track in self.tracks]
+        states = [_mixer_state(track) if track is not None
+                  else (1.0, False, False, (0.0, 0.0, 0.0), True, 0.0) for track in self.tracks]
         master = self.master_gain
         updates = {}
         master_changed = False
@@ -319,6 +319,12 @@ class AudioEngine:
                 raise ValueError(f"Trim must be between 0 and {MIXER_TRIM_MAX_DB:g} dB")
             return value
 
+        def delay_ms(value):
+            value = float(value)
+            if not -MAX_DELAY_MS <= value <= MAX_DELAY_MS:
+                raise ValueError(f"Track delay must be between {-MAX_DELAY_MS:g} and {MAX_DELAY_MS:g} ms")
+            return value
+
         for control in controls:
             try:
                 if control.operation == "track":
@@ -329,10 +335,11 @@ class AudioEngine:
                         raise TypeError(f"unsupported track fields: {', '.join(sorted(unknown))}")
                     applied = {name: (gain(value) if name == "gain" else eq_db(value)
                                if name in MIXER_EQ_BANDS else trim_db(value)
-                               if name == "trim_db" else bool(value)
+                               if name == "trim_db" else delay_ms(value)
+                               if name == "delay_ms" else bool(value)
                                if name in ("muted", "solo", "enabled") else str(value))
                                for name, value in fields.items()}
-                    effective_gain, muted, solo, eq, enabled = states[index]
+                    effective_gain, muted, solo, eq, enabled, delay = states[index]
                     if "gain" in applied or "trim_db" in applied:
                         previous = updates.get(index, {})
                         fader = applied.get("gain", previous.get("gain", track.gain))
@@ -340,7 +347,7 @@ class AudioEngine:
                         effective_gain = gain(_trimmed_gain(fader, trim))
                     states[index] = (effective_gain, applied.get("muted", muted), applied.get("solo", solo),
                                      tuple(applied.get(band, db) for band, db in zip(MIXER_EQ_BANDS, eq)),
-                                     applied.get("enabled", enabled))
+                                     applied.get("enabled", enabled), applied.get("delay_ms", delay))
                     updates.setdefault(index, {}).update(applied)
                 else:
                     value = gain(control.arguments[0])
@@ -382,6 +389,8 @@ class AudioEngine:
                 logger.info("%s gain -> %.2f", target, value)
             elif name == "trim_db" or name in MIXER_EQ_BANDS:
                 logger.info("%s %s -> %.2f dB", target, name, value)
+            elif name == "delay_ms":
+                logger.info("%s delay -> %.2f ms", target, value)
             else:
                 logger.info("%s %s -> %s", target, name, "on" if value else "off")
             del self._pending_mixer_logs[index, name]
@@ -541,6 +550,9 @@ class AudioEngine:
 
     def attach_output_buses(self, paths):
         self._native.attach_output_buses({int(index): path for index, path in paths.items()})
+
+    def set_output_delays(self, delays):
+        self._native.set_output_delays(delays)
 
     def set_cue(self, index, gain, mix, *, sequence=0):
         self._native.set_cue(index, gain, mix, sequence)

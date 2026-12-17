@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import logging
 from pathlib import Path
 import tempfile
@@ -9,7 +10,7 @@ import threading
 
 from vcpi.audio import cue as cue_audio
 from vcpi.audio.cue import HeadphoneCue
-from vcpi.audio.routes import AudioRoute, directional_catalog, resolve_input, resolve_output
+from vcpi.audio.routes import AudioRoute, directional_catalog, resolve_endpoint, resolve_input, resolve_output
 from vcpi.models import NUM_TRACKS
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,7 @@ class OutputRouting:
         self._worker_inputs = {}
         self._secondary = {}
         self._bus_paths = {}
+        self._output_delays = {}
         self._rejected_pair = None
         self._audio_catalog = None
         self._audio_probe_lock = threading.Lock()
@@ -119,6 +121,77 @@ class OutputRouting:
             return self.cue.snapshot().preferred_route
         return self.direct_preferences.get(self._track_index(target))
 
+    def set_output_delay(self, target, delay_ms):
+        """Calibrate an assigned pair, including a temporarily disconnected one."""
+        with self.transaction:
+            if self._closing:
+                raise RuntimeError("host is shutting down")
+            saved = self.output_preference(target)
+            if not isinstance(saved, AudioRoute):
+                raise ValueError("assign an output with .out before setting .out_delay")
+            route = replace(saved, delay_ms=delay_ms)
+            if route == saved:
+                return
+            if target == "master":
+                bus, active = _MASTER_BUS, self.master_route
+            elif target == "cue":
+                bus, active = _CUE_BUS, self.cue.snapshot().route
+            else:
+                bus, active = target, self.direct_routes.get(target)
+
+            if active == saved:
+                # Only publish the new preference after the owner accepts it.
+                delays = self._output_delays.copy()
+                if delay_ms:
+                    delays[bus] = delay_ms
+                else:
+                    delays.pop(bus, None)
+                self._publish_delays(delays)
+                # Keep the stream cache in sync so later routing edits reuse it.
+                sink = self._secondary.get(self._endpoint_key(route))
+                if sink is not None:
+                    sink.routes[bus] = route
+                if target == "master":
+                    self.master_route = route
+                elif target != "cue":
+                    self.direct_routes[target] = route
+            self._set_preference(target, route)
+
+    def _set_preference(self, target, route):
+        if target == "master":
+            self.master_preference = route
+        elif target == "cue":
+            self.cue.update_preference(route)
+        else:
+            self.direct_preferences[target] = route
+
+    def _saved_outputs(self):
+        saved = self.direct_preferences.copy()
+        if self.preferred_master_route:
+            saved["master"] = self.preferred_master_route
+        if cue := self.cue.snapshot().preferred_route:
+            saved["cue"] = cue
+        return saved
+
+    def _select_output(self, target, endpoint, channels):
+        catalog = self.devices("output")
+        route = resolve_output(catalog, endpoint, channels)
+        saved = self.output_preference(target)
+        if (not isinstance(endpoint, str) or not isinstance(saved, AudioRoute)
+                or not saved.delay_ms or saved.channels != route.channels):
+            return route
+        if saved.shares_device(route):
+            return saved
+        if (saved.ambiguous_with(route)
+                and not any(saved.ambiguous_with(other) for other in self._saved_outputs().values())):
+            # An explicit selector may work even when automatic matching is
+            # ambiguous. In that case select it, but don't transfer calibration.
+            try:
+                return resolve_output(catalog, saved, channels)
+            except ValueError:
+                pass
+        return route
+
     @staticmethod
     def _track_index(target):
         if type(target) is not int or not 0 <= target < NUM_TRACKS:
@@ -136,7 +209,7 @@ class OutputRouting:
             if endpoint is None:
                 direct.pop(index, None)
             else:
-                direct[index] = resolve_output(self.devices("output"), endpoint, channels)
+                direct[index] = self._select_output(index, endpoint, channels)
             cue = self.cue.snapshot()
             self._set_outputs(self.master_route, cue.route, armed=cue.armed, direct=direct)
             if endpoint is None:
@@ -299,13 +372,27 @@ class OutputRouting:
             return next((d["max_output_channels"] for d in catalog
                          if d["name"] == route.name and d["hostapi_name"] == route.hostapi_name), None)
 
-        return (master, cue, capacity(master), None if master.shares_device(cue) else capacity(cue),
+        return (self._endpoint_key(master), master.channels, self._endpoint_key(cue), cue.channels,
+                capacity(master), None if master.shares_device(cue) else capacity(cue),
                 self.engine.sample_rate, self.engine.buffer_size)
 
     def _sync_buses(self, paths):
         if paths != self._bus_paths:
             self.engine.request("attach_output_buses", paths=paths)
             self._bus_paths = paths.copy()
+
+    def _publish_delays(self, delays):
+        if delays != self._output_delays:
+            self.engine.request("set_output_delays", delays=delays)
+            self._output_delays = delays
+
+    def _sync_delays(self, master, cue, direct):
+        delays = {index: route.delay_ms for index, route in direct.items() if route.delay_ms}
+        if master and master.delay_ms:
+            delays[_MASTER_BUS] = master.delay_ms
+        if cue and cue.delay_ms:
+            delays[_CUE_BUS] = cue.delay_ms
+        self._publish_delays(delays)
 
     def _apply_outputs(self, master, cue, armed, direct, capture):
         """One stream per endpoint; one of them clocks the graph."""
@@ -355,6 +442,7 @@ class OutputRouting:
             else:
                 paths.update(worker.paths)
         self._sync_buses(paths)
+        self._sync_delays(master, cue, direct)
 
         if target != self._primary or (target is not None and not self.engine.running):
             if target is None:
@@ -433,7 +521,7 @@ class OutputRouting:
                 if had_routes:
                     self._apply_outputs(old_master, old_cue.route, old_cue.armed,
                                         self.direct_routes, self.input_routes)
-                elif self._primary is not None or self._secondary:
+                elif self._primary is not None or self._secondary or self._output_delays:
                     self._apply_outputs(None, None, False, {}, {})
             except Exception:
                 logger.exception("[Audio] Could not restore previous outputs")
@@ -445,6 +533,7 @@ class OutputRouting:
                     self.input_routes = {}
                     self.close_secondary()
                     self._sync_buses({})
+                    self._publish_delays({})
                     self._attach_inputs({})
                     if self.engine.running:
                         self.engine.request("stop_audio")
@@ -472,14 +561,14 @@ class OutputRouting:
 
     def start_master(self, endpoint, channels=(1, 2)):
         with self.transaction:
-            master = resolve_output(self.devices("output"), endpoint, channels)
+            master = self._select_output("master", endpoint, channels)
             cue = self.cue.snapshot()
             self._set_outputs(master, cue.route, armed=cue.armed)
             self.master_preference = master
 
     def start_cue(self, endpoint, channels=(1, 2), *, armed=True):
         with self.transaction:
-            cue = resolve_output(self.devices("output"), endpoint, channels)
+            cue = self._select_output("cue", endpoint, channels)
             self._set_outputs(self.master_route, cue, armed=armed)
 
     def stop_master(self):
@@ -531,9 +620,22 @@ class OutputRouting:
         self._sync_buses({index: path for sink in self._secondary.values()
                           for index, path in sink.paths.items()})
 
-        # Snapshot identities before ALSA renumbering can update individual roles.
-        saved = [value for value in (self.master_preference, self.cue.snapshot().preferred_route,
-                                     *self.direct_preferences.values()) if isinstance(value, AudioRoute)]
+        if self._primary is not None and not self.engine.running:
+            # A failed engine restart leaves cached pairs but no live primary.
+            endpoint = self._primary[0]
+            if self._primary[2] is not None:
+                self.cue.stop(forget=False)
+            if self._primary[1] is not None:
+                self.master_route = None
+            self.direct_routes = {index: route for index, route in self.direct_routes.items()
+                                  if route.endpoint != endpoint}
+            self.input_routes = {index: route for index, route in self.input_routes.items()
+                                 if route.endpoint != endpoint}
+            self._primary = None
+
+        preferences = self._saved_outputs()
+        self._renumber_shared_outputs(catalog, preferences)
+        saved = preferences.values()
         errors = self._restore_master_and_cue(catalog, automatic=automatic)
         cue = self.cue.snapshot()
         if self._primary is None and (self.master_route or self.direct_routes):
@@ -600,24 +702,37 @@ class OutputRouting:
                                  if index in self.input_routes})
         return errors
 
+    def _renumber_shared_outputs(self, catalog, saved):
+        # A shared interface can return with only some pairs available. Move
+        # pending preferences together or the next scan would see two cards.
+        if len(saved) < 2:
+            return
+        groups = {}
+        for target, route in saved.items():
+            if route.hostapi_name == "ALSA":
+                groups.setdefault(route.name, []).append(target)
+        active = (self.master_route, self.cue.snapshot().route, *self.direct_routes.values())
+        for targets in groups.values():
+            route = saved[targets[0]]
+            if (len(targets) < 2 or any(route.ambiguous_with(other) for other in saved.values())
+                    or any(other and route.shares_device(other) for other in active)):
+                continue
+            try:
+                name = resolve_endpoint(catalog, route)["name"]
+            except ValueError:
+                continue
+            if name != route.name:
+                for target in targets:
+                    saved[target] = replace(saved[target], name=name)
+                    self._set_preference(target, saved[target])
+
     def _restore_master_and_cue(self, catalog, *, automatic):
         errors = []
-        if self._primary is not None and not self.engine.running:
-            # A failed engine restart leaves cached pairs but no live primary.
-            endpoint = self._primary[0]
-            if self._primary[2] is not None:
-                self.cue.stop(forget=False)
-            if self._primary[1] is not None:
-                self.master_route = None
-            self.direct_routes = {index: route for index, route in self.direct_routes.items()
-                                  if route.endpoint != endpoint}
-            self.input_routes = {index: route for index, route in self.input_routes.items()
-                                 if route.endpoint != endpoint}
-            self._primary = None
-
         current_master = master = self.master_route
         cue_state = self.cue.snapshot()
         cue = cue_state.route
+        # A failed stream may disappear without a replacement being available.
+        self._sync_delays(master, cue, self.direct_routes)
         desired_master = self.master_preference
         saved_cue = cue_state.preferred_route
         armed = cue_state.preferred_armed
@@ -643,13 +758,6 @@ class OutputRouting:
                 cue = resolve_output(catalog, saved_cue, saved_cue.channels)
             except ValueError as exc:
                 errors.append(f"audio cue: {exc}")
-        if saved_pair and desired_master.shares_device(saved_cue):
-            # Keep shared preferences together if only one pair can open at
-            # the new address. Otherwise the next scan would see two cards.
-            if master and master != current_master and master.name != desired_master.name:
-                saved_cue = cue or AudioRoute(master.name, master.hostapi_name, saved_cue.channels)
-            elif cue and cue.name != saved_cue.name:
-                self.master_preference = AudioRoute(cue.name, cue.hostapi_name, desired_master.channels)
         if master and cue and master.conflicts(cue):
             errors.append("audio cue: master and cue channels overlap on this output")
             cue = None

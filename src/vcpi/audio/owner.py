@@ -556,6 +556,7 @@ class _OwnerRuntime:
                 "name": track.name,
                 "gain": float(track.gain),
                 "trim_db": float(track.trim_db),
+                "delay_ms": float(track.delay_ms),
                 "eq_low": float(track.eq_low),
                 "eq_mid": float(track.eq_mid),
                 "eq_high": float(track.eq_high),
@@ -745,7 +746,7 @@ class _OwnerRuntime:
     def execute(self, operation, arguments):
         if operation in LIFECYCLE_OPERATIONS or operation in {
             "start_audio", "stop_audio", "set_output_channels", "attach_output_buses", "load_plugin_state",
-            "set_track_input",
+            "set_output_delays", "set_track_input",
         }:
             # Preserve evidence of stop/restart or replace/restore between samples.
             self.engine.benchmark_revision += 1
@@ -781,7 +782,7 @@ class _OwnerRuntime:
                 self.send_updates()
                 if preserve_mixer:
                     previous = self.engine.tracks[index]
-                    for field in ("gain", "trim_db", "enabled", "muted", "solo", *MIXER_EQ_BANDS):
+                    for field in ("gain", "trim_db", "delay_ms", "enabled", "muted", "solo", *MIXER_EQ_BANDS):
                         setattr(staged.track, field, getattr(previous, field))
                 state = self.snapshot(replacement=(index, staged.track))
                 reply = self._admit_state(state, staged.result)
@@ -853,6 +854,8 @@ class _OwnerRuntime:
             result = None
         elif operation == "set_output_channels":
             result = self.engine.set_output_channels(**arguments)
+        elif operation == "set_output_delays":
+            result = self.engine.set_output_delays(**arguments)
         elif operation == "attach_cue":
             result = self.engine.attach_cue(**arguments)
         elif operation == "attach_output_buses":

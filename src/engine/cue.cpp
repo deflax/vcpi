@@ -17,7 +17,6 @@ namespace vcpi {
 namespace {
 constexpr std::uint64_t cueMagic = 0x5643504943554531ULL; // VCPI CUE1
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free, "Cue transport requires lock-free 64-bit atomics");
-struct Stereo { float left, right; };
 static_assert(sizeof(Stereo) == sizeof(std::uint64_t));
 std::uint64_t ringCapacity(int frames) {
     if (frames < 1 || frames > 65536) throw std::invalid_argument("Invalid cue block size");
@@ -107,13 +106,12 @@ void CueBuffer::writeFrames(unsigned long frames, SampleAt sampleAt) noexcept {
     }
     header->committed.store(end, std::memory_order_release);
 }
-void CueBuffer::write(int frames, const float* left, const float* right, float cueGain,
-                      MasterView master, float masterGain) noexcept {
-    if (frames <= 0) return;
+void CueBuffer::writeMix(int frames, const float* left, const float* right, int stride) noexcept {
+    writeFrames(frames, [&](unsigned long i) { return Stereo{left[i * stride], right[i * stride]}; });
+}
+void CueBuffer::writeTrack(int frames, const float* left, const float* right, float gain, AudioDelay<Stereo>& delay) noexcept {
     writeFrames(frames, [&](unsigned long i) {
-        const auto offset = i * master.stride;
-        return Stereo{cueSample(left ? left[i] : 0.0f, cueGain, master.left ? master.left[offset] : 0.0f, masterGain),
-                      cueSample(right ? right[i] : 0.0f, cueGain, master.right ? master.right[offset] : 0.0f, masterGain)};
+        return delay.push(left ? Stereo{cueSample(left[i], gain, 0, 0), cueSample(right[i], gain, 0, 0)} : Stereo{});
     });
 }
 void CueBuffer::writeCapture(const float* input, unsigned long frames, int channels, StereoChannels pair) noexcept {
