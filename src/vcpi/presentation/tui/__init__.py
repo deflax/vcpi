@@ -1,5 +1,10 @@
 """Terminal panels and navigation shared with the command prompt."""
 
+VIOLACEA_VIOLET = "#8404D9"
+DVAISKA_GREEN = "#00C600"
+BANGFACE_YELLOW = "#FFE037"
+
+
 PANEL_SHORTCUTS = (
     ("f1", "Command"),
     ("f2", "Audio Setup"),

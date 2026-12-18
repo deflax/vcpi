@@ -47,7 +47,7 @@ from vcpi.presentation.flow_display import display_flow
 from vcpi.presentation.logo import logo_colour
 from vcpi.presentation.show_request import parse_show
 from vcpi.presentation.terminal_text import terminal_literal
-from vcpi.presentation.tui import PANEL_SHORTCUTS
+from vcpi.presentation.tui import BANGFACE_YELLOW, PANEL_SHORTCUTS, VIOLACEA_VIOLET
 from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
 
 # Must match the sentinel used by server.py
@@ -126,8 +126,9 @@ def _panel_navigation(rfile, wfile) -> tuple[KeyBindings, ConditionalContainer]:
     for key, label in PANEL_SHORTCUTS:
         bindings.add(key)(on_key)
         click = on_click(key)
-        shortcuts.extend((("class:bottom-toolbar.key", f" {key.upper()} ", click),
-                          ("", f"{label} ", click)))
+        active = "class:bottom-toolbar.active" if key == "f1" else ""
+        shortcuts.extend(((f"class:bottom-toolbar.key {active}".strip(), f" {key.upper()} ", click),
+                          (active, f"{label} ", click)))
 
     def toolbar_text() -> FormattedText:
         hint = _prompt_hint()
@@ -187,7 +188,8 @@ def connect(sock_path: str | Path | None = None, *, panels: bool = True):
                 style=Style.from_dict({
                     "bottom-toolbar": "noreverse",
                     "bottom-toolbar.text": "dim",
-                    "bottom-toolbar.key": "bold",
+                    "bottom-toolbar.key": f"{BANGFACE_YELLOW} bold",
+                    "bottom-toolbar.active": f"bg:{VIOLACEA_VIOLET}",
                 }),
             )
             if interactive else None

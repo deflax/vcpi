@@ -14,15 +14,15 @@ from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import HorizontalScroll, Vertical
 from textual.message import Message
 from textual.screen import Screen
 from textual.theme import Theme
 from textual.timer import Timer
-from textual.widgets import Footer, Static
+from textual.widgets import Static
 
 from vcpi.presentation.terminal_text import terminal_literal
-from vcpi.presentation.tui import PANEL_SHORTCUTS
+from vcpi.presentation.tui import BANGFACE_YELLOW, DVAISKA_GREEN, PANEL_SHORTCUTS, VIOLACEA_VIOLET
 
 
 PanelFactory = Callable[[Callable[[dict[str, object]], None]], "PanelScreen"]
@@ -32,24 +32,21 @@ _PAGE_KEYS = {key for key, _ in PANEL_SHORTCUTS}
 _PROMPT_KEYS = {"enter": "c-m", "backspace": "c-h", "tab": "c-i"}
 _PROMPT_HANDOFF_DELAY = 0.03
 
-_VIOLET = "#8404D9"
-_GREEN = "#00C600"
-_YELLOW = "#FFE037"
 _SLATE = "#506176"
 _SLATE_HOVER = "#5D7189"
 _VCPI_THEME = Theme(
     name="vcpi",
-    primary=_VIOLET,
-    success=_GREEN,
-    accent=_YELLOW,
-    warning=_YELLOW,
+    primary=VIOLACEA_VIOLET,
+    success=DVAISKA_GREEN,
+    accent=BANGFACE_YELLOW,
+    warning=BANGFACE_YELLOW,
     # Keep base colors exact when Textual generates shades. Use the same
     # selection colors in route lists, track lists, and choice buttons.
     variables={
-        "primary": _VIOLET,
-        "accent": _YELLOW,
-        "warning": _YELLOW,
-        "block-cursor-background": _VIOLET,
+        "primary": VIOLACEA_VIOLET,
+        "accent": BANGFACE_YELLOW,
+        "warning": BANGFACE_YELLOW,
+        "block-cursor-background": VIOLACEA_VIOLET,
         "block-cursor-blurred-background": _SLATE,
         "block-hover-background": _SLATE_HOVER,
         "panel-inactive": _SLATE,
@@ -83,6 +80,33 @@ class _CommandPrompt(Static, can_focus=True):
     """
 
 
+class _ShortcutTab(Static):
+    DEFAULT_CSS = """
+    _ShortcutTab { width: auto; height: 1; }
+    _ShortcutTab.-active { background: $primary; }
+    _ShortcutTab:hover { text-style: underline; }
+    """
+
+    def __init__(self, key: str, label: str, *, active: bool):
+        super().__init__(Text.assemble((f" {key.upper()} ", f"bold {BANGFACE_YELLOW}"), f"{label} "),
+                         classes="-active" if active else None)
+        self._key = key
+
+    def on_click(self, event: events.Click) -> None:
+        if event.button == 1:
+            event.stop()
+            self.app.simulate_key(self._key)
+
+
+class _ShortcutBar(HorizontalScroll, can_focus=False, can_focus_children=False):
+    DEFAULT_CSS = """
+    _ShortcutBar { height: 1; scrollbar-size: 0 0; }
+    """
+
+    def __init__(self, active: str):
+        super().__init__(*(_ShortcutTab(key, label, active=key == active) for key, label in PANEL_SHORTCUTS))
+
+
 class PanelScreen(Screen[None]):
     DEFAULT_CSS = """
     PanelScreen { layout: vertical; }
@@ -113,7 +137,7 @@ class PanelScreen(Screen[None]):
             yield from self.compose_page()
         self.command_prompt.update(self._panel_app.prompt)
         yield self.command_prompt
-        yield Footer()
+        yield _ShortcutBar(self._panel_app.active_page)
 
     def compose_page(self) -> ComposeResult:
         raise NotImplementedError
@@ -135,7 +159,7 @@ class _PanelApp(App[list[KeyPress]]):
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [
         Binding(key, "return_to_prompt" if key == "f1" else f"open_page({key!r})",
-                label, key_display=key.upper(), priority=True)
+                label, show=False, priority=True)
         for key, label in PANEL_SHORTCUTS
     ]
 
@@ -154,6 +178,10 @@ class _PanelApp(App[list[KeyPress]]):
         self._prompt_drain: Timer | None = None
         self.pending: asyncio.Task[None] | None = None
         self.connection_error: OSError | None = None
+
+    @property
+    def active_page(self) -> str:
+        return self._page
 
     def on_mount(self) -> None:
         # Switch only between pushed screens: Textual's default screen has no result callback.
