@@ -51,6 +51,7 @@ Parameters**, and **F4 Mixer**. Press **F1** or click **F1 Command** to return i
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
 Press **Enter** to submit and see the result on Command. The prompt uses the same
 history and completion as Command.
+Pressing **Enter** on an empty Command prompt leaves the shortcut bar in place.
 The panels use the CLI's violet, green, and yellow palette.
 Use `./vcpi --cli` to disable panels. Redirected input or output also uses the
 plain client with no panels.

@@ -29,7 +29,7 @@ from prompt_toolkit.application.run_in_terminal import in_terminal
 from prompt_toolkit.completion import Completer, Completion, CompleteEvent
 from prompt_toolkit.document import Document
 from prompt_toolkit.enums import DEFAULT_BUFFER
-from prompt_toolkit.filters import is_done
+from prompt_toolkit.filters import Condition, has_focus, is_done
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
@@ -74,6 +74,17 @@ def _prompt_hint() -> str:
 def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, ConditionalContainer]:
     bindings = KeyBindings()
     panel_running = False
+
+    @Condition
+    def empty_command() -> bool:
+        buffer = get_app().current_buffer
+        return not buffer.text.strip() and buffer.complete_state is None
+
+    @bindings.add("enter", filter=has_focus(DEFAULT_BUFFER) & empty_command)
+    def ignore_empty_command(event) -> None:
+        # An empty Enter should not close and recreate the prompt and toolbar.
+        if event.current_buffer.text:
+            event.current_buffer.document = Document()
 
     def request(protocol: str, data: dict[str, object]) -> list[str]:
         lines = completer.exchange(protocol + " " + json.dumps(data))
