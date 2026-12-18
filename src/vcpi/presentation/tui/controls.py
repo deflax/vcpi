@@ -366,10 +366,6 @@ class ControlPanel(PanelScreen):
                 Binding("r", "reload", "Reload", show=False)]
     DEFAULT_CSS = """
     ControlPanel #parameter-title { color: $accent; text-style: bold; }
-    ControlPanel #parameter-screen { height: 1fr; padding: 1 2; }
-    ControlPanel #parameter-browser { height: 1fr; }
-    ControlPanel #parameter-tracks { width: 24; height: 1fr; }
-    ControlPanel #parameter-controls { width: 1fr; height: 1fr; padding: 0 1; }
     ControlPanel .parameter-group { color: $accent; text-style: bold; }
     ControlPanel .parameter-row, ControlPanel .parameter-controls { height: auto; }
     ControlPanel .parameter-row { margin-bottom: 1; }
@@ -425,16 +421,16 @@ class ControlPanel(PanelScreen):
         self._option_keys: tuple[int | str, ...] = ()
         self._heading = self.heading
         self._title = Label(self._heading, id="parameter-title", markup=False)
-        self._tracks = OptionList(id="parameter-tracks")
-        self._controls = VerticalScroll(id="parameter-controls")
+        self._tracks = OptionList(id="parameter-tracks", classes="split-sidebar")
+        self._controls = VerticalScroll(id="parameter-controls", classes="split-detail")
         self._controls.can_focus = False
         self._status = Static(id="parameter-status", markup=False)
 
     def compose_page(self) -> ComposeResult:
-        with Vertical(id="parameter-screen"):
+        with Vertical(classes="split-page"):
             yield self._title
             yield Label("↑/↓ Select · Tab Controls · R Reload · Esc Close")
-            yield Horizontal(self._tracks, self._controls, id="parameter-browser")
+            yield Horizontal(self._tracks, self._controls, classes="split-browser")
             yield self._status
 
     def on_mount(self) -> None:

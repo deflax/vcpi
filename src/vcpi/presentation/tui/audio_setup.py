@@ -15,7 +15,7 @@ from vcpi.presentation.terminal_text import terminal_literal
 from vcpi.presentation.tui.panels import PanelReply, PanelScreen
 
 
-_PICKER_TITLE = "Audio Setup · Choose a route"
+_PICKER_TITLE = "Audio Setup"
 _BUS_LABELS = {"master": "Master · speakers", "cue": "Cue · headphones"}
 
 
@@ -28,26 +28,30 @@ def _route_label(direction: str, target: str | int) -> str:
 class AudioSetup(PanelScreen):
     BINDINGS = [
         Binding("escape", "cancel", "Back", show=False),
+        Binding("enter", "configure", "Configure", show=False, priority=True),
         Binding("left", "move_field(-1)", show=False),
         Binding("right", "move_field(1)", show=False),
     ]
     DEFAULT_CSS = """
-    AudioSetup #audio-form {
-        width: 1fr;
-        height: 1fr;
-        padding: 1 2;
-    }
     AudioSetup #audio-title { text-style: bold; color: $accent; }
-    AudioSetup #audio-picker, AudioSetup #audio-hardware { height: auto; }
-    AudioSetup #audio-targets { height: auto; max-height: 60vh; }
+    AudioSetup #audio-targets { width: 30; }
+    AudioSetup #audio-settings { height: 1fr; }
+    AudioSetup #audio-endpoint { height: auto; max-height: 34vh; }
     AudioSetup #audio-current, AudioSetup #audio-note, AudioSetup #audio-status,
     AudioSetup #audio-validation { height: auto; }
     AudioSetup #audio-fields { height: auto; }
-    AudioSetup #audio-fields Vertical { height: auto; width: 15; }
-    AudioSetup #audio-fields #audio-device-column { width: 1fr; }
-    AudioSetup #audio-fields OptionList { height: auto; max-height: 40vh; }
+    AudioSetup #audio-fields Vertical { height: auto; width: 1fr; }
+    AudioSetup #audio-right-column { margin-left: 1; }
+    AudioSetup #audio-fields OptionList { height: auto; max-height: 24vh; }
     AudioSetup #audio-buttons { height: auto; }
-    AudioSetup #audio-buttons Button { margin-right: 1; }
+    AudioSetup #audio-buttons Button {
+        height: 1;
+        min-width: 9;
+        margin-right: 1;
+        border-top: none !important;
+        border-bottom: none !important;
+    }
+    AudioSetup #audio-buttons Button:focus { text-style: bold reverse; }
     """
 
     def __init__(self, request: Callable[[dict[str, object]], None]):
@@ -57,10 +61,12 @@ class AudioSetup(PanelScreen):
         self._selectors: list[str] = []
         self._target: tuple[str, str | int] | None = None
         self._choices: list[tuple[str, str | int]] = []
+        self._focus_target: tuple[str, str | int] | None = None
+        self._configured_route: dict[str, Any] | None = None
         self._ready = False
         self._selected_endpoint: str | None = None
         self._busy: str | None = None
-        self._targets = OptionList(id="audio-targets")
+        self._targets = OptionList(id="audio-targets", classes="split-sidebar")
         self._title = Label(_PICKER_TITLE, id="audio-title")
         self._endpoint = OptionList(id="audio-endpoint", disabled=True)
         self._left = OptionList(id="audio-left", disabled=True)
@@ -71,74 +77,82 @@ class AudioSetup(PanelScreen):
         self._validation = Static(id="audio-validation", markup=False)
         self._apply = Button("Apply", id="audio-apply", variant="primary", disabled=True)
         self._reload = Button("Reload", id="audio-reload")
-        self._close = Button("Close", id="audio-close")
 
     def compose_page(self) -> ComposeResult:
-        with VerticalScroll(id="audio-form"):
+        with Vertical(classes="split-page"):
             yield self._title
-            with Vertical(id="audio-picker"):
-                yield Label("↑/↓ Select · Enter Configure")
+            yield Label("↑/↓ Select · Enter Configure · Tab Controls · Esc Back")
+            with Horizontal(classes="split-browser"):
                 yield self._targets
-            with Vertical(id="audio-hardware"):
-                yield self._current
-                yield Label("↑/↓ Choose · ←/→ Move · Enter Next or Apply")
-                with Horizontal(id="audio-fields"):
-                    with Vertical(id="audio-device-column"):
+                with Vertical(classes="split-detail"):
+                    with VerticalScroll(id="audio-settings"):
+                        yield self._current
                         yield Label("Device")
                         yield self._endpoint
-                    with Vertical():
-                        yield Label("Left channel")
-                        yield self._left
-                    with Vertical():
-                        yield Label("Right channel")
-                        yield self._right
-                yield self._notes
-                yield self._validation
+                        with Horizontal(id="audio-fields"):
+                            with Vertical():
+                                yield Label("Left channel")
+                                yield self._left
+                            with Vertical(id="audio-right-column"):
+                                yield Label("Right channel")
+                                yield self._right
+                        yield self._notes
+                        yield self._validation
+                    with Horizontal(id="audio-buttons"):
+                        yield self._apply
+                        yield self._reload
             yield self._status
-            with Horizontal(id="audio-buttons"):
-                yield self._apply
-                yield self._reload
-                yield self._close
 
     def on_mount(self) -> None:
-        self._show_step()
-        self._refresh_targets()
-
-    def _refresh_targets(self) -> None:
+        self._targets.focus()
         self._busy = "targets"
-        self._targets.display = False
         self._status.update("Reading available audio routes…")
+        self._update_controls()
         self._request({})
 
-    def _show_step(self) -> None:
-        editing = self._target is not None
-        self.query_one("#audio-picker", Vertical).display = not editing
-        self.query_one("#audio-hardware", Vertical).display = editing
-        self._apply.display = self._reload.display = editing
-        self._close.label = "Back" if editing else "Close"
+    def _highlighted_route(self) -> tuple[str, str | int] | None:
+        index = self._targets.highlighted
+        return None if index is None else self._choices[index]
 
-    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        if event.option_list is not self._targets:
-            self.action_move_field(1)
+    def _select_route(self) -> None:
+        target = self._highlighted_route()
+        if target is None or target == self._target or self._busy is not None:
             return
-        if self._busy is not None:
-            return
-        self._target = self._choices[event.option_index]
+        self._target = target
         self._ready = False
+        self._selected_endpoint = None
+        self._configured_route = None
         self._current.update("")
         self._notes.update("")
         self._endpoint.clear_options()
         self._load_channels(None)
-        self._title.update(f"Audio Setup · {_route_label(*self._target)}")
-        self._show_step()
-        self._close.focus()
+        self._title.update(f"Audio Setup · {_route_label(*target)}")
+        self.query_one("#audio-settings", VerticalScroll).scroll_home(animate=False)
         self._send()
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "configure":
+            return self._targets.has_focus
+        return super().check_action(action, parameters)
+
+    def action_configure(self) -> None:
+        if self._ready and self._busy is None:
+            self._endpoint.focus()
+        else:
+            self._focus_target = self._highlighted_route()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if event.option_list is not self._targets:
+            self.action_move_field(1)
 
     def action_move_field(self, step: int) -> None:
         if self._target is None:
             return
-        fields = (self._endpoint, self._left, self._right, self._apply, self._reload, self._close)
+        fields = (self._targets, self._endpoint, self._left, self._right, self._apply, self._reload)
         focused = self.focused
+        if focused is self._targets and step > 0:
+            self.action_configure()
+            return
         if focused in fields:
             start = fields.index(focused) + step
             for index in range(start, len(fields) if step > 0 else -1, step):
@@ -158,34 +172,22 @@ class AudioSetup(PanelScreen):
     async def receive_reply(self, reply: PanelReply) -> None:
         prompt_focused = self.command_prompt.has_focus
         action, self._busy = self._busy, None
-        if self._target is None and action != "targets":
-            # The user went back while discovery was in flight.
-            self._refresh_targets()
+        if action != "targets" and self._highlighted_route() != self._target:
+            self._select_route()
             return
         response = reply.data
         if response is None:
             self._status.update(Text(reply.error, style="red"))
             self._update_controls()
-            if action == "targets":
-                self._choices.clear()
-                self._targets.clear_options()
-                if not prompt_focused:
-                    self._close.focus()
-            elif not prompt_focused:
-                (self._apply if action == "apply" else self._reload).focus()
+            if action != "targets" and not prompt_focused and not self._targets.has_focus:
+                self._reload.focus()
             return
         if action == "targets":
             choices = [(direction, target) for direction, target in response["targets"]]
-            if choices != self._choices:
-                highlighted = self._targets.highlighted
-                previous = self._choices[highlighted] if highlighted is not None else None
-                self._choices = choices
-                self._targets.clear_options().add_options(_route_label(*choice) for choice in choices)
-                self._targets.highlighted = choices.index(previous) if previous in choices else 0
-            self._targets.display = True
-            self._status.update("")
-            if not prompt_focused:
-                self._targets.focus()
+            self._choices = choices
+            self._targets.add_options(_route_label(*choice) for choice in choices)
+            self._targets.highlighted = 0 if choices else None
+            self._select_route()
             return
         if action == "scan":
             self._load_devices(response["devices"])
@@ -196,9 +198,14 @@ class AudioSetup(PanelScreen):
                 f"{self._target[0].capitalize()} route updated.", style=self.app.current_theme.success,
             ))
         self._ready = True
-        self._load_route(response["route"])
-        if not prompt_focused:
-            (self._endpoint if action == "scan" else self._apply).focus()
+        self._configured_route = response["route"]
+        self._load_route(self._configured_route)
+        if action == "scan":
+            if self._focus_target == self._target and not prompt_focused:
+                self._endpoint.focus()
+            self._focus_target = None
+        elif not prompt_focused and not self._targets.has_focus:
+            self._apply.focus()
 
     def _load_devices(self, devices: list[dict[str, Any]]) -> None:
         self._devices.clear()
@@ -267,13 +274,17 @@ class AudioSetup(PanelScreen):
         self._endpoint.disabled = not editable
         self._left.disabled = self._right.disabled = not editable or not self._selected_endpoint
         self._apply.disabled = not editable or not self._valid()
-        self._reload.disabled = self._busy is not None
-        self._close.disabled = self._busy == "apply"
+        self._reload.disabled = self._target is None or self._busy is not None
         duplicate = editable and not self._left.disabled and self._left.highlighted == self._right.highlighted
         self._validation.update("Choose two distinct channels." if duplicate else "")
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
-        if not self._ready or self._busy is not None or event.option_list is self._targets:
+        if event.option_list is self._targets:
+            if self._focus_target != self._highlighted_route():
+                self._focus_target = None
+            self._select_route()
+            return
+        if not self._ready or self._busy is not None:
             return
         index = self._endpoint.highlighted
         selected = self._selectors[index] if index is not None else None
@@ -284,11 +295,9 @@ class AudioSetup(PanelScreen):
         self._update_controls()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button is self._close:
-            self.action_cancel()
-        elif event.button is self._reload:
+        if event.button is self._reload:
             self._send()
-        elif event.button is self._apply and self._valid():
+        elif event.button is self._apply and self._target == self._highlighted_route() and self._valid():
             selector = self._selected_endpoint or None
             channels = None
             if selector is not None:
@@ -298,16 +307,11 @@ class AudioSetup(PanelScreen):
             self._send({"selector": selector, "channels": channels})
 
     def action_cancel(self) -> None:
-        if self._target is None or self._busy == "apply":
+        if self._targets.has_focus or self._busy == "apply":
             self.return_to_prompt()
             return
-        self._target = None
-        self._ready = False
-        self._title.update(_PICKER_TITLE)
-        self._show_step()
-        if self._busy is None:
-            self._refresh_targets()
-        else:
-            self._targets.display = False
-            self._close.focus()
-
+        self._focus_target = None
+        if self._ready and self._busy is None:
+            self._load_route(self._configured_route)
+            self._status.update("")
+        self._targets.focus()

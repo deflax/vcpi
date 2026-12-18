@@ -72,6 +72,15 @@ class _CommandPrompt(Static, can_focus=True):
 
 
 class PanelScreen(Screen[None]):
+    DEFAULT_CSS = """
+    PanelScreen { layout: vertical; }
+    PanelScreen .panel-page { height: 1fr; }
+    PanelScreen .split-page { height: 1fr; padding: 1 2; }
+    PanelScreen .split-browser { height: 1fr; }
+    PanelScreen .split-sidebar { width: 24; height: 1fr; }
+    PanelScreen .split-detail { width: 1fr; height: 1fr; padding: 0 1; }
+    """
+
     def __init__(self) -> None:
         super().__init__()
         self.command_prompt = _CommandPrompt(markup=False)
@@ -110,10 +119,6 @@ class _PanelApp(App[list[KeyPress]]):
                 label, key_display=key.upper(), priority=True)
         for key, label in PANEL_SHORTCUTS
     ]
-    CSS = """
-    PanelScreen { layout: vertical; }
-    PanelScreen .panel-page { height: 1fr; }
-    """
 
     def __init__(self, pages: PanelPages, initial: str, prompt: Text,
                  request: Callable[[str, dict[str, object]], list[str]]):

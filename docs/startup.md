@@ -55,14 +55,14 @@ plain client with no panels.
 
 ### Audio Setup
 
-Press **F2** to open Audio Setup. Use **↑/↓** to
-choose **Master**, **Cue**, or a loaded track's **Direct output**. An
-**Audio input** entry appears for loop tracks and VCV or Pd sources
-that accept audio. Press **Enter** to open the route's hardware settings.
+Press **F2** to open Audio Setup. On the left, use **↑/↓** or click to choose
+**Master**, **Cue**, or a loaded track's **Direct output**. An **Audio input**
+entry appears for loop tracks and VCV or Pd sources that accept audio.
 
-The hardware page shows the devices and both channel lists without dropdowns.
-Use **↑/↓** to choose within a list and **←/→** to move between controls.
-**Enter** advances from a list or activates a button. Channel numbers are
+The right pane follows your selection and shows the device and both channel
+lists without dropdowns. Press **Enter** or **→** from the route list to focus
+the device list. Use **↑/↓** within a list and **←/→** or **Tab** to move between
+controls. **Enter** advances from a list or activates a button. Channel numbers are
 1-based on each device and must differ. Devices with ambiguous names or fewer
 than two channels in the selected direction are listed but can't be selected.
 
