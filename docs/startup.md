@@ -43,16 +43,18 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 
 ## Terminal setup panels
 
-`./vcpi` opens the normal `vcpi>` prompt. Full-screen panels are available on
-demand without changing command history, completion or terminal scrollback.
-Closing a panel returns to the same prompt, including any unfinished command.
+`./vcpi` opens the normal `vcpi>` prompt. **F2** (Audio Setup), **F3** (Track
+Parameters), and **F4** (Mixer) switch pages directly, even from inside another
+page. The prompt and any unfinished command stay visible at the bottom.
+Click the prompt or press **F1** to focus it, then start typing to return to
+the normal CLI without pressing **Esc**. History and completion are unchanged.
 The panels use the CLI's violet, green, and yellow palette.
 Use `./vcpi --cli` to disable panels. Redirected input or output also uses the
 plain client with no panels.
 
 ### Audio Setup
 
-Press **F2** at `vcpi>` to open full-screen Audio Setup. Use **↑/↓** to
+Press **F2** to open Audio Setup. Use **↑/↓** to
 choose **Master**, **Cue**, or a loaded track's **Direct output**. An
 **Audio input** entry appears for loop tracks and VCV or Pd sources
 that accept audio. Press **Enter** to open the route's hardware settings.

@@ -9,11 +9,10 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import Screen
 from textual.widgets import Button, Label, OptionList, Static
 
 from vcpi.presentation.terminal_text import terminal_literal
-from vcpi.presentation.tui.panels import PanelReply
+from vcpi.presentation.tui.panels import PanelReply, PanelScreen
 
 
 _PICKER_TITLE = "Audio Setup · Choose a route"
@@ -26,7 +25,7 @@ def _route_label(direction: str, target: str | int) -> str:
     return f"Track {target:02} · {'audio input' if direction == 'input' else 'direct output'}"
 
 
-class AudioSetup(Screen[None]):
+class AudioSetup(PanelScreen):
     BINDINGS = [
         Binding("escape", "cancel", "Back", show=False),
         Binding("left", "move_field(-1)", show=False),
@@ -74,15 +73,15 @@ class AudioSetup(Screen[None]):
         self._reload = Button("Reload", id="audio-reload")
         self._close = Button("Close", id="audio-close")
 
-    def compose(self) -> ComposeResult:
+    def compose_page(self) -> ComposeResult:
         with VerticalScroll(id="audio-form"):
             yield self._title
             with Vertical(id="audio-picker"):
-                yield Label("↑/↓ Select · Enter Configure")
+                yield Label("↑/↓ Select · Enter Configure · F1 Prompt")
                 yield self._targets
             with Vertical(id="audio-hardware"):
                 yield self._current
-                yield Label("↑/↓ Choose · ←/→ Move · Enter Next or Apply")
+                yield Label("↑/↓ Choose · ←/→ Move · Enter Next or Apply · F1 Prompt")
                 with Horizontal(id="audio-fields"):
                     with Vertical(id="audio-device-column"):
                         yield Label("Device")
@@ -156,7 +155,8 @@ class AudioSetup(Screen[None]):
         self._update_controls()
         self._request({"direction": direction, "target": target, **(settings or {})})
 
-    def on_panel_reply(self, reply: PanelReply) -> None:
+    async def receive_reply(self, reply: PanelReply) -> None:
+        prompt_focused = self.command_prompt.has_focus
         action, self._busy = self._busy, None
         if self._target is None and action != "targets":
             # The user went back while discovery was in flight.
@@ -169,8 +169,9 @@ class AudioSetup(Screen[None]):
             if action == "targets":
                 self._choices.clear()
                 self._targets.clear_options()
-                self._close.focus()
-            else:
+                if not prompt_focused:
+                    self._close.focus()
+            elif not prompt_focused:
                 (self._apply if action == "apply" else self._reload).focus()
             return
         if action == "targets":
@@ -183,7 +184,8 @@ class AudioSetup(Screen[None]):
                 self._targets.highlighted = choices.index(previous) if previous in choices else 0
             self._targets.display = True
             self._status.update("")
-            self._targets.focus()
+            if not prompt_focused:
+                self._targets.focus()
             return
         if action == "scan":
             self._load_devices(response["devices"])
@@ -195,10 +197,8 @@ class AudioSetup(Screen[None]):
             ))
         self._ready = True
         self._load_route(response["route"])
-        if action == "scan":
-            self._endpoint.focus()
-        else:
-            self._apply.focus()
+        if not prompt_focused:
+            (self._endpoint if action == "scan" else self._apply).focus()
 
     def _load_devices(self, devices: list[dict[str, Any]]) -> None:
         self._devices.clear()
@@ -298,10 +298,8 @@ class AudioSetup(Screen[None]):
             self._send({"selector": selector, "channels": channels})
 
     def action_cancel(self) -> None:
-        if self._busy == "apply":
-            return
-        if self._target is None:
-            self.app.exit()
+        if self._target is None or self._busy == "apply":
+            self.return_to_prompt()
             return
         self._target = None
         self._ready = False

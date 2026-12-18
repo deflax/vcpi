@@ -12,13 +12,12 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, HorizontalScroll, Vertical, VerticalScroll
 from textual.message import Message
-from textual.screen import Screen
 from textual.widget import Widget
 from textual.widgets import Button, Input, Label, OptionList, Static, Switch
 from textual.widgets.input import Selection
 
 from vcpi.presentation.terminal_text import terminal_literal
-from vcpi.presentation.tui.panels import PanelReply
+from vcpi.presentation.tui.panels import PanelReply, PanelScreen
 
 
 class _Slider(Widget, can_focus=True):
@@ -357,7 +356,7 @@ def _same_layout(old, new) -> bool:
     return True
 
 
-class ControlPanel(Screen[None]):
+class ControlPanel(PanelScreen):
     heading: str
     target_field: str
     options_field: str
@@ -431,10 +430,10 @@ class ControlPanel(Screen[None]):
         self._controls.can_focus = False
         self._status = Static(id="parameter-status", markup=False)
 
-    def compose(self) -> ComposeResult:
+    def compose_page(self) -> ComposeResult:
         with Vertical(id="parameter-screen"):
             yield self._title
-            yield Label("↑/↓ Select · Tab Controls · R Reload · Esc Close")
+            yield Label("↑/↓ Select · Tab Controls · R Reload · F1 Prompt · Esc Close")
             yield Horizontal(self._tracks, self._controls, id="parameter-browser")
             yield self._status
 
@@ -491,8 +490,7 @@ class ControlPanel(Screen[None]):
                 self._reload_pending = True
 
     def action_close(self) -> None:
-        if self._busy != "apply" and not self._queued_edits:
-            self.app.exit()
+        self.return_to_prompt()
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
         if self._state is not None and self._selected() != self._state[self.target_field]:
@@ -505,7 +503,7 @@ class ControlPanel(Screen[None]):
         if self._rows and not self._controls.disabled:
             next(iter(self._rows.values())).first_control.focus()
 
-    async def on_panel_reply(self, reply: PanelReply) -> None:
+    async def receive_reply(self, reply: PanelReply) -> None:
         action = self._busy
         if action != "refresh" or not self._queued_edits:
             await self._show_reply(reply, action)
