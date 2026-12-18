@@ -80,7 +80,7 @@ def _panel_bindings(rfile, wfile) -> KeyBindings:
         nonlocal panel_running
         if panel_running:
             return
-        from vcpi.tui_panels import run_panel
+        from vcpi.presentation.tui.panels import run_panel
 
         panel_running = True
 
@@ -99,13 +99,13 @@ def _panel_bindings(rfile, wfile) -> KeyBindings:
 
     @bindings.add("f2")
     def open_audio_setup(event) -> None:
-        from vcpi.tui_audio_setup import AudioSetup
+        from vcpi.presentation.tui.audio_setup import AudioSetup
 
         open_panel_for(event, AUDIO_SETUP_REQUEST, AudioSetup)
 
     @bindings.add("f3")
     def open_parameters(event) -> None:
-        from vcpi.tui_parameters import ParameterPanel
+        from vcpi.presentation.tui.parameters import ParameterPanel
 
         open_panel_for(event, PARAMETER_PANEL_REQUEST, ParameterPanel)
 

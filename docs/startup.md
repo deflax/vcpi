@@ -46,6 +46,7 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 `./vcpi` opens the normal `vcpi>` prompt. Full-screen panels are available on
 demand without changing command history, completion or terminal scrollback.
 Closing a panel returns to the same prompt, including any unfinished command.
+Both panels use the CLI's violet, green, and yellow palette.
 Use `./vcpi --cli` to disable panels. Redirected input or output also uses the
 plain client with no panels.
 

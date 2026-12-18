@@ -8,11 +8,25 @@ from collections.abc import Callable
 from textual.app import App
 from textual.message import Message
 from textual.screen import Screen
+from textual.theme import Theme
 
 from vcpi.presentation.terminal_text import terminal_literal
 
 
 PanelFactory = Callable[[Callable[[dict[str, object]], None]], Screen]
+
+_VIOLET = "#8404D9"
+_GREEN = "#00C600"
+_YELLOW = "#FFE037"
+_VCPI_THEME = Theme(
+    name="vcpi",
+    primary=_VIOLET,
+    success=_GREEN,
+    accent=_YELLOW,
+    warning=_YELLOW,
+    # Keep the base colors exact when Textual generates shades for the theme.
+    variables={"primary": _VIOLET, "accent": _YELLOW, "warning": _YELLOW},
+)
 
 
 class PanelReply(Message):
@@ -36,6 +50,8 @@ class _PanelApp(App[None]):
 
     def __init__(self, factory: PanelFactory, request: Callable[[dict[str, object]], list[str]]):
         super().__init__()
+        self.register_theme(_VCPI_THEME)
+        self.theme = _VCPI_THEME.name
         self._request = request
         self._panel = factory(self._send)
         self.pending: asyncio.Task[None] | None = None

@@ -13,7 +13,7 @@ from textual.screen import Screen
 from textual.widgets import Button, Label, OptionList, Static
 
 from vcpi.presentation.terminal_text import terminal_literal
-from vcpi.tui_panels import PanelReply
+from vcpi.presentation.tui.panels import PanelReply
 
 
 _PICKER_TITLE = "Audio Setup · Choose a route"
@@ -190,7 +190,9 @@ class AudioSetup(Screen[None]):
             self._status.update("Changes take effect only when you choose Apply.")
         else:
             assert self._target is not None
-            self._status.update(Text(f"{self._target[0].capitalize()} route updated.", style="green"))
+            self._status.update(Text(
+                f"{self._target[0].capitalize()} route updated.", style=self.app.current_theme.success,
+            ))
         self._ready = True
         self._load_route(response["route"])
         if action == "scan":

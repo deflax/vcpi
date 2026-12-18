@@ -17,7 +17,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Input, Label, OptionList, Static, Switch
 
 from vcpi.presentation.terminal_text import terminal_literal
-from vcpi.tui_panels import PanelReply
+from vcpi.presentation.tui.panels import PanelReply
 
 
 class _Slider(Widget, can_focus=True):
@@ -44,7 +44,7 @@ class _Slider(Widget, can_focus=True):
 
     def render(self) -> Text:
         offset = round(self.span * self._position)
-        return Text.assemble(("━" * offset + "●", "bold cyan"), ("─" * (self.span - offset), "dim"))
+        return Text.assemble(("━" * offset + "●", "bold"), ("─" * (self.span - offset), "dim"))
 
     def action_adjust(self, direction: int) -> None:
         self._adjust(direction)
@@ -293,7 +293,7 @@ class ParameterPanel(Screen[None]):
     ParameterPanel .parameter-group { color: $accent; text-style: bold; }
     ParameterPanel .parameter-row, ParameterPanel .parameter-controls { height: auto; }
     ParameterPanel .parameter-row { margin-bottom: 1; }
-    ParameterPanel .parameter-slider { width: 1fr; height: 1; }
+    ParameterPanel .parameter-slider { width: 1fr; height: 1; color: $success; }
     ParameterPanel .parameter-slider:focus { background: $boost; }
     ParameterPanel .parameter-entry { width: 13; padding: 0 1; }
     ParameterPanel .parameter-entry, ParameterPanel .parameter-entry:focus,
@@ -311,7 +311,7 @@ class ParameterPanel(Screen[None]):
         border-bottom: none !important;
     }
     ParameterPanel .parameter-choice { min-width: 0; padding: 0 1; margin-right: 1; }
-    ParameterPanel .parameter-choice.-selected { background: $accent; color: $text; text-style: bold; }
+    ParameterPanel .parameter-choice.-selected { background: $primary; color: $text; text-style: bold; }
     ParameterPanel .parameter-apply {
         min-width: 7;
         margin-left: 1;
@@ -437,7 +437,8 @@ class ParameterPanel(Screen[None]):
             return
         self._controls.disabled = False
         if action != "refresh":
-            self._status.update(Text(state.get("message", ""), style="green" if action == "apply" else ""))
+            style = self.app.current_theme.success if action == "apply" else None
+            self._status.update(Text(state.get("message", ""), style=style))
 
     async def _replace_controls(self, groups, empty: bool) -> None:
         await self._controls.remove_children()
