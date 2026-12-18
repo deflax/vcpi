@@ -48,8 +48,9 @@ Parameters), and **F4** (Mixer) switch pages directly, even from inside another
 page. The prompt and any unfinished command stay visible at the bottom.
 The bottom shortcut bar on Command and every panel lists **F1 Command**, **F2 Audio Setup**, **F3 Track
 Parameters**, and **F4 Mixer**. Press **F1** or click **F1 Command** to return immediately.
-Start typing on any panel to return to Command, unless a value field has focus.
-History and completion are unchanged.
+Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
+Press **Enter** to submit and see the result on Command. The prompt uses the same
+history and completion as Command.
 The panels use the CLI's violet, green, and yellow palette.
 Use `./vcpi --cli` to disable panels. Redirected input or output also uses the
 plain client with no panels.

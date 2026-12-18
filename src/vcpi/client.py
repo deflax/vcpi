@@ -21,9 +21,10 @@ import socket
 import sys
 from collections.abc import Iterable
 from pathlib import Path
+from threading import Lock
 
 from prompt_toolkit import PromptSession
-from prompt_toolkit.application import get_app
+from prompt_toolkit.application import get_app, set_app
 from prompt_toolkit.application.run_in_terminal import in_terminal
 from prompt_toolkit.completion import Completer, Completion, CompleteEvent
 from prompt_toolkit.document import Document
@@ -32,6 +33,8 @@ from prompt_toolkit.filters import is_done
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.key_binding.key_processor import KeyPress
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import ConditionalContainer, FormattedTextControl, HSplit, Window
 from prompt_toolkit.mouse_events import MouseEventType
 from prompt_toolkit.styles import Style
@@ -68,14 +71,12 @@ def _prompt_hint() -> str:
     return command_hint(buffer.document.text_before_cursor)
 
 
-def _panel_navigation(rfile, wfile) -> tuple[KeyBindings, ConditionalContainer]:
+def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, ConditionalContainer]:
     bindings = KeyBindings()
     panel_running = False
 
     def request(protocol: str, data: dict[str, object]) -> list[str]:
-        wfile.write(protocol + " " + json.dumps(data) + "\n")
-        wfile.flush()
-        lines = _read_response_lines(rfile)
+        lines = completer.exchange(protocol + " " + json.dumps(data))
         if lines is None:
             raise ConnectionError("daemon closed the connection before completing its response")
         return lines
@@ -94,15 +95,24 @@ def _panel_navigation(rfile, wfile) -> tuple[KeyBindings, ConditionalContainer]:
             "f3": (PARAMETER_PANEL_REQUEST, ParameterPanel),
             "f4": (MIXER_PANEL_REQUEST, MixerPanel),
         }
-        prompt = Text.assemble(*((part, style) for style, part in _PROMPT),
-                               terminal_literal(app.current_buffer.text), overflow="ellipsis", no_wrap=True)
+        prompt = Text.assemble(*((part, style) for style, part in _PROMPT))
+
+        def edit_prompt(key: KeyPress) -> None:
+            with set_app(app):
+                if key.key == Keys.ControlC:
+                    app.current_buffer.reset()
+                    app.current_buffer.load_history_if_not_yet_loaded()
+                    return
+                app.key_processor.feed(key)
+                app.key_processor.process_keys()
+
         panel_running = True
 
         async def open_panel() -> None:
             nonlocal panel_running
             try:
                 async with in_terminal():
-                    keys = await run_panels(pages, initial, prompt, request)
+                    keys = await run_panels(pages, initial, prompt, request, app.current_buffer, edit_prompt)
                 if keys:
                     app.key_processor.feed_multiple(keys, first=True)
                     app.key_processor.process_keys()
@@ -176,10 +186,11 @@ def connect(sock_path: str | Path | None = None, *, panels: bool = True):
         if interactive:
             history_path = Path("~/.config/vcpi/history").expanduser()
             history_path.parent.mkdir(parents=True, exist_ok=True)
-        navigation = _panel_navigation(rfile, wfile) if interactive and panels else None
+        completer = CommandCompleter(rfile, wfile) if interactive else None
+        navigation = _panel_navigation(completer) if completer is not None and panels else None
         session = (
             PromptSession(
-                completer=CommandCompleter(rfile, wfile),
+                completer=completer,
                 history=FileHistory(history_path),
                 complete_while_typing=False,
                 key_bindings=navigation[0] if navigation else None,
@@ -261,17 +272,21 @@ class CommandCompleter(Completer):
         super().__init__()
         self.rfile = rfile
         self.wfile = wfile
+        self._stream_lock = Lock()
+
+    def exchange(self, line: str) -> list[str] | None:
+        # Panel refreshes can run concurrently with completion while editing.
+        with self._stream_lock:
+            self.wfile.write(line + "\n")
+            self.wfile.flush()
+            return _read_response_lines(self.rfile)
 
     def get_completions(
         self, document: Document, complete_event: CompleteEvent,
     ) -> Iterable[Completion]:
         before = document.text_before_cursor
         try:
-            self.wfile.write("\x01" + json.dumps(before) + "\n")
-            self.wfile.flush()
-            # Always consume the entire framed response, including errors,
-            # before deciding whether it contains usable suggestions.
-            lines = _read_response_lines(self.rfile)
+            lines = self.exchange("\x01" + json.dumps(before))
         except (OSError, ValueError):
             return
 

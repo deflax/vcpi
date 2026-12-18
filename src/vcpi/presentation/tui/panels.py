@@ -8,8 +8,10 @@ import signal
 from collections.abc import Callable
 from typing import cast
 
+from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.key_binding.key_processor import KeyPress
 from prompt_toolkit.keys import Keys
+from rich.cells import cell_len
 from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
@@ -30,6 +32,11 @@ PanelPages = dict[str, tuple[str, PanelFactory]]
 
 _PAGE_KEYS = {key for key, _ in PANEL_SHORTCUTS}
 _PROMPT_KEYS = {"enter": "c-m", "backspace": "c-h", "tab": "c-i"}
+_EDIT_KEYS = {
+    "backspace", "delete", "left", "right", "home", "end", "up", "down", "tab", "shift+tab",
+    "ctrl+a", "ctrl+b", "ctrl+d", "ctrl+e", "ctrl+f", "ctrl+h", "ctrl+k", "ctrl+n", "ctrl+p",
+    "ctrl+u", "ctrl+w", "ctrl+y",
+}
 _PROMPT_HANDOFF_DELAY = 0.03
 
 _SLATE = "#506176"
@@ -72,12 +79,55 @@ class PanelReply(Message):
 
 
 class _CommandPrompt(Static, can_focus=True):
-    """Display the CLI's actual buffer; it stays owned by Prompt Toolkit."""
+    """Render the actual Prompt Toolkit buffer inside the panel."""
 
     DEFAULT_CSS = """
     _CommandPrompt { width: 1fr; height: 1; padding: 0 1; background: $surface; }
     _CommandPrompt:focus { background: $boost; }
     """
+
+    @property
+    def _panel_app(self) -> _PanelApp:
+        return cast(_PanelApp, self.app)
+
+    def on_mount(self) -> None:
+        for event in self._panel_app.prompt_events:
+            event += self._refresh_buffer
+
+    def on_unmount(self) -> None:
+        for event in self._panel_app.prompt_events:
+            event -= self._refresh_buffer
+
+    def _refresh_buffer(self, _buffer: Buffer) -> None:
+        self.refresh()
+
+    def render(self) -> Text:
+        app = self._panel_app
+        buffer = app.buffer
+        text = app.prompt.copy()
+        before = terminal_literal(buffer.document.text_before_cursor)
+        after = terminal_literal(buffer.document.text_after_cursor)
+        if self.has_focus:
+            # Keep the caret on screen when the command is wider than the panel.
+            width = max(0, self.content_size.width - text.cell_len - 1)
+            if cell_len(before) > width:
+                start = len(before)
+                while start and (width := width - cell_len(before[start - 1])) >= 0:
+                    start -= 1
+                before = before[start:]
+            text.append(before)
+            text.append(after[:1] or " ", style="reverse")
+            text.append(after[1:])
+            if buffer.complete_state is not None:
+                text.append("  ·  ")
+                text.append(" · ".join(item.display_text for item in buffer.complete_state.completions[:4]),
+                            style="dim")
+        else:
+            text.append(before)
+            text.append(after)
+        text.no_wrap = True
+        text.overflow = "crop"
+        return text
 
 
 class _ShortcutTab(Static):
@@ -126,7 +176,7 @@ class PanelScreen(Screen[None]):
 
     def __init__(self) -> None:
         super().__init__()
-        self.command_prompt = _CommandPrompt(markup=False)
+        self.command_prompt = _CommandPrompt()
 
     @property
     def _panel_app(self) -> _PanelApp:
@@ -135,7 +185,6 @@ class PanelScreen(Screen[None]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="panel-page"):
             yield from self.compose_page()
-        self.command_prompt.update(self._panel_app.prompt)
         yield self.command_prompt
         yield _ShortcutBar(self._panel_app.active_page)
 
@@ -164,11 +213,16 @@ class _PanelApp(App[list[KeyPress]]):
     ]
 
     def __init__(self, pages: PanelPages, initial: str, prompt: Text,
-                 request: Callable[[str, dict[str, object]], list[str]]):
+                 request: Callable[[str, dict[str, object]], list[str]], buffer: Buffer,
+                 edit_prompt: Callable[[KeyPress], None]):
         super().__init__()
         self.register_theme(_VCPI_THEME)
         self.theme = _VCPI_THEME.name
         self.prompt = prompt
+        self.buffer = buffer
+        self.prompt_events = (buffer.on_text_changed, buffer.on_cursor_position_changed,
+                              buffer.on_completions_changed)
+        self._edit_prompt = edit_prompt
         self._pages = pages
         self._page = initial
         self._next_page = initial
@@ -218,7 +272,11 @@ class _PanelApp(App[list[KeyPress]]):
                 self.exit(self._keys)
         elif self._next_page != self._page:
             self._page = self._next_page
-            self.switch_screen(self._make_page(self._page))
+            page = self._make_page(self._page)
+            keep_prompt_focus = isinstance(self.focused, _CommandPrompt)
+            self.switch_screen(page)
+            if keep_prompt_focus:
+                page.call_after_refresh(page.command_prompt.focus)
 
     async def on_event(self, event: events.Event) -> None:
         if not isinstance(event, (events.Key, events.Paste)) or event.is_forwarded:
@@ -229,21 +287,45 @@ class _PanelApp(App[list[KeyPress]]):
         typing_command = not isinstance(focused, Input) and (
             isinstance(event, events.Paste) or event.is_printable and event.key != "space"
         )
-        if self._returning or isinstance(focused, _CommandPrompt) or typing_command:
-            if isinstance(event, events.Paste):
-                self._keys.append(KeyPress(Keys.BracketedPaste, event.text))
-                self.action_return_to_prompt()
-                return
-            if event.key not in _PAGE_KEYS:
-                if event.key == "escape" and not self._returning:
+        if isinstance(event, events.Paste):
+            key = KeyPress(Keys.BracketedPaste, event.text)
+        elif event.key not in _PAGE_KEYS:
+            key = _prompt_key(event)
+        else:
+            key = None
+
+        if self._returning and key is not None:
+            self._keys.append(key)
+            self.action_return_to_prompt()
+            return
+
+        if isinstance(focused, _CommandPrompt) or typing_command:
+            prompt = cast(PanelScreen, self.screen).command_prompt
+            if isinstance(event, events.Key):
+                if event.key == "escape":
+                    if self.buffer.complete_state is not None:
+                        self.buffer.cancel_completion()
+                    else:
+                        self.action_return_to_prompt()
+                    return
+                if event.key == "enter":
+                    self._keys.append(KeyPress(Keys.ControlM))
                     self.action_return_to_prompt()
                     return
-                if event.key != "shift+tab" or self._returning:
-                    key = _prompt_key(event)
-                    if key is not None:
-                        self._keys.append(key)
-                        self.action_return_to_prompt()
-                        return
+                if event.key == "ctrl+c":
+                    self._edit_prompt(KeyPress(Keys.ControlC))
+                    prompt.refresh()
+                    return
+                if event.key == "ctrl+d" and not self.buffer.text:
+                    return
+                if event.key == "shift+tab" and self.buffer.complete_state is None:
+                    key = None
+                if not event.is_printable and event.key not in _EDIT_KEYS:
+                    key = None
+            if key is not None:
+                prompt.focus()
+                self._edit_prompt(key)
+                return
         await super().on_event(event)
 
     def _send(self, page: PanelScreen, protocol: str, data: dict[str, object]) -> None:
@@ -279,8 +361,9 @@ def _prompt_key(event: events.Key) -> KeyPress | None:
 
 
 async def run_panels(pages: PanelPages, initial: str, prompt: Text,
-                     request: Callable[[str, dict[str, object]], list[str]]) -> list[KeyPress]:
-    app = _PanelApp(pages, initial, prompt, request)
+                     request: Callable[[str, dict[str, object]], list[str]], buffer: Buffer,
+                     edit_prompt: Callable[[KeyPress], None]) -> list[KeyPress]:
+    app = _PanelApp(pages, initial, prompt, request, buffer, edit_prompt)
     loop = asyncio.get_running_loop()
     task_factory = loop.get_task_factory()
     handlers = {sig: signal.getsignal(sig) for sig in (
