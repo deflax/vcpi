@@ -36,6 +36,7 @@ from rich.console import Console
 
 from vcpi.commands.audio_setup import AUDIO_SETUP_REQUEST
 from vcpi.commands.hints import command_hint
+from vcpi.commands.mixer import MIXER_PANEL_REQUEST
 from vcpi.commands.parameter_panel import PARAMETER_PANEL_REQUEST
 from vcpi.presentation.client_display import display_response
 from vcpi.presentation.flow_display import display_flow
@@ -60,7 +61,7 @@ def _prompt_hint(*, panels: bool = False) -> str:
     if buffer.name != DEFAULT_BUFFER or buffer.complete_state is not None:
         return ""
     if panels and not buffer.text:
-        return "F2 Audio Setup · F3 Track Parameters"
+        return "F2 Audio Setup · F3 Track Parameters · F4 Mixer"
     return command_hint(buffer.document.text_before_cursor)
 
 
@@ -108,6 +109,12 @@ def _panel_bindings(rfile, wfile) -> KeyBindings:
         from vcpi.presentation.tui.parameters import ParameterPanel
 
         open_panel_for(event, PARAMETER_PANEL_REQUEST, ParameterPanel)
+
+    @bindings.add("f4")
+    def open_mixer(event) -> None:
+        from vcpi.presentation.tui.mixer import MixerPanel
+
+        open_panel_for(event, MIXER_PANEL_REQUEST, MixerPanel)
 
     return bindings
 

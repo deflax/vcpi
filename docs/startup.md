@@ -46,7 +46,7 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 `./vcpi` opens the normal `vcpi>` prompt. Full-screen panels are available on
 demand without changing command history, completion or terminal scrollback.
 Closing a panel returns to the same prompt, including any unfinished command.
-Both panels use the CLI's violet, green, and yellow palette.
+The panels use the CLI's violet, green, and yellow palette.
 Use `./vcpi --cli` to disable panels. Redirected input or output also uses the
 plain client with no panels.
 
@@ -86,6 +86,19 @@ the exact value you're working on. A submitted edit still shows the value the
 engine accepts.
 Deck seeks and song selections show a **Pending** value until playback
 commits the change.
+
+### Mixer
+
+Press **F4** at `vcpi>` to open the Mixer. The left list shows Master, Cue,
+and all 16 tracks. Meter bars show live peaks (post-fader on tracks), and
+**M** and **S** mark muted and soloed tracks. Use **↑/↓** or click to select
+a channel without changing the daemon's track focus.
+
+On the right, adjust a loaded track's fader, mute, solo, EQ, or delay; select
+Master for its level or Cue for its on/off, level, and cue/master blend. Open a
+cue output in **F2 Audio Setup** before adjusting Cue.
+Sliders and switches apply immediately. Type an exact value and press
+**Enter** or click **Set** to write it. Press **Esc** to return to the prompt.
 
 ## Web display
 

@@ -52,6 +52,7 @@ from vcpi.host import VcpiCore
 from vcpi.commands.audio_setup import AUDIO_SETUP_REQUEST, audio_setup_request
 from vcpi.commands.cli import Confirmation, HostCLI
 from vcpi.commands.completion import complete_line
+from vcpi.commands.mixer import MIXER_PANEL_REQUEST, mixer_panel_request
 from vcpi.commands.parameter_panel import PARAMETER_PANEL_REQUEST, parameter_panel_request
 from vcpi.paths import DEFAULT_SOCK_PATH, socket_directory_owner
 from vcpi.presentation.signal_flow import build_audio_snapshot, build_flow_snapshot
@@ -443,6 +444,9 @@ class VcpiServer:
         if line.startswith(PARAMETER_PANEL_REQUEST + " "):
             payload = line[len(PARAMETER_PANEL_REQUEST) + 1:]
             return json.dumps(parameter_panel_request(self.host, payload), separators=(",", ":")) + "\n", False
+        if line.startswith(MIXER_PANEL_REQUEST + " "):
+            payload = line[len(MIXER_PANEL_REQUEST) + 1:]
+            return json.dumps(mixer_panel_request(self.host, payload), separators=(",", ":")) + "\n", False
         buf = io.StringIO()
 
         def defer_confirmation(action: Confirmation):

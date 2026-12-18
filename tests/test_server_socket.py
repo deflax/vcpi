@@ -11,8 +11,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from _test_context import enter_context
+from vcpi.audio_state import PluginSnapshot, TrackSnapshot
 from vcpi.client import _read_response_lines
+from vcpi.commands.mixer import MIXER_PANEL_REQUEST
 from vcpi.host import VcpiCore
+from vcpi.models import NUM_TRACKS
 from vcpi.paths import connect_socket
 from vcpi.server import VcpiServer, _CommandRequest
 
@@ -127,6 +130,33 @@ class SocketPathTests(unittest.TestCase):
                     self.assertEqual(saves, [4] if master_fx else [1, 2, 3, 4])
                 finally:
                     server.shutdown()
+
+
+class MixerSocketTests(unittest.TestCase):
+    def test_invalid_or_stale_edit_cannot_change_a_channel(self):
+        track = TrackSnapshot("Lead", "", PluginSnapshot(1), generation=11, source_type="pd")
+        tracks = [track] + [None] * (NUM_TRACKS - 1)
+        engine = SimpleNamespace(
+            state_lock=threading.RLock(), tracks=tracks, running=False,
+            master_gain=1.0, set_track_state=Mock(), set_master_gain=Mock(),
+        )
+        cue = SimpleNamespace(snapshot=lambda: SimpleNamespace(route=None, armed=False, level=0.1, mix=0.0))
+        server = VcpiServer(SimpleNamespace(engine=engine, outputs=SimpleNamespace(cue=cue)), Path("unused.sock"))
+        read, _ = server._run_command(MIXER_PANEL_REQUEST + ' {"target":1}', "mixer")
+        generation = json.loads(read)["generation"]
+        tracks[0] = TrackSnapshot("Replacement", "", PluginSnapshot(2), generation=12, source_type="pd")
+        for target, version, name, value, message in (
+            (1, generation, ".gain", 0.1, "changed"),
+            (16, None, ".gain", 0.1, "changed"),
+            (1, 12, ".mute", 1, "on or off"),
+            ("master", None, ".gain", 1.1, "between"),
+            ("master", None, ".solo", True, "unknown mixer control"),
+        ):
+            request = {"target": target, "generation": version, "name": name, "value": value}
+            with self.subTest(request=request), self.assertRaisesRegex(ValueError, message):
+                server._run_command(MIXER_PANEL_REQUEST + " " + json.dumps(request), "mixer")
+        engine.set_track_state.assert_not_called()
+        engine.set_master_gain.assert_not_called()
 
 
 class PrivateSocketTests(unittest.TestCase):
