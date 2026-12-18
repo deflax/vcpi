@@ -48,7 +48,8 @@ Parameters), and **F4** (Mixer) switch pages directly, even from inside another
 page. The prompt and any unfinished command stay visible at the bottom.
 The bottom shortcut bar on Command and every panel lists **F1 Command**, **F2 Audio Setup**, **F3 Track
 Parameters**, and **F4 Mixer**. Press **F1** or click **F1 Command** to return immediately.
-You can also click the prompt and start typing. History and completion are unchanged.
+Start typing on any panel to return to Command, unless a value field has focus.
+History and completion are unchanged.
 The panels use the CLI's violet, green, and yellow palette.
 Use `./vcpi --cli` to disable panels. Redirected input or output also uses the
 plain client with no panels.
@@ -76,7 +77,7 @@ returns to the prompt.
 Press **F3** at `vcpi>` to open Track Parameters. The focused track is selected
 initially. Use **↑/↓** in the list of all 16 tracks to show a different track's
 source and insert controls on the right, without changing daemon focus.
-Use **Tab** to move between controls and **R** from the track list to reload.
+Use **Tab** to move between controls and **Ctrl+R** from the track list to reload.
 
 Flip switches **On** or **Off** by clicking or pressing **Space** or **Enter**.
 Choose an option from the horizontal strip by clicking it or pressing **←/→**.

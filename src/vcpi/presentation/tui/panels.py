@@ -19,7 +19,7 @@ from textual.message import Message
 from textual.screen import Screen
 from textual.theme import Theme
 from textual.timer import Timer
-from textual.widgets import Static
+from textual.widgets import Input, Static
 
 from vcpi.presentation.terminal_text import terminal_literal
 from vcpi.presentation.tui import BANGFACE_YELLOW, DVAISKA_GREEN, PANEL_SHORTCUTS, VIOLACEA_VIOLET
@@ -221,8 +221,15 @@ class _PanelApp(App[list[KeyPress]]):
             self.switch_screen(self._make_page(self._page))
 
     async def on_event(self, event: events.Event) -> None:
-        if (isinstance(event, (events.Key, events.Paste)) and not event.is_forwarded
-                and (self._returning or isinstance(self.focused, _CommandPrompt))):
+        if not isinstance(event, (events.Key, events.Paste)) or event.is_forwarded:
+            await super().on_event(event)
+            return
+        focused = self.focused
+        # Leave text fields and switch activation alone; other typing is a command.
+        typing_command = not isinstance(focused, Input) and (
+            isinstance(event, events.Paste) or event.is_printable and event.key != "space"
+        )
+        if self._returning or isinstance(focused, _CommandPrompt) or typing_command:
             if isinstance(event, events.Paste):
                 self._keys.append(KeyPress(Keys.BracketedPaste, event.text))
                 self.action_return_to_prompt()

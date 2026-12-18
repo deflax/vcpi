@@ -364,7 +364,7 @@ class ControlPanel(PanelScreen):
     refresh_interval = 0.5
 
     BINDINGS = [Binding("escape", "close", "Close", show=False),
-                Binding("r", "reload", "Reload", show=False)]
+                Binding("ctrl+r", "reload", "Reload", show=False)]
     DEFAULT_CSS = """
     ControlPanel .parameter-row, ControlPanel .parameter-controls { height: auto; }
     ControlPanel .parameter-row { margin-bottom: 1; }
@@ -422,7 +422,7 @@ class ControlPanel(PanelScreen):
     def compose_page(self) -> ComposeResult:
         with Vertical(classes="split-page"):
             yield self._title
-            yield Label("↑/↓ Select · Tab Controls · R Reload · Esc Close")
+            yield Label("↑/↓ Select · Tab Controls · Ctrl+R Reload · Esc Close")
             yield Horizontal(self._tracks, self._controls, classes="split-browser")
             yield self._status
 
