@@ -223,7 +223,17 @@ def _cmd_serve(args):
 
 def _cmd_cli(args):
     """Connect to a running server."""
-    from vcpi.client import connect
+    if args.tui:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            sys.exit("Error: --tui requires an interactive terminal.")
+        try:
+            from vcpi.tui import run as connect
+        except ModuleNotFoundError as exc:
+            if exc.name != "textual":
+                raise
+            sys.exit("Error: install the TUI with `.venv/bin/python -m pip install -e '.[tui]'`.")
+    else:
+        from vcpi.client import connect
 
     # The launcher protects imports from a Pi checkout switch. An idle
     # interactive client must not keep the updater out after startup.
@@ -267,6 +277,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_cli.add_argument(
         "--socket", default=None, metavar="PATH",
         help=f"Unix socket path (default: {DEFAULT_SOCK_PATH})")
+    sp_cli.add_argument("--tui", action="store_true", help="Open the terminal dashboard and prompt (requires the tui extra)")
     sp_cli.set_defaults(func=_cmd_cli)
     return ap
 

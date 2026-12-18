@@ -52,6 +52,7 @@ from vcpi.host import VcpiCore
 from vcpi.commands.cli import Confirmation, HostCLI
 from vcpi.commands.completion import complete_line
 from vcpi.paths import DEFAULT_SOCK_PATH, socket_directory_owner
+from vcpi.presentation.screen_terminal import terminal_snapshot
 from vcpi.presentation.signal_flow import build_audio_snapshot, build_flow_snapshot
 
 if TYPE_CHECKING:
@@ -435,6 +436,8 @@ class VcpiServer:
         """
         if line.startswith("\x03"):
             return self._benchmark_request(line, client_id)
+        if line == "\x02performance":
+            return json.dumps(terminal_snapshot(self.host), separators=(",", ":")) + "\n", False
         buf = io.StringIO()
 
         def defer_confirmation(action: Confirmation):

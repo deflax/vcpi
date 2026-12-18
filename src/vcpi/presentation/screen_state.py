@@ -396,8 +396,46 @@ def mixer_state(host: VcpiCore) -> MixerState:
     return MixerState(offset, master, running, tuple(strips))
 
 
+def performance_snapshot(host: VcpiCore) -> dict[str, object]:
+    """Sample all tracks for the terminal mixer, regardless of controller bank."""
+    engine = host.engine
+    stream = stream_health(engine)
+    clock = host.timeline.cached_snapshot
+    tracks = []
+    for index, track in enumerate(engine.tracks):
+        if track is None:
+            tracks.append(None)
+            continue
+        name = track.name
+        if is_deck_track(track):
+            name = current_song_label(track.deck, name)
+        tracks.append({
+            "name": name, "source": track.source_type, "mute": track.muted, "solo": track.solo,
+            "gain": _gain_db(track.gain),
+            "peak": _peak_db(stream.track_peak(index)) if stream.running else None,
+        })
+    return {
+        "bpm": clock.bpm, "playing": clock.running,
+        "focus": host.track_focus.snapshot()[0] + 1,
+        "master_peak": _peak_db(stream.master_peak) if stream.running else None,
+        "tracks": tracks,
+    }
+
+
 def screen_state(host: VcpiCore, *, recent_underrun: bool = False) -> ScreenState:
     page, target, control = host.screen_pages.display(host.track_focus.snapshot()[0])
+    return _page_state(host, page, target, control, recent_underrun=recent_underrun)
+
+
+def terminal_screen_state(host: VcpiCore) -> tuple[str, ScreenState | dict[str, object]]:
+    """Follow the shared page selection, with both track banks on the terminal mixer."""
+    page, target, control = host.screen_pages.display(host.track_focus.snapshot()[0])
+    state = performance_snapshot(host) if page == "mixer" else _page_state(host, page, target, control)
+    return page, state
+
+
+def _page_state(host: VcpiCore, page: str, target: int, control: SourceControl | None,
+                *, recent_underrun: bool = False) -> ScreenState:
     if page == "decks":
         return decks_state(host)
     if page == "mixer":

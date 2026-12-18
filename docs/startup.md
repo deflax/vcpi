@@ -10,6 +10,7 @@
 | `./vcpi` | Connects interactive client mode; creates `.venv` and synchronizes dependencies |
 | `python -m vcpi serve` | Starts headless server with Unix socket control |
 | `python -m vcpi cli` | Connects to a running headless server |
+| `./vcpi --tui` | Opens the shared dashboard above the interactive command prompt (optional) |
 
 Server startup displays the vcpi logo, source revision (if known), license, and
 project URL before initializing the host, regardless of `LOG_LEVEL`. The CLI
@@ -39,6 +40,29 @@ $XDG_RUNTIME_DIR/vcpi/vcpi.sock
 ```
 
 To connect from another machine, SSH into the host and run `./vcpi` there.
+
+## Terminal dashboard
+
+Install the extra once from the repository root (the launchers create `.venv`):
+
+```bash
+.venv/bin/python -m pip install -e '.[tui]'
+./vcpi --tui
+```
+
+The top pane shows the same current page as the [web and USB dashboard](dashboard.md).
+The `vcpi>` prompt stays at the bottom, with a scrollable response log above it.
+Run `screen <page>` to pin a page on all displays, or `screen follow` to resume
+following controller activity. All shell commands are available here. Up/Down
+recall commands; Tab completes and cycles through matches.
+
+**F6** switches keyboard focus between the prompt, the mixer when visible, and
+the response log. In the mixer, use the arrows to select one of the 16 tracks,
+**Enter** to give it daemon focus, and **M** or **S** to toggle mute or solo.
+**Ctrl+Q** or `quit` closes the client without stopping the daemon. If the
+daemon stops, the dashboard clears its old readings and reconnects when it
+comes back. Both client modes accept `--socket`; use `./vcpi` without `--tui`
+for a plain prompt or piped input.
 
 ## Web display
 
