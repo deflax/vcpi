@@ -11,23 +11,24 @@ from typing import cast
 from prompt_toolkit.key_binding.key_processor import KeyPress
 from prompt_toolkit.keys import Keys
 from rich.text import Text
-from textual import events, on
+from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Vertical
 from textual.message import Message
 from textual.screen import Screen
 from textual.theme import Theme
 from textual.timer import Timer
-from textual.widgets import Button, Static
+from textual.widgets import Footer, Static
 
 from vcpi.presentation.terminal_text import terminal_literal
+from vcpi.presentation.tui import PANEL_SHORTCUTS
 
 
 PanelFactory = Callable[[Callable[[dict[str, object]], None]], "PanelScreen"]
 PanelPages = dict[str, tuple[str, PanelFactory]]
 
-_PAGE_KEYS = {"f1", "f2", "f3", "f4"}
+_PAGE_KEYS = {key for key, _ in PANEL_SHORTCUTS}
 _PROMPT_KEYS = {"enter": "c-m", "backspace": "c-h", "tab": "c-i"}
 _PROMPT_HANDOFF_DELAY = 0.03
 
@@ -83,20 +84,14 @@ class PanelScreen(Screen[None]):
         with Vertical(classes="panel-page"):
             yield from self.compose_page()
         self.command_prompt.update(self._panel_app.prompt)
-        with Horizontal(id="panel-prompt-bar"):
-            yield self.command_prompt
-            yield Button("F1 CLI", id="panel-return", variant="primary")
+        yield self.command_prompt
+        yield Footer()
 
     def compose_page(self) -> ComposeResult:
         raise NotImplementedError
 
     def return_to_prompt(self) -> None:
         self._panel_app.action_return_to_prompt()
-
-    @on(Button.Pressed, "#panel-return")
-    def _on_return_pressed(self, event: Button.Pressed) -> None:
-        event.stop()
-        self.return_to_prompt()
 
     async def on_panel_reply(self, reply: PanelReply) -> None:
         app = self._panel_app
@@ -111,23 +106,13 @@ class PanelScreen(Screen[None]):
 class _PanelApp(App[list[KeyPress]]):
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [
-        Binding("f1", "return_to_prompt", "CLI", show=False, priority=True),
-        Binding("f2", "open_page('f2')", "Audio Setup", show=False, priority=True),
-        Binding("f3", "open_page('f3')", "Track Parameters", show=False, priority=True),
-        Binding("f4", "open_page('f4')", "Mixer", show=False, priority=True),
+        Binding(key, "return_to_prompt" if key == "f1" else f"open_page({key!r})",
+                label, key_display=key.upper(), priority=True)
+        for key, label in PANEL_SHORTCUTS
     ]
     CSS = """
     PanelScreen { layout: vertical; }
     PanelScreen .panel-page { height: 1fr; }
-    PanelScreen #panel-prompt-bar { height: 1; }
-    PanelScreen #panel-return {
-        height: 1;
-        width: 9;
-        min-width: 9;
-        border-top: none !important;
-        border-bottom: none !important;
-    }
-    PanelScreen #panel-return:focus { text-style: bold reverse; }
     """
 
     def __init__(self, pages: PanelPages, initial: str, prompt: Text,

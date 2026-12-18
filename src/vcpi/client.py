@@ -28,9 +28,12 @@ from prompt_toolkit.application.run_in_terminal import in_terminal
 from prompt_toolkit.completion import Completer, Completion, CompleteEvent
 from prompt_toolkit.document import Document
 from prompt_toolkit.enums import DEFAULT_BUFFER
+from prompt_toolkit.filters import is_done
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.layout import ConditionalContainer, FormattedTextControl, HSplit, Window
+from prompt_toolkit.mouse_events import MouseEventType
 from prompt_toolkit.styles import Style
 from rich.console import Console
 from rich.text import Text
@@ -44,6 +47,7 @@ from vcpi.presentation.flow_display import display_flow
 from vcpi.presentation.logo import logo_colour
 from vcpi.presentation.show_request import parse_show
 from vcpi.presentation.terminal_text import terminal_literal
+from vcpi.presentation.tui import PANEL_SHORTCUTS
 from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
 
 # Must match the sentinel used by server.py
@@ -57,16 +61,14 @@ _PROMPT = FormattedText([
 ] + [("", "> ")])
 
 
-def _prompt_hint(*, panels: bool = False) -> str:
+def _prompt_hint() -> str:
     buffer = get_app().current_buffer
     if buffer.name != DEFAULT_BUFFER or buffer.complete_state is not None:
         return ""
-    if panels and not buffer.text:
-        return "F2 Audio Setup · F3 Track Parameters · F4 Mixer"
     return command_hint(buffer.document.text_before_cursor)
 
 
-def _panel_bindings(rfile, wfile) -> KeyBindings:
+def _panel_navigation(rfile, wfile) -> tuple[KeyBindings, ConditionalContainer]:
     bindings = KeyBindings()
     panel_running = False
 
@@ -78,12 +80,9 @@ def _panel_bindings(rfile, wfile) -> KeyBindings:
             raise ConnectionError("daemon closed the connection before completing its response")
         return lines
 
-    @bindings.add("f2")
-    @bindings.add("f3")
-    @bindings.add("f4")
-    def open_panel(event) -> None:
+    def open_panel(app, initial: str) -> None:
         nonlocal panel_running
-        if panel_running:
+        if panel_running or initial == "f1":
             return
         from vcpi.presentation.tui.audio_setup import AudioSetup
         from vcpi.presentation.tui.mixer import MixerPanel
@@ -95,9 +94,8 @@ def _panel_bindings(rfile, wfile) -> KeyBindings:
             "f3": (PARAMETER_PANEL_REQUEST, ParameterPanel),
             "f4": (MIXER_PANEL_REQUEST, MixerPanel),
         }
-        initial = event.key_sequence[-1].key.value
         prompt = Text.assemble(*((part, style) for style, part in _PROMPT),
-                               terminal_literal(event.current_buffer.text), overflow="ellipsis", no_wrap=True)
+                               terminal_literal(app.current_buffer.text), overflow="ellipsis", no_wrap=True)
         panel_running = True
 
         async def open_panel() -> None:
@@ -106,16 +104,42 @@ def _panel_bindings(rfile, wfile) -> KeyBindings:
                 async with in_terminal():
                     keys = await run_panels(pages, initial, prompt, request)
                 if keys:
-                    event.app.key_processor.feed_multiple(keys, first=True)
-                    event.app.key_processor.process_keys()
+                    app.key_processor.feed_multiple(keys, first=True)
+                    app.key_processor.process_keys()
             except OSError as exc:
-                event.app.exit(exception=exc)
+                app.exit(exception=exc)
             finally:
                 panel_running = False
 
-        event.app.create_background_task(open_panel())
+        app.create_background_task(open_panel())
 
-    return bindings
+    def on_key(event) -> None:
+        open_panel(event.app, event.key_sequence[-1].key.value)
+
+    def on_click(key):
+        def handle(event):
+            if event.event_type == MouseEventType.MOUSE_UP:
+                open_panel(get_app(), key)
+        return handle
+
+    shortcuts = FormattedText()
+    for key, label in PANEL_SHORTCUTS:
+        bindings.add(key)(on_key)
+        click = on_click(key)
+        shortcuts.extend((("class:bottom-toolbar.key", f" {key.upper()} ", click),
+                          ("", f"{label} ", click)))
+
+    def toolbar_text() -> FormattedText:
+        hint = _prompt_hint()
+        return FormattedText([("class:bottom-toolbar.text", hint), ("", "\n"), *shortcuts]) if hint else shortcuts
+
+    # Keep shortcuts visible even on terminals without a cursor-position report.
+    toolbar = ConditionalContainer(
+        Window(FormattedTextControl(toolbar_text), style="class:bottom-toolbar",
+               dont_extend_height=True, wrap_lines=False),
+        filter=~is_done,
+    )
+    return bindings, toolbar
 
 
 def connect(sock_path: str | Path | None = None, *, panels: bool = True):
@@ -151,20 +175,25 @@ def connect(sock_path: str | Path | None = None, *, panels: bool = True):
         if interactive:
             history_path = Path("~/.config/vcpi/history").expanduser()
             history_path.parent.mkdir(parents=True, exist_ok=True)
+        navigation = _panel_navigation(rfile, wfile) if interactive and panels else None
         session = (
             PromptSession(
                 completer=CommandCompleter(rfile, wfile),
                 history=FileHistory(history_path),
                 complete_while_typing=False,
-                key_bindings=_panel_bindings(rfile, wfile) if panels else None,
-                bottom_toolbar=lambda: _prompt_hint(panels=panels),
+                key_bindings=navigation[0] if navigation else None,
+                bottom_toolbar=None if navigation else _prompt_hint,
+                mouse_support=bool(navigation),
                 style=Style.from_dict({
                     "bottom-toolbar": "noreverse",
                     "bottom-toolbar.text": "dim",
+                    "bottom-toolbar.key": "bold",
                 }),
             )
             if interactive else None
         )
+        if navigation and session:
+            session.layout.container = HSplit([session.layout.container, navigation[1]])
         while True:
             try:
                 line = session.prompt(_PROMPT) if session else input(_PROMPT_TEXT)

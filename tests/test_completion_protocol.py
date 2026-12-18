@@ -14,6 +14,7 @@ from unittest.mock import Mock, call, patch
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
+from prompt_toolkit.layout import Layout, Window
 
 from _test_context import enter_context
 
@@ -208,8 +209,8 @@ class ClientSubmissionTests(unittest.TestCase):
         enter_context(self, patch("sys.stdin.isatty", return_value=True))
         enter_context(self, patch.object(self.output, "isatty", return_value=True))
         enter_context(self, patch("vcpi.client.Path.mkdir"))
-        session = enter_context(self, patch("vcpi.client.PromptSession")).return_value
-        session.prompt.side_effect = (*commands, EOFError)
+        session = SimpleNamespace(layout=Layout(Window()), prompt=Mock(side_effect=(*commands, EOFError)))
+        enter_context(self, patch("vcpi.client.PromptSession", return_value=session))
 
     def test_multiline_prompt_is_rejected_before_command_or_show_dispatch(self):
         self.prepare_client("Still aligned\n\x00\n")
