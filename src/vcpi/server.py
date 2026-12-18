@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from vcpi.host import VcpiCore
+from vcpi.commands.audio_setup import AUDIO_SETUP_REQUEST, audio_setup_request
 from vcpi.commands.cli import Confirmation, HostCLI
 from vcpi.commands.completion import complete_line
 from vcpi.paths import DEFAULT_SOCK_PATH, socket_directory_owner
@@ -438,6 +439,9 @@ class VcpiServer:
             return self._benchmark_request(line, client_id)
         if line == "\x02performance":
             return json.dumps(terminal_snapshot(self.host), separators=(",", ":")) + "\n", False
+        if line == AUDIO_SETUP_REQUEST or line.startswith(AUDIO_SETUP_REQUEST + " "):
+            payload = line.removeprefix(AUDIO_SETUP_REQUEST).strip()
+            return json.dumps(audio_setup_request(self.host, payload), separators=(",", ":")) + "\n", False
         buf = io.StringIO()
 
         def defer_confirmation(action: Confirmation):

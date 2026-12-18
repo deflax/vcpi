@@ -21,9 +21,11 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import DataTable, Footer, Input, RichLog, Static
 
 from vcpi.client import CONFIRMATION_REQUEST, END_OF_RESPONSE
+from vcpi.commands.audio_setup import AUDIO_SETUP_REQUEST
 from vcpi.commands.hints import command_hint
 from vcpi.paths import DEFAULT_SOCK_PATH, config_dir, connect_socket
 from vcpi.presentation.terminal_text import terminal_literal
+from vcpi.tui_audio_setup import AudioSetup
 
 
 _COLUMNS = (("Track", 5), ("Name", 24), ("Source", 6), ("Mute", 4),
@@ -86,6 +88,7 @@ class MixerApp(App):
     #prompt:focus { border: none; }
     """
     BINDINGS = [
+        Binding("f2", "audio_setup", "Audio Setup", priority=True),
         Binding("f6", "cycle_focus", "Switch pane", priority=True),
         Binding("ctrl+q", "quit", "Quit client", priority=True),
     ]
@@ -189,7 +192,21 @@ class MixerApp(App):
                     self._table.update_cell(key, column, cell)
         self._mixer = mixer
 
+    def action_audio_setup(self) -> None:
+        if isinstance(self.screen, AudioSetup):
+            return
+        if not self._online or self._pending is not None or self._confirmation:
+            self.notify("Wait for the daemon or finish the current command first.", severity="warning")
+            return
+        self.push_screen(AudioSetup(self._request_audio_setup))
+
+    def _request_audio_setup(self, data: dict[str, object] | None) -> bool:
+        payload = "" if data is None else " " + json.dumps(data)
+        return self._queue("audio_setup", AUDIO_SETUP_REQUEST + payload)
+
     def action_cycle_focus(self) -> None:
+        if isinstance(self.screen, AudioSetup):
+            return
         if self._prompt.has_focus:
             (self._table if self._table.display else self._log).focus()
         elif self._table.has_focus:
@@ -353,6 +370,8 @@ class MixerApp(App):
                             await writer.wait_closed()
             except (OSError, asyncio.TimeoutError) as exc:
                 self._online = self._confirmation = False
+                if isinstance(self.screen, AudioSetup):
+                    self.screen.disconnected()
                 self._mixer = self._screen = self._pending = None
                 self._wake.clear()
                 if self._table.has_focus:
@@ -387,6 +406,9 @@ class MixerApp(App):
                 completed = None
                 if kind == "completion":
                     self._complete_from_reply(lines)
+                elif kind == "audio_setup":
+                    if isinstance(self.screen, AudioSetup):
+                        self.screen.receive(lines)
                 else:
                     self._show_reply(command, lines)
             try:

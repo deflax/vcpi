@@ -64,6 +64,18 @@ daemon stops, the dashboard clears its old readings and reconnects when it
 comes back. Both client modes accept `--socket`; use `./vcpi` without `--tui`
 for a plain prompt or piped input.
 
+### Audio Setup
+
+Press **F2** or select **Audio Setup** in the footer. Choose **Master** for
+speakers or **Cue** for headphones, then choose a detected output and its
+left and right channels. Channel numbers are 1-based on each device and must
+be different. Devices with ambiguous names or fewer than two outputs are
+listed but can't be selected.
+
+Use **Tab** to move between controls and **Apply** to change the selected bus.
+Choose **Off** and apply to disconnect it. **Reload** rescans devices and
+reloads the configured route; **Esc** closes without applying pending edits.
+
 ## Web display
 
 Open `http://<vcpi-host-ip>:8420` from a phone, tablet, or computer on the same
