@@ -46,8 +46,8 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 `./vcpi` opens the normal `vcpi>` prompt. **F2** (Audio Setup), **F3** (Track
 Parameters), and **F4** (Mixer) switch pages directly, even from inside another
 page. The prompt and any unfinished command stay visible at the bottom.
-Click the prompt or press **F1** to focus it, then start typing to return to
-the normal CLI without pressing **Esc**. History and completion are unchanged.
+Press **F1** or click **F1 CLI** beside the prompt to return immediately.
+You can also click the prompt and start typing. History and completion are unchanged.
 The panels use the CLI's violet, green, and yellow palette.
 Use `./vcpi --cli` to disable panels. Redirected input or output also uses the
 plain client with no panels.

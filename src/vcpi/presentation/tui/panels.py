@@ -11,15 +11,15 @@ from typing import cast
 from prompt_toolkit.key_binding.key_processor import KeyPress
 from prompt_toolkit.keys import Keys
 from rich.text import Text
-from textual import events
+from textual import events, on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.screen import Screen
 from textual.theme import Theme
 from textual.timer import Timer
-from textual.widgets import Static
+from textual.widgets import Button, Static
 
 from vcpi.presentation.terminal_text import terminal_literal
 
@@ -65,7 +65,7 @@ class _CommandPrompt(Static, can_focus=True):
     """Display the CLI's actual buffer; it stays owned by Prompt Toolkit."""
 
     DEFAULT_CSS = """
-    _CommandPrompt { height: 1; padding: 0 1; background: $surface; }
+    _CommandPrompt { width: 1fr; height: 1; padding: 0 1; background: $surface; }
     _CommandPrompt:focus { background: $boost; }
     """
 
@@ -83,13 +83,20 @@ class PanelScreen(Screen[None]):
         with Vertical(classes="panel-page"):
             yield from self.compose_page()
         self.command_prompt.update(self._panel_app.prompt)
-        yield self.command_prompt
+        with Horizontal(id="panel-prompt-bar"):
+            yield self.command_prompt
+            yield Button("F1 CLI", id="panel-return", variant="primary")
 
     def compose_page(self) -> ComposeResult:
         raise NotImplementedError
 
     def return_to_prompt(self) -> None:
-        self._panel_app.return_to_prompt()
+        self._panel_app.action_return_to_prompt()
+
+    @on(Button.Pressed, "#panel-return")
+    def _on_return_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.return_to_prompt()
 
     async def on_panel_reply(self, reply: PanelReply) -> None:
         app = self._panel_app
@@ -104,7 +111,7 @@ class PanelScreen(Screen[None]):
 class _PanelApp(App[list[KeyPress]]):
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [
-        Binding("f1", "focus_prompt", "Prompt", show=False, priority=True),
+        Binding("f1", "return_to_prompt", "CLI", show=False, priority=True),
         Binding("f2", "open_page('f2')", "Audio Setup", show=False, priority=True),
         Binding("f3", "open_page('f3')", "Track Parameters", show=False, priority=True),
         Binding("f4", "open_page('f4')", "Mixer", show=False, priority=True),
@@ -112,6 +119,15 @@ class _PanelApp(App[list[KeyPress]]):
     CSS = """
     PanelScreen { layout: vertical; }
     PanelScreen .panel-page { height: 1fr; }
+    PanelScreen #panel-prompt-bar { height: 1; }
+    PanelScreen #panel-return {
+        height: 1;
+        width: 9;
+        min-width: 9;
+        border-top: none !important;
+        border-bottom: none !important;
+    }
+    PanelScreen #panel-return:focus { text-style: bold reverse; }
     """
 
     def __init__(self, pages: PanelPages, initial: str, prompt: Text,
@@ -139,15 +155,12 @@ class _PanelApp(App[list[KeyPress]]):
         page = factory(lambda data: self._send(page, protocol, data))
         return page
 
-    def action_focus_prompt(self) -> None:
-        cast(PanelScreen, self.screen).command_prompt.focus()
-
     def action_open_page(self, key: str) -> None:
         if not self._returning:
             self._next_page = key
             self._advance()
 
-    def return_to_prompt(self) -> None:
+    def action_return_to_prompt(self) -> None:
         self._returning = True
         # Textual posts keys individually from its terminal thread and flushes
         # stdin when it exits. Give the rest of the same input burst time to arrive.
@@ -175,17 +188,17 @@ class _PanelApp(App[list[KeyPress]]):
                 and (self._returning or isinstance(self.focused, _CommandPrompt))):
             if isinstance(event, events.Paste):
                 self._keys.append(KeyPress(Keys.BracketedPaste, event.text))
-                self.return_to_prompt()
+                self.action_return_to_prompt()
                 return
             if event.key not in _PAGE_KEYS:
                 if event.key == "escape" and not self._returning:
-                    self.return_to_prompt()
+                    self.action_return_to_prompt()
                     return
                 if event.key != "shift+tab" or self._returning:
                     key = _prompt_key(event)
                     if key is not None:
                         self._keys.append(key)
-                        self.return_to_prompt()
+                        self.action_return_to_prompt()
                         return
         await super().on_event(event)
 

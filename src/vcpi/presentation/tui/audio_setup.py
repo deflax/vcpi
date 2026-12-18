@@ -77,11 +77,11 @@ class AudioSetup(PanelScreen):
         with VerticalScroll(id="audio-form"):
             yield self._title
             with Vertical(id="audio-picker"):
-                yield Label("↑/↓ Select · Enter Configure · F1 Prompt")
+                yield Label("↑/↓ Select · Enter Configure")
                 yield self._targets
             with Vertical(id="audio-hardware"):
                 yield self._current
-                yield Label("↑/↓ Choose · ←/→ Move · Enter Next or Apply · F1 Prompt")
+                yield Label("↑/↓ Choose · ←/→ Move · Enter Next or Apply")
                 with Horizontal(id="audio-fields"):
                     with Vertical(id="audio-device-column"):
                         yield Label("Device")

@@ -433,7 +433,7 @@ class ControlPanel(PanelScreen):
     def compose_page(self) -> ComposeResult:
         with Vertical(id="parameter-screen"):
             yield self._title
-            yield Label("↑/↓ Select · Tab Controls · R Reload · F1 Prompt · Esc Close")
+            yield Label("↑/↓ Select · Tab Controls · R Reload · Esc Close")
             yield Horizontal(self._tracks, self._controls, id="parameter-browser")
             yield self._status
 
