@@ -46,6 +46,7 @@ from vcpi.commands.hints import command_hint
 from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST
 from vcpi.commands.mixer import MIXER_PANEL_REQUEST
 from vcpi.commands.parameter_panel import PARAMETER_PANEL_REQUEST
+from vcpi.commands.track_setup import TRACK_SETUP_REQUEST
 from vcpi.presentation.client_display import display_response
 from vcpi.presentation.flow_display import display_flow
 from vcpi.presentation.logo import logo_colour
@@ -103,6 +104,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
         from vcpi.presentation.tui.mixer import MixerPanel
         from vcpi.presentation.tui.panels import run_panels
         from vcpi.presentation.tui.parameters import ParameterPanel
+        from vcpi.presentation.tui.track_setup import TrackSetup
 
         pages = {
             "f2": (AUDIO_SETUP_REQUEST, AudioSetup),
@@ -110,6 +112,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
             "f4": (MIXER_PANEL_REQUEST, MixerPanel),
             "f5": (DECK_PANEL_REQUEST, DecksPanel),
             "f6": (MIDI_SETUP_REQUEST, MidiSetup),
+            "f7": (TRACK_SETUP_REQUEST, TrackSetup),
         }
         prompt = Text.assemble(*((part, style) for style, part in _PROMPT))
 

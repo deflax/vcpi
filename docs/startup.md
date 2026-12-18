@@ -44,12 +44,12 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 ## Terminal setup panels
 
 `./vcpi` opens the normal `vcpi>` prompt. **F2** (Audio Setup), **F3** (Track
-Parameters), **F4** (Mixer), **F5** (Decks), and **F6** (MIDI Setup) switch pages
-directly, even from inside another panel. The `vcpi>` prompt and any unfinished
-command stay below the shortcut bar. On Command, the bar shows **F2–F6**;
-use those function keys so the terminal keeps its normal mouse scrolling and
-text selection. Inside a panel the shortcuts are also clickable, and **F1**
-returns to Command.
+Parameters), **F4** (Mixer), **F5** (Decks), **F6** (MIDI Setup), and **F7** (Track
+Setup) switch pages directly, even from inside another panel. The `vcpi>` prompt
+and any unfinished command stay below the shortcut bar. On Command, the bar
+shows **F2–F7**; use those function keys so the terminal keeps its normal mouse
+scrolling and text selection. Inside a panel the shortcuts are also clickable,
+and **F1** returns to Command.
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
 Press **Enter** to submit and see the result on Command. The prompt uses the same
 history and completion as Command.
@@ -138,6 +138,20 @@ assigned channel shows both its old and new tracks before you apply. If another
 client changes the channel first, MIDI Setup shows the new assignment instead
 of overwriting it. You can route to an empty track before loading a source.
 Press **Esc** to return to Command.
+
+### Track Setup
+
+Press **F7** to see a track's source and insert chain, or choose **Master** to
+see its inserts. Press **Enter** on a track to open its actions. Browse Pd or
+VCV patches, create a loop track, or append a VST3 effect. You can also enter an
+asset name or path on the daemon. For a deck, choose an audio file or load a whole directory as a
+playlist. Turn off the sync-ready filter for audio that doesn't need a beat grid.
+
+Select an insert to preview its removal. Loading, clearing, and removing inserts
+all show a preview before making changes.
+Read what will change, then choose **Confirm** to apply or **Cancel** to keep
+playing the current setup. Use **F3** to edit track parameters, **F5** for deck
+transport, and **F2** or **F6** to configure audio or MIDI routing.
 
 ## Web display
 

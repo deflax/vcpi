@@ -16,6 +16,7 @@ from vcpi.client import _read_response_lines
 from vcpi.commands.deck_panel import DECK_PANEL_REQUEST
 from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST
 from vcpi.commands.mixer import MIXER_PANEL_REQUEST
+from vcpi.commands.track_setup import TRACK_SETUP_REQUEST
 from vcpi.host import VcpiCore
 from vcpi.models import NUM_TRACKS
 from vcpi.paths import connect_socket
@@ -241,6 +242,108 @@ class MidiSetupSocketTests(unittest.TestCase):
         self.assertIsNone(cleared["routes"][15])
         unroute.assert_called_once_with(15)
         self.assertEqual(routes, {0: 1, 1: 0})
+
+
+class TrackSetupSocketTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(enter_context(self, tempfile.TemporaryDirectory())).resolve()
+        self.root = root
+        self.track = TrackSnapshot("Current pads", "", PluginSnapshot(1), generation=11, source_type="pd",
+                                   effects=[PluginSnapshot(2, name="Delay")])
+        self.engine = SimpleNamespace(
+            state_lock=threading.Lock(), master_effects=[PluginSnapshot(3, name="Limiter")],
+            tracks=[self.track] + [None] * (NUM_TRACKS - 1),
+        )
+        self.host = SimpleNamespace(
+            engine=self.engine, patches_dir=root, track_focus=SimpleNamespace(snapshot=lambda: (0, None)),
+            midi=SimpleNamespace(midimix=SimpleNamespace(refresh_leds=Mock())),
+            load_pd_patch=Mock(), remove_instrument=Mock(), remove_effect=Mock(), load_effect=Mock(),
+            prepare_deck_load=VcpiCore.prepare_deck_load, load_deck_catalog=Mock(),
+        )
+        self.server = VcpiServer(self.host, root / "vcpi.sock")
+
+    def request(self, client="setup", **payload):
+        reply, _ = self.server._run_command(TRACK_SETUP_REQUEST + " " + json.dumps(payload), client)
+        return json.loads(reply)
+
+    def test_browse_and_preview_do_not_load_and_confirmation_is_one_use(self):
+        (self.root / "New pads.pd").touch()
+        item, = self.request(action="browse", kind="pd")["items"]
+        view = self.request()
+        self.assertEqual((view["target"], view["source"]["name"]), (1, "Current pads"))
+        preview = self.request(action="preview", target=1, identity=view["identity"], edit="load",
+                               kind="pd", value=item["value"])
+        self.assertIn("Current pads", preview["confirmation"])
+        self.assertIn("New pads", preview["confirmation"])
+        self.host.load_pd_patch.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.request("other", action="apply", token=preview["token"])
+        self.host.load_pd_patch.assert_not_called()
+        self.request(action="apply", token=preview["token"])
+        self.assertEqual(self.host.load_pd_patch.call_args.args[:2], (0, item["value"]))
+        with self.assertRaises(ValueError):
+            self.request(action="apply", token=preview["token"])
+        self.assertEqual(self.host.load_pd_patch.call_count, 1)
+
+    def test_cancelled_clear_and_stale_master_insert_leave_existing_audio_untouched(self):
+        track = self.request(target=1)
+        clear = self.request(action="preview", target=1, identity=track["identity"], edit="clear")
+        self.request(action="cancel", token=clear["token"])
+        with self.assertRaises(ValueError):
+            self.request(action="apply", token=clear["token"])
+        self.host.remove_instrument.assert_not_called()
+
+        master = self.request(target="master")
+        remove = self.request(action="preview", target="master", identity=master["identity"], edit="remove", slot=1)
+        self.assertIn("Limiter", remove["confirmation"])
+        self.engine.master_effects.insert(0, PluginSnapshot(4, name="Compressor"))
+        with self.assertRaises(ValueError):
+            self.request(action="apply", token=remove["token"])
+        self.host.remove_effect.assert_not_called()
+
+    def test_confirmed_clear_rejects_a_new_playlist_on_the_same_deck_worker(self):
+        self.track.source_type = "deck"
+        self.track.deck = {"bank_id": "original"}
+        view = self.request()
+        clear = self.request(action="preview", target=1, identity=view["identity"], edit="clear")
+        self.track.deck["bank_id"] = "replacement"
+        with self.assertRaises(ValueError):
+            self.request(action="apply", token=clear["token"])
+        self.host.remove_instrument.assert_not_called()
+        self.host.midi.midimix.refresh_leds.assert_not_called()
+
+    def test_master_vst_browser_retains_the_exact_selected_bundle(self):
+        copies = [self.root / "a" / "Space.vst3", self.root / "b" / "Space.vst3"]
+        for bundle in copies:
+            bundle.mkdir(parents=True)
+        with patch("vcpi.commands.assets.vst_search_dirs", return_value=[bundle.parent for bundle in copies]):
+            choices = self.request(action="browse", kind="fx")["items"]
+        self.assertEqual({choice["value"] for choice in choices}, {str(bundle) for bundle in copies})
+        master = self.request(target="master")
+        preview = self.request(action="preview", target="master", identity=master["identity"], edit="load",
+                               kind="fx", value=str(copies[1]))
+        self.host.load_effect.assert_not_called()
+        self.request(action="apply", token=preview["token"])
+        self.assertEqual(self.host.load_effect.call_args.args[:2], (str(copies[1]), None))
+
+    def test_directory_confirmation_applies_the_list_the_user_reviewed(self):
+        audio = self.root / "Set"
+        audio.mkdir()
+        song = audio / "First.wav"
+        song.touch()
+        browser = self.request(action="browse", kind="deck", path=str(audio))
+        self.assertIn(str(song), [item["value"] for item in browser["items"]])
+        view = self.request(target=2)
+        preview = self.request(action="preview", target=2, identity=view["identity"], edit="load",
+                               kind="deck", value=browser["path"], sync_filter=False)
+        self.assertIn("1 audio files", preview["confirmation"])
+        self.host.load_deck_catalog.assert_not_called()
+        (audio / "Second.wav").touch()
+        self.request(action="apply", token=preview["token"])
+        index, catalog = self.host.load_deck_catalog.call_args.args[:2]
+        self.assertEqual(index, 1)
+        self.assertEqual([entry["path"] for entry in json.loads(catalog)["tracks"]], [str(song)])
+        self.assertFalse(json.loads(catalog)["sync_filter"])
 
 
 class PrivateSocketTests(unittest.TestCase):

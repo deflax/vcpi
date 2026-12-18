@@ -56,10 +56,12 @@ from vcpi.commands.deck_panel import DECK_PANEL_REQUEST, deck_panel_request
 from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST, midi_setup_request
 from vcpi.commands.mixer import MIXER_PANEL_REQUEST, mixer_panel_request
 from vcpi.commands.parameter_panel import PARAMETER_PANEL_REQUEST, parameter_panel_request
+from vcpi.commands.track_setup import TRACK_SETUP_REQUEST, track_setup_request
 from vcpi.paths import DEFAULT_SOCK_PATH, socket_directory_owner
 from vcpi.presentation.signal_flow import build_audio_snapshot, build_flow_snapshot
 
 if TYPE_CHECKING:
+    from vcpi.commands.track_setup import TrackSetupConfirmation
     from vcpi.presentation.screen_web import WebDisplay
 
 # Sentinel that marks the end of a command's output.
@@ -104,6 +106,7 @@ class VcpiServer:
         self._cmd_queue: queue.Queue[_CommandRequest] = queue.Queue()
         self._benchmark_owner: str | None = None
         self._confirmations: dict[str, Confirmation] = {}
+        self._track_setup_confirmations: dict[str, TrackSetupConfirmation] = {}
 
     # ------------------------------------------------------------------
 
@@ -204,6 +207,7 @@ class VcpiServer:
             try:
                 if req.disconnected:
                     self._confirmations.pop(req.client_id, None)
+                    self._track_setup_confirmations.pop(req.client_id, None)
                     self._release_benchmark(req.client_id)
                     req.result_box[:] = [None, False]
                     continue
@@ -455,6 +459,10 @@ class VcpiServer:
         if line.startswith(MIDI_SETUP_REQUEST + " "):
             payload = line[len(MIDI_SETUP_REQUEST) + 1:]
             return json.dumps(midi_setup_request(self.host, payload), separators=(",", ":")) + "\n", False
+        if line.startswith(TRACK_SETUP_REQUEST + " "):
+            payload = line[len(TRACK_SETUP_REQUEST) + 1:]
+            response = track_setup_request(self.host, payload, self._track_setup_confirmations, client_id)
+            return json.dumps(response, separators=(",", ":")) + "\n", False
         buf = io.StringIO()
 
         def defer_confirmation(action: Confirmation):
