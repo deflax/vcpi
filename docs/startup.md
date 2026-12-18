@@ -74,8 +74,9 @@ initially. Use **↑/↓** in the list of all 16 tracks to show a different trac
 source and insert controls on the right, without changing daemon focus.
 Use **Tab** to move between controls and **R** from the track list to reload.
 
-Toggle **On** or **Off**, choose a radio option with **Space** or **Enter**,
-or click, drag, or use **←/→** to adjust a slider. Sliders also have an
+Flip switches **On** or **Off** by clicking or pressing **Space** or **Enter**.
+Choose an option from the horizontal strip by clicking it or pressing **←/→**
+within the strip, or click, drag, or use **←/→** to adjust a slider. Sliders also have an
 exact value field. Use **Apply** next to a parameter (or **Enter** on a focused
 slider) to write it. Controller and CLI changes update the displayed values
 without replacing unapplied edits. Changing tracks, pressing **R**, or closing

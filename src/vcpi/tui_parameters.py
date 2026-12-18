@@ -10,11 +10,11 @@ from rich.text import Text
 from textual import events, on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, HorizontalScroll, Vertical, VerticalScroll
 from textual.message import Message
 from textual.screen import Screen
 from textual.widget import Widget
-from textual.widgets import Button, Input, Label, OptionList, RadioButton, RadioSet, Static
+from textual.widgets import Button, Input, Label, OptionList, Static, Switch
 
 from vcpi.presentation.terminal_text import terminal_literal
 from vcpi.tui_panels import PanelReply
@@ -82,6 +82,40 @@ def _display(value: object, units: str = "") -> str:
     return terminal_literal(f"{text} {units}" if units else text)
 
 
+class _ChoiceStrip(HorizontalScroll):
+    BINDINGS = [
+        Binding("left", "choose(-1)", show=False),
+        Binding("right", "choose(1)", show=False),
+    ]
+
+    def __init__(self, choices: list[Any]):
+        self._buttons = [Button(Text(_display(choice)), classes="parameter-choice") for choice in choices]
+        self.index: int | None = None
+        super().__init__(*self._buttons, classes="parameter-choices")
+
+    @property
+    def first_control(self) -> Button:
+        return self._buttons[0 if self.index is None else self.index]
+
+    def select(self, index: int | None) -> None:
+        if self.index is not None:
+            self._buttons[self.index].remove_class("-selected")
+        self.index = index
+        if index is not None:
+            self._buttons[index].add_class("-selected")
+
+    def action_choose(self, direction: int) -> None:
+        focused = self.app.focused
+        current = self._buttons.index(focused) if focused in self._buttons else self.index
+        index = 0 if current is None else max(0, min(len(self._buttons) - 1, current + direction))
+        self.select(index)
+        self._buttons[index].focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.select(self._buttons.index(event.button))
+
+
 class _ParameterRow(Vertical):
     class Apply(Message):
         def __init__(self, row: _ParameterRow, value: object):
@@ -98,14 +132,13 @@ class _ParameterRow(Vertical):
         self._label = Label(markup=False)
         self._apply = Button("Apply", classes="parameter-apply", variant="primary")
         self._entry = self._slider = self._choices = self._switch = None
-        self._radios: list[RadioButton] = []
-        self._on = False
+        self._switch_label: Label | None = None
         kind, choices = parameter["kind"], parameter["choices"]
         if kind == "bool":
-            self._switch = Button(classes="parameter-switch")
+            self._switch = Switch(bool(self._value), animate=False, classes="parameter-switch")
+            self._switch_label = Label(_display(self._switch.value), classes="parameter-switch-label", markup=False)
         elif choices:
-            self._radios = [RadioButton(Text(_display(choice)), value=choice == self._value) for choice in choices]
-            self._choices = RadioSet(*self._radios, classes="parameter-choices")
+            self._choices = _ChoiceStrip(choices)
         else:
             self._entry = Input(placeholder="Exact value", classes="parameter-entry")
             if parameter["bounds"]:
@@ -115,14 +148,16 @@ class _ParameterRow(Vertical):
 
     @property
     def first_control(self):
-        return next(widget for widget in (self._slider, self._entry, self._choices, self._switch)
+        if self._choices is not None:
+            return self._choices.first_control
+        return next(widget for widget in (self._slider, self._entry, self._switch)
                     if widget is not None)
 
     def compose(self) -> ComposeResult:
         yield self._label
         if self._slider is not None:
             yield self._slider
-        controls = (self._switch, self._choices, self._entry, self._apply)
+        controls = (self._switch, self._switch_label, self._choices, self._entry, self._apply)
         yield Horizontal(*(widget for widget in controls if widget is not None), classes="parameter-controls")
 
     def _update_label(self) -> None:
@@ -136,11 +171,10 @@ class _ParameterRow(Vertical):
 
     def _set_widgets(self, value: Any) -> None:
         if self._switch is not None:
-            self._on = bool(value)
-            self._switch.label = _display(self._on)
+            self._switch.value = bool(value)
         elif self._choices is not None:
-            if value in self.parameter["choices"]:
-                self._radios[self.parameter["choices"].index(value)].value = True
+            choices = self.parameter["choices"]
+            self._choices.select(choices.index(value) if value in choices else None)
         else:
             assert self._entry is not None
             self._entry.value = "" if value is None else str(value)
@@ -156,10 +190,10 @@ class _ParameterRow(Vertical):
 
     def _draft(self) -> object:
         if self._switch is not None:
-            return self._on
+            return self._switch.value
         if self._choices is not None:
-            index = self._choices.pressed_index
-            if index < 0:
+            index = self._choices.index
+            if index is None:
                 raise ValueError("Select a listed value first.")
             return self.parameter["choices"][index]
         if self.parameter["kind"] in ("float", "int"):
@@ -215,10 +249,12 @@ class _ParameterRow(Vertical):
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self._apply.focus()
 
+    def on_switch_changed(self, event: Switch.Changed) -> None:
+        assert self._switch_label is not None
+        self._switch_label.update(_display(event.value))
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button is self._switch:
-            self._set_widgets(not self._on)
-        elif event.button is self._apply:
+        if event.button is self._apply:
             self._submit()
 
     def _submit(self) -> None:
@@ -259,10 +295,28 @@ class ParameterPanel(Screen[None]):
     ParameterPanel .parameter-row { margin-bottom: 1; }
     ParameterPanel .parameter-slider { width: 1fr; height: 1; }
     ParameterPanel .parameter-slider:focus { background: $boost; }
-    ParameterPanel .parameter-entry { width: 13; }
-    ParameterPanel .parameter-choices { width: 1fr; height: auto; max-height: 12; }
-    ParameterPanel .parameter-apply, ParameterPanel .parameter-switch { min-width: 8; }
-    ParameterPanel .parameter-apply { margin-left: 1; }
+    ParameterPanel .parameter-entry { width: 13; padding: 0 1; }
+    ParameterPanel .parameter-entry, ParameterPanel .parameter-entry:focus,
+    ParameterPanel .parameter-switch, ParameterPanel .parameter-switch:focus {
+        height: 1;
+        border: none;
+    }
+    ParameterPanel .parameter-switch { padding: 0 1; }
+    ParameterPanel .parameter-switch:focus { background: $boost; }
+    ParameterPanel .parameter-switch-label { margin-left: 1; }
+    ParameterPanel .parameter-choices { width: 1fr; height: auto; scrollbar-size-horizontal: 1; }
+    ParameterPanel .parameter-choice, ParameterPanel .parameter-apply {
+        height: 1;
+        border-top: none !important;
+        border-bottom: none !important;
+    }
+    ParameterPanel .parameter-choice { min-width: 0; padding: 0 1; margin-right: 1; }
+    ParameterPanel .parameter-choice.-selected { background: $accent; color: $text; text-style: bold; }
+    ParameterPanel .parameter-apply {
+        min-width: 7;
+        margin-left: 1;
+    }
+    ParameterPanel .parameter-choice:focus, ParameterPanel .parameter-apply:focus { text-style: bold reverse; }
     ParameterPanel #parameter-status { height: auto; }
     """
 
