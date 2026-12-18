@@ -33,7 +33,6 @@ class AudioSetup(PanelScreen):
         Binding("right", "move_field(1)", show=False),
     ]
     DEFAULT_CSS = """
-    AudioSetup #audio-targets { width: 30; }
     AudioSetup #audio-settings { height: 1fr; }
     AudioSetup #audio-endpoint { height: auto; max-height: 34vh; }
     AudioSetup #audio-current, AudioSetup #audio-note, AudioSetup #audio-status,

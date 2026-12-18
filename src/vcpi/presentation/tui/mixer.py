@@ -26,9 +26,6 @@ class MixerPanel(ControlPanel):
     target_field = "target"
     options_field = "strips"
     refresh_interval = 0.25
-    DEFAULT_CSS = """
-    MixerPanel #parameter-tracks { width: 32; }
-    """
 
     def _target_options(self, source: list[Any]) -> dict[int | str, Any]:
         options = {}

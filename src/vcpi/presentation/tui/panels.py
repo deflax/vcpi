@@ -113,7 +113,7 @@ class PanelScreen(Screen[None]):
     PanelScreen .panel-page { height: 1fr; }
     PanelScreen .split-page { height: 1fr; padding: 1 2; }
     PanelScreen .split-browser { height: 1fr; }
-    PanelScreen .split-sidebar { width: 24; height: 1fr; }
+    PanelScreen .split-sidebar { width: 32; height: 1fr; }
     PanelScreen .split-detail { width: 1fr; height: 1fr; padding: 0 1; }
     PanelScreen .panel-heading { color: $accent; text-style: bold; }
     PanelScreen .panel-action {
