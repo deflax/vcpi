@@ -80,8 +80,10 @@ Choose an option from the horizontal strip by clicking it or pressing **←/→*
 Switches and choices apply immediately. Sliders update the exact-value field and
 apply as you drag or press **←/→**. To enter a value manually, click or tab
 into the field and type over the selected value, then click **Set** or press
-**Enter**. Use **Ctrl+A** to select the whole value again. Controller and CLI
-changes update the displayed values without replacing unsubmitted edits.
+**Enter**. Use **Ctrl+A** to select the whole value again. **Current** keeps
+updating while you edit, but live updates don't move a focused slider or replace
+the exact value you're working on. A submitted edit still shows the value the
+engine accepts.
 Deck seeks and song selections show a **Pending** value until playback
 commits the change.
 

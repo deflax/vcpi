@@ -125,6 +125,14 @@ class _ChoiceStrip(HorizontalScroll):
 
 class _ExactValueInput(Input):
     BINDINGS = [Binding("ctrl+a", "select_all", show=False)]
+    _shown_value = ""
+
+    @property
+    def has_draft(self) -> bool:
+        return self.value != self._shown_value
+
+    def mark_synced(self) -> None:
+        self._shown_value = self.value
 
     def action_select_all(self) -> None:
         self.selection = Selection(0, len(self.value))
@@ -138,6 +146,7 @@ class _ExactValueInput(Input):
             self.value = value
             if self.has_focus:
                 self.action_select_all()
+        self.mark_synced()
 
 
 class _ParameterRow(Vertical):
@@ -253,14 +262,34 @@ class _ParameterRow(Vertical):
             return value is None and (self._entry is None or not self._entry.value)
 
     def sync_value(self, value: object, *, requested: object, reset: bool, preserve: bool) -> None:
-        if not reset and value == self._value and requested == self._requested:
+        changed = value != self._value or requested != self._requested
+        if not reset and not changed:
             return
-        replace_draft = not preserve and (reset or self.matches_draft(self.control_value))
+        if self._entry is not None:
+            replace_draft = not preserve and (reset or self._can_follow_live())
+        else:
+            replace_draft = not preserve and (reset or self.matches_draft(self.control_value))
         self._value = value
         self._requested = requested
         if replace_draft:
+            if self._entry is not None and self._slider is not None and self.app.mouse_captured is self._slider:
+                # The write was acknowledged, but don't move the thumb under the pointer.
+                self._entry.mark_synced()
+            else:
+                self.revert()
+        if changed:
+            self._update_label()
+
+    def _can_follow_live(self) -> bool:
+        return self._entry is not None and not self._entry.has_draft and not self.has_focus_within
+
+    def on_descendant_blur(self, event: events.DescendantBlur) -> None:
+        if self._entry is not None:
+            self.call_later(self._follow_live)
+
+    def _follow_live(self) -> None:
+        if self._can_follow_live():
             self.revert()
-        self._update_label()
 
     def _update_slider(self) -> None:
         if self._slider is None:
@@ -350,6 +379,11 @@ class ParameterPanel(Screen[None]):
     }
     ParameterPanel .parameter-switch { padding: 0 1; }
     ParameterPanel .parameter-switch:focus { background: $boost; }
+    ParameterPanel .parameter-switch .switch--slider {
+        color: #A7B8CF;
+        background: #506176;
+    }
+    ParameterPanel .parameter-switch.-on .switch--slider { color: $success; }
     ParameterPanel .parameter-switch-label { margin-left: 1; }
     ParameterPanel .parameter-choices { width: 1fr; height: auto; scrollbar-size-horizontal: 1; }
     ParameterPanel .parameter-choice, ParameterPanel .parameter-set {
