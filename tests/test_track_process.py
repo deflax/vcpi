@@ -1,5 +1,6 @@
 """Fixed handoff invariants and real spawned deck ownership, without devices."""
 
+import json
 import multiprocessing as mp
 import os
 import pickle
@@ -29,6 +30,7 @@ from vcpi.audio.owner import _OwnerRuntime
 from vcpi.audio.track_client import TrackWorker
 from vcpi.audio.track_protocol import MIDI_CAPACITY, TrackProcessError
 from vcpi.audio.track_owner import _track_owner, _watch_parent
+from vcpi.commands.parameter_panel import parameter_panel_request
 from vcpi.deck_bank import make_catalog
 
 
@@ -713,6 +715,25 @@ class SpawnedTrackTests(unittest.TestCase):
         worker = self.worker()
         runtime = self.owner_runtime(worker.test_engine)
         # Without a render commit the acknowledged slot is still just a request.
+        host = SimpleNamespace(engine=SimpleNamespace(
+            state_lock=threading.RLock(), tracks=runtime.engine.tracks,
+            set_parameter=lambda index, name, value, fx_index=None: runtime.track_request(
+                index, "set_parameter", name=name, value=value, fx_index=fx_index),
+        ))
+
+        def panel_parameter(snapshot, name):
+            return next(parameter for parameter in snapshot["groups"][0]["parameters"] if parameter["name"] == name)
+
+        view = parameter_panel_request(host, '{"track":3}')
+        self.assertNotIn("requested", panel_parameter(view, "index"))
+        seek = {"track": 3, "fx": 0, "generation": view["generation"], "token": view["groups"][0]["token"],
+                "name": "seek", "value": 0.001}
+        applied = parameter_panel_request(host, json.dumps(seek))
+        self.assertEqual(applied["message"], "Deck seek requested.")
+        for snapshot in (applied, parameter_panel_request(host, '{"track":3}')):
+            position = panel_parameter(snapshot, "seek")
+            self.assertEqual(position["value"], 0)
+            self.assertAlmostEqual(position["requested"], 0.001)
         runtime.track_request(2, "set_parameter", name="index", value=2)
 
         def check(deck, plugin):
@@ -722,6 +743,10 @@ class SpawnedTrackTests(unittest.TestCase):
             self.assertEqual(plugin.parameters["index"].raw_value, 0)
 
         check(worker.track.deck, worker.track.plugin)
+        view = parameter_panel_request(host, '{"track":3}')
+        self.assertNotIn("requested", panel_parameter(view, "seek"))
+        index = panel_parameter(view, "index")
+        self.assertEqual((index["value"], index["requested"]), (1, 2))
         self.assertFalse(any(item[0] == "parameter" and item[3] == "index"
                              for item in runtime.engine._applied_updates))
         state = worker.request("sync_state")["state"]

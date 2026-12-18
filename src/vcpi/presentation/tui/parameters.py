@@ -15,6 +15,7 @@ from textual.message import Message
 from textual.screen import Screen
 from textual.widget import Widget
 from textual.widgets import Button, Input, Label, OptionList, Static, Switch
+from textual.widgets.input import Selection
 
 from vcpi.presentation.terminal_text import terminal_literal
 from vcpi.presentation.tui.panels import PanelReply
@@ -24,13 +25,12 @@ class _Slider(Widget, can_focus=True):
     BINDINGS = [Binding("left", "adjust(-1)", show=False),
                 Binding("right", "adjust(1)", show=False)]
 
-    def __init__(self, adjust: Callable[[int], None], seek: Callable[[float], None],
-                 apply: Callable[[], None]):
+    def __init__(self, adjust: Callable[[int], None], seek: Callable[[float], None]):
         super().__init__(classes="parameter-slider")
         self._adjust = adjust
         self._seek = seek
-        self._apply = apply
         self._position = 0.0
+        self._pointer_offset: int | None = None
 
     @property
     def span(self) -> int:
@@ -49,12 +49,16 @@ class _Slider(Widget, can_focus=True):
         self._adjust(direction)
 
     def _seek_pointer(self, event: events.MouseEvent) -> None:
-        offset = event.screen_x - self.content_region.x
-        self._seek(max(0, min(1, offset / self.span)))
+        span = self.span
+        offset = max(0, min(span, event.screen_x - self.content_region.x))
+        if offset != self._pointer_offset:
+            self._pointer_offset = offset
+            self._seek(offset / span)
         event.stop()
 
     def on_mouse_down(self, event: events.MouseDown) -> None:
         if event.button == 1:
+            self._pointer_offset = None
             self.focus()
             self.capture_mouse()
             self._seek_pointer(event)
@@ -67,7 +71,6 @@ class _Slider(Widget, can_focus=True):
         if event.button == 1 and self.app.mouse_captured is self:
             self._seek_pointer(event)
             self.release_mouse()
-            self._apply()
 
 
 def _display(value: object, units: str = "") -> str:
@@ -120,6 +123,23 @@ class _ChoiceStrip(HorizontalScroll):
             self._apply()
 
 
+class _ExactValueInput(Input):
+    BINDINGS = [Binding("ctrl+a", "select_all", show=False)]
+
+    def action_select_all(self) -> None:
+        self.selection = Selection(0, len(self.value))
+
+    def on_click(self, event: events.Click) -> None:
+        if event.button == 1 and self.selection.is_empty:
+            self.action_select_all()
+
+    def show_value(self, value: str) -> None:
+        if self.value != value:
+            self.value = value
+            if self.has_focus:
+                self.action_select_all()
+
+
 class _ParameterRow(Vertical):
     class Apply(Message):
         def __init__(self, row: _ParameterRow, value: object):
@@ -133,8 +153,9 @@ class _ParameterRow(Vertical):
         self.token = token
         self.parameter = parameter
         self._value = parameter["value"]
+        self._requested = parameter.get("requested")
         self._label = Label(markup=False)
-        self._entry = self._slider = self._choices = self._switch = self._reset = None
+        self._entry = self._slider = self._choices = self._switch = self._set = None
         self._switch_label: Label | None = None
         kind, choices = parameter["kind"], parameter["choices"]
         if kind == "bool":
@@ -143,16 +164,19 @@ class _ParameterRow(Vertical):
         elif choices:
             self._choices = _ChoiceStrip(choices, self._submit)
         else:
-            self._entry = Input(placeholder="Exact value", classes="parameter-entry")
-            self._reset = Button("Reset", classes="parameter-reset", tooltip="Discard an unsubmitted value")
+            self._entry = _ExactValueInput(placeholder="Exact value", classes="parameter-entry")
+            self._set = Button("Set", classes="parameter-set", variant="primary", tooltip="Write the exact value")
             if parameter["bounds"]:
-                self._slider = _Slider(self._adjust, self._seek, self._submit)
-        self._set_widgets(self._value)
+                self._slider = _Slider(self._adjust, self._seek)
+        self.revert()
         self._update_label()
 
     @property
-    def applied_value(self) -> object:
-        return self._value
+    def control_value(self) -> object:
+        return self._value if self._requested is None else self._requested
+
+    def revert(self) -> None:
+        self._set_widgets(self.control_value)
 
     @property
     def first_control(self):
@@ -165,7 +189,7 @@ class _ParameterRow(Vertical):
         yield self._label
         if self._slider is not None:
             yield self._slider
-        controls = (self._switch, self._switch_label, self._choices, self._entry, self._reset)
+        controls = (self._switch, self._switch_label, self._choices, self._entry, self._set)
         yield Horizontal(*(widget for widget in controls if widget is not None), classes="parameter-controls")
 
     def _update_label(self) -> None:
@@ -175,6 +199,8 @@ class _ParameterRow(Vertical):
         if self._slider is not None:
             low, high = self.parameter["bounds"]
             current += f"  [{low:g}…{high:g}]"
+        if self._requested is not None:
+            current += f"  ·  Pending: {_display(self._requested, self.parameter['units'])}"
         self._label.update(f"{terminal_literal(caption)}  ·  Current: {current}")
 
     def _set_widgets(self, value: Any) -> None:
@@ -188,8 +214,8 @@ class _ParameterRow(Vertical):
             self._choices.select(choices.index(value) if value in choices else None)
         else:
             assert self._entry is not None
-            self._entry.value = self._entry_text(value)
-            self._update_entry()
+            self._entry.show_value(self._entry_text(value))
+            self._update_slider()
 
     @staticmethod
     def _entry_text(value: object) -> str:
@@ -226,20 +252,17 @@ class _ParameterRow(Vertical):
         except ValueError:
             return value is None and (self._entry is None or not self._entry.value)
 
-    def sync_value(self, value: object, *, reset: bool, preserve: bool = False) -> None:
-        if not reset and value == self._value:
+    def sync_value(self, value: object, *, requested: object, reset: bool, preserve: bool) -> None:
+        if not reset and value == self._value and requested == self._requested:
             return
-        replace_draft = not preserve and (reset or self.matches_draft(self._value))
+        replace_draft = not preserve and (reset or self.matches_draft(self.control_value))
         self._value = value
+        self._requested = requested
         if replace_draft:
-            self._set_widgets(value)
-        elif self._entry is not None:
-            self._update_entry()
+            self.revert()
         self._update_label()
 
-    def _update_entry(self) -> None:
-        assert self._entry is not None and self._reset is not None
-        self._reset.visible = self._entry.value != self._entry_text(self._value)
+    def _update_slider(self) -> None:
         if self._slider is None:
             return
         low, high = self.parameter["bounds"]
@@ -252,22 +275,22 @@ class _ParameterRow(Vertical):
         low, high = self.parameter["bounds"]
         value = self._number()
         step = 1 if self.parameter["kind"] == "int" else (high - low) / self._slider.span
-        self._set_number((low if value is None else value) + step * direction)
-        self._submit()
+        self._submit_number((low if value is None else value) + step * direction)
 
     def _seek(self, position: float) -> None:
         low, high = self.parameter["bounds"]
-        self._set_number(low + position * (high - low))
+        self._submit_number(low + position * (high - low))
 
-    def _set_number(self, value: float) -> None:
+    def _submit_number(self, value: float) -> None:
         assert self._entry is not None
         low, high = self.parameter["bounds"]
         if self.parameter["kind"] == "int":
             value = round(value)
         self._entry.value = f"{max(low, min(high, value)):.12g}"
+        self._submit()
 
     def on_input_changed(self, event: Input.Changed) -> None:
-        self._update_entry()
+        self._update_slider()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self._submit()
@@ -278,10 +301,8 @@ class _ParameterRow(Vertical):
         self._submit()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button is self._reset:
-            assert self._entry is not None
-            self._set_widgets(self._value)
-            self._entry.focus()
+        if event.button is self._set:
+            self._submit()
 
     def _submit(self) -> None:
         try:
@@ -302,7 +323,7 @@ def _same_layout(old, new) -> bool:
         left, right = before["parameters"], after["parameters"]
         if len(left) != len(right):
             return False
-        if any(p[key] != q[key] for p, q in zip(left, right) for key in p if key != "value"):
+        if any(p[key] != q[key] for p, q in zip(left, right) for key in p if key not in ("value", "requested")):
             return False
     return True
 
@@ -331,7 +352,7 @@ class ParameterPanel(Screen[None]):
     ParameterPanel .parameter-switch:focus { background: $boost; }
     ParameterPanel .parameter-switch-label { margin-left: 1; }
     ParameterPanel .parameter-choices { width: 1fr; height: auto; scrollbar-size-horizontal: 1; }
-    ParameterPanel .parameter-choice, ParameterPanel .parameter-reset {
+    ParameterPanel .parameter-choice, ParameterPanel .parameter-set {
         height: 1;
         border-top: none !important;
         border-bottom: none !important;
@@ -345,11 +366,11 @@ class ParameterPanel(Screen[None]):
     }
     ParameterPanel .parameter-choice:hover { background: #5D7189; }
     ParameterPanel .parameter-choice.-selected { background: $primary; color: $text; text-style: bold; }
-    ParameterPanel .parameter-reset {
+    ParameterPanel .parameter-set {
         min-width: 7;
         margin-left: 1;
     }
-    ParameterPanel .parameter-choice:focus, ParameterPanel .parameter-reset:focus { text-style: bold reverse; }
+    ParameterPanel .parameter-choice:focus, ParameterPanel .parameter-set:focus { text-style: bold reverse; }
     ParameterPanel #parameter-status { height: auto; }
     """
 
@@ -440,7 +461,7 @@ class ParameterPanel(Screen[None]):
             if self._applying is not None:
                 row, _ = self._applying
                 if self._show_applied_value(row):
-                    row.sync_value(row.applied_value, reset=True)
+                    row.revert()
             self._status.update(Text(reply.error, style="red"))
             return
         previous = self._state
@@ -468,7 +489,8 @@ class ParameterPanel(Screen[None]):
             for group in groups:
                 for parameter in group["parameters"]:
                     row = self._rows[group["fx"], parameter["name"]]
-                    row.sync_value(parameter["value"], reset=self._show_applied_value(row),
+                    row.sync_value(parameter["value"], requested=parameter.get("requested"),
+                                   reset=self._show_applied_value(row),
                                    preserve=row in self._queued_edits)
         else:
             await self._replace_controls(groups, name is None)
@@ -503,17 +525,18 @@ class ParameterPanel(Screen[None]):
         if (state is None or state["track"] != self._selected() or self._controls.disabled
                 or self._rows.get(event.row.key) is not event.row or self._busy == "read"):
             return
-        slot, name = event.row.key
-        request = {"track": state["track"], "fx": slot, "generation": state["generation"],
-                   "token": event.row.token, "name": name, "value": event.value}
         pending = self._queued_edits.get(event.row)
         if pending is None and self._applying is not None and self._applying[0] is event.row:
             pending = self._applying[1]
-        if event.value == (event.row.applied_value if pending is None else pending["value"]):
+        if event.value == (event.row.control_value if pending is None else pending["value"]):
             return
+        slot, name = event.row.key
+        request = {"track": state["track"], "fx": slot, "generation": state["generation"],
+                   "token": event.row.token, "name": name, "value": event.value}
         if self._busy is not None:
             self._queued_edits[event.row] = request
-            self._status.update("Applying parameter…")
+            if self._busy == "refresh" and pending is None:
+                self._status.update("Applying parameter…")
         else:
             self._send_edit(event.row, request)
 

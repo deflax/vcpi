@@ -18,7 +18,7 @@ _WRITE = _VIEW | {"fx", "generation", "token", "name", "value"}
 _GROUPS = {"controls", "settings"}
 
 
-def _controls(plugin: "PluginSnapshot", deck: bool) -> list[dict[str, object]]:
+def _controls(plugin: "PluginSnapshot", deck: dict | None) -> list[dict[str, object]]:
     controls = []
     for name, parameter in plugin.parameters.items():
         if plugin.parameter_group(name) not in _GROUPS:
@@ -26,7 +26,13 @@ def _controls(plugin: "PluginSnapshot", deck: bool) -> list[dict[str, object]]:
         value = plugin.values.get(name)
         kind = parameter.kind
         choices = parameter.valid_values if kind == "enum" else ()
-        if deck and name == "loop_bars":
+        requested = None
+        if deck is not None and deck.get("loading"):
+            if name == "seek":
+                requested = deck.get("requested_seek")
+            elif name == "index" and deck.get("requested_index") != value:
+                requested = deck.get("requested_index")
+        if deck is not None and name == "loop_bars":
             value = next((label for label, bars in DECK_LOOP_BARS_BY_LABEL.items() if bars == value), value)
             choices = tuple(DECK_LOOP_BARS_BY_LABEL)
         if choices:
@@ -35,8 +41,11 @@ def _controls(plugin: "PluginSnapshot", deck: bool) -> list[dict[str, object]]:
         if kind not in ("float", "int") or len(bounds) != 2 or not all(
                 type(bound) in (int, float) and isfinite(bound) for bound in bounds) or bounds[0] >= bounds[1]:
             bounds = ()
-        controls.append({"name": name, "label": parameter.label or name, "kind": kind,
-                         "units": parameter.units, "value": value, "choices": choices, "bounds": bounds})
+        control = {"name": name, "label": parameter.label or name, "kind": kind,
+                   "units": parameter.units, "value": value, "choices": choices, "bounds": bounds}
+        if requested is not None:
+            control["requested"] = requested
+        controls.append(control)
     return controls
 
 
@@ -51,7 +60,7 @@ def _snapshot(engine, index: int) -> dict[str, object]:
                     groups.append({
                         "fx": slot, "token": plugin.token,
                         "label": "Source" if slot == 0 else f"FX {slot} · {plugin.display_label or plugin.name}",
-                        "parameters": _controls(plugin, slot == 0 and is_deck_track(track)),
+                        "parameters": _controls(plugin, track.deck if slot == 0 and is_deck_track(track) else None),
                     })
         return {"track": index + 1, "tracks": [item.name if item is not None else None for item in tracks],
                 "generation": track.generation if track is not None else None, "groups": groups}
@@ -85,6 +94,7 @@ def parameter_panel_request(host: "VcpiCore", payload: str) -> dict[str, object]
         if not isinstance(name, str) or name not in plugin.parameters or plugin.parameter_group(name) not in _GROUPS:
             raise ValueError("That parameter is not editable in this panel")
         kind = plugin.parameters[name].kind
+        before = plugin.values.get(name)
         deck = slot == 0 and is_deck_track(current)
         if deck and name == "loop_bars" and isinstance(value, str):
             if value not in DECK_LOOP_BARS_BY_LABEL:
@@ -97,7 +107,10 @@ def parameter_panel_request(host: "VcpiCore", payload: str) -> dict[str, object]
         elif kind == "enum" and not isinstance(value, str):
             raise ValueError("choose a listed value")
 
-    engine.set_parameter(index, name, value, fx_index=slot - 1 if slot else None)
+    actual = engine.set_parameter(index, name, value, fx_index=slot - 1 if slot else None)
     result = _snapshot(engine, index)
-    result["message"] = "Deck selection requested." if deck and name == "index" else "Parameter updated."
+    if deck and name in ("index", "seek"):
+        result["message"] = "Deck selection requested." if name == "index" else "Deck seek requested."
+    else:
+        result["message"] = "Parameter unchanged." if before == actual else "Parameter updated."
     return result

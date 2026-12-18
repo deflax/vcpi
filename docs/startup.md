@@ -77,11 +77,13 @@ Use **Tab** to move between controls and **R** from the track list to reload.
 
 Flip switches **On** or **Off** by clicking or pressing **Space** or **Enter**.
 Choose an option from the horizontal strip by clicking it or pressing **←/→**.
-Switches and choices apply immediately. Sliders apply on **←/→** or when you
-release the mouse after clicking or dragging. In an exact-value field, press
-**Enter** to apply or use **Reset** to discard what you typed and show the
-current value. Controller and CLI changes update the displayed values without
-replacing unsubmitted edits.
+Switches and choices apply immediately. Sliders update the exact-value field and
+apply as you drag or press **←/→**. To enter a value manually, click or tab
+into the field and type over the selected value, then click **Set** or press
+**Enter**. Use **Ctrl+A** to select the whole value again. Controller and CLI
+changes update the displayed values without replacing unsubmitted edits.
+Deck seeks and song selections show a **Pending** value until playback
+commits the change.
 
 ## Web display
 
