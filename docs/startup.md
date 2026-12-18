@@ -66,15 +66,20 @@ for a plain prompt or piped input.
 
 ### Audio Setup
 
-Press **F2** or select **Audio Setup** in the footer. Choose **Master** for
-speakers or **Cue** for headphones, then choose a detected output and its
-left and right channels. Channel numbers are 1-based on each device and must
-be different. Devices with ambiguous names or fewer than two outputs are
-listed but can't be selected.
+Press **F2** or select **Audio Setup** in the footer. Use **↑/↓** to choose
+**Master** (speakers), **Cue** (headphones), or **Track 1–16** (direct output),
+then press **Enter** to open its hardware settings.
 
-Use **Tab** to move between controls and **Apply** to change the selected bus.
-Choose **Off** and apply to disconnect it. **Reload** rescans devices and
-reloads the configured route; **Esc** closes without applying pending edits.
+The hardware page shows the devices and both channel lists without dropdowns.
+Use **↑/↓** to choose within a list and **←/→** to move between controls.
+**Enter** advances from a list or activates a button. Channel numbers are
+1-based on each device and must differ. Devices with ambiguous names or fewer
+than two outputs are listed but can't be selected.
+
+Nothing changes until you activate **Apply**. Choose **Off** to disconnect
+the route, or **Reload** to rescan devices and reload the configured route.
+**Esc** goes back without applying pending edits; from the output list it
+closes Audio Setup.
 
 ## Web display
 

@@ -200,9 +200,8 @@ class MixerApp(App):
             return
         self.push_screen(AudioSetup(self._request_audio_setup))
 
-    def _request_audio_setup(self, data: dict[str, object] | None) -> bool:
-        payload = "" if data is None else " " + json.dumps(data)
-        return self._queue("audio_setup", AUDIO_SETUP_REQUEST + payload)
+    def _request_audio_setup(self, data: dict[str, object]) -> bool:
+        return self._queue("audio_setup", AUDIO_SETUP_REQUEST + " " + json.dumps(data))
 
     def action_cycle_focus(self) -> None:
         if isinstance(self.screen, AudioSetup):

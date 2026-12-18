@@ -1,4 +1,4 @@
-"""Keyboard-driven Master and Cue output setup for the terminal dashboard."""
+"""Keyboard-driven output setup for the terminal dashboard."""
 
 from __future__ import annotations
 
@@ -11,13 +11,25 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Label, Select, Static
+from textual.widgets import Button, Label, OptionList, Static
 
+from vcpi.models import NUM_TRACKS
 from vcpi.presentation.terminal_text import terminal_literal
 
 
+_TARGETS = (
+    ("master", "Master · speakers"),
+    ("cue", "Cue · headphones"),
+    *((number, f"Track {number:02} · direct output") for number in range(1, NUM_TRACKS + 1)),
+)
+
+
 class AudioSetup(ModalScreen[None]):
-    BINDINGS = [Binding("escape", "cancel", "Close", show=False)]
+    BINDINGS = [
+        Binding("escape", "cancel", "Back", show=False),
+        Binding("left", "move_field(-1)", show=False),
+        Binding("right", "move_field(1)", show=False),
+    ]
     DEFAULT_CSS = """
     AudioSetup { align: center middle; background: $background 65%; }
     AudioSetup #audio-form {
@@ -29,26 +41,32 @@ class AudioSetup(ModalScreen[None]):
         border: round $primary;
         padding: 0 1;
     }
+    AudioSetup #audio-picker, AudioSetup #audio-hardware { height: auto; }
+    AudioSetup #audio-targets { height: auto; max-height: 60vh; }
     AudioSetup #audio-current, AudioSetup #audio-note, AudioSetup #audio-status,
     AudioSetup #audio-validation { height: auto; }
-    AudioSetup #audio-channels { height: auto; }
-    AudioSetup #audio-channels Vertical { height: auto; width: 1fr; }
+    AudioSetup #audio-fields { height: auto; }
+    AudioSetup #audio-fields Vertical { height: auto; width: 15; }
+    AudioSetup #audio-fields #audio-device-column { width: 1fr; }
+    AudioSetup #audio-fields OptionList { height: auto; max-height: 40vh; }
     AudioSetup #audio-buttons { height: auto; }
     AudioSetup #audio-buttons Button { margin-right: 1; }
     """
 
-    def __init__(self, request: Callable[[dict[str, object] | None], bool]):
+    def __init__(self, request: Callable[[dict[str, object]], bool]):
         super().__init__()
         self._request = request
         self._devices: dict[str, dict[str, Any]] = {}
-        self._routes: dict[str, Any] | None = None
-        self._editing: tuple[str, str | None] | None = None
+        self._selectors: list[str] = []
+        self._target: str | int | None = None
+        self._ready = False
+        self._selected_endpoint: str | None = None
         self._busy: str | None = None
-        self._target = Select((("Master · speakers", "master"), ("Cue · headphones", "cue")),
-                              value="master", allow_blank=False, id="audio-target", disabled=True)
-        self._endpoint = Select([], prompt="Choose an output", id="audio-endpoint", disabled=True)
-        self._left = Select([], prompt="Left channel", id="audio-left", disabled=True)
-        self._right = Select([], prompt="Right channel", id="audio-right", disabled=True)
+        self._targets = OptionList(*(title for _, title in _TARGETS), id="audio-targets")
+        self._title = Label("Audio Setup · Choose an output", id="audio-title")
+        self._endpoint = OptionList(id="audio-endpoint", disabled=True)
+        self._left = OptionList(id="audio-left", disabled=True)
+        self._right = OptionList(id="audio-right", disabled=True)
         self._current = Static(id="audio-current", markup=False)
         self._notes = Static(id="audio-note", markup=False)
         self._status = Static(id="audio-status", markup=False)
@@ -59,21 +77,25 @@ class AudioSetup(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="audio-form"):
-            yield Label("Audio Setup", id="audio-title")
-            yield Label("Output bus")
-            yield self._target
-            yield self._current
-            yield Label("Device")
-            yield self._endpoint
-            with Horizontal(id="audio-channels"):
-                with Vertical():
-                    yield Label("Left channel")
-                    yield self._left
-                with Vertical():
-                    yield Label("Right channel")
-                    yield self._right
-            yield self._notes
-            yield self._validation
+            yield self._title
+            with Vertical(id="audio-picker"):
+                yield Label("↑/↓ Select · Enter Configure")
+                yield self._targets
+            with Vertical(id="audio-hardware"):
+                yield self._current
+                yield Label("↑/↓ Choose · ←/→ Move · Enter Next or Apply")
+                with Horizontal(id="audio-fields"):
+                    with Vertical(id="audio-device-column"):
+                        yield Label("Device")
+                        yield self._endpoint
+                    with Vertical():
+                        yield Label("Left channel")
+                        yield self._left
+                    with Vertical():
+                        yield Label("Right channel")
+                        yield self._right
+                yield self._notes
+                yield self._validation
             yield self._status
             with Horizontal(id="audio-buttons"):
                 yield self._apply
@@ -81,20 +103,60 @@ class AudioSetup(ModalScreen[None]):
                 yield self._close
 
     def on_mount(self) -> None:
-        self._send(None)
+        self._show_step()
+        self._targets.focus()
 
-    def _send(self, data: dict[str, object] | None) -> None:
+    def _show_step(self) -> None:
+        editing = self._target is not None
+        self.query_one("#audio-picker", Vertical).display = not editing
+        self.query_one("#audio-hardware", Vertical).display = editing
+        self._apply.display = self._reload.display = editing
+        self._close.label = "Back" if editing else "Close"
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if event.option_list is not self._targets:
+            self.action_move_field(1)
+            return
         if self._busy is not None:
             return
-        if not self._request(data):
+        self._target, title = _TARGETS[event.option_index]
+        self._ready = False
+        self._current.update("")
+        self._notes.update("")
+        self._endpoint.clear_options()
+        self._load_channels(None)
+        self._title.update(f"Audio Setup · {title}")
+        self._show_step()
+        self._close.focus()
+        self._send()
+
+    def action_move_field(self, step: int) -> None:
+        if self._target is None:
+            return
+        fields = (self._endpoint, self._left, self._right, self._apply, self._reload, self._close)
+        focused = self.focused
+        if focused in fields:
+            start = fields.index(focused) + step
+            for index in range(start, len(fields) if step > 0 else -1, step):
+                if not fields[index].disabled:
+                    fields[index].focus()
+                    break
+
+    def _send(self, settings: dict[str, object] | None = None) -> None:
+        if self._busy is not None or self._target is None:
+            return
+        if not self._request({"target": self._target, **(settings or {})}):
             self._status.update("Daemon unavailable or busy. Try again when it is ready.")
             return
-        self._busy = "scan" if data is None else "apply"
-        self._status.update("Scanning audio outputs…" if data is None else "Applying output route…")
+        self._busy = "scan" if settings is None else "apply"
+        self._status.update("Scanning audio outputs…" if settings is None else "Applying output route…")
         self._update_controls()
 
     def receive(self, lines: list[str]) -> None:
         action, self._busy = self._busy, None
+        if self._target is None:
+            self._status.update("")
+            return
         try:
             response = json.loads("\n".join(lines))
         except ValueError:
@@ -103,29 +165,29 @@ class AudioSetup(ModalScreen[None]):
             self._update_controls()
             (self._apply if action == "apply" else self._reload).focus()
             return
-        self._routes = response["routes"]
         if action == "scan":
             self._load_devices(response["devices"])
             self._status.update("Changes take effect only when you choose Apply.")
         else:
-            target = str(self._target.value).capitalize()
-            self._status.update(Text(f"{target} output updated.", style="green"))
-        self._load_target()
+            self._status.update(Text("Output route updated.", style="green"))
+        self._ready = True
+        self._load_route(response["route"])
         if action == "scan":
-            self._target.focus()
+            self._endpoint.focus()
         else:
             self._apply.focus()
 
     def disconnected(self) -> None:
         self._busy = None
-        self._routes = None
+        self._ready = False
         self._current.update("")
         self._status.update(Text("Daemon disconnected. Reload the devices after it reconnects.", style="red"))
         self._update_controls()
 
     def _load_devices(self, devices: list[dict[str, Any]]) -> None:
         self._devices.clear()
-        options: list[tuple[str | Text, str]] = [("Off · disconnect this output", "")]
+        self._selectors = [""]
+        options = [Text("Off · disconnect this output")]
         unavailable = []
         for device in devices:
             selector = device["selector"]
@@ -136,17 +198,15 @@ class AudioSetup(ModalScreen[None]):
                 unavailable.append(f"{label} ({reason})")
             else:
                 self._devices[selector] = device
-                options.append((Text(f"{label} · {channels} channels"), selector))
-        self._endpoint.set_options(options)
+                self._selectors.append(selector)
+                options.append(Text(f"{label} · {channels} channels"))
+        self._endpoint.clear_options().add_options(options)
         notes = [] if self._devices else ["No selectable stereo outputs found."]
         if unavailable:
             notes.append("Unavailable: " + "; ".join(unavailable))
         self._notes.update("\n".join(notes))
 
-    def _load_target(self) -> None:
-        assert self._routes is not None
-        target = self._target.value
-        route = self._routes[target]
+    def _load_route(self, route: dict[str, Any] | None) -> None:
         selector: str | None = ""
         pair = None
         if route is None:
@@ -162,50 +222,46 @@ class AudioSetup(ModalScreen[None]):
             label = route["name"] + (f" · {api}" if api else "")
             detail = f"Configured: {label} · L {left} / R {right}"
             self._current.update(terminal_literal(detail) + (" (unavailable)" if selector is None else ""))
-        if selector is None:
-            self._endpoint.clear()
-        else:
-            self._endpoint.value = selector
-        self._editing = target, selector
+        self._endpoint.highlighted = None if selector is None else self._selectors.index(selector)
+        self._selected_endpoint = selector
         self._load_channels(selector, pair)
 
     def _load_channels(self, selector: str | None, pair: tuple[int, int] | None = None) -> None:
+        self._left.clear_options()
+        self._right.clear_options()
         if selector:
-            options = [(str(n), n) for n in range(1, self._devices[selector]["channels"] + 1)]
-            self._left.set_options(options)
-            self._right.set_options(options)
-            self._left.value, self._right.value = pair or (1, 2)
-        else:
-            self._left.set_options([])
-            self._right.set_options([])
+            options = [str(n) for n in range(1, self._devices[selector]["channels"] + 1)]
+            self._left.add_options(options)
+            self._right.add_options(options)
+            left, right = pair or (1, 2)
+            self._left.highlighted, self._right.highlighted = left - 1, right - 1
         self._update_controls()
 
     def _valid(self) -> bool:
-        return (not self._endpoint.is_blank() and (self._endpoint.value == "" or
-                (not self._left.is_blank() and not self._right.is_blank()
-                 and self._left.value != self._right.value)))
+        return self._selected_endpoint == "" or (
+            self._selected_endpoint is not None
+            and self._left.highlighted is not None
+            and self._right.highlighted is not None
+            and self._left.highlighted != self._right.highlighted
+        )
 
     def _update_controls(self) -> None:
-        editable = self._routes is not None and self._busy is None
-        self._target.disabled = self._endpoint.disabled = not editable
-        self._left.disabled = self._right.disabled = not editable or self._endpoint.value not in self._devices
+        editable = self._ready and self._busy is None
+        self._endpoint.disabled = not editable
+        self._left.disabled = self._right.disabled = not editable or not self._selected_endpoint
         self._apply.disabled = not editable or not self._valid()
         self._reload.disabled = self._busy is not None
         self._close.disabled = self._busy == "apply"
-        duplicate = editable and not self._left.disabled and self._left.value == self._right.value
+        duplicate = editable and not self._left.disabled and self._left.highlighted == self._right.highlighted
         self._validation.update("Choose two distinct channels." if duplicate else "")
 
-    def on_select_changed(self, event: Select.Changed) -> None:
-        if self._busy is not None or self._editing is None or self._routes is None:
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        if not self._ready or self._busy is not None or event.option_list is self._targets:
             return
-        target, selector = self._editing
-        if self._target.value != target:
-            self._status.update("Changes take effect only when you choose Apply.")
-            self._load_target()
-            return
-        selected = None if self._endpoint.is_blank() else self._endpoint.value
-        if selected != selector:
-            self._editing = target, selected
+        index = self._endpoint.highlighted
+        selected = self._selectors[index] if index is not None else None
+        if selected != self._selected_endpoint:
+            self._selected_endpoint = selected
             self._load_channels(selected)
             self._status.update("Changes take effect only when you choose Apply.")
         self._update_controls()
@@ -214,12 +270,25 @@ class AudioSetup(ModalScreen[None]):
         if event.button is self._close:
             self.action_cancel()
         elif event.button is self._reload:
-            self._send(None)
+            self._send()
         elif event.button is self._apply and self._valid():
-            selector = self._endpoint.value or None
-            self._send({"target": self._target.value, "selector": selector,
-                        "channels": [self._left.value, self._right.value] if selector else None})
+            selector = self._selected_endpoint or None
+            channels = None
+            if selector is not None:
+                left, right = self._left.highlighted, self._right.highlighted
+                assert left is not None and right is not None
+                channels = [left + 1, right + 1]
+            self._send({"selector": selector, "channels": channels})
 
     def action_cancel(self) -> None:
-        if self._busy != "apply":
+        if self._busy == "apply":
+            return
+        if self._target is None:
             self.dismiss()
+            return
+        self._target = None
+        self._ready = False
+        self._title.update("Audio Setup · Choose an output")
+        self._status.update("")
+        self._show_step()
+        self._targets.focus()

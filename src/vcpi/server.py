@@ -439,8 +439,8 @@ class VcpiServer:
             return self._benchmark_request(line, client_id)
         if line == "\x02performance":
             return json.dumps(terminal_snapshot(self.host), separators=(",", ":")) + "\n", False
-        if line == AUDIO_SETUP_REQUEST or line.startswith(AUDIO_SETUP_REQUEST + " "):
-            payload = line.removeprefix(AUDIO_SETUP_REQUEST).strip()
+        if line.startswith(AUDIO_SETUP_REQUEST + " "):
+            payload = line[len(AUDIO_SETUP_REQUEST) + 1:]
             return json.dumps(audio_setup_request(self.host, payload), separators=(",", ":")) + "\n", False
         buf = io.StringIO()
 
