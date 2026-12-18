@@ -218,7 +218,8 @@ class OutputRouting:
                 self.direct_preferences[index] = direct[index]
             self.direct_errors.pop(index, None)
 
-    def _input_capability(self, index):
+    def input_blocker(self, index: int) -> str | None:
+        """Explain why a track cannot take live audio input, if applicable."""
         track = self.engine.tracks[index]
         if track is None:
             return "waiting for a VCV, Pd or loop source"
@@ -234,7 +235,7 @@ class OutputRouting:
         return self.input_preferences.get(self._track_index(index))
 
     def input_status(self, index, *, running):
-        blocked = self._input_capability(index)
+        blocked = self.input_blocker(index)
         if blocked:
             return blocked
         route = self.input_routes.get(index)
@@ -265,7 +266,7 @@ class OutputRouting:
         with self.transaction:
             route = None if endpoint is None else resolve_input(self.devices("input"), endpoint, channels)
             desired = dict(self.input_routes)
-            if route is not None and self._input_capability(index) is None:
+            if route is not None and self.input_blocker(index) is None:
                 desired[index] = route
             else:
                 desired.pop(index, None)
@@ -348,7 +349,7 @@ class OutputRouting:
             self.master_preference != self.master_route
             or cue.preferred_route != cue.route
             or self.direct_preferences != self.direct_routes
-            or any(self.input_routes.get(index) != (route if self._input_capability(index) is None else None)
+            or any(self.input_routes.get(index) != (route if self.input_blocker(index) is None else None)
                    for index, route in self.input_preferences.items())
             or any(sink.error for sink in self._secondary.values())
             or (self._primary is not None and not self.engine.running)
@@ -673,7 +674,7 @@ class OutputRouting:
                 self.direct_errors[index] = str(exc)
                 errors.append(f"track {index + 1} output: {exc}")
         desired = {index: route for index, route in self.input_routes.items()
-                   if index in self.input_preferences and self._input_capability(index) is None}
+                   if index in self.input_preferences and self.input_blocker(index) is None}
         if desired != self.input_routes:
             try:
                 self._set_outputs(self.master_route, cue.route, armed=cue.armed, capture=desired)
@@ -683,7 +684,7 @@ class OutputRouting:
             saved_inputs = tuple(self.input_preferences.values())
             input_catalog = self.devices("input")
             for index, preference in self.input_preferences.copy().items():
-                if self._input_capability(index) is not None or self.input_routes.get(index) == preference:
+                if self.input_blocker(index) is not None or self.input_routes.get(index) == preference:
                     continue
                 signature = None
                 try:

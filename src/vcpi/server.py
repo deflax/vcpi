@@ -53,7 +53,6 @@ from vcpi.commands.audio_setup import AUDIO_SETUP_REQUEST, audio_setup_request
 from vcpi.commands.cli import Confirmation, HostCLI
 from vcpi.commands.completion import complete_line
 from vcpi.paths import DEFAULT_SOCK_PATH, socket_directory_owner
-from vcpi.presentation.screen_terminal import terminal_snapshot
 from vcpi.presentation.signal_flow import build_audio_snapshot, build_flow_snapshot
 
 if TYPE_CHECKING:
@@ -437,8 +436,6 @@ class VcpiServer:
         """
         if line.startswith("\x03"):
             return self._benchmark_request(line, client_id)
-        if line == "\x02performance":
-            return json.dumps(terminal_snapshot(self.host), separators=(",", ":")) + "\n", False
         if line.startswith(AUDIO_SETUP_REQUEST + " "):
             payload = line[len(AUDIO_SETUP_REQUEST) + 1:]
             return json.dumps(audio_setup_request(self.host, payload), separators=(",", ":")) + "\n", False

@@ -1,46 +1,46 @@
-"""Keyboard-driven output setup for the terminal dashboard."""
+"""Keyboard-driven audio routing panels for the terminal shell."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import signal
 from collections.abc import Callable
 from typing import Any
 
 from rich.text import Text
-from textual.app import ComposeResult
+from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
+from textual.screen import Screen
 from textual.widgets import Button, Label, OptionList, Static
 
-from vcpi.models import NUM_TRACKS
 from vcpi.presentation.terminal_text import terminal_literal
 
 
-_TARGETS = (
-    ("master", "Master · speakers"),
-    ("cue", "Cue · headphones"),
-    *((number, f"Track {number:02} · direct output") for number in range(1, NUM_TRACKS + 1)),
-)
+_PICKER_TITLE = "Audio Setup · Choose a route"
+_BUS_LABELS = {"master": "Master · speakers", "cue": "Cue · headphones"}
 
 
-class AudioSetup(ModalScreen[None]):
+def _route_label(direction: str, target: str | int) -> str:
+    if isinstance(target, str):
+        return _BUS_LABELS[target]
+    return f"Track {target:02} · {'audio input' if direction == 'input' else 'direct output'}"
+
+
+class AudioSetup(Screen[None]):
     BINDINGS = [
         Binding("escape", "cancel", "Back", show=False),
         Binding("left", "move_field(-1)", show=False),
         Binding("right", "move_field(1)", show=False),
     ]
     DEFAULT_CSS = """
-    AudioSetup { align: center middle; background: $background 65%; }
     AudioSetup #audio-form {
-        width: 76;
-        max-width: 100%;
-        height: auto;
-        max-height: 100%;
-        background: $surface;
-        border: round $primary;
-        padding: 0 1;
+        width: 1fr;
+        height: 1fr;
+        padding: 1 2;
     }
+    AudioSetup #audio-title { text-style: bold; color: $accent; }
     AudioSetup #audio-picker, AudioSetup #audio-hardware { height: auto; }
     AudioSetup #audio-targets { height: auto; max-height: 60vh; }
     AudioSetup #audio-current, AudioSetup #audio-note, AudioSetup #audio-status,
@@ -53,17 +53,18 @@ class AudioSetup(ModalScreen[None]):
     AudioSetup #audio-buttons Button { margin-right: 1; }
     """
 
-    def __init__(self, request: Callable[[dict[str, object]], bool]):
+    def __init__(self, request: Callable[[dict[str, object]], None]):
         super().__init__()
         self._request = request
         self._devices: dict[str, dict[str, Any]] = {}
         self._selectors: list[str] = []
-        self._target: str | int | None = None
+        self._target: tuple[str, str | int] | None = None
+        self._choices: list[tuple[str, str | int]] = []
         self._ready = False
         self._selected_endpoint: str | None = None
         self._busy: str | None = None
-        self._targets = OptionList(*(title for _, title in _TARGETS), id="audio-targets")
-        self._title = Label("Audio Setup · Choose an output", id="audio-title")
+        self._targets = OptionList(id="audio-targets")
+        self._title = Label(_PICKER_TITLE, id="audio-title")
         self._endpoint = OptionList(id="audio-endpoint", disabled=True)
         self._left = OptionList(id="audio-left", disabled=True)
         self._right = OptionList(id="audio-right", disabled=True)
@@ -104,7 +105,13 @@ class AudioSetup(ModalScreen[None]):
 
     def on_mount(self) -> None:
         self._show_step()
-        self._targets.focus()
+        self._refresh_targets()
+
+    def _refresh_targets(self) -> None:
+        self._busy = "targets"
+        self._targets.display = False
+        self._status.update("Reading available audio routes…")
+        self._request({})
 
     def _show_step(self) -> None:
         editing = self._target is not None
@@ -119,13 +126,13 @@ class AudioSetup(ModalScreen[None]):
             return
         if self._busy is not None:
             return
-        self._target, title = _TARGETS[event.option_index]
+        self._target = self._choices[event.option_index]
         self._ready = False
         self._current.update("")
         self._notes.update("")
         self._endpoint.clear_options()
         self._load_channels(None)
-        self._title.update(f"Audio Setup · {title}")
+        self._title.update(f"Audio Setup · {_route_label(*self._target)}")
         self._show_step()
         self._close.focus()
         self._send()
@@ -145,17 +152,17 @@ class AudioSetup(ModalScreen[None]):
     def _send(self, settings: dict[str, object] | None = None) -> None:
         if self._busy is not None or self._target is None:
             return
-        if not self._request({"target": self._target, **(settings or {})}):
-            self._status.update("Daemon unavailable or busy. Try again when it is ready.")
-            return
         self._busy = "scan" if settings is None else "apply"
-        self._status.update("Scanning audio outputs…" if settings is None else "Applying output route…")
+        direction, target = self._target
+        self._status.update(f"Scanning audio {direction}s…" if settings is None else f"Applying {direction} route…")
         self._update_controls()
+        self._request({"direction": direction, "target": target, **(settings or {})})
 
     def receive(self, lines: list[str]) -> None:
         action, self._busy = self._busy, None
-        if self._target is None:
-            self._status.update("")
+        if self._target is None and action != "targets":
+            # The user went back while discovery was in flight.
+            self._refresh_targets()
             return
         try:
             response = json.loads("\n".join(lines))
@@ -163,13 +170,31 @@ class AudioSetup(ModalScreen[None]):
             message = "\n".join(lines).strip()
             self._status.update(Text(terminal_literal(message) or "No response from the daemon.", style="red"))
             self._update_controls()
-            (self._apply if action == "apply" else self._reload).focus()
+            if action == "targets":
+                self._choices.clear()
+                self._targets.clear_options()
+                self._close.focus()
+            else:
+                (self._apply if action == "apply" else self._reload).focus()
+            return
+        if action == "targets":
+            choices = [(direction, target) for direction, target in response["targets"]]
+            if choices != self._choices:
+                highlighted = self._targets.highlighted
+                previous = self._choices[highlighted] if highlighted is not None else None
+                self._choices = choices
+                self._targets.clear_options().add_options(_route_label(*choice) for choice in choices)
+                self._targets.highlighted = choices.index(previous) if previous in choices else 0
+            self._targets.display = True
+            self._status.update("")
+            self._targets.focus()
             return
         if action == "scan":
             self._load_devices(response["devices"])
             self._status.update("Changes take effect only when you choose Apply.")
         else:
-            self._status.update(Text("Output route updated.", style="green"))
+            assert self._target is not None
+            self._status.update(Text(f"{self._target[0].capitalize()} route updated.", style="green"))
         self._ready = True
         self._load_route(response["route"])
         if action == "scan":
@@ -177,17 +202,10 @@ class AudioSetup(ModalScreen[None]):
         else:
             self._apply.focus()
 
-    def disconnected(self) -> None:
-        self._busy = None
-        self._ready = False
-        self._current.update("")
-        self._status.update(Text("Daemon disconnected. Reload the devices after it reconnects.", style="red"))
-        self._update_controls()
-
     def _load_devices(self, devices: list[dict[str, Any]]) -> None:
         self._devices.clear()
         self._selectors = [""]
-        options = [Text("Off · disconnect this output")]
+        options = [Text("Off · disconnect this route")]
         unavailable = []
         for device in devices:
             selector = device["selector"]
@@ -201,7 +219,8 @@ class AudioSetup(ModalScreen[None]):
                 self._selectors.append(selector)
                 options.append(Text(f"{label} · {channels} channels"))
         self._endpoint.clear_options().add_options(options)
-        notes = [] if self._devices else ["No selectable stereo outputs found."]
+        assert self._target is not None
+        notes = [] if self._devices else [f"No selectable stereo {self._target[0]}s found."]
         if unavailable:
             notes.append("Unavailable: " + "; ".join(unavailable))
         self._notes.update("\n".join(notes))
@@ -284,11 +303,64 @@ class AudioSetup(ModalScreen[None]):
         if self._busy == "apply":
             return
         if self._target is None:
-            self.dismiss()
+            self.app.exit()
             return
         self._target = None
         self._ready = False
-        self._title.update("Audio Setup · Choose an output")
-        self._status.update("")
+        self._title.update(_PICKER_TITLE)
         self._show_step()
-        self._targets.focus()
+        if self._busy is None:
+            self._refresh_targets()
+        else:
+            self._targets.display = False
+            self._close.focus()
+
+
+class _AudioSetupApp(App[None]):
+    ENABLE_COMMAND_PALETTE = False
+
+    def __init__(self, request: Callable[[dict[str, object]], list[str]]):
+        super().__init__()
+        self._request = request
+        self._panel = AudioSetup(self._send)
+        self.pending: asyncio.Task[None] | None = None
+        self.connection_error: OSError | None = None
+
+    def get_default_screen(self) -> Screen:
+        return self._panel
+
+    def _send(self, data: dict[str, object]) -> None:
+        self.pending = asyncio.create_task(self._exchange(data))
+
+    async def _exchange(self, data: dict[str, object]) -> None:
+        try:
+            lines = await asyncio.to_thread(self._request, data)
+        except OSError as exc:
+            self.connection_error = exc
+            self.exit()
+        else:
+            if self.is_running:
+                self._panel.receive(lines)
+
+
+async def run_audio_setup(request: Callable[[dict[str, object]], list[str]]) -> None:
+    """Run the full-screen panel while prompt-toolkit has released the terminal."""
+    app = _AudioSetupApp(request)
+    loop = asyncio.get_running_loop()
+    task_factory = loop.get_task_factory()
+    handlers = {sig: signal.getsignal(sig) for sig in (
+        signal.SIGWINCH, signal.SIGTSTP, signal.SIGCONT, signal.SIGTTIN, signal.SIGTTOU,
+    )}
+    try:
+        await app.run_async()
+    finally:
+        # Textual installs its own terminal handlers and task factory.
+        loop.set_task_factory(task_factory)
+        for sig, handler in handlers.items():
+            if handler is not None:
+                signal.signal(sig, handler)
+        # The panel borrows the REPL stream. Finish reading before the shell resumes.
+        if app.pending is not None:
+            await app.pending
+    if app.connection_error is not None:
+        raise app.connection_error

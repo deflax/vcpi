@@ -60,8 +60,8 @@ launches reopen the saved route. At the prompt, `help <command>` shows usage,
 `quit` disconnects the client, and `shutdown` saves the session and stops the
 daemon.
 
-For live dashboard pages with the command prompt still available, see the
-optional [terminal dashboard](docs/startup.md#terminal-dashboard).
+Press **F2** at `vcpi>` for [full-screen Audio Setup](docs/startup.md#audio-setup).
+Use `./vcpi --cli` if you want the prompt without setup panels.
 
 ## Documentation
 

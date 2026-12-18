@@ -1,11 +1,13 @@
 """Endpoint identity resolution must never substitute another device."""
 
+import json
 import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from vcpi.audio.routes import AudioRoute, directional_catalog, resolve_input, resolve_output
+from vcpi.commands.audio_setup import audio_setup_request
 from vcpi.host import VcpiCore
 from vcpi.models import InstrumentTrack, NUM_TRACKS
 
@@ -361,3 +363,23 @@ class RouteReplacementTests(unittest.TestCase):
                                          for request in self.engine.request.call_args_list])
         outputs.set_input(0, None)
         self.assertIsNone(outputs.loop_capture_path(0))
+
+    def test_setup_lists_only_loaded_outputs_and_eligible_inputs(self):
+        plugin = SimpleNamespace(input_channels=2)
+        self.engine.tracks[1] = InstrumentTrack("Synth", "", plugin, source_type="pd")
+        self.engine.tracks[2] = InstrumentTrack("Deck", "", None, source_type="deck")
+        self.engine.tracks[15] = InstrumentTrack("Loop", "", None, source_type="loop")
+
+        self.assertEqual(audio_setup_request(self.host, "{}")["targets"], [
+            ("output", "master"), ("output", "cue"), ("output", 2), ("input", 2),
+            ("output", 3), ("output", 16), ("input", 16),
+        ])
+
+        # A controller or another shell can replace a track while its form is open.
+        self.engine.tracks[1] = None
+        request = {"target": 2, "selector": "USB", "channels": [1, 2]}
+        for direction in ("input", "output"):
+            with self.subTest(direction=direction), self.assertRaisesRegex(ValueError, "Track 2 is empty"):
+                audio_setup_request(self.host, json.dumps({**request, "direction": direction}))
+        self.assertIsNone(self.host.outputs.input_preference(1))
+        self.assertIsNone(self.host.outputs.output_preference(1))

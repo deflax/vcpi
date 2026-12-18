@@ -9,9 +9,6 @@ description = "Headless audio host and command-line controller"
 requires-python = ">=3.10"
 dynamic = ["dependencies"]
 
-[project.optional-dependencies]
-tui = ["textual>=1.0"]
-
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["vcpi", "vcpi.*"]

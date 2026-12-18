@@ -24,14 +24,17 @@ from pathlib import Path
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.application import get_app
+from prompt_toolkit.application.run_in_terminal import in_terminal
 from prompt_toolkit.completion import Completer, Completion, CompleteEvent
 from prompt_toolkit.document import Document
 from prompt_toolkit.enums import DEFAULT_BUFFER
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import FileHistory
+from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.styles import Style
 from rich.console import Console
 
+from vcpi.commands.audio_setup import AUDIO_SETUP_REQUEST
 from vcpi.commands.hints import command_hint
 from vcpi.presentation.client_display import display_response
 from vcpi.presentation.flow_display import display_flow
@@ -51,14 +54,52 @@ _PROMPT = FormattedText([
 ] + [("", "> ")])
 
 
-def _prompt_hint() -> str:
+def _prompt_hint(*, panels: bool = False) -> str:
     buffer = get_app().current_buffer
     if buffer.name != DEFAULT_BUFFER or buffer.complete_state is not None:
         return ""
+    if panels and not buffer.text:
+        return "F2 Audio Setup"
     return command_hint(buffer.document.text_before_cursor)
 
 
-def connect(sock_path: str | Path | None = None):
+def _panel_bindings(rfile, wfile) -> KeyBindings:
+    bindings = KeyBindings()
+    panel_running = False
+
+    def request(data: dict[str, object]) -> list[str]:
+        wfile.write(AUDIO_SETUP_REQUEST + " " + json.dumps(data) + "\n")
+        wfile.flush()
+        lines = _read_response_lines(rfile)
+        if lines is None:
+            raise ConnectionError("daemon closed the connection before completing its response")
+        return lines
+
+    @bindings.add("f2")
+    def open_audio_setup(event) -> None:
+        nonlocal panel_running
+        if panel_running:
+            return
+        panel_running = True
+        from vcpi.tui_audio_setup import run_audio_setup
+
+        async def open_panel() -> None:
+            nonlocal panel_running
+            try:
+                # Let Textual own the terminal without accepting the input buffer.
+                async with in_terminal():
+                    await run_audio_setup(request)
+            except OSError as exc:
+                event.app.exit(exception=exc)
+            finally:
+                panel_running = False
+
+        event.app.create_background_task(open_panel())
+
+    return bindings
+
+
+def connect(sock_path: str | Path | None = None, *, panels: bool = True):
     """Connect to the vcpi server and run an interactive REPL."""
     path = Path(sock_path) if sock_path else DEFAULT_SOCK_PATH
 
@@ -96,7 +137,8 @@ def connect(sock_path: str | Path | None = None):
                 completer=CommandCompleter(rfile, wfile),
                 history=FileHistory(history_path),
                 complete_while_typing=False,
-                bottom_toolbar=_prompt_hint,
+                key_bindings=_panel_bindings(rfile, wfile) if panels else None,
+                bottom_toolbar=lambda: _prompt_hint(panels=panels),
                 style=Style.from_dict({
                     "bottom-toolbar": "noreverse",
                     "bottom-toolbar.text": "dim",

@@ -10,7 +10,7 @@
 | `./vcpi` | Connects interactive client mode; creates `.venv` and synchronizes dependencies |
 | `python -m vcpi serve` | Starts headless server with Unix socket control |
 | `python -m vcpi cli` | Connects to a running headless server |
-| `./vcpi --tui` | Opens the shared dashboard above the interactive command prompt (optional) |
+| `./vcpi --cli` | Opens the same prompt without full-screen setup panels |
 
 Server startup displays the vcpi logo, source revision (if known), license, and
 project URL before initializing the host, regardless of `LOG_LEVEL`. The CLI
@@ -41,45 +41,31 @@ $XDG_RUNTIME_DIR/vcpi/vcpi.sock
 
 To connect from another machine, SSH into the host and run `./vcpi` there.
 
-## Terminal dashboard
+## Terminal setup panels
 
-Install the extra once from the repository root (the launchers create `.venv`):
-
-```bash
-.venv/bin/python -m pip install -e '.[tui]'
-./vcpi --tui
-```
-
-The top pane shows the same current page as the [web and USB dashboard](dashboard.md).
-The `vcpi>` prompt stays at the bottom, with a scrollable response log above it.
-Run `screen <page>` to pin a page on all displays, or `screen follow` to resume
-following controller activity. All shell commands are available here. Up/Down
-recall commands; Tab completes and cycles through matches.
-
-**F6** switches keyboard focus between the prompt, the mixer when visible, and
-the response log. In the mixer, use the arrows to select one of the 16 tracks,
-**Enter** to give it daemon focus, and **M** or **S** to toggle mute or solo.
-**Ctrl+Q** or `quit` closes the client without stopping the daemon. If the
-daemon stops, the dashboard clears its old readings and reconnects when it
-comes back. Both client modes accept `--socket`; use `./vcpi` without `--tui`
-for a plain prompt or piped input.
+`./vcpi` opens the normal `vcpi>` prompt. Full-screen panels are available on
+demand without changing command history, completion or terminal scrollback.
+Closing a panel returns to the same prompt, including any unfinished command.
+Use `./vcpi --cli` to disable panels. Redirected input or output also uses the
+plain client with no panels.
 
 ### Audio Setup
 
-Press **F2** or select **Audio Setup** in the footer. Use **↑/↓** to choose
-**Master** (speakers), **Cue** (headphones), or **Track 1–16** (direct output),
-then press **Enter** to open its hardware settings.
+Press **F2** at `vcpi>` to open full-screen Audio Setup. Use **↑/↓** to
+choose **Master**, **Cue**, or a loaded track's **Direct output**. An
+**Audio input** entry appears for loop tracks and VCV or Pd sources
+that accept audio. Press **Enter** to open the route's hardware settings.
 
 The hardware page shows the devices and both channel lists without dropdowns.
 Use **↑/↓** to choose within a list and **←/→** to move between controls.
 **Enter** advances from a list or activates a button. Channel numbers are
 1-based on each device and must differ. Devices with ambiguous names or fewer
-than two outputs are listed but can't be selected.
+than two channels in the selected direction are listed but can't be selected.
 
 Nothing changes until you activate **Apply**. Choose **Off** to disconnect
 the route, or **Reload** to rescan devices and reload the configured route.
-**Esc** goes back without applying pending edits; from the output list it
-closes Audio Setup.
+**Esc** goes back without applying pending edits; from the route list it
+returns to the prompt.
 
 ## Web display
 
