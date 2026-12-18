@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from _test_context import enter_context
 from vcpi.audio_state import PluginSnapshot, TrackSnapshot
 from vcpi.client import _read_response_lines
+from vcpi.commands.deck_panel import DECK_PANEL_REQUEST
 from vcpi.commands.mixer import MIXER_PANEL_REQUEST
 from vcpi.host import VcpiCore
 from vcpi.models import NUM_TRACKS
@@ -157,6 +158,58 @@ class MixerSocketTests(unittest.TestCase):
                 server._run_command(MIXER_PANEL_REQUEST + " " + json.dumps(request), "mixer")
         engine.set_track_state.assert_not_called()
         engine.set_master_gain.assert_not_called()
+
+
+class DeckSocketTests(unittest.TestCase):
+    def setUp(self):
+        self.deck = TrackSnapshot(
+            "Set", "", PluginSnapshot(1), source_type="deck", generation=11,
+            deck={"tracks": [{"id": "fast", "title": "Fast"}, {"id": "slow", "title": "Slow"}],
+                  "song_bpms": {"fast": 140, "slow": 100}, "track_id": "fast",
+                  "requested_track_id": "fast", "track_title": "Fast"},
+        )
+        self.engine = SimpleNamespace(
+            state_lock=threading.Lock(), tracks=[None, self.deck] + [None] * (NUM_TRACKS - 2),
+            set_parameter=Mock(), deck_command=Mock(return_value=None),
+        )
+        host = SimpleNamespace(engine=self.engine, track_focus=SimpleNamespace(snapshot=lambda: (0, None)))
+        self.server = VcpiServer(host, Path("unused.sock"))
+
+    def request(self, **payload):
+        reply, _ = self.server._run_command(DECK_PANEL_REQUEST + " " + json.dumps(payload), "decks")
+        return json.loads(reply)["deck"]
+
+    def test_selection_tracks_requested_and_applied_songs_separately(self):
+        initial = self.request()
+        self.assertEqual([(row["id"], row["slot"]) for row in initial["songs"]], [("slow", 2), ("fast", 1)])
+        self.engine.set_parameter.side_effect = lambda *_: self.deck.deck.update(
+            loading=True, requested_track_id="slow")
+        pending = self.request(track=2, generation=11, action="select", slot=2, song_id="slow")
+        self.assertEqual((pending["loaded"], pending["requested"], pending["switching"]), ("fast", "slow", True))
+
+        self.deck.deck.update(loading=False, error="Could not read song")
+        failed = self.request(track=2)
+        self.assertEqual((failed["loaded"], failed["requested"], failed["error"]),
+                         ("fast", "slow", "Could not read song"))
+
+        self.deck.deck.update(track_id="slow", track_title="Slow", error="")
+        loaded = self.request(track=2)
+        self.assertEqual((loaded["loaded"], loaded["requested"], loaded["title"]), ("slow", None, "Slow"))
+
+    def test_stale_actions_cannot_control_a_replaced_track_or_reordered_playlist(self):
+        for generation, slot, message in ((10, 2, "deck changed"), (11, 1, "playlist changed"),
+                                          (11, None, "playlist changed")):
+            with self.subTest(generation=generation, slot=slot), self.assertRaisesRegex(ValueError, message):
+                self.request(track=2, generation=generation, action="select", slot=slot, song_id="slow")
+        self.engine.set_parameter.assert_not_called()
+        self.engine.deck_command.return_value = False
+        with self.assertRaisesRegex(ValueError, "loaded song changed"):
+            self.request(track=2, generation=11, action="cue", song_id="fast")
+        self.engine.deck_command.assert_called_once_with(1, "cue", expected_song_id="fast")
+
+    def test_deck_removal_returns_empty_view(self):
+        self.engine.tracks[1] = None
+        self.assertIsNone(self.request(track=2))
 
 
 class PrivateSocketTests(unittest.TestCase):

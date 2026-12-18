@@ -44,10 +44,9 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 ## Terminal setup panels
 
 `./vcpi` opens the normal `vcpi>` prompt. **F2** (Audio Setup), **F3** (Track
-Parameters), and **F4** (Mixer) switch pages directly, even from inside another
-The `vcpi>` prompt and any unfinished command stay below the shortcut bar.
-The bottom shortcut bar on Command and every panel lists **F1 Command**, **F2 Audio Setup**, **F3 Track
-Parameters**, and **F4 Mixer**. On Command, use the function keys so the terminal
+Parameters), **F4** (Mixer), and **F5** (Decks) switch pages directly, even from
+inside another panel. The `vcpi>` prompt and any unfinished command stay below
+the shortcut bar. On Command, use the function keys so the terminal
 keeps its normal mouse scrolling and text selection. Inside a panel the shortcuts
 are also clickable; **F1** returns to Command.
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
@@ -107,6 +106,20 @@ Master for its level or Cue for its on/off, level, and cue/master blend. Open a
 cue output in **F2 Audio Setup** before adjusting Cue.
 Sliders and switches apply immediately. Type an exact value and press
 **Enter** or click **Set** to write it. Press **Esc** to return to the prompt.
+
+### Decks
+
+Press **F5** to browse loaded deck and loop tracks without changing the daemon's
+track focus. Use **↑/↓** in the deck list, then **Enter** or **Tab** to move to
+the playlist. The playlist is sorted by detected BPM; slot numbers stay the same.
+Press **Enter** on a song or click it to request it. **Requested** means the
+switch is in progress; **Loaded** marks the song the engine has actually switched
+to. If a request fails, the panel shows the error and leaves the loaded marker
+on the current song.
+
+Use **Tab** or the mouse for **Play/Pause**, **Cue** (recall and pause), and
+**Set Cue** (store the current position). Transport controls target the loaded
+song and are unavailable during a song switch. Press **Esc** to return to Command.
 
 ## Web display
 

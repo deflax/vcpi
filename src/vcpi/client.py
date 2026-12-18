@@ -41,6 +41,7 @@ from rich.console import Console
 from rich.text import Text
 
 from vcpi.commands.audio_setup import AUDIO_SETUP_REQUEST
+from vcpi.commands.deck_panel import DECK_PANEL_REQUEST
 from vcpi.commands.hints import command_hint
 from vcpi.commands.mixer import MIXER_PANEL_REQUEST
 from vcpi.commands.parameter_panel import PARAMETER_PANEL_REQUEST
@@ -96,6 +97,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
         if panel_running or initial == "f1":
             return
         from vcpi.presentation.tui.audio_setup import AudioSetup
+        from vcpi.presentation.tui.decks import DecksPanel
         from vcpi.presentation.tui.mixer import MixerPanel
         from vcpi.presentation.tui.panels import run_panels
         from vcpi.presentation.tui.parameters import ParameterPanel
@@ -104,6 +106,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
             "f2": (AUDIO_SETUP_REQUEST, AudioSetup),
             "f3": (PARAMETER_PANEL_REQUEST, ParameterPanel),
             "f4": (MIXER_PANEL_REQUEST, MixerPanel),
+            "f5": (DECK_PANEL_REQUEST, DecksPanel),
         }
         prompt = Text.assemble(*((part, style) for style, part in _PROMPT))
 
