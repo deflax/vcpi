@@ -222,6 +222,13 @@ py::array_t<float> audioArray(std::vector<float> samples, int channels = 2) {
                              {static_cast<py::ssize_t>(channels * sizeof(float)), static_cast<py::ssize_t>(sizeof(float))},
                              storage->data(), owner);
 }
+using StereoArray = py::array_t<float, py::array::c_style>;
+std::size_t stereoFrames(const StereoArray& audio) {
+    if (audio.ndim() != 2 || audio.shape(1) != 2 ||
+        reinterpret_cast<std::uintptr_t>(audio.data()) % alignof(float))
+        throw std::invalid_argument("Expected aligned stereo audio with shape (frames, 2)");
+    return static_cast<std::size_t>(audio.shape(0));
+}
 }
 PYBIND11_MODULE(_vcpi_native, module) {
     module.doc() = "Native vcpi control API; audio rendering never calls Python";
@@ -327,6 +334,11 @@ PYBIND11_MODULE(_vcpi_native, module) {
     py::class_<CueBuffer, std::shared_ptr<CueBuffer>>(module, "CueBuffer")
         .def(py::init<const std::string&, int, bool>(), py::arg("path"), py::arg("frames"),
              py::arg("create"), py::call_guard<py::gil_scoped_release>())
+        .def("begin_recording", &CueBuffer::beginRecording, py::arg("skip_frames") = 0)
+        .def("read_recording", [](CueBuffer& buffer, StereoArray output) {
+            const auto frames = stereoFrames(output);
+            return buffer.readRecording(output.mutable_data(), frames);
+        }, py::arg("output").noconvert())
         .def("read_block", [](CueBuffer& buffer, int frames, int channels, double ratio, ChannelPair pair) {
             const auto mapped = StereoChannels::from(pair);
             if (frames < 1 || frames > 65536 || std::max(pair[0], pair[1]) > channels ||
@@ -343,6 +355,12 @@ PYBIND11_MODULE(_vcpi_native, module) {
         }, py::arg("frames"), py::arg("channels") = 2, py::arg("ratio") = 1.0,
            py::arg("pair") = py::make_tuple(1, 2),
            "Read from the cue buffer offline instead of opening a playback stream.");
+    module.def("save_loop", [](const std::string& path, const StereoArray& samples, int sampleRate, double bpm) {
+        const auto frames = stereoFrames(samples);
+        const auto* data = samples.data();
+        py::gil_scoped_release release;
+        return saveLoop(path, data, frames, sampleRate, bpm);
+    }, py::arg("path"), py::arg("samples").noconvert(), py::arg("sample_rate"), py::arg("bpm"));
     py::class_<MultiOutput>(module, "MultiOutput")
         .def(py::init<MultiOutput::Sources, double, int, CaptureSources>(), py::arg("sources"),
              py::arg("master_rate"), py::arg("frames"), py::arg("capture") = CaptureSources{})

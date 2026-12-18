@@ -17,7 +17,7 @@ from threading import RLock
 
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.midi import MidiInPort
-from vcpi.models import MIXER_TRIM_MAX_DB, ScreenPages
+from vcpi.models import MIXER_TRIM_MAX_DB, ScreenPages, is_deck_track, is_empty_loop
 from vcpi.controllers.bindings import (
     ControlBinding, cached_value, deck_loop_bars_from_cc,
     input_availability, parameter_range, parameter_value, supported_parameter,
@@ -109,9 +109,10 @@ def _effect_binding(track, ordinal):
 
 class BeatStepProController:
     def __init__(self, engine, timeline, track_focus, screen_pages: ScreenPages, *,
-                 profile: BeatStepProProfile = DEFAULT_PROFILE, nudges=None):
+                 profile: BeatStepProProfile = DEFAULT_PROFILE, nudges=None, on_record=None):
         self._engine = engine
         self._timeline = timeline
+        self._on_record = on_record
         self.profile = profile
         self._port = MidiInPort(receive_clock=True, receive_sysex=True)
         self._lock = RLock()
@@ -157,7 +158,7 @@ class BeatStepProController:
         return parameters, bank, last
 
     def _binding(self, index, track, rotary):
-        if track.source_type == "deck":
+        if is_deck_track(track):
             return _effect_binding(track, rotary - FIRST_FX) if rotary >= FIRST_FX else None
         parameters, bank, _ = self._source_bank(index, track)
         ordinal = rotary - (2 if rotary < SELECT else 3)
@@ -187,8 +188,10 @@ class BeatStepProController:
         index = self._focused_index()
         track = self._engine.tracks[index]
         base = connected if track is not None else ("unavailable", "empty track")
-        is_deck = track is not None and track.source_type == "deck"
+        is_deck = is_deck_track(track)
         deck_state = base if track is None or is_deck else ("unsupported", "deck-only performance control")
+        if is_empty_loop(track):
+            deck_state = ("unavailable", "no loop recorded")
         phrase_state = deck_state
         if is_deck:
             if not track.deck.get("bpm"):
@@ -244,7 +247,7 @@ class BeatStepProController:
             target = "unassigned"
             mode = self.profile.rotary_modes[rotary]
             if track is not None:
-                deck = track.source_type == "deck"
+                deck = is_deck
                 if rotary == GAIN:
                     target, value, bounds = "gain", cached_value(track.gain), "0 .. 1"
                 elif rotary == TRIM:
@@ -254,8 +257,9 @@ class BeatStepProController:
                 elif rotary == SELECT:
                     if deck:
                         target = "index"
-                        value = cached_value(track.plugin.values.get("index", 1))
-                        bounds = f"1 .. {len(track.deck.get('tracks', ()))}"
+                        count = len(track.deck.get("tracks", ()))
+                        value = cached_value(track.plugin.values.get("index", 1)) if count else ""
+                        bounds = f"1 .. {count}" if count else ""
                     else:
                         _, bank, last = self._source_bank(index, track)
                         target, value, bounds = "parameter bank", str(bank + 1), f"1 .. {last + 1}"
@@ -285,6 +289,8 @@ class BeatStepProController:
                             observed = plugin.values.get(name, parameter.range[0])
                             if not isinstance(observed, (int, float)) or not math.isfinite(observed):
                                 state = ("unavailable", "cached parameter value is not finite")
+                if deck and PHASE <= rotary <= SELECT:
+                    state = deck_state
             bindings.append(ControlBinding(
                 "beatstep", f"Rotary {rotary + 1}", f"ch {channel} CC {number}",
                 f"Track {index + 1}: {target}", value, *state, index + 1,
@@ -354,6 +360,8 @@ class BeatStepProController:
                     self._timeline.midi_message([0xFC], timestamp)
                 elif command in (0x02, 0x03):  # Play / Deferred Play
                     self._timeline.mmc_play(timestamp)
+                elif command == 0x06 and self._on_record is not None:  # Record Strobe
+                    self._on_record()
             return
         if raw[0] in (0xFA, 0xFB, 0xFC):
             logger.debug("MIDI transport raw=%s", raw)
@@ -429,7 +437,7 @@ class BeatStepProController:
                 track = self._engine.tracks[index]
                 offset = self._page_pads[note][1]
                 if (self._held_step == (index, self._focus_revision)
-                        and track is not None and track.source_type == "deck"):
+                        and is_deck_track(track) and not is_empty_loop(track)):
                     DeckTarget.capture(index, track).command(
                         self._engine, "phrase_previous" if offset < 0 else "phrase_next")
                 else:
@@ -460,7 +468,7 @@ class BeatStepProController:
                 return
             index = self._focused_index()
             track = self._track(index)
-            if track is None or track.source_type != "deck":
+            if not is_deck_track(track) or is_empty_loop(track):
                 return
             target = self._pad_targets[pad] = DeckTarget.capture(index, track)
         else:
@@ -526,12 +534,14 @@ class BeatStepProController:
         track = self._track(index)
         if track is None:
             return
-        if delta is None and (rotary == SELECT or (rotary == FINE and track.source_type == "deck")):
+        if PHASE <= rotary <= SELECT and is_empty_loop(track):
+            return
+        if delta is None and (rotary == SELECT or (rotary == FINE and is_deck_track(track))):
             delta = self._absolute_delta(index, track, rotary, value)
             if not delta:
                 return
         if rotary == SELECT:
-            if track.source_type == "deck":
+            if is_deck_track(track):
                 deck = track.deck
                 songs = playlist_by_bpm(deck, selectable_only=True)
                 if songs:
@@ -567,7 +577,7 @@ class BeatStepProController:
             self._pending.remember((index, track.generation, "gain"), observed, gain)
         elif rotary == TRIM:
             self._trim(index, track, value, delta)
-        elif track.source_type != "deck" or rotary >= FIRST_FX:
+        elif not is_deck_track(track) or rotary >= FIRST_FX:
             self._parameter(index, track, rotary, value, delta)
         elif rotary in (PHASE, PITCH):
             field = "pitch" if rotary == PITCH else "phase_offset"

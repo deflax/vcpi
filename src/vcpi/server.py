@@ -148,6 +148,8 @@ class VcpiServer:
 
                 # 2. Execute one batch, even if clients keep refilling the queue.
                 self._drain_commands()
+                if self._running and self._benchmark_owner is None:
+                    self.host.loop_recorder.poll()
 
                 # Use the same main thread as explicit saves and plugin commands.
                 if self._running and next_save is not None and time.monotonic() >= next_save:

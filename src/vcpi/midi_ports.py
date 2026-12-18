@@ -22,7 +22,7 @@ class StartupInputOverride(Exception):
 
 
 class MidiPorts:
-    def __init__(self, engine, timeline, focus, pages, cue):
+    def __init__(self, engine, timeline, focus, pages, cue, *, on_record=None):
         self.engine = engine
         self._stop = threading.Event()
         self._monitor: threading.Thread | None = None
@@ -36,7 +36,8 @@ class MidiPorts:
         self._auto_beatstep = False
         self._startup_inputs = {}
         self._lock = threading.RLock()
-        self.beatstep = BeatStepProController(engine, timeline, focus, pages, nudges=self._nudges)
+        self.beatstep = BeatStepProController(engine, timeline, focus, pages, nudges=self._nudges,
+                                             on_record=on_record)
         self.midimix = MidiMixController(engine, focus, on_bank_change=lambda: pages.activity("mixer"))
         self.xonek2 = XoneK2Controller(engine, timeline, focus, pages, cue)
 

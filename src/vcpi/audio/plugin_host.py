@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Literal, Optional
 
-from vcpi.models import InstrumentTrack, NUM_TRACKS
+from vcpi.models import InstrumentTrack, NUM_TRACKS, is_deck_track
 from vcpi.resources import configured_patches_root
 
 from .backend import require_native
@@ -315,21 +315,22 @@ class PluginHost:
         return track
 
     def load_deck(self, track_index: int, catalog: str,
-                  name: Optional[str] = None) -> InstrumentTrack:
+                  name: Optional[str] = None, *, source_type: Literal["deck", "loop"] = "deck") -> InstrumentTrack:
         """Prepare the selected playlist asset before publishing any replacement."""
         from vcpi.deck_bank import SESSION_CATALOG_LIMIT, validate_catalog
 
         if not 0 <= track_index < NUM_TRACKS:
             raise ValueError(f"track must be 1-{NUM_TRACKS}")
         bank = json.loads(validate_catalog(catalog, limit=SESSION_CATALOG_LIMIT))
+        if source_type not in ("deck", "loop") or bank.get("loop_source", False) is not (source_type == "loop"):
+            raise ValueError("deck catalog does not match track source type")
         plugin = NativePlugin(catalog, self.sample_rate, self.buffer_size, "deck")
         object.__setattr__(plugin, "_vcpi_path", bank["bank_path"])
-        self._set_plugin_info_type(plugin, "Deck")
+        self._set_plugin_info_type(plugin, source_type.capitalize())
         deck = dict(plugin.native.deck_status())
-        deck.update(bank_path=bank["bank_path"], bank_id=bank["id"],
-                    tracks=[dict(item) for item in bank["tracks"]])
+        deck.update(bank_path=bank["bank_path"], bank_id=bank["id"], tracks=bank["tracks"])
         track = InstrumentTrack(name=name or bank["id"], path=bank["bank_path"],
-                                plugin=plugin, source_type="deck", deck=deck)
+                                plugin=plugin, source_type=source_type, deck=deck)
         self.engine.tracks[track_index] = track
         return track
 
@@ -339,16 +340,17 @@ class PluginHost:
         from vcpi.deck_bank import validate_catalog
 
         track = self.engine.tracks[track_index]
-        if track is None or track.source_type != "deck":
+        if not is_deck_track(track):
             raise ValueError(f"track {track_index + 1} is not a deck")
         bank = json.loads(validate_catalog(catalog))
+        if bank.get("loop_source", False) is not (track.source_type == "loop"):
+            raise ValueError("deck catalog does not match track source type")
         track.plugin.native.update_deck_catalog(catalog)
         track.path = bank["bank_path"]
         object.__setattr__(track.plugin, "_vcpi_path", track.path)
         track.plugin._refresh_metadata()
-        track.deck.update(track.plugin.native.deck_status())
-        track.deck.update(bank_path=bank["bank_path"], bank_id=bank["id"],
-                          tracks=[dict(item) for item in bank["tracks"]])
+        track.deck = dict(track.plugin.native.deck_status())
+        track.deck.update(bank_path=bank["bank_path"], bank_id=bank["id"], tracks=bank["tracks"])
         if name is not None:
             track.name = name
 
@@ -357,8 +359,10 @@ class PluginHost:
         from vcpi.deck_bank import playlist_by_bpm
 
         track = self.engine.tracks[track_index]
-        if track is None or track.source_type != "deck":
+        if not is_deck_track(track):
             raise ValueError(f"track {track_index + 1} is not a deck")
+        if not track.deck["tracks"]:
+            raise ValueError("loop has no recording to sort")
         status = track.plugin.native.deck_status()
         if status["loading"]:
             raise ValueError("Wait for the current deck request to finish before sorting")
@@ -383,9 +387,8 @@ class PluginHost:
             raise ValueError(f"Track {track_index + 1} is already empty")
 
         self.engine.tracks[track_index] = None
-        title = (track.plugin.native.deck_status()["track_title"]
-                 if track.source_type == "deck" else track.name)
-        logger.info("[INST] removed track %d (%s)", track_index + 1, title)
+        title = track.plugin.native.deck_status().get("track_title") if is_deck_track(track) else None
+        logger.info("[INST] removed track %d (%s)", track_index + 1, title or track.name)
         return track
 
     def load_effect(self, path: str, track_index: Optional[int] = None,
@@ -417,9 +420,8 @@ class PluginHost:
             ]
             self.engine.set_effects(effects, track_index)
         if track is not None:
-            title = (track.plugin.native.deck_status()["track_title"]
-                     if track.source_type == "deck" else track.name)
-            logger.info("[FX] '%s' -> track %d (%s)", label, track_index + 1, title)
+            title = track.plugin.native.deck_status().get("track_title") if is_deck_track(track) else None
+            logger.info("[FX] '%s' -> track %d (%s)", label, track_index + 1, title or track.name)
         else:
             logger.info("[FX] '%s' -> master bus", label)
 

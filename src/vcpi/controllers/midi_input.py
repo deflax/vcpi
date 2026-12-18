@@ -17,6 +17,7 @@ from vcpi.controllers.held_midi import DeckTarget, HeldMidi, HeldNudges
 from vcpi.deck_bank import playlist_by_bpm
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.midi import MidiInPort
+from vcpi.models import is_deck_track, is_empty_loop
 
 
 logger = logging.getLogger(__name__)
@@ -165,7 +166,7 @@ class MidiInputController:
                     track_index = self._engine.channel_map.get(channel)
                     track = self._engine.tracks[track_index] if track_index is not None else None
                     if not self._instruments.dispatch(msg, track_index, track):
-                        if track is not None and track.source_type == "deck":
+                        if is_deck_track(track) and not is_empty_loop(track):
                             self._handle_deck_midi(track_index, track, msg)
             else:
                 logger.debug("[%s] ch %d raw=%s ignored",

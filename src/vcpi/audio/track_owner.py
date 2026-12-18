@@ -14,6 +14,7 @@ from multiprocessing.connection import wait as wait_connections
 from vcpi.audio_state import capture_plugin
 from vcpi.deck_bank import encode_deck_message, encode_deck_status
 from vcpi.logging_setup import configure_logging, set_log_level
+from vcpi.models import is_deck_track
 from vcpi.native_output import native_output
 from vcpi.state_transport import (
     NativeStateBudget, encode_native_message, receive_frame, send_frame, validate_native_message,
@@ -43,7 +44,7 @@ def _track_state(owner, index, *, budget=None, catalog_only=False):
     track = owner.engine.tracks[index]
     values, readers = {}, {}
     status = None
-    if track.source_type == "deck":
+    if is_deck_track(track):
         status = track.plugin.native.deck_status()
         track.deck.update(status)
         track.deck["status_time"] = time.monotonic()
@@ -215,7 +216,7 @@ def _execute(owner, index, operation, arguments):
     track = owner.engine.tracks[index]
     # Performance gates do not change transport or session state.
     slice_gate = operation == "deck_command" and arguments.get("action") in ("slice_press", "slice_release")
-    if (not slice_gate and track.source_type == "deck"
+    if (not slice_gate and is_deck_track(track)
             and operation in {"set_parameter", "set_parameters", "deck_command"}):
         reply["deck"] = dict(track.plugin.native.deck_status())
         reply["deck"]["status_time"] = time.monotonic()
@@ -308,7 +309,7 @@ def _serve_track(sample_rate, frames, index, operation, arguments,
         while True:
             now = time.monotonic()
             track = owner.engine.tracks[index]
-            if track.source_type == "deck" and now - last_status >= 0.1:
+            if is_deck_track(track) and now - last_status >= 0.1:
                 last_status = now
                 try:
                     current = dict(track.plugin.native.deck_status())

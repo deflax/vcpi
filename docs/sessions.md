@@ -54,7 +54,7 @@ Sessions use only format **7**: each Cardinal/VCV or plugdata/Pd instrument, tra
 insert, and master effect stores a base64-encoded native state chunk. This preserves plugin-owned
 settings, including settings not exposed as parameters, without replaying MIDI
 helpers or action controls.
-Only `vcv`, `pd`, and `deck` track sources can be restored. Saved generic VST
+Only `vcv`, `pd`, `deck`, and `loop` track sources can be restored. Saved generic VST
 instrument (`plugin`) entries report per-track restore errors; other tracks continue.
 The former WAV sampler track type and bundled sample packs are no longer
 supported. Saved sampler tracks report restore errors; other tracks continue
@@ -73,6 +73,9 @@ takeover the saved base preserves the matched speed, even outside the pitch
 fader's range. Active-song fields are also recorded at the top level.
 A cue explicitly set at the start of a song is saved as a set cue.
 They do not store a VST3 chunk for the source; insert chunks are preserved normally.
+A loop track restores its current take as deck audio, using the beat grid set
+when the take was recorded. A loop track with no recording restores silently.
+The session references the WAV; keep the recording files when moving a session.
 Restore prepares the selected song at its saved position and restores its play
 flag: saved playing decks become audible when audio output starts. Nudge resets
 to zero. Restore reuses source-validated beat-grid cache entries without

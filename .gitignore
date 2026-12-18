@@ -103,3 +103,7 @@ ipython_config.py
 
 # Local saves from older checkouts
 sessions/*.json
+
+# Local loop recordings
+/loops/*
+!/loops/.gitkeep

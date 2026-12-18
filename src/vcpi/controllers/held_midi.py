@@ -4,6 +4,7 @@ from threading import Lock
 from typing import NamedTuple
 
 from vcpi.deps import mido
+from vcpi.models import is_deck_track
 
 
 class HeldMidi:
@@ -46,13 +47,13 @@ class HeldMidi:
                 else:
                     self._held[key] = (index, generation, count - 1)
                 return True
-            if track is None or track.source_type == "deck":
+            if track is None or is_deck_track(track):
                 return False
             if original and original[:2] != (index, track.generation):
                 self._release(key)
                 original = None
             self._held[key] = (index, track.generation, original[2] + 1 if original and not damper else 1)
-        elif track is None or track.source_type == "deck":
+        elif track is None or is_deck_track(track):
             return False
         elif message.type == "control_change" and message.control == 123:
             # All Notes Off releases every outstanding press on this channel,
@@ -77,7 +78,7 @@ class DeckTarget(NamedTuple):
         return cls(index, track.generation, track.deck.get("bank_id"), track.deck.get("track_id"))
 
     def matches(self, track):
-        return (track is not None and track.source_type == "deck"
+        return (is_deck_track(track)
                 and track.generation == self.generation and track.deck.get("bank_id") == self.bank_id
                 and track.deck.get("track_id") == self.song_id)
 

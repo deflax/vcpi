@@ -17,7 +17,7 @@ from weakref import WeakValueDictionary
 
 from vcpi.audio_state import TrackSnapshot, apply_deck_status, detach_native_state, hydrate_tracks
 from vcpi.deck_bank import encode_deck_message, read_song_labels
-from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS, SourceControl
+from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS, SourceControl, is_deck_track
 from vcpi.native_output import output_destination
 from vcpi.state_transport import (
     encode_native_message, receive_frame, validate_native_state,
@@ -238,7 +238,7 @@ class RemoteAudioEngine:
         tracks = hydrate_tracks(state["tracks"])
         with self._state_condition:
             for index, (track, previous) in enumerate(zip(tracks, self.tracks)):
-                if (index != loaded_deck and track is not None and track.source_type == "deck"
+                if (index != loaded_deck and is_deck_track(track)
                         and previous is not None and track.generation == previous.generation
                         and "song_labels" in previous.deck):
                     track.deck["song_labels"] = previous.deck["song_labels"]
@@ -431,7 +431,7 @@ class RemoteAudioEngine:
                     if activity == "mixer":
                         notify(activity, None, None)
                     elif track.worker_failure is None:
-                        if track.source_type == "deck":
+                        if is_deck_track(track):
                             notify(activity, index if activity in {"playlist", "session"} else None, None)
                         elif kind == "parameter":
                             self._notify_source_control(notify, index, track, payload[0])
@@ -460,7 +460,7 @@ class RemoteAudioEngine:
             track = self.tracks[index]
             if generation is None:
                 generation = track.generation if track is not None else 0
-            if track is not None and track.source_type == "deck":
+            if is_deck_track(track):
                 token = track.deck.get("bank_id")
                 if expected_bank_id is not None and token != expected_bank_id:
                     return False
@@ -598,7 +598,7 @@ class RemoteAudioEngine:
                   and (operation == "set_parameter" or result["values"])):
                 index = arguments.get("track_index")
                 track = self.tracks[index] if index is not None else None
-                if track is not None and track.source_type == "deck":
+                if is_deck_track(track):
                     if operation == "set_parameter" and arguments["name"] == "index":
                         notify("playlist", index, None)
                     else:

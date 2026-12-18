@@ -2,12 +2,14 @@
 
 from pathlib import Path
 
+from vcpi.models import is_deck_track
+
 from . import assets
 from .context import track_index, source_args, parse_named_source
 from .help import HELP_TOPICS
 
 
-TRACK_TYPES = ("deck", "vcv", "pd", "fx", "clear")
+TRACK_TYPES = ("deck", "loop", "vcv", "pd", "fx", "clear")
 DECK_ACTIONS = ("reanalyze", "seek", "rewind", "phrase", "cue", "phase", "loop", "sort")
 DECK_ACTION_USAGE = "reanalyze, seek <seconds>, rewind, phrase <next|previous>, cue [set], phase reset, loop, or sort bpm"
 
@@ -77,6 +79,20 @@ def track(ctx, arg, confirm):
         return
     if mode == "deck":
         return deck(ctx, track_num, parts, text, confirm)
+    if mode == "loop":
+        tokens = parts[2:]
+        if tokens and tokens[0] in DECK_ACTIONS:
+            return deck(ctx, track_num, parts, text, confirm)
+        if tokens and (len(tokens) != 2 or tokens[0] != "--name" or not tokens[1]
+                       or tokens[1].startswith("--")):
+            ctx.emit("Usage: track <1-16> loop [--name <label>]")
+            return
+        try:
+            loaded = ctx.host.load_loop(track_index(track_num), tokens[1] if tokens else None)
+            ctx.emit(f"  track {track_num} = {loaded.name}; assign .in, focus this track, and press Rec (or run rec).")
+        except Exception as error:
+            ctx.emit(f"Error: {error}")
+        return
     handlers = {"vcv": vcv, "pd": pd}
     handler = handlers.get(mode)
     if handler is None:
@@ -150,8 +166,9 @@ def deck(ctx, track_num, parts, text, confirm):
         action = tokens[0]
         if action in DECK_ACTIONS:
             track = ctx.host.engine.tracks[idx]
-            if track is None or track.source_type != "deck":
-                raise ValueError(f"Track {track_num} is not a deck")
+            if not is_deck_track(track) or (parts[1].lower() == "loop" and track.source_type != "loop"):
+                article = "a loop track" if parts[1].lower() == "loop" else "a deck"
+                raise ValueError(f"Track {track_num} is not {article}")
             if tokens == ["reanalyze"]:
                 ctx.host.engine.deck_command(idx, "reanalyze")
                 ctx.emit("  Reanalysis accepted; deck paused at its current position. "

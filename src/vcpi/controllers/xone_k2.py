@@ -11,7 +11,7 @@ from vcpi.controllers.encoder import EncoderRequests
 from vcpi.controllers.held_midi import DeckTarget
 from vcpi.deck_bank import DECK_LOOP_SIZES, deck_loop_bars_label, playlist_by_bpm
 from vcpi.midi import MidiInPort, MidiOutPort
-from vcpi.models import MIXER_EQ_BANDS
+from vcpi.models import MIXER_EQ_BANDS, is_deck_track, is_empty_loop
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +89,7 @@ def _clamp_step(position, delta, count):
 
 
 def _deck(track):
-    return track.deck if track is not None and track.source_type == "deck" else None
+    return track.deck if is_deck_track(track) and not is_empty_loop(track) else None
 
 
 class XoneK2Controller:

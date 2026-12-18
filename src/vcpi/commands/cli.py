@@ -129,6 +129,18 @@ class HostCLI(cmd.Cmd):
         """Load or clear track sources and effects, or control a deck."""
         return tracks.track(CommandContext(self.host, self._print), arg, self._confirm)
 
+    def do_rec(self, arg):
+        """Record a four-bar take on the focused loop track."""
+        option = arg.strip()
+        if option not in ("", "status"):
+            self._print("Usage: rec [status]")
+            return
+        recorder = self.host.loop_recorder
+        try:
+            self._print(recorder.status if option else recorder.start())
+        except (ValueError, RuntimeError) as error:
+            self._print(f"Error: {error}")
+
     def do_get(self, arg):
         """Read source, effect, or mixer parameters."""
         return parameters.get(CommandContext(self.host, self._print), arg)

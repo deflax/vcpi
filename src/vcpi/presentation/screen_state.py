@@ -11,7 +11,7 @@ import psutil
 
 from vcpi.controllers.akai_midimix import STRIPS_PER_BANK
 from vcpi.deck_bank import DECK_GRID_LABELS, current_song_label, deck_loop_display_bars, playlist_by_bpm
-from vcpi.models import SourceControl
+from vcpi.models import SourceControl, is_deck_track, is_empty_loop
 from vcpi.presentation.health import output_health, stream_health
 from vcpi.presentation.screen_session import SessionState, session_state
 from vcpi.presentation.screen_signal_check import SignalCheckState, signal_check_state
@@ -20,6 +20,7 @@ from vcpi.timeline import MusicalTimeline, TimelineSnapshot
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
+    from vcpi.loop_recording import RecordingProgress
 
 # A sampled value can be missing, out of range, or rejected by the renderer.
 # Transport errors must still reach the USB reconnect loop.
@@ -158,6 +159,7 @@ class ResourceUsage(NamedTuple):
 class ScreenSample(NamedTuple):
     state: ScreenState
     resources: ResourceUsage
+    recording: RecordingProgress | None = None
 
 
 class UnderrunMonitor:
@@ -239,10 +241,10 @@ def decks_state(host: VcpiCore) -> DecksState:
     with getattr(engine, "state_lock", nullcontext()):
         tracks = engine.tracks
         track = tracks[index] if index < len(tracks) else None
-        if track is None or track.source_type != "deck":
+        if not is_deck_track(track):
             fallback = None
             for i, candidate in enumerate(tracks):
-                if candidate is not None and candidate.source_type == "deck":
+                if is_deck_track(candidate):
                     if candidate.deck.get("play"):
                         fallback = i, candidate
                         break
@@ -251,7 +253,8 @@ def decks_state(host: VcpiCore) -> DecksState:
             if fallback is None:
                 return DecksState(None, None, None, None, 0, None)
             index, track = fallback
-        name, deck = track.name, track.deck.copy()
+        name = "Empty loop" if is_empty_loop(track) else track.name
+        deck = track.deck.copy()
 
     loop = deck.get("loop_state") or "off"
     featured = FeaturedDeck(
@@ -292,7 +295,7 @@ def _playlist_state(host: VcpiCore, index: int) -> PlaylistState:
     engine = host.engine
     with getattr(engine, "state_lock", nullcontext()):
         track = engine.tracks[index]
-        if track is None or track.source_type != "deck":
+        if not is_deck_track(track):
             return PlaylistState(None)
         # Updates replace deck fields in place. Sort outside the publication lock.
         deck = track.deck.copy()
@@ -337,8 +340,9 @@ def _track_state(host: VcpiCore, index: int, control: SourceControl | None) -> T
     midi = ", ".join(str(ch + 1) for ch in range(16) if channel_map.get(ch) == index)
     if track is None:
         return TrackState(index + 1, "Empty track", "NO SOURCE", midi)
-    if track.source_type == "deck":
-        return TrackState(index + 1, current_song_label(track.deck, "No song loaded"), "DECK", midi)
+    if is_deck_track(track):
+        title = current_song_label(track.deck, "Empty loop" if is_empty_loop(track) else "No song loaded")
+        return TrackState(index + 1, title, track.source_type.upper(), midi)
     name = " ".join(track.name.split())
     source = {"pd": "PURE DATA", "vcv": "VCV RACK"}[track.source_type]
     plugin = track.plugin
@@ -438,4 +442,5 @@ class ScreenSampler:
                 memory = None
             self._resources = ResourceUsage(cpu, memory)
         recent_underrun = self._underruns.observe(self._host.engine.underruns, now)
-        return ScreenSample(screen_state(self._host, recent_underrun=recent_underrun), self._resources)
+        return ScreenSample(screen_state(self._host, recent_underrun=recent_underrun),
+                            self._resources, self._host.loop_recorder.progress)

@@ -4,6 +4,7 @@ import shlex
 
 from vcpi.audio.routes import AudioRoute
 from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL, deck_loop_bars_label
+from vcpi.models import is_deck_track
 
 from . import mixer
 from .context import channel_index, track_index
@@ -213,7 +214,7 @@ def get(ctx, arg):
                 return
         idx, fx_idx, plugin, remaining = parameter_target(ctx.host, tokens)
         track = ctx.host.engine.tracks[idx] if idx is not None and fx_idx is None else None
-        deck = track.deck if track is not None and track.source_type == "deck" else None
+        deck = track.deck if is_deck_track(track) else None
         groups = {
             "settings": "Plugin settings:",
             "midi": "MIDI parameters:",
@@ -292,8 +293,7 @@ def set(ctx, arg):
             raise ValueError(f"unknown parameter '{pname}'")
         if plugin.parameter_group(pname) == "unused":
             raise ValueError(f"parameter '{pname}' is an unused plugin slot and cannot be set")
-        is_deck = (idx is not None and fx_idx is None
-                   and ctx.host.engine.tracks[idx].source_type == "deck")
+        is_deck = idx is not None and fx_idx is None and is_deck_track(ctx.host.engine.tracks[idx])
         if is_deck and pname == "loop_bars" and pval in DECK_LOOP_BARS_BY_LABEL:
             pval = DECK_LOOP_BARS_BY_LABEL[pval]
         elif parameter.kind != "enum":

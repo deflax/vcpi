@@ -126,17 +126,25 @@ def _song_state(*, cue, pitch, sync, phase_offset, position=None, play=False, cu
     return state
 
 
+def validate_loop_bpm(bpm):
+    if type(bpm) not in (int, float) or not 0 < bpm < math.inf:
+        raise ValueError("loop_bpm must be a finite positive number")
+    return bpm
+
+
 def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
                  cue=0, cue_set=False, pitch=0, sync=True, phase_offset=0,
                  position=None, play=False, song_states=None, sync_filter=True,
                  grid_octave=0, pitch_base=1,
                  loop_bars=16, loop_state="off", active_loop_bars=0, loop_start=None,
-                 analyze_on_load=True):
+                 analyze_on_load=True, loop_source=False):
     """Encode a bounded playlist, song state, and load policy."""
     if type(sync_filter) is not bool:
         raise ValueError("deck sync_filter must be a boolean")
+    if type(loop_source) is not bool:
+        raise ValueError("loop_source must be a boolean")
     identity = _text(identity, "playlist ID")
-    if not isinstance(tracks, list) or not tracks:
+    if not isinstance(tracks, list) or (not tracks and not loop_source):
         raise ValueError("deck playlist must contain at least one track")
     entries, seen = [], set()
     for entry in tracks:
@@ -151,12 +159,14 @@ def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
             raise ValueError("inline deck track paths must be absolute")
         entries.append({"id": entry_id, "path": str(path.resolve()),
                         "title": _text(entry.get("title", entry_id), "track title")})
+        if loop_source:
+            entries[-1]["loop_bpm"] = validate_loop_bpm(entry.get("loop_bpm"))
         if "bpm_hint" in entry:
             hint = entry["bpm_hint"]
             if isinstance(hint, bool) or not isinstance(hint, (int, float)) or not 60 <= hint <= 200:
                 raise ValueError("deck BPM hint must be a finite number between 60 and 200")
             entries[-1]["bpm_hint"] = hint
-    initial = 1
+    initial = 1 if entries else 0
     if track_id is not None:
         if track_id not in seen:
             raise ValueError(f"deck track ID not found: {track_id}")
@@ -180,15 +190,20 @@ def make_catalog(identity, tracks, *, bank_path=None, track_id=None,
             states[song_id] = _song_state(**{key: value for key, value in state.items() if key != "loop"})
             if "loop" in state:
                 states[song_id]["loop"] = state["loop"]
-    selected_id = entries[initial - 1]["id"]
-    initial_state = states.get(selected_id, initial_state)
-    initial_state = {key: value for key, value in initial_state.items() if key != "loop"}
+    if entries:
+        selected_id = entries[initial - 1]["id"]
+        initial_state = states.get(selected_id, initial_state)
+        initial_state = {key: value for key, value in initial_state.items() if key != "loop"}
+    else:
+        initial_state = {}
     catalog = {"version": 1, "id": identity,
                "bank_path": _text(bank_path or f"session:{identity}", "playlist locator"),
                "tracks": entries, "initial_track": initial, **initial_state,
                "sync_filter": sync_filter,
                "loop_bars": loop_bars, "loop_state": loop_state,
                "active_loop_bars": active_loop_bars, "loop_start": loop_start}
+    if loop_source:
+        catalog["loop_source"] = True
     if analyze_on_load:
         catalog["song_states"] = states
         return validate_catalog(json.dumps(catalog, ensure_ascii=False, separators=(",", ":")))

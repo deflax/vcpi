@@ -11,7 +11,7 @@ HELP_TOPICS = {
              "command/subcommand: a topic name; Tab lists valid topics.",
              "No arguments lists commands. Examples: help set .out; help track deck; help midi generic."),
     "track": ("Manage instruments and effects",
-              "track <1-16> <deck|vcv|pd|clear> ...\ntrack <1-16|master> fx ...",
+              "track <1-16> <deck|loop|vcv|pd|clear> ...\ntrack <1-16|master> fx ...",
               "track: 1-based track number. --name <label>: optional display label for every source and effect.",
               "Quote paths and labels containing spaces. Use help track <type> for source-specific usage."),
     "track deck": ("Edit or control a deck playlist",
@@ -57,6 +57,14 @@ HELP_TOPICS = {
                         f"set <1-16> loop_bars <{'|'.join(DECK_LOOP_BARS_BY_LABEL)}>",
                         "Requires a playing deck, a reliable source beat grid, and a shared clock. The default is 16 bars.",
                         "True arms a fresh loop for the next shared downbeat. False cancels arming or queues an exit at the current loop end. Re-arming before that end plays straight through until the new loop starts. Changing loop_bars during an active loop keeps its start. The deck command toggles the loop request. See show <track> for the actual loop state."),
+    "track loop": ("Create a track for recorded loops", "track <1-16> loop [--name <label>]",
+                   "Assign a stereo hardware input with set <track> .in and focus the track before recording.",
+                   "Starts silent. Master Rec records four bars on the focused loop track, saves the WAV, then loops it from its first beat. "
+                   "Loop tracks use the deck controls and retain mixer settings and effects between takes."),
+    "rec": ("Record the focused loop track", "rec\nrec status",
+            "Focus a loop track with an active input. Omit arguments to arm it for the next bar; use status to check the current or most recent take.",
+            "Records four bars at the clock tempo when armed. Press again to queue one more take on the track focused at that press, without cutting the current one. "
+            "Each take is saved separately in loops/. The BeatStep Pro master Rec button does the same when set to MMC."),
     "track vcv": ("Load a VCV patch", "track <1-16> vcv <patch[.vcv]> [--name <label>]",
                   "patch: patch name/path under the patches directory; quote spaces.\n--name: optional display label, otherwise the patch name.",
                   "Loads the patch using Cardinal. Related: set .midi_in; get; set."),
@@ -115,13 +123,13 @@ HELP_TOPICS = {
                    "A negative offset delays the other tracks instead of predicting future audio. "
                    "For example, with track 1 at -10 and all others at zero, track 1 plays immediately "
                    "and the others wait 10 ms. Does not move the deck grid or phase. Saved in the session."),
-    "set .in": ("Assign or clear a stereo hardware input for a track's source plugin",
+    "set .in": ("Assign or clear a stereo hardware input for a track",
                 "set <1-16> .in <endpoint> <left> <right>\n"
                 "set <1-16> .in off\nget <1-16> .in",
                 "Use an exact selector from audio input and two distinct 1-based local channels. "
                 "Quote names containing spaces. Example: set 1 .in \"USB Interface\" 3 4.",
-                "Only a compatible VCV or Pd source receives the input. No dry signal goes to inserts, "
-                "the mixer or any output. Empty tracks, decks and incompatible sources keep the assignment. "
+                "A compatible VCV or Pd source receives live input; a loop track uses it only for recording. "
+                "No dry signal goes to inserts, the mixer or any output. Other sources keep the assignment without using it. "
                 "off clears only this input. Use show audio to inspect active routes."),
     "set .out": ("Assign or clear a stereo hardware output",
                  "set <1-16|master|cue> .out <endpoint> <left> <right>\n"
@@ -345,7 +353,7 @@ def show_help(ctx, arg, entries):
         ("Help, exit & shutdown", ("help", "quit", "shutdown")),
         None,
         ("Overview", ("show", "screen")),
-        ("Instruments & effects", ("track", "get", "set", "focus")),
+        ("Instruments & effects", ("track", "get", "set", "focus", "rec")),
         ("Audio devices & output", ("audio",)),
         ("MIDI ports & routing", ("midi", "note")),
         ("Sequencing, tempo & Link", ("clock", "ableton", "seq")),

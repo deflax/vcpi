@@ -1,13 +1,14 @@
 """Session persistence -- save and restore host state to a JSON file.
 
 Saved state includes:
-  - Per-track: source kind (deck/vcv/pd), backend path, name, gain,
+  - Per-track: source kind (deck/loop/vcv/pd), backend path, name, gain,
     enabled, muted, solo, insert effect paths/names, and opaque native VST3 state
   - Master effects: paths, names, and opaque native VST3 state
   - Decks: inline playlist with optional per-entry BPM hints, stable active ID,
     position/play, sync-ready filtering and durable per-song cue, pitch, sync
     and phase correction, plus per-song loop state, start and length;
     no derived analysis, transient nudge or VST chunk
+  - Loops: empty or a recorded take with its exact BPM and deck transport
   - Shared track focus (one-based)
   - Master gain
   - Preferred direct outputs by track, including unoccupied tracks

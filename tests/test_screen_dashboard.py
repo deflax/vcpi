@@ -21,6 +21,7 @@ from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.deck_bank import TEXT_LIMIT, read_song_labels
 from vcpi.link import LinkSync
+from vcpi.loop_recording import RecordingProgress
 from vcpi.models import InstrumentTrack, ScreenPages, SourceControl, TrackFocus
 from vcpi.presentation.screen_dashboard import Dashboard, SvgDashboard, rgb565
 from vcpi.presentation.screen_session import SessionState
@@ -181,6 +182,21 @@ class ScreenDashboardTests(unittest.TestCase):
         self.assertEqual(image.tobytes(), expected.tobytes())
         self.assertLess(sum(tile.width * tile.height for _, _, tile in patches), 480 * 320)
         self.assertEqual(list(dashboard.updates(after, after, resources=usage, previous_resources=usage)), [])
+
+    def test_recording_countdown_patches_and_clears_the_usb_display(self):
+        dashboard = Dashboard((480, 320))
+        page = TrackState(1, "Bass", "PURE DATA")
+        (_, _, image), = dashboard.updates(page)
+        idle = image.copy()
+        previous = None
+        for progress in (RecordingProgress(2, "recording", 4), RecordingProgress(2, "recording", 1), None):
+            (x, y, tile), = dashboard.updates(page, page, recording=progress, previous_recording=previous)
+            self.assertEqual((x % 32, tile.width % 32), (0, 0))
+            image.paste(tile, (x, y))
+            (_, _, full), = dashboard.updates(page, recording=progress)
+            self.assertIsNone(ImageChops.difference(image, full).getbbox())
+            self.assertEqual(ImageChops.difference(image, idle).getbbox() is None, progress is None)
+            previous = progress
 
     def test_overview_repaints_cue_status_separately_from_master_output(self):
         sample = SimpleNamespace(bpm=120.0, active_source="internal", source="internal",

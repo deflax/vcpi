@@ -196,6 +196,25 @@ class BeatStepProTests(unittest.TestCase):
             for tick, timestamp in enumerate(timestamps[1:]):
                 self.assertAlmostEqual(timestamp, self.now - (24 - tick) * period)
 
+    def test_only_mmc_record_strobe_requests_a_take_without_starting_transport(self):
+        recorded = []
+        controller = BeatStepProController(
+            self.engine, self.timeline, self.track_focus, self.screen_pages,
+            on_record=lambda: recorded.append(self.timeline.running))
+        self.addCleanup(controller.close)
+        self.timeline.stop()
+        for raw in (
+            [0xF0, 0x7E, 0x7F, 0x06, 0x06, 0xF7],  # non-realtime
+            [0xF0, 0x7F, 0x7F, 0x06, 0x07, 0xF7],  # Record Exit
+            [0xF0, 0x7F, 0x7F, 0x06, 0x06],        # incomplete
+            [0xF0, 0x7F, 0x7F, 0x06, 0x06, 0xF7],
+            [0xF0, 0x7F, 0x01, 0x06, 0x06, 0xF7],
+        ):
+            controller.on_midi((raw, 0))
+        self.assertEqual(recorded, [False, False])
+        self.assertFalse(self.timeline.running)
+        self.assertEqual(self.engine.commands, [])
+
     def test_mmc_stop_and_resume_preserve_unknown_external_position(self):
         for _ in range(110):
             self.now += 1 / 48

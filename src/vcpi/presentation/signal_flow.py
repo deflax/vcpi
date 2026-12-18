@@ -16,7 +16,7 @@ from vcpi.controllers.xone_k2 import CHANNEL as XONE_K2_CHANNEL
 from vcpi.deck_bank import (
     DECK_GRID_LABELS, DECK_LOOP_BARS_BY_LABEL, current_song_label, deck_loop_bars_label, playlist_by_bpm,
 )
-from vcpi.models import NUM_TRACKS
+from vcpi.models import NUM_TRACKS, is_deck_track, is_empty_loop
 from vcpi.presentation.health import (
     deck_selection_failed, first_solo, master_mix_blocker, output_health, track_source_blocker,
 )
@@ -64,16 +64,17 @@ def _target(tracks, index) -> str:
     if index is None:
         return "unlinked"
     track = tracks[index]
-    label = ("empty" if track is None else current_song_label(track.deck, "Deck")
-             if track.source_type == "deck" else track.name)
+    label = ("empty" if track is None else current_song_label(track.deck, track.source_type.capitalize())
+             if is_deck_track(track) else track.name)
     return f"Track {index + 1}: {label}"
 
 
 def _source(track) -> str:
     if track is None:
         return "empty"
-    if track.source_type == "deck":
-        return f"Deck: {current_song_label(track.deck, 'loading')}"
+    if is_deck_track(track):
+        title = current_song_label(track.deck, "empty" if is_empty_loop(track) else "loading")
+        return f"{track.source_type.capitalize()}: {title}"
     return plugin_name(track.plugin)
 
 
@@ -273,8 +274,8 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
         stage = f"Track {index + 1}"
         if track is not None:
             gain_values[stage] = _value(track.gain)
-            if track.source_type == "deck" and deck_selection_failed(track.deck):
-                problem_parts.append(f"{stage}: deck selection failed")
+            if is_deck_track(track) and deck_selection_failed(track.deck):
+                problem_parts.append(f"{stage}: {track.source_type} selection failed")
         flow = track_flows[index]
         state, token = flow.state
         paths = [name for name, eligible in (("master", flow.master), ("direct", flow.direct),
@@ -356,8 +357,8 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
             ("SEQ1", "SEQ2", "DRUM"), host.midi.beatstep.profile.sequence_channels, SEQUENCE_TRACKS):
         state, token = statuses[target]
         track = tracks[target]
-        if track is not None and track.source_type == "deck":
-            state, token = "unsupported: deck ignores sequencer notes", "warning"
+        if is_deck_track(track):
+            state, token = f"unsupported: {track.source_type} ignores sequencer notes", "warning"
         if not beatstep_input:
             state = "disconnected; " + state
             token = "warning" if token != "error" else token
@@ -448,7 +449,7 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
     for index, preference in sorted(input_preferences.items()):
         state = host.outputs.input_status(index, running=running)
         audio_rows.append([f"Track {index + 1} input", format_audio_route(preference), state])
-        audio_states.append("healthy" if state == "feeding source plugin" else "warning")
+        audio_states.append("healthy" if state in ("feeding source plugin", "ready for loop recording") else "warning")
     audio_rows.append(["Scope", "cached owner health", "no live meters"])
     audio_states.append(None)
     mode = "full duplex" if getattr(engine, "input_channels", 0) else "playback only"
@@ -523,8 +524,8 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
             source_title = "Source details"
             track_row("Source", "empty")
         else:
-            is_deck = track.source_type == "deck"
-            source_title = "Deck details" if is_deck else "Patch details"
+            is_deck = is_deck_track(track)
+            source_title = f"{track.source_type.capitalize()} details" if is_deck else "Patch details"
             if is_deck:
                 deck = track.deck
                 track_row("Playlist locator", _value(deck.get("bank_path", "not cached")))

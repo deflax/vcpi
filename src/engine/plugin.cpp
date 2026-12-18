@@ -573,7 +573,7 @@ ParameterSnapshot Plugin::deckParameter(const std::string& key) const {
     result.kind = "float";
     if (key == "index") {
         result.kind = "int";
-        result.low = 1;
+        result.low = deck->trackCount() == 0 ? 0 : 1;
         result.high = deck->trackCount();
         result.discrete = true;
     } else if (key == "seek") {

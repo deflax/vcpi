@@ -8,6 +8,7 @@ from typing import Literal, NamedTuple, Sequence
 from vcpi.audio.cue import CueStatus
 from vcpi.audio.protocol import MASTER_PEAK_INDEX, TRACK_PEAKS_OFFSET
 from vcpi.audio.routes import AudioRoute
+from vcpi.models import is_deck_track, is_empty_loop
 
 
 class StreamHealth(NamedTuple):
@@ -86,14 +87,17 @@ def track_source_blocker(track, health: OutputHealth, *, detailed=False):
         return "empty track", "warning"
     if track.worker_failure:
         return f"worker failed: {track.worker_failure}", "error"
-    if track.source_type == "deck" and track.deck.get("error") and not deck_selection_failed(track.deck):
-        return f"deck error: {track.deck['error']}", "error"
+    deck = is_deck_track(track)
+    if deck and track.deck.get("error") and not deck_selection_failed(track.deck):
+        return f"{track.source_type} error: {track.deck['error']}", "error"
     if not track.enabled:
         return "disabled", "warning"
-    if track.source_type != "deck" and track.plugin is None:
+    if not deck and track.plugin is None:
         return "no instrument", "warning"
-    if track.source_type == "deck" and not track.deck.get("play", False):
-        return "deck paused", "warning"
+    if is_empty_loop(track):
+        return "no loop recorded", "warning"
+    if deck and not track.deck.get("play", False):
+        return f"{track.source_type} paused", "warning"
     return None
 
 

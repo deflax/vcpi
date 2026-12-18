@@ -25,7 +25,7 @@ output; MIDI ports & routing; and sequencing, tempo & Link.
 The separator appears in both plain and interactive output.
 Commands follow an explicit order within each group: `save`, `load`; `status`,
 `ps`, `debug`; `help`, `quit`, `shutdown`; `show`; `track`, `get`,
-`set`, `focus`; `audio`; `midi`, `note`; and
+`set`, `focus`, `rec`; `audio`; `midi`, `note`; and
 `clock`, `ableton`, `seq`. The `exit` alias appears in the description of `quit`,
 not as a separate row; it remains available as a command and completion.
 Use `help <command>` for detailed syntax, defaults, and usage. Nested topics
@@ -167,15 +167,43 @@ show audio
 set 1 .in off
 ```
 
-Only the track's **VCV or Pd source plugin** receives the input, and only if
-it supports audio input. Route the input through the patch to hear it.
+A compatible **VCV or Pd source plugin** receives live input. Route the input
+through the patch to hear it. Loop tracks use this input only for recording.
 There is no dry feed to inserts, EQ, the fader, master, cue or direct outputs.
-The plugin's own output follows the normal track path.
 
 `get` shows the saved preference even for an empty track, a deck, an
 incompatible plugin or a disconnected device. `off` clears just that input.
 When using an external mixer, keep the plugin return out of the mix sent
 back to its input to avoid feedback.
+
+### Loop tracks
+
+```text
+track 2 loop --name "Synth loop"
+set 2 .in "Your input device" 3 4
+focus 2
+rec
+rec status
+```
+
+Open an audio output before recording. `rec` is the master record action;
+you can also press the BeatStep Pro's **Rec** button with its transport
+configured to send MIDI Machine Control (MMC Record Strobe). Only the focused
+loop track records, and it needs an active `.in`. The take starts on the next
+bar of the shared clock and captures four bars in 4/4 at the tempo when armed
+(20–400 BPM).
+`rec status` and the dashboard show when the take is armed, how many bars are
+left during recording, and when it is being saved.
+The recorder finds the first beat and rotates the stereo WAV to start there;
+without a clear beat it keeps the original start.
+
+The deck plays the resulting take continuously. While the next take records,
+the previous loop keeps playing. Press Rec again to start another take; if
+one is still in progress, that press queues one more without cutting it short.
+The queued take uses the track that was focused at that press; moving focus
+doesn't retarget either take.
+Every take gets its own file in `loops/`, and you can load those WAVs into
+ordinary decks later. Re-recording keeps the loop track's mixer and effects.
 
 ### Hardware outputs
 

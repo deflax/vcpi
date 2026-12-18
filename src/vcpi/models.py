@@ -143,6 +143,15 @@ class ScreenPages:
 _Plugin = TypeVar("_Plugin")
 
 
+def is_deck_track(track) -> bool:
+    """Whether a live or published track uses native deck transport."""
+    return track is not None and track.source_type in ("deck", "loop")
+
+
+def is_empty_loop(track) -> bool:
+    return track is not None and track.source_type == "loop" and not track.deck.get("track_id")
+
+
 @dataclass(slots=True)
 class TrackFields(Generic[_Plugin]):
     """Source, routing and mixer fields shared by live and published tracks."""
@@ -156,7 +165,7 @@ class TrackFields(Generic[_Plugin]):
     muted: bool = False
     solo: bool = False
     enabled: bool = True
-    source_type: str = field(kw_only=True)  # vcv | pd | deck
+    source_type: str = field(kw_only=True)  # vcv | pd | deck | loop
     vcv_patch_path: str = ""     # .vcv patch file (when source_type == "vcv")
     pd_patch_path: str = ""      # .pd patch file (when source_type == "pd")
     deck: dict = field(default_factory=dict)  # control-side transport/catalog cache
@@ -178,9 +187,12 @@ class TrackFields(Generic[_Plugin]):
 
         Format:
           deck::<playlist>:<song> for deck sources
+          loop::<take or name>    for recorded loops
           vcv::<patch stem>       for VCV/Cardinal patches
           pd::<patch stem>        for Pure Data/plugdata patches
         """
+        if self.source_type == "loop":
+            return f"loop::{self.deck.get('track_title') or self.name}"
         if self.source_type == "deck":
             return f"deck::{self.deck.get('bank_id', '?')}:{self.deck.get('track_title', self.name)}"
         if self.source_type == "vcv":

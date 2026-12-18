@@ -162,7 +162,8 @@ class CompletionTests(unittest.TestCase):
                 ("screen au", {"auto"}),
                 ("screen fo", {"follow"}),
                 ("track master ", {"fx"}),
-                ("track 16 ", {"deck", "vcv", "pd", "fx", "clear"})):
+                ("track 16 ", {"deck", "loop", "vcv", "pd", "fx", "clear"}),
+                ("rec ", {"status"})):
             self.assertEqual(set(self.matches(before)), expected)
         for before in ("midi link ", "midi cut ", "midi output generic ", "seq link 0 ",
                        "seq link 17 ", "track 17 ", "track master clear ",
@@ -538,7 +539,7 @@ class CompletionTests(unittest.TestCase):
                 ("ps --a", "--all", "ps --all")):
             self.assertEqual(self.inserted(before, match), expected)
         self.assertEqual(self.matches("help audio master "), [])
-        self.assertEqual(set(self.matches("help track ")), {"deck", "vcv", "pd", "fx", "clear"})
+        self.assertEqual(set(self.matches("help track ")), {"deck", "loop", "vcv", "pd", "fx", "clear"})
         self.assertEqual(self.matches("help track vs"), [])
         self.assertEqual(self.matches("help track vst "), [])
         self.assertEqual(self.matches("note 1 60 --velocity "), [])

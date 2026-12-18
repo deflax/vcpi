@@ -5,6 +5,7 @@ from typing import Any
 
 from vcpi.audio.cue import DEFAULT_CUE_STATUS
 from vcpi.audio.routes import AudioRoute
+from vcpi.deck_bank import validate_loop_bpm
 from vcpi.link import validate_bpm
 from vcpi.models import MAX_DELAY_MS, NUM_TRACKS
 
@@ -111,10 +112,17 @@ def parse_session(data, skip_settings=()) -> RestorePlan:
         if "delay_ms" in track:
             _number(track["delay_ms"], f"track {i} delay_ms", MAX_DELAY_MS, minimum=-MAX_DELAY_MS)
         _array(track.get("effects", []), f"track {i} effects", entries=dict)
-        if track.get("kind") == "deck":
+        if track.get("kind") in ("deck", "loop"):
             deck = track.get("deck")
             if isinstance(deck, dict) and type(deck.get("sync_filter", True)) is not bool:
                 raise ValueError("deck sync_filter must be a boolean")
+            if track["kind"] == "loop":
+                deck = _object(deck, f"track {i} loop deck")
+                entries = _array(deck.get("tracks"), f"track {i} loop tracks", entries=dict)
+                for entry in entries:
+                    validate_loop_bpm(entry.get("loop_bpm"))
+                if not entries and (deck.get("track_id") or deck.get("song_states")):
+                    raise ValueError(f"track {i} empty loop cannot have a saved song")
     master_effects = _array(data.get("master_effects", []), "master_effects", entries=dict)
     sequences = _array(data.get("sequences", []), "sequences")
 

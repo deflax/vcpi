@@ -88,6 +88,7 @@ _DECK_HINTS = {
 }
 _SOURCE_HINTS = {
     "deck": "Enter an audio file, directory, or deck action · Tab lists actions",
+    "loop": "Create a loop track; assign .in and focus it before Rec",
     "vcv": "Enter a VCV patch name or path · Tab lists patches",
     "pd": "Enter a Pure Data patch name or path · Tab lists patches",
     "fx": "Enter an effect name or path, or clear · Tab lists choices",
@@ -110,10 +111,12 @@ def _track_hint(args: list[str]) -> str:
         return ""
     if not source:
         return _SOURCE_HINTS.get(mode, "")
-    if mode == "deck" and source[0] in DECK_ACTIONS:
+    if mode in ("deck", "loop") and source[0] in DECK_ACTIONS:
         return _DECK_HINTS.get(source[0], "") if len(source) == 1 else ""
     if mode == "fx" and source[0].lower() == "clear":
         return _FX_INDEX if len(source) == 1 else ""
+    if mode == "loop" and source == ["--name"]:
+        return "Enter a display label; quote spaces"
     if mode in _SOURCE_HINTS and len(source) > 1:
         if source[-1] == "--name" and "--name" not in source[:-1]:
             return "Enter a display label; quote spaces"
@@ -132,6 +135,7 @@ _HINTS: dict[tuple[str, ...], str] = {
     ("show",): "Choose what to inspect · Tab lists views",
     ("show", "midi"): "Optional: choose a controller · Tab lists choices",
     ("focus",): f"Choose a {_TRACK} for controllers and cue",
+    ("rec",): "Arm the focused loop track, or enter status",
     ("save",): "Enter a session name or path; quote spaces",
     ("load",): "Enter a session name or path · Tab lists saved sessions",
     ("note",): f"Choose a target: {_TRACK}",

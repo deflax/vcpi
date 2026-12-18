@@ -10,6 +10,7 @@ import os
 from typing import TYPE_CHECKING
 
 from vcpi.deck_bank import current_song_label
+from vcpi.models import is_deck_track, is_empty_loop
 from vcpi.presentation.health import OutputHealth, output_health
 from vcpi.presentation.terminal_text import terminal_literal
 from vcpi.deps import HAS_LINK, HAS_RTMIDI, HAS_MIDO
@@ -150,16 +151,16 @@ def render_status(host: VcpiCore) -> str:
                       f"PID {track.worker_pid}  {state}  missing blocks: {track.worker_misses}")
         (track_failures if track.worker_failure else rows).append(worker_row)
         rows.append((f"Track {index + 1} realtime", format_realtime(track.worker_realtime)))
-        if track.source_type == "deck":
+        if is_deck_track(track):
             deck = track.deck
-            title = current_song_label(deck, "(loading)")
-            rows.append((f"Track {index + 1} deck",
+            title = current_song_label(deck, "(empty)" if is_empty_loop(track) else "(loading)")
+            rows.append((f"Track {index + 1} {track.source_type}",
                          f"{title} | {deck.get('state', 'unknown')} | "
                          f"{'playing' if deck.get('play') else 'paused'} | "
                          f"{deck.get('position', 0):.2f}/{deck.get('duration', 0):.2f}s | "
                          f"pitch {deck.get('pitch', 0):+.2f}%"))
             if deck.get("error"):
-                track_failures.append((f"Track {index + 1} deck error", str(deck["error"])))
+                track_failures.append((f"Track {index + 1} {track.source_type} error", str(deck["error"])))
 
     rows.append(("", ""))  # spacer
 

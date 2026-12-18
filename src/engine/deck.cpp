@@ -125,6 +125,11 @@ void Deck::SongMemory::store(const DeckSongState& state) noexcept {
 }
 Deck::Catalog Deck::parseCatalog(const juce::var& parsed) {
     Catalog result{parsed["id"].toString().toStdString(), parsed["bank_path"].toString().toStdString(), {}};
+    if (parsed.hasProperty("loop_source")) {
+        if (!parsed["loop_source"].isBool())
+            throw std::invalid_argument("Deck loop_source must be a boolean");
+        result.loopSource = static_cast<bool>(parsed["loop_source"]);
+    }
     if (parsed.hasProperty("sync_filter")) {
         if (!parsed["sync_filter"].isBool())
             throw std::invalid_argument("Deck sync_filter must be a boolean");
@@ -137,13 +142,20 @@ Deck::Catalog Deck::parseCatalog(const juce::var& parsed) {
     }
     const auto initialLoop = parseLoop(parsed);
     const auto* entries = parsed["tracks"].getArray();
-    if (result.bank.empty() || entries == nullptr || entries->isEmpty())
+    if (result.bank.empty() || entries == nullptr || (entries->isEmpty() && !result.loopSource))
         throw std::invalid_argument("Deck requires a resolved nonempty playlist catalog");
     result.tracks.reserve(static_cast<std::size_t>(entries->size()));
     std::unordered_set<std::string> ids;
     const auto saved = parsed["song_states"];
     if (!saved.isVoid() && !saved.isObject())
         throw std::invalid_argument("Deck song_states must be an object");
+    if (entries->isEmpty()) {
+        if (number(parsed, "initial_track", 0) != 0 ||
+            (saved.isObject() && saved.getDynamicObject()->getProperties().size() != 0))
+            throw std::invalid_argument("Empty loop source cannot select or remember a song");
+        result.initialTrack = 0;
+        return result;
+    }
     bool hasSongLoops = false;
     for (const auto& entry : *entries) {
         Track track{entry["id"].toString().toStdString(), entry["path"].toString().toStdString(),
@@ -151,6 +163,13 @@ Deck::Catalog Deck::parseCatalog(const juce::var& parsed) {
         if (track.id.empty() || !ids.insert(track.id).second ||
             !juce::File::isAbsolutePath(juce::String(track.path)))
             throw std::invalid_argument("Invalid resolved deck track ID or absolute path");
+        if (result.loopSource) {
+            const auto& bpm = entry["loop_bpm"];
+            if (!(bpm.isDouble() || bpm.isInt() || bpm.isInt64()) ||
+                !std::isfinite(static_cast<double>(bpm)) || static_cast<double>(bpm) <= 0)
+                throw std::invalid_argument("Loop recording requires a positive finite loop_bpm");
+            track.loopBpm = static_cast<double>(bpm);
+        }
         if (entry.hasProperty("bpm_hint")) {
             const auto& hint = entry["bpm_hint"];
             if (!hint.isDouble() && !hint.isInt() && !hint.isInt64())
@@ -199,15 +218,23 @@ Deck::Deck(const std::string& catalog, double rate, int frames)
     bank = std::move(resolved.bank);
     locator = std::move(resolved.locator);
     tracks = std::move(resolved.tracks);
+    loopSource = resolved.loopSource;
     syncFilter = resolved.syncFilter;
     playlistGridLoad = resolved.analyzeOnLoad ? GridLoad::analyzeMissing : GridLoad::cached;
-    const auto initial = resolved.initialTrack;
-    auto initialState = tracks[static_cast<std::size_t>(initial - 1)].memory->load();
-    requested = {0, static_cast<int>(initial), initialState.position, restore, initialState};
     formats.registerFormat(new juce::WavAudioFormat(), true);
     formats.registerFormat(new juce::AiffAudioFormat(), false);
     formats.registerFormat(new juce::MP3AudioFormat(), false);
     formats.registerFormat(new juce::FlacAudioFormat(), false);
+    if (tracks.empty()) {
+        // A loop source has no reader or worker until its first take is published.
+        requested.track = 0;
+        requestedTrack.store(0);
+        appliedTrack.store(0);
+        return;
+    }
+    const auto initial = resolved.initialTrack;
+    auto initialState = tracks[static_cast<std::size_t>(initial - 1)].memory->load();
+    requested = {0, static_cast<int>(initial), initialState.position, restore, initialState};
     // Nothing is published and no thread exists until the first reader and its
     // bounded read-ahead have succeeded. A throwing constructor cannot leak a worker.
     prepareCatalog(streams[0], requested, tracks, syncFilter, playlistGridLoad);
@@ -263,9 +290,14 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const
     // Plugin serializes all control readers/writers, but audio keeps consuming
     // the active ring during parsing, cancellation, joining and preparation.
     auto replacement = parseCatalog(juce::JSON::parse(juce::String::fromUTF8(catalog.c_str())));
+    if (replacement.loopSource != loopSource)
+        throw std::invalid_argument("Cannot change a deck's source type");
+    if (replacement.tracks.empty())
+        throw std::invalid_argument("Deck catalog update requires at least one track");
+    const bool sameBank = !tracks.empty() && replacement.bank == bank;
     std::unordered_map<std::string_view, std::size_t> oldEntries;
     oldEntries.reserve(tracks.size());
-    if (replacement.bank == bank)
+    if (sameBank)
         for (std::size_t i = 0; i < tracks.size(); ++i) oldEntries.emplace(tracks[i].id, i);
     std::vector<int> remap(tracks.size(), 0);
     for (std::size_t i = 0; i < replacement.tracks.size(); ++i) {
@@ -273,6 +305,8 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const
         if (old == oldEntries.end()) continue;
         if (tracks[old->second].path != replacement.tracks[i].path)
             throw std::invalid_argument("A deck entry ID cannot change its audio path");
+        if (tracks[old->second].loopBpm != replacement.tracks[i].loopBpm)
+            throw std::invalid_argument("A loop recording cannot change its tempo");
         remap[old->second] = static_cast<int>(i + 1);
     }
     stopping.store(true, std::memory_order_release);
@@ -303,7 +337,7 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const
         for (int i = 0; i < static_cast<int>(streams.size()); ++i)
             if (i != current && i != seekTail) streams[i].state.store(retired, std::memory_order_release);
         oldTrack = appliedTrack.load(std::memory_order_relaxed);
-        newTrack = remap[static_cast<std::size_t>(oldTrack - 1)];
+        newTrack = sameBank ? remap[static_cast<std::size_t>(oldTrack - 1)] : 0;
         refreshActive = newTrack != 0 &&
             (tracks[static_cast<std::size_t>(oldTrack - 1)].bpmHint !=
                  replacement.tracks[static_cast<std::size_t>(newTrack - 1)].bpmHint ||
@@ -331,7 +365,7 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const
     try {
         if (prepared >= 0) {
             if (newTrack == 0)
-                newTrack = replacement.bank == bank
+                newTrack = sameBank
                     ? std::min(publicSlot(oldTrack), static_cast<int>(replacement.tracks.size()))
                     : replacement.initialTrack;
             streams[prepared].state.store(preparing, std::memory_order_release);
@@ -340,7 +374,7 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const
             const auto old = oldEntries.find(next.id);
             auto song = refreshActive ? activeSong : old == oldEntries.end()
                 ? next.memory->load() : tracks[old->second].memory->load();
-            if (replacement.syncFilter && !refreshActive && replacement.bank == bank) song.play = false;
+            if (replacement.syncFilter && !refreshActive && sameBank) song.play = false;
             // A hint change refreshes analysis, not the song's performance controls.
             const Request wanted{id, newTrack, song.position, refreshActive ? catalogRefresh : selection, song};
             prepareCatalog(streams[prepared], wanted, replacement.tracks, replacement.syncFilter, load);
@@ -367,7 +401,7 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const
             }
             // Capture using the OLD catalog index before swapping vectors.
             // Nothing above mutates remembered state if preparation fails.
-            if (prepared >= 0) rememberSong(phaseOffset.load(std::memory_order_relaxed));
+            if (prepared >= 0 && sameBank) rememberSong(phaseOffset.load(std::memory_order_relaxed));
             for (std::size_t i = 0; i < tracks.size(); ++i)
                 if (remap[i] != 0)
                     replacement.tracks[static_cast<std::size_t>(remap[i] - 1)].memory.swap(tracks[i].memory);
@@ -388,7 +422,7 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const
                 commit(prepared, phase, false);
                 // Output can be stopped with the last old block still due on
                 // resume. Keep it only if the active entry actually survived.
-                if (remap[static_cast<std::size_t>(oldTrack - 1)] != newTrack)
+                if (!sameBank || remap[static_cast<std::size_t>(oldTrack - 1)] != newTrack)
                     for (auto* transport : transports) transport->discardPrevious();
                 if (!refreshing) gain = 0;
             } else {
@@ -402,7 +436,7 @@ void Deck::updateCatalog(const std::string& catalog, Ownership& ownership, const
         }
     } catch (...) {
         if (prepared >= 0) streams[prepared].state.store(retired, std::memory_order_release);
-        worker = std::thread([this] { work(); });
+        if (!tracks.empty()) worker = std::thread([this] { work(); });
         throw;
     }
     slotToTrack.clear();
@@ -969,6 +1003,11 @@ Deck::LoopStep Deck::processLoop(double beat, double phase, double tempo, double
     return step;
 }
 void Deck::render(float* left, float* right) noexcept {
+    if (tracks.empty()) {
+        std::fill_n(left, blockFrames, 0.0f);
+        std::fill_n(right, blockFrames, 0.0f);
+        return;
+    }
     if (pending >= 0 && (cancelled(streams[pending].request.id) ||
                          streams[pending].failed.load(std::memory_order_acquire))) retirePending();
     for (int index = 0; index < static_cast<int>(streams.size()); ++index) {
@@ -1237,6 +1276,11 @@ double Deck::parameter(const std::string& key) const {
 }
 double Deck::setParameter(const std::string& key, double value) {
     if (!std::isfinite(value)) throw std::invalid_argument("Deck parameters must be finite");
+    if (tracks.empty()) {
+        if (key == "index" && value != 0)
+            throw std::invalid_argument("Empty loop source has no selectable track");
+        return parameter(key);
+    }
     if (key == "index") {
         if (value != std::floor(value) || value < 1 || value > trackCount())
             throw std::invalid_argument("Deck index is a 1-based playlist index");
@@ -1303,6 +1347,7 @@ void Deck::setClock(double bpm, double beat, double sampledAtSeconds) {
 }
 std::optional<bool> Deck::command(const std::string& action, double value, double seekScale,
                                   const std::optional<std::string>& expectedSongId) {
+    if (tracks.empty() || (loopSource && action == "reanalyze")) return false;
     if (expectedSongId) {
         // Plugin holds render ownership across this check and the mutation.
         // Keep accepting hold updates on the audible song while a switch is
@@ -1415,6 +1460,13 @@ DeckStatus Deck::status() const {
     result.sliceCount = availableSlices.load(std::memory_order_acquire);
     result.bankId = bank;
     result.syncFilter = syncFilter;
+    if (tracks.empty()) {
+        result.trackSelect = result.requestedTrackSelect = 0;
+        result.loopState = loopStates[loopOff];
+        result.ready = false;
+        result.state = "empty";
+        return result;
+    }
     result.songStates.reserve(tracks.size());
     for (const auto& track : tracks) result.songStates.emplace(track.id, DeckSongState{});
     result.songBpms.reserve(tracks.size());

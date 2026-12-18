@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from vcpi.models import is_deck_track, is_empty_loop
+
 from .plugin_state import _saved_plugin_state
 
 if TYPE_CHECKING:
@@ -51,7 +53,9 @@ def _snapshot_cached(host: VcpiCore, sequences, bpm: float, native_states) -> di
             "eq_high": track.eq_high,
             "effects": [_saved_effect(fx, native_states) for fx in track.effects],
         }
-        if track.source_type == "deck":
+        if is_empty_loop(track):
+            track_entry["deck"] = {"tracks": []}
+        elif is_deck_track(track):
             status = track.deck
             song_states = {identity: dict(state)
                            for identity, state in status.get("song_states", {}).items()}

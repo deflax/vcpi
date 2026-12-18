@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from vcpi import midi
 from vcpi.audio.routes import resolve_endpoint
-from vcpi.models import NUM_TRACKS, SCREEN_MODES
+from vcpi.models import NUM_TRACKS, SCREEN_MODES, is_deck_track
 from vcpi.sequencer import NUM_SEQ_BANKS
 from vcpi.presentation.show_request import SHOW_CONTROLLERS, SHOW_TARGETS
 from vcpi.deck_bank import selectable_indexes
@@ -114,6 +114,8 @@ def _complete_general(ctx):
                        if len(parts) > len(args) and parts[:len(args)] == args)
     if command == "debug":
         return choices(("on", "off")) if not args else empty
+    if command == "rec":
+        return choices(("status",)) if not args else empty
     if command == "focus":
         return choices(_TRACKS, sort_key=_numbered_choice_sort_key) if not args else empty
     if command == "screen":
@@ -158,7 +160,7 @@ def _complete_inspection(ctx):
                 options = ["fx"] if _effects(ctx.host, args[0]) else []
                 if args[0] != "master":
                     track = _cached_track(ctx.host, args[0])
-                    if track is not None and track.source_type == "deck":
+                    if is_deck_track(track):
                         options.append("playlist")
                 return choices(options)
             if len(args) == 2 and args[1] == "fx":
@@ -288,9 +290,9 @@ def _complete_track(ctx):
                            replace=rest_start + plugin_start)
         if target == "master":
             return empty
-        if mode == "deck":
+        if mode in ("deck", "loop"):
             if len(args) == 2:
-                return choices(DECK_ACTIONS)
+                return choices((*DECK_ACTIONS, "--name") if mode == "loop" else DECK_ACTIONS)
             if args[2:] == ["cue"]:
                 return choices(("set",))
             if args[2:] == ["phase"]:
@@ -299,6 +301,8 @@ def _complete_track(ctx):
                 return choices(("next", "previous"))
             if args[2:] == ["sort"]:
                 return choices(("bpm",))
+            if mode == "loop":
+                return empty
             if len(args) >= 3 and args[2] not in DECK_ACTIONS:
                 flags = ("--name", "--bpm-hint", "--no-sync-filter")
                 path_end = next((i for i in range(2, len(args)) if args[i].startswith("--")),
@@ -430,7 +434,7 @@ def _complete_parameters(ctx):
                 return empty
             if parameter is not None:
                 if remaining[0] == "index" and index is not None and fx_index is None:
-                    if track.source_type == "deck":
+                    if is_deck_track(track):
                         return choices(selectable_indexes(track.deck), sort_key=_numbered_choice_sort_key)
                 if parameter.kind == "bool":
                     return choices(("true", "false"))
@@ -441,7 +445,7 @@ def _complete_parameters(ctx):
 
 
 _GROUP_HANDLERS = {
-    **dict.fromkeys(("save", "load", "help", "debug", "ps", "focus", "screen"), _complete_general),
+    **dict.fromkeys(("save", "load", "help", "debug", "ps", "focus", "screen", "rec"), _complete_general),
     "note": _complete_note,
     **dict.fromkeys(("show", "audio"), _complete_inspection),
     "midi": _complete_midi,

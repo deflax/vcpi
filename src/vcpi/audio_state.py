@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path
 import re
 
-from vcpi.models import TrackFields
+from vcpi.models import TrackFields, is_deck_track
 from vcpi.state_transport import NativeStateBudget, validate_native_state
 
 
@@ -250,7 +250,7 @@ def capture_state(owner, generations, epoch, devices, cached_master_effects=None
         if engine.running and track.render_owner is None:
             raise RuntimeError("native track metadata capture requires stopped audio")
         record = {
-            "plugin": capture(track.plugin, track.deck if track.source_type == "deck" else None),
+            "plugin": capture(track.plugin, track.deck if is_deck_track(track) else None),
             "effects": [capture(effect) for effect in track.effects],
             "midi_channels": set(track.midi_channels),
             "gain": float(track.gain),

@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from itertools import chain
 from time import monotonic
-from typing import Generic, NamedTuple, TypeVar
+from typing import TYPE_CHECKING, Generic, NamedTuple, TypeVar
 
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 
@@ -23,6 +23,9 @@ from vcpi.presentation.screen_state import (
     ScreenSample, ScreenSampler, ScreenState, TrackState,
 )
 from vcpi.presentation.screen_svg import SvgTile, svg_wordmark
+
+if TYPE_CHECKING:
+    from vcpi.loop_recording import RecordingProgress
 
 _BACKGROUND = "#000000"
 _TEXT = "#ffffff"
@@ -45,6 +48,8 @@ _HEADER_BASELINE = 33
 _RESOURCE_X = (192, 256)
 _RESOURCE_Y = 21
 _RESOURCE_SIZE = (64, 16)
+_RECORDING_ORIGIN = (160, 2)
+_RECORDING_SIZE = (192, 18)
 _DECK_TITLE_Y = 77
 _DECK_CONTROLS_Y, _DECK_STATUS_Y = 120, 176
 _DECK_NUDGE_BASELINE = 223
@@ -276,7 +281,9 @@ class _Dashboard(Generic[_Tile]):
 
     def updates(self, state: ScreenState, previous: ScreenState | None = None, *, now: float | None = None,
                 full_frame: bool = False, resources: ResourceUsage = ResourceUsage(),
-                previous_resources: ResourceUsage | None = None) -> Iterator[tuple[int, int, _Tile]]:
+                previous_resources: ResourceUsage | None = None,
+                recording: RecordingProgress | None = None,
+                previous_recording: RecordingProgress | None = None) -> Iterator[tuple[int, int, _Tile]]:
         """Render a full page on selection, or just changed regions for the USB panel."""
         page_changed = type(state) is not type(previous)
         full = full_frame or page_changed
@@ -310,7 +317,8 @@ class _Dashboard(Generic[_Tile]):
                 page = "overview"
                 tiles = self._overview_tiles(state, previous if isinstance(previous, DashboardState) else None)
 
-        updates = chain(self._resource_tiles(resources, previous_resources, full), tiles)
+        updates = chain(self._recording_tiles(recording, previous_recording, full),
+                        self._resource_tiles(resources, previous_resources, full), tiles)
         if full:
             image = self._background() if page == "overview" else self._header(page)
             for x, y, tile in updates:
@@ -318,6 +326,26 @@ class _Dashboard(Generic[_Tile]):
             yield 0, 0, image
         else:
             yield from updates
+
+    def _recording_tiles(self, progress: RecordingProgress | None,
+                         previous: RecordingProgress | None, full: bool
+                         ) -> Iterator[tuple[int, int, _Tile]]:
+        if (full and progress is None) or (not full and progress == previous):
+            return
+        tile = self._image(_RECORDING_SIZE, _BACKGROUND)
+        if progress is not None:
+            target = f"T{progress.track:02d}"
+            if progress.phase == "recording":
+                label, colour = f"REC {target} / {progress.remaining.upper()}", _RED
+            elif progress.phase == "armed":
+                label, colour = f"ARMED {target} / NEXT BAR", _AMBER
+            else:
+                label, colour = f"SAVING {target}", _AMBER
+            draw = self._draw(tile)
+            draw.rounded_rectangle((0, 0, tile.width - 1, tile.height - 1), radius=3,
+                                   fill=_SURFACE, outline=colour)
+            draw.text((tile.width // 2, tile.height // 2), label, colour, font=self._fonts[13], anchor="mm")
+        yield *_RECORDING_ORIGIN, tile
 
     def _resource_tiles(self, usage: ResourceUsage, previous: ResourceUsage | None, full: bool
                         ) -> Iterator[tuple[int, int, _Tile]]:
@@ -984,14 +1012,16 @@ class SvgDashboard(_Dashboard[SvgTile]):
         super().__init__(layout.size, SvgTile, lambda tile: tile, svg_wordmark, layout)
         self._previous: ScreenSample | None = None
 
-    def frame(self, state: ScreenState, now: float, *, resources: ResourceUsage = ResourceUsage()) -> bytes | None:
+    def frame(self, state: ScreenState, now: float, *, resources: ResourceUsage = ResourceUsage(),
+              recording: RecordingProgress | None = None) -> bytes | None:
         previous = self._previous
-        if previous is not None and state == previous.state and resources == previous.resources and not self.animating:
+        sample = ScreenSample(state, resources, recording)
+        if sample == previous and not self.animating:
             return None
         (_, _, image), = self.updates(state, previous.state if previous is not None else None, now=now,
-                                     full_frame=True, resources=resources)
+                                     full_frame=True, resources=resources, recording=recording)
         svg = image.to_svg(self._fonts[13])
-        self._previous = ScreenSample(state, resources)
+        self._previous = sample
         return svg
 
 
@@ -1000,9 +1030,10 @@ def svg_renderer(sampler: ScreenSampler) -> Callable[[float], tuple[bytes | None
     wide = SvgDashboard(wide=True)
 
     def frames(now: float) -> tuple[bytes | None, bytes | None]:
-        state, resources = sampler.sample(now)
+        state, resources, recording = sampler.sample(now)
         try:
-            return compact.frame(state, now, resources=resources), wide.frame(state, now, resources=resources)
+            return (compact.frame(state, now, resources=resources, recording=recording),
+                    wide.frame(state, now, resources=resources, recording=recording))
         except SAMPLE_ERRORS + (OSError,):
             # Neither layout will be published, even if the first one rendered.
             compact._previous = wide._previous = None

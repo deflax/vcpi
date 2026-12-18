@@ -13,7 +13,7 @@ from vcpi.audio.backend import require_native
 from vcpi.audio_state import plain_value
 from vcpi.models import (
     MIXER_EQ_BANDS, MIXER_EQ_MAX_DB, MIXER_EQ_MIN_DB, MIXER_TRIM_MAX_DB,
-    MAX_DELAY_MS, InstrumentTrack, NUM_TRACKS,
+    MAX_DELAY_MS, InstrumentTrack, NUM_TRACKS, is_deck_track,
 )
 
 from .protocol import MASTER_PEAK_INDEX, SILENT_TRACK_PEAKS, TRACK_PEAKS_OFFSET
@@ -230,7 +230,7 @@ class AudioEngine:
             track = self._control_track(index)
             if generation is not None and generation != track.generation:
                 return
-            if track.source_type != "deck":
+            if not is_deck_track(track):
                 raise ValueError(f"track {index + 1} is not a deck")
             if track.render_owner is not None:
                 return track.render_owner.request(
@@ -253,7 +253,7 @@ class AudioEngine:
             track = self._control_track(index)
             if generation is not None and generation != track.generation:
                 return
-            if track.source_type != "deck":
+            if not is_deck_track(track):
                 raise ValueError(f"track {index + 1} is not a deck")
             if track.render_owner is not None:
                 return track.render_owner.request(
@@ -271,7 +271,7 @@ class AudioEngine:
 
     def _apply_parameter(self, index, fx_index, plugin, name, value):
         nudge_release = (name == "nudge" and value == 0 and fx_index is None
-                         and self.tracks[index].source_type == "deck" and plugin.nudge != 0)
+                         and is_deck_track(self.tracks[index]) and plugin.nudge != 0)
         if hasattr(plugin, "parameter_descriptor"):
             plugin.native.set_parameter(name, value)
         else:

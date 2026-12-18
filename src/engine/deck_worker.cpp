@@ -293,7 +293,11 @@ bool Deck::ensureGrid(Track& track, std::uint64_t id, GridLoad load, Stream* str
     if (stream) stream->reader = openReader(track, source);
     const bool sameSource = track.gridSource && source.matches(*track.gridSource);
     std::optional<BeatAnalysis> grid;
-    if (load == GridLoad::refresh) {
+    if (track.loopBpm > 0) {
+        // The recorder rotated this file to its first beat. Never substitute
+        // a detected tempo or a cached offset for its exact whole-file grid.
+        grid = BeatAnalysis{track.loopBpm, 0, 1};
+    } else if (load == GridLoad::refresh) {
         source.erase();
         // A superseding seek may use only cached analysis. Once erasure
         // succeeds, it must not resurrect the worker's copy either. The

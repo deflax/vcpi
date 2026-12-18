@@ -113,11 +113,16 @@ def _restore_tracks(host: VcpiCore, tracks, errors: list[str]):
         plugin_path = track_data.get("path")
         try:
             match track_kind:
-                case "deck":
+                case "loop" if track_data["deck"]["tracks"] == []:
+                    track = host.load_loop(idx, track_data.get("name"))
+                case "deck" | "loop":
                     deck = track_data.get("deck")
                     if not isinstance(deck, dict):
                         raise ValueError("deck payload is required")
-                    track = host.restore_deck(idx, deck, track_data.get("name"))
+                    if track_kind == "loop":
+                        track = host.restore_deck(idx, deck, track_data.get("name"), source_type="loop")
+                    else:
+                        track = host.restore_deck(idx, deck, track_data.get("name"))
                     logger.debug(
                         "track %d deck-loop-restore saved=%s restored=%s saved_play=%s "
                         "restored_play=%s saved_track=%s restored_track=%s error=%s",
@@ -127,7 +132,7 @@ def _restore_tracks(host: VcpiCore, tracks, errors: list[str]):
                     )
                     if track.deck["track_id"] != deck["track_id"]:
                         errors.append(
-                            f"track {idx + 1} (deck): saved song {deck['track_id']!r} "
+                            f"track {idx + 1} ({track_kind}): saved song {deck['track_id']!r} "
                             f"is unavailable; loaded {track.deck['track_id']!r} paused"
                         )
                 case "vcv" | "pd":
@@ -151,9 +156,11 @@ def _restore_tracks(host: VcpiCore, tracks, errors: list[str]):
                 eq_mid=track_data.get("eq_mid", 0.0),
                 eq_high=track_data.get("eq_high", 0.0),
             )
-            if track_kind != "deck":
+            if track_kind in ("vcv", "pd"):
                 _restore_plugin_state(host, idx, track_data)
-            title = (track.deck.get("track_title") or track.name) if track_kind == "deck" else track.name
+                title = track.name
+            else:
+                title = track.deck.get("track_title") or track.name
             logger.info("[session] track %d: %s", idx + 1, title)
 
             for fx_data in track_data.get("effects", []):

@@ -15,7 +15,7 @@ from collections import deque
 from vcpi.audio_state import apply_deck_status, capture_plugin, capture_state
 from vcpi.deck_bank import encode_deck_message, encode_deck_update, validate_catalog
 from vcpi.logging_setup import configure_logging, set_log_level
-from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS
+from vcpi.models import MIXER_EQ_BANDS, NUM_TRACKS, is_deck_track
 from vcpi.native_output import native_output
 from vcpi.state_transport import (
     NativeStateBudget, encode_native_message, receive_frame, send_frame, validate_native_message,
@@ -345,7 +345,7 @@ class _OwnerRuntime:
                           or track.effects[fx_index].token != token):
                         continue
                 if kind == "deck_select":
-                    if track.source_type != "deck":
+                    if not is_deck_track(track):
                         continue
                     slot, song_id = value
                     songs = track.deck["tracks"]
@@ -439,7 +439,7 @@ class _OwnerRuntime:
                 continue
             worker = track.render_owner
             worker.poll_failure()
-            status = worker.poll_deck_status() if track.source_type == "deck" else None
+            status = worker.poll_deck_status() if is_deck_track(track) else None
             if worker.failure is not None and track.worker_failure is None:
                 # Reaping several stalled workers can outlast the callback
                 # watchdog even while the device is rendering normally.
@@ -608,7 +608,7 @@ class _OwnerRuntime:
     def _edit_catalog(self, operation, track_index, **arguments):
         worker = self._track_worker(track_index)
         track = self.engine.tracks[track_index]
-        if track.source_type != "deck":
+        if not is_deck_track(track):
             raise ValueError(f"track {track_index + 1} is not a deck")
         # Freeze the unrelated state before asking the existing live deck to
         # commit. Mixer and MIDI inputs continue during preparation, but their

@@ -6,6 +6,7 @@ from contextlib import nullcontext
 from typing import TYPE_CHECKING, NamedTuple
 
 from vcpi.deck_bank import current_song_label, deck_loop_bars_label, deck_loop_display_bars
+from vcpi.models import is_deck_track, is_empty_loop
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
@@ -41,16 +42,21 @@ def session_state(host: VcpiCore, target: int) -> SessionState:
     """Bank decks by track order, using only the applied daemon caches."""
     engine = host.engine
     with getattr(engine, "state_lock", nullcontext()):
-        indices = [index for index, track in enumerate(engine.tracks)
-                   if track is not None and track.source_type == "deck"]
+        indices = [index for index, track in enumerate(engine.tracks) if is_deck_track(track)]
         total = len(indices)
         if not total:
             return SessionState((), 0, 0)
         before_target = sum(index < target for index in indices)
         start = min(before_target, total - 1) // _BANK_SIZE * _BANK_SIZE
-        decks = [(index, engine.tracks[index].deck.copy()) for index in indices[start:start + _BANK_SIZE]]
+        decks = []
+        for index in indices[start:start + _BANK_SIZE]:
+            track = engine.tracks[index]
+            decks.append((index, None if is_empty_loop(track) else track.deck.copy()))
     columns = []
     for index, deck in decks:
+        if deck is None:
+            columns.append(SessionColumn(index + 1, "Empty loop", "", "EMPTY", index == target))
+            continue
         state = deck.get("loop_state", "off")
         selected = deck.get("loop_bars", 16)
         bars = deck_loop_display_bars(deck)

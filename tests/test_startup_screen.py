@@ -28,6 +28,7 @@ def _deck_host(*tracks):
     pages.select("decks")
     return SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(),
                            timeline=SimpleNamespace(cached_snapshot=SimpleNamespace(bpm=120)),
+                           loop_recorder=SimpleNamespace(progress=None),
                            engine=SimpleNamespace(tracks=tracks, underruns=0))
 
 
@@ -212,6 +213,7 @@ class StartupScreenTests(unittest.TestCase):
         mem_samples = (100.0, 99.9, 76.8, OSError(), 61.2, 61.0, 58.2)
         host = SimpleNamespace(
             screen_pages=ScreenPages(), track_focus=TrackFocus(),
+            loop_recorder=SimpleNamespace(progress=None),
             outputs=SimpleNamespace(master_route=None, cue=SimpleNamespace(snapshot=CueStatus)),
             engine=SimpleNamespace(underruns=0, _closed=False, _health=[0, 0], _failure=None, audio_output_name=None, tracks=()),
             timeline=SimpleNamespace(cached_snapshot=SimpleNamespace(

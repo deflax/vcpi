@@ -16,9 +16,10 @@ from vcpi.audio.client import RemoteAudioEngine, validate_track_index
 from vcpi.audio.outputs import OutputRouting
 from vcpi.audio.protocol import AudioProcessError
 from vcpi.link import LinkSync
+from vcpi.loop_recording import LoopRecorder
 from vcpi.timeline import MusicalTimeline
 from vcpi.audio_state import TrackSnapshot
-from vcpi.models import NUM_TRACKS, ScreenPages, TrackFocus
+from vcpi.models import NUM_TRACKS, ScreenPages, TrackFocus, is_deck_track
 from vcpi.resources import configured_patches_root
 from vcpi.sessions.restore import RestoreApplyError
 
@@ -53,7 +54,9 @@ class VcpiCore:
             self.link_requested = False
             self.timeline = MusicalTimeline(self.link)
             self.timeline.on_clock_activity = lambda: pages.activity("overview")
-            self.midi = MidiPorts(self.engine, self.timeline, self.track_focus, pages, self.outputs.cue)
+            self.loop_recorder = LoopRecorder(self)
+            self.midi = MidiPorts(self.engine, self.timeline, self.track_focus, pages, self.outputs.cue,
+                                  on_record=self.loop_recorder.request_from_midi)
             self.engine.on_deck_jump = self.midi.xonek2.flash_jump
             self.track_focus.add_listener(self.outputs.cue.follow_focus)
             self.track_focus.add_listener(self._follow_track_focus)
@@ -74,12 +77,12 @@ class VcpiCore:
     def _follow_track_focus(self):
         index, _ = self.track_focus.snapshot()
         track = self.engine.tracks[index]
-        self.screen_pages.activity("decks" if track is not None and track.source_type == "deck" else "track")
+        self.screen_pages.activity("decks" if is_deck_track(track) else "track")
 
     def _feed_deck_clock(self, bpm, beat, sampled_at):
         decks = [(index, track.generation)
                  for index, track in enumerate(self.engine.tracks)
-                 if track is not None and track.source_type == "deck"]
+                 if is_deck_track(track)]
         for index, generation in decks:
             if self._deck_clock_stop.is_set():
                 return
@@ -215,8 +218,18 @@ class VcpiCore:
                                 preserve_mixer=previous_deck is not None)
         return self._loaded_track(track_index)
 
+    def load_loop(self, track_index: int, name: str | None = None) -> TrackSnapshot:
+        """Create a deck-backed loop track that waits silently for its first take."""
+        from uuid import uuid4
+        from vcpi.deck_bank import make_catalog
+
+        catalog = make_catalog(uuid4().hex, [], loop_source=True)
+        self._replace_track("load_deck", track_index, catalog=catalog, source_type="loop",
+                            name=name if name is not None else f"Loop {track_index + 1}")
+        return self._loaded_track(track_index)
+
     def restore_deck(self, track_index: int, deck: dict,
-                     name: Optional[str] = None) -> TrackSnapshot:
+                     name: Optional[str] = None, *, source_type="deck") -> TrackSnapshot:
         """Restore a deck from its embedded playlist and durable song state."""
         from vcpi.deck_bank import make_catalog
 
@@ -235,10 +248,12 @@ class VcpiCore:
                                bank_path=deck.get("bank_path"),
                                sync_filter=deck.get("sync_filter", True),
                                analyze_on_load=False,
+                               loop_source=source_type == "loop",
                                **{key: deck[key] for key in
                                   ("loop_bars", "loop_state", "active_loop_bars", "loop_start") if key in deck},
                                **settings)
-        self._replace_track("load_deck", track_index, catalog=catalog, name=name)
+        arguments = {"source_type": "loop"} if source_type == "loop" else {}
+        self._replace_track("load_deck", track_index, catalog=catalog, name=name, **arguments)
         return self._loaded_track(track_index)
 
     def remove_instrument(self, track_index: int) -> TrackSnapshot:
@@ -451,6 +466,9 @@ class VcpiCore:
     def _close_resources(self):
         """Try every cleanup even when another subsystem has failed."""
         actions = [self._stop_deck_clock, self._cancel_note_timers]
+        recorder = getattr(self, "loop_recorder", None)
+        if recorder is not None:
+            actions.append(recorder.close)
         outputs = getattr(self, "outputs", None)
         if outputs is not None:
             outputs.begin_shutdown()

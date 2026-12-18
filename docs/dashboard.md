@@ -7,6 +7,8 @@ These examples show the seven dashboard pages with sample data. Open
 a supported USB screen. Enter the `screen` commands below at the `vcpi>` prompt,
 not in the browser. A named page stays pinned until you choose another
 page or run `screen follow` to resume automatic switching.
+While a loop take is active, every page shows the track and recording state in
+the header: armed for the next bar, recording with a bars-left countdown, or saving.
 
 ## Overview — `screen overview`
 

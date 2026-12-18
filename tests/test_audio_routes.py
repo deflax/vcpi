@@ -346,3 +346,18 @@ class RouteReplacementTests(unittest.TestCase):
         self.assertIsNone(outputs.input_preference(0))
         self.assertEqual(outputs.master_name, "USB")
         self.engine.request.assert_called_with("set_track_input", track_index=0, path=None)
+
+    def test_loop_capture_is_ready_without_source_plugin_inputs(self):
+        outputs = self.host.outputs
+        self.engine.audio_devices[0]["max_input_channels"] = 4
+        self.engine.buffer_size = 64
+        self.engine.tracks[0] = InstrumentTrack("Loop", "", SimpleNamespace(input_channels=0),
+                                                source_type="loop")
+        outputs.set_input(0, "USB", (4, 3))
+        path = outputs.loop_capture_path(0)
+        self.assertIsNotNone(path)
+        self.assertEqual(outputs.input_status(0, running=True), "ready for loop recording")
+        self.assertIn([(path, (4, 3))], [request.kwargs.get("capture_paths")
+                                         for request in self.engine.request.call_args_list])
+        outputs.set_input(0, None)
+        self.assertIsNone(outputs.loop_capture_path(0))

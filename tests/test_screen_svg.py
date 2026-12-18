@@ -5,13 +5,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
+from vcpi.loop_recording import RecordingProgress
 from vcpi.models import ScreenPages, TrackFocus
 from vcpi.presentation.screen_dashboard import SvgDashboard, svg_renderer
 from vcpi.presentation.screen_session import SessionColumn, SessionState
 from vcpi.presentation.screen_signal_check import SignalCheckState
 from vcpi.presentation.screen_state import (
     DashboardState, DecksState, FeaturedDeck, MasterStrip, MixerControls, MixerState, MixerStrip,
-    OutputRow, PlaylistRow, PlaylistState, ResourceReading, ResourceUsage, ScreenSampler, TrackState,
+    OutputRow, PlaylistRow, PlaylistState, ResourceReading, ResourceUsage, ScreenSample, ScreenSampler, TrackState,
 )
 
 _NS = {"s": "http://www.w3.org/2000/svg"}
@@ -83,7 +84,7 @@ class ScreenSvgTests(unittest.TestCase):
 
     def test_failed_wide_render_does_not_consume_the_compact_update(self):
         state = TrackState(1, "Bass", "PURE DATA", "2")
-        render = svg_renderer(SimpleNamespace(sample=lambda now: (state, ResourceUsage())))
+        render = svg_renderer(SimpleNamespace(sample=lambda now: ScreenSample(state, ResourceUsage())))
         with patch("vcpi.presentation.screen_dashboard.SvgTile.to_svg",
                    side_effect=[b"compact", ValueError("wide frame failed")]):
             with self.assertRaises(ValueError):
@@ -96,6 +97,7 @@ class ScreenSvgTests(unittest.TestCase):
         pages.select("track")
         host = SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(), channel_map={},
                                engine=SimpleNamespace(tracks=(None,), underruns=0))
+        host.loop_recorder = SimpleNamespace(progress=None)
         sampler = ScreenSampler(host)
         dashboard = SvgDashboard()
         module = "vcpi.presentation.screen_state.psutil"
@@ -110,14 +112,38 @@ class ScreenSvgTests(unittest.TestCase):
                 ("#c2bacb", "80%", "#c2bacb", "80%"),
             )):
                 with self.subTest(now=now):
-                    state, usage = sampler.sample(now)
-                    root = _parse_frame(dashboard.frame(state, now=now, resources=usage))
+                    sample = sampler.sample(now)
+                    root = _parse_frame(dashboard.frame(sample.state, now=now, resources=sample.resources))
                     readouts = []
                     for tile in root.findall("s:svg", _NS):
                         texts = tile.findall("s:text", _NS)
                         if texts and texts[0].text in ("CPU", "MEM"):
                             readouts.extend((texts[0].get("fill"), texts[1].text))
                     self.assertEqual(tuple(readouts), expected)
+
+    def test_recording_progress_updates_both_layouts_on_a_stationary_page(self):
+        pages = ScreenPages()
+        pages.select("track")
+        recorder = SimpleNamespace(progress=None)
+        host = SimpleNamespace(screen_pages=pages, track_focus=TrackFocus(), channel_map={},
+                               engine=SimpleNamespace(tracks=(None,), underruns=0), loop_recorder=recorder)
+        render = svg_renderer(ScreenSampler(host))
+        cases = (
+            (RecordingProgress(2, "armed"), "ARMED T02 / NEXT BAR"),
+            (RecordingProgress(2, "recording", 4), "REC T02 / 4 BARS LEFT"),
+            (RecordingProgress(2, "recording", 1), "REC T02 / 1 BAR LEFT"),
+            (RecordingProgress(2, "saving"), "SAVING T02"),
+            (None, None),
+        )
+        for i, (progress, expected) in enumerate(cases):
+            recorder.progress = progress
+            now = i / 10
+            for frame in render(now):
+                labels = _svg_text(_parse_frame(frame))
+                self.assertIn("5/7  TRACK FOCUS", labels)
+                self.assertEqual({label for label in labels if "T02" in label},
+                                 {expected} if expected else set())
+            self.assertEqual(render(now), (None, None))
 
     def test_wide_overview_groups_transport_apart_from_clock_and_audio(self):
         state = DashboardState("127.3", "Internal", "RUNNING", 5, 0,

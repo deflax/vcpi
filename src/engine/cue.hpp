@@ -29,6 +29,10 @@ public:
               StereoChannels pair) noexcept;
     void writeCapture(const float* interleaved, unsigned long frames, int channels, StereoChannels pair) noexcept;
     void readCapture(float* left, float* right, unsigned long frames) noexcept;
+    // Independent, off-render reader. Never prime, interpolate or catch up
+    // after a discontinuity: a recorded take must be sample-exact.
+    void beginRecording(std::int64_t skipFrames);
+    std::size_t readRecording(float* interleaved, std::size_t frames);
 private:
     template<typename SampleAt> void writeFrames(unsigned long frames, SampleAt sampleAt) noexcept;
     void readStereo(float* left, float* right, unsigned long frames, int stride, double ratio) noexcept;
@@ -44,7 +48,14 @@ private:
     std::uint64_t cursor = 0, observedReset = 0;
     double fraction = 0.0, filteredError = 0.0;
     bool primed = false;
+    struct Recording {
+        std::uint64_t cursor, generation;
+    };
+    std::optional<Recording> recording;
 };
+
+std::size_t saveLoop(const std::string& path, const float* samples, std::size_t frames,
+                     int sampleRate, double bpm);
 
 struct CueOutputStats {
     bool active = false;

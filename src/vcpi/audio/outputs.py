@@ -221,9 +221,11 @@ class OutputRouting:
     def _input_capability(self, index):
         track = self.engine.tracks[index]
         if track is None:
-            return "waiting for a VCV or Pd source"
+            return "waiting for a VCV, Pd or loop source"
         if track.worker_failure:
             return f"worker failed: {track.worker_failure}"
+        if track.source_type == "loop":
+            return None
         if track.source_type not in ("vcv", "pd") or not getattr(track.plugin, "input_channels", 0):
             return "source has no supported audio input"
         return None
@@ -239,11 +241,24 @@ class OutputRouting:
         if route is None:
             return self.input_errors.get(index, "waiting for input")
         if self.route_is_active(route, running=running):
+            track = self.engine.tracks[index]
+            if track is not None and track.source_type == "loop":
+                return "ready for loop recording"
             return "feeding source plugin"
         sink = self._secondary.get(self._endpoint_key(route))
         if sink is not None:
             return sink.error or "capture open; waiting for playback"
         return "waiting for input"
+
+    def loop_capture_path(self, index: int) -> str | None:
+        """Return the track's active capture ring, not a saved input preference."""
+        with self.transaction:
+            track = self.engine.tracks[index]
+            if track is None or track.source_type != "loop" or track.worker_failure:
+                return None
+            if self.route_is_active(self.input_routes.get(index), running=self.engine.running):
+                return self._capture_paths[index]
+            return None
 
     def set_input(self, index, endpoint, channels=(1, 2)):
         index = self._track_index(index)

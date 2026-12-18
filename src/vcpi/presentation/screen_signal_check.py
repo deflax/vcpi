@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from vcpi.controllers.beatstep_pro import SEQUENCE_TRACKS
 from vcpi.deck_bank import current_song_label
+from vcpi.models import is_deck_track
 from vcpi.presentation.health import deck_selection_failed, first_solo, output_health, track_path_blocker
 from vcpi.presentation.signal_flow import effect_chain, plugin_name
 from vcpi.presentation.status import format_audio_route
@@ -45,11 +46,12 @@ def _midi_path(host: VcpiCore, index: int, is_deck: bool) -> str:
 def _source_text(track) -> str:
     if track is None:
         return "Empty"
-    if track.source_type == "deck":
+    if is_deck_track(track):
+        source = track.source_type.capitalize()
         title = current_song_label(track.deck)
         if deck_selection_failed(track.deck):
-            return f"Deck selection failed; still on {title}"
-        return f"Deck: {title}" if title else "Deck"
+            return f"{source} selection failed; still on {title}"
+        return f"{source}: {title}" if title else source
     plugin = plugin_name(track.plugin)
     path = track.vcv_patch_path if track.source_type == "vcv" else track.pd_patch_path
     patch = f"{Path(path).stem} / " if path else ""
@@ -72,7 +74,7 @@ def signal_check_state(host: VcpiCore) -> SignalCheckState:
         audio = "Failed" if failure else "Running" if running else "Stopped"
         device = format_audio_route(direct or health.master)
         stages = (
-            ("MIDI input", _midi_path(host, index, track is not None and track.source_type == "deck")),
+            ("MIDI input", _midi_path(host, index, is_deck_track(track))),
             ("Source", _source_text(track)),
             ("Track FX", f"{effect_chain(track.effects)}; gain {track.gain:g}" if track else "No track"),
             ("Master", f"{effect_chain(engine.master_effects)}; gain {engine.master_gain:g}"),

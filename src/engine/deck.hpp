@@ -120,6 +120,7 @@ private:
     struct Track {
         std::string id, path, title;
         std::optional<double> bpmHint;
+        double loopBpm = 0; // Recorded takes already start at beat zero.
         std::optional<BeatAnalysis> grid;
         std::shared_ptr<BeatAnalysisCache> gridSource;
         std::optional<Waveform> waveform;
@@ -130,6 +131,7 @@ private:
         std::string bank, locator;
         std::vector<Track> tracks;
         int initialTrack = 1;
+        bool loopSource = false;
         bool syncFilter = true;
         bool analyzeOnLoad = true;
     };
@@ -233,6 +235,7 @@ private:
     const bool phaseSnap;
     std::string bank, locator;
     std::vector<Track> tracks;
+    bool loopSource = false;
     // Control-only, one-based indices. Empty maps mean catalog order.
     std::vector<int> slotToTrack, trackToSlot;
     int physicalTrack(int slot) const noexcept {

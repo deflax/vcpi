@@ -178,6 +178,7 @@ def _show_dashboard(write: _Write, host: VcpiCore, stopping: Event,
                 for x, y, image in dashboard.updates(
                     sample.state, previous.state if previous is not None else None, now=now,
                     resources=sample.resources, previous_resources=previous.resources if previous is not None else None,
+                    recording=sample.recording, previous_recording=previous.recording if previous is not None else None,
                 ):
                     if stopping.is_set():
                         return
