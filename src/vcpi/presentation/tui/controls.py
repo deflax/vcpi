@@ -89,7 +89,7 @@ class _ChoiceStrip(HorizontalScroll):
 
     def __init__(self, choices: list[Any], apply: Callable[[], None]):
         self._apply = apply
-        self._buttons = [Button(Text(_display(choice)), classes="parameter-choice") for choice in choices]
+        self._buttons = [Button(Text(_display(choice)), classes="panel-action parameter-choice") for choice in choices]
         self.index: int | None = None
         super().__init__(*self._buttons, classes="parameter-choices")
 
@@ -173,7 +173,8 @@ class _ParameterRow(Vertical):
             self._choices = _ChoiceStrip(choices, self._submit)
         else:
             self._entry = _ExactValueInput(placeholder="Exact value", classes="parameter-entry")
-            self._set = Button("Set", classes="parameter-set", variant="primary", tooltip="Write the exact value")
+            self._set = Button("Set", classes="panel-action parameter-set", variant="primary",
+                               tooltip="Write the exact value")
             if parameter["bounds"]:
                 self._slider = _Slider(self._adjust, self._seek)
         self.revert()
@@ -365,8 +366,6 @@ class ControlPanel(PanelScreen):
     BINDINGS = [Binding("escape", "close", "Close", show=False),
                 Binding("r", "reload", "Reload", show=False)]
     DEFAULT_CSS = """
-    ControlPanel #parameter-title { color: $accent; text-style: bold; }
-    ControlPanel .parameter-group { color: $accent; text-style: bold; }
     ControlPanel .parameter-row, ControlPanel .parameter-controls { height: auto; }
     ControlPanel .parameter-row { margin-bottom: 1; }
     ControlPanel .parameter-slider { width: 1fr; height: 1; margin-right: 1; color: $success; }
@@ -381,30 +380,24 @@ class ControlPanel(PanelScreen):
     ControlPanel .parameter-switch:focus { background: $boost; }
     ControlPanel .parameter-switch .switch--slider {
         color: #A7B8CF;
-        background: #506176;
+        background: $panel-inactive;
     }
     ControlPanel .parameter-switch.-on .switch--slider { color: $success; }
     ControlPanel .parameter-switch-label { margin-left: 1; }
     ControlPanel .parameter-choices { width: 1fr; height: auto; scrollbar-size-horizontal: 1; }
-    ControlPanel .parameter-choice, ControlPanel .parameter-set {
-        height: 1;
-        border-top: none !important;
-        border-bottom: none !important;
-    }
     ControlPanel .parameter-choice {
         min-width: 0;
         padding: 0 1;
         margin-right: 1;
-        background: #506176;
+        background: $panel-inactive;
         color: $text;
     }
-    ControlPanel .parameter-choice:hover { background: #5D7189; }
+    ControlPanel .parameter-choice:hover { background: $panel-hover; }
     ControlPanel .parameter-choice.-selected { background: $primary; color: $text; text-style: bold; }
     ControlPanel .parameter-set {
         min-width: 7;
         margin-left: 1;
     }
-    ControlPanel .parameter-choice:focus, ControlPanel .parameter-set:focus { text-style: bold reverse; }
     ControlPanel #parameter-status { height: auto; }
     """
 
@@ -420,7 +413,7 @@ class ControlPanel(PanelScreen):
         self._options: dict[int | str, Any] = {}
         self._option_keys: tuple[int | str, ...] = ()
         self._heading = self.heading
-        self._title = Label(self._heading, id="parameter-title", markup=False)
+        self._title = Label(self._heading, classes="panel-heading", markup=False)
         self._tracks = OptionList(id="parameter-tracks", classes="split-sidebar")
         self._controls = VerticalScroll(id="parameter-controls", classes="split-detail")
         self._controls.can_focus = False
@@ -573,7 +566,7 @@ class ControlPanel(PanelScreen):
             if not group["parameters"]:
                 continue
             if group.get("label"):
-                widgets.append(Label(terminal_literal(group["label"]), classes="parameter-group", markup=False))
+                widgets.append(Label(terminal_literal(group["label"]), classes="panel-heading", markup=False))
             for parameter in group["parameters"]:
                 row = _ParameterRow(group.get("fx"), group.get("token"), parameter)
                 self._rows[row.key] = row

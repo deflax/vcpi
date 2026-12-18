@@ -35,14 +35,26 @@ _PROMPT_HANDOFF_DELAY = 0.03
 _VIOLET = "#8404D9"
 _GREEN = "#00C600"
 _YELLOW = "#FFE037"
+_SLATE = "#506176"
+_SLATE_HOVER = "#5D7189"
 _VCPI_THEME = Theme(
     name="vcpi",
     primary=_VIOLET,
     success=_GREEN,
     accent=_YELLOW,
     warning=_YELLOW,
-    # Keep the base colors exact when Textual generates shades for the theme.
-    variables={"primary": _VIOLET, "accent": _YELLOW, "warning": _YELLOW},
+    # Keep base colors exact when Textual generates shades. Use the same
+    # selection colors in route lists, track lists, and choice buttons.
+    variables={
+        "primary": _VIOLET,
+        "accent": _YELLOW,
+        "warning": _YELLOW,
+        "block-cursor-background": _VIOLET,
+        "block-cursor-blurred-background": _SLATE,
+        "block-hover-background": _SLATE_HOVER,
+        "panel-inactive": _SLATE,
+        "panel-hover": _SLATE_HOVER,
+    },
 )
 
 
@@ -79,6 +91,13 @@ class PanelScreen(Screen[None]):
     PanelScreen .split-browser { height: 1fr; }
     PanelScreen .split-sidebar { width: 24; height: 1fr; }
     PanelScreen .split-detail { width: 1fr; height: 1fr; padding: 0 1; }
+    PanelScreen .panel-heading { color: $accent; text-style: bold; }
+    PanelScreen .panel-action {
+        height: 1;
+        border-top: none !important;
+        border-bottom: none !important;
+    }
+    PanelScreen .panel-action:focus { text-style: bold reverse; }
     """
 
     def __init__(self) -> None:

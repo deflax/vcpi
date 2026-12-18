@@ -33,25 +33,21 @@ class AudioSetup(PanelScreen):
         Binding("right", "move_field(1)", show=False),
     ]
     DEFAULT_CSS = """
-    AudioSetup #audio-title { text-style: bold; color: $accent; }
     AudioSetup #audio-targets { width: 30; }
     AudioSetup #audio-settings { height: 1fr; }
     AudioSetup #audio-endpoint { height: auto; max-height: 34vh; }
     AudioSetup #audio-current, AudioSetup #audio-note, AudioSetup #audio-status,
     AudioSetup #audio-validation { height: auto; }
+    AudioSetup #audio-note, AudioSetup #audio-validation { color: $warning; }
     AudioSetup #audio-fields { height: auto; }
     AudioSetup #audio-fields Vertical { height: auto; width: 1fr; }
     AudioSetup #audio-right-column { margin-left: 1; }
     AudioSetup #audio-fields OptionList { height: auto; max-height: 24vh; }
     AudioSetup #audio-buttons { height: auto; }
     AudioSetup #audio-buttons Button {
-        height: 1;
         min-width: 9;
         margin-right: 1;
-        border-top: none !important;
-        border-bottom: none !important;
     }
-    AudioSetup #audio-buttons Button:focus { text-style: bold reverse; }
     """
 
     def __init__(self, request: Callable[[dict[str, object]], None]):
@@ -67,7 +63,7 @@ class AudioSetup(PanelScreen):
         self._selected_endpoint: str | None = None
         self._busy: str | None = None
         self._targets = OptionList(id="audio-targets", classes="split-sidebar")
-        self._title = Label(_PICKER_TITLE, id="audio-title")
+        self._title = Label(_PICKER_TITLE, classes="panel-heading")
         self._endpoint = OptionList(id="audio-endpoint", disabled=True)
         self._left = OptionList(id="audio-left", disabled=True)
         self._right = OptionList(id="audio-right", disabled=True)
@@ -75,8 +71,8 @@ class AudioSetup(PanelScreen):
         self._notes = Static(id="audio-note", markup=False)
         self._status = Static(id="audio-status", markup=False)
         self._validation = Static(id="audio-validation", markup=False)
-        self._apply = Button("Apply", id="audio-apply", variant="primary", disabled=True)
-        self._reload = Button("Reload", id="audio-reload")
+        self._apply = Button("Apply", variant="primary", classes="panel-action", disabled=True)
+        self._reload = Button("Reload", classes="panel-action")
 
     def compose_page(self) -> ComposeResult:
         with Vertical(classes="split-page"):
@@ -87,14 +83,14 @@ class AudioSetup(PanelScreen):
                 with Vertical(classes="split-detail"):
                     with VerticalScroll(id="audio-settings"):
                         yield self._current
-                        yield Label("Device")
+                        yield Label("Device", classes="panel-heading")
                         yield self._endpoint
                         with Horizontal(id="audio-fields"):
                             with Vertical():
-                                yield Label("Left channel")
+                                yield Label("Left channel", classes="panel-heading")
                                 yield self._left
                             with Vertical(id="audio-right-column"):
-                                yield Label("Right channel")
+                                yield Label("Right channel", classes="panel-heading")
                                 yield self._right
                         yield self._notes
                         yield self._validation
