@@ -13,8 +13,9 @@ from unittest.mock import patch
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio.owner import _OwnerRuntime
 from vcpi.audio.control import AudioEngine
-from vcpi.models import InstrumentTrack
 from vcpi.commands.cli import HostCLI
+from vcpi.commands.parameter_panel import parameter_panel_request
+from vcpi.models import InstrumentTrack, TrackFocus
 from vcpi.sessions.plugin_state import _restore_plugin_state, _saved_plugin_state
 from vcpi.audio.track_client import TrackWorker
 from vcpi.audio.track_protocol import PARAMETER_BATCH_LIMIT, TrackProcessError
@@ -169,6 +170,34 @@ class ParameterRestoreTests(unittest.TestCase):
                 self.assertTrue(output.getvalue().startswith("Error:"))
                 self.assertEqual(effect.amplitude, 0.75)
                 self.assertEqual(self.instrument.amplitude, 0.25)
+
+    def test_panel_edit_is_pinned_and_rejects_a_replaced_insert(self):
+        effect = ControlledInstrument()
+        self.native_track.effects.append(effect)
+        self.worker._accept({"ok": True, "state": _track_state(self.owner, 2)})
+        self.remote._state_condition = threading.RLock()
+        focus = TrackFocus()
+        focus.select(2)
+        host = SimpleNamespace(engine=self.remote, track_focus=focus)
+        focused = parameter_panel_request(host, "{}")
+        self.assertEqual(focused["track"], 3)
+        self.assertEqual(focused["tracks"][:3], [None, None, "controls"])
+        opened = parameter_panel_request(host, json.dumps({"track": 3}))
+        self.assertEqual([group["fx"] for group in opened["groups"]], [0, 1])
+        edit = {"track": 3, "fx": 1, "generation": opened["generation"], "token": opened["groups"][1]["token"]}
+        focus.select(5)
+        parameter_panel_request(host, json.dumps({**edit, "name": "bypass", "value": False}))
+        applied = parameter_panel_request(host, json.dumps({**edit, "name": "amplitude", "value": 0.9}))
+        self.assertEqual(next(param["value"] for param in applied["groups"][1]["parameters"]
+                              if param["name"] == "amplitude"), 0.75)
+        self.assertTrue(self.instrument.bypass)
+
+        replacement = ControlledInstrument()
+        self.native_track.effects[0] = replacement
+        self.worker._accept({"ok": True, "state": _track_state(self.owner, 2)})
+        with self.assertRaisesRegex(ValueError, "changed"):
+            parameter_panel_request(host, json.dumps({**edit, "name": "bypass", "value": False}))
+        self.assertTrue(replacement.bypass)
 
 
     def test_single_setter_returns_actual_value_and_live_reader_delta(self):

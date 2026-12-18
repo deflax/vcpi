@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
-import json
-import signal
 from collections.abc import Callable
 from typing import Any
 
 from rich.text import Text
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, Label, OptionList, Static
 
 from vcpi.presentation.terminal_text import terminal_literal
+from vcpi.tui_panels import PanelReply
 
 
 _PICKER_TITLE = "Audio Setup · Choose a route"
@@ -158,17 +156,15 @@ class AudioSetup(Screen[None]):
         self._update_controls()
         self._request({"direction": direction, "target": target, **(settings or {})})
 
-    def receive(self, lines: list[str]) -> None:
+    def on_panel_reply(self, reply: PanelReply) -> None:
         action, self._busy = self._busy, None
         if self._target is None and action != "targets":
             # The user went back while discovery was in flight.
             self._refresh_targets()
             return
-        try:
-            response = json.loads("\n".join(lines))
-        except ValueError:
-            message = "\n".join(lines).strip()
-            self._status.update(Text(terminal_literal(message) or "No response from the daemon.", style="red"))
+        response = reply.data
+        if response is None:
+            self._status.update(Text(reply.error, style="red"))
             self._update_controls()
             if action == "targets":
                 self._choices.clear()
@@ -315,52 +311,3 @@ class AudioSetup(Screen[None]):
             self._targets.display = False
             self._close.focus()
 
-
-class _AudioSetupApp(App[None]):
-    ENABLE_COMMAND_PALETTE = False
-
-    def __init__(self, request: Callable[[dict[str, object]], list[str]]):
-        super().__init__()
-        self._request = request
-        self._panel = AudioSetup(self._send)
-        self.pending: asyncio.Task[None] | None = None
-        self.connection_error: OSError | None = None
-
-    def get_default_screen(self) -> Screen:
-        return self._panel
-
-    def _send(self, data: dict[str, object]) -> None:
-        self.pending = asyncio.create_task(self._exchange(data))
-
-    async def _exchange(self, data: dict[str, object]) -> None:
-        try:
-            lines = await asyncio.to_thread(self._request, data)
-        except OSError as exc:
-            self.connection_error = exc
-            self.exit()
-        else:
-            if self.is_running:
-                self._panel.receive(lines)
-
-
-async def run_audio_setup(request: Callable[[dict[str, object]], list[str]]) -> None:
-    """Run the full-screen panel while prompt-toolkit has released the terminal."""
-    app = _AudioSetupApp(request)
-    loop = asyncio.get_running_loop()
-    task_factory = loop.get_task_factory()
-    handlers = {sig: signal.getsignal(sig) for sig in (
-        signal.SIGWINCH, signal.SIGTSTP, signal.SIGCONT, signal.SIGTTIN, signal.SIGTTOU,
-    )}
-    try:
-        await app.run_async()
-    finally:
-        # Textual installs its own terminal handlers and task factory.
-        loop.set_task_factory(task_factory)
-        for sig, handler in handlers.items():
-            if handler is not None:
-                signal.signal(sig, handler)
-        # The panel borrows the REPL stream. Finish reading before the shell resumes.
-        if app.pending is not None:
-            await app.pending
-    if app.connection_error is not None:
-        raise app.connection_error

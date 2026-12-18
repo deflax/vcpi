@@ -67,6 +67,18 @@ the route, or **Reload** to rescan devices and reload the configured route.
 **Esc** goes back without applying pending edits; from the route list it
 returns to the prompt.
 
+### Track Parameters
+
+Press **F3** at `vcpi>` to open Track Parameters. The focused track is selected
+initially. Use **↑/↓** in the list of all 16 tracks to show a different track's
+source and insert controls on the right, without changing daemon focus.
+Use **Tab** to move between controls and **R** from the track list to reload.
+
+Toggle **On** or **Off**, choose a radio option with **Space** or **Enter**,
+or adjust a slider with **←/→**. Sliders also have an exact value field.
+Use the **Apply** button next to a parameter to write it. Changing tracks,
+reloading, or closing with **Esc** drops unapplied edits.
+
 ## Web display
 
 Open `http://<vcpi-host-ip>:8420` from a phone, tablet, or computer on the same

@@ -36,6 +36,7 @@ from rich.console import Console
 
 from vcpi.commands.audio_setup import AUDIO_SETUP_REQUEST
 from vcpi.commands.hints import command_hint
+from vcpi.commands.parameter_panel import PARAMETER_PANEL_REQUEST
 from vcpi.presentation.client_display import display_response
 from vcpi.presentation.flow_display import display_flow
 from vcpi.presentation.logo import logo_colour
@@ -59,7 +60,7 @@ def _prompt_hint(*, panels: bool = False) -> str:
     if buffer.name != DEFAULT_BUFFER or buffer.complete_state is not None:
         return ""
     if panels and not buffer.text:
-        return "F2 Audio Setup"
+        return "F2 Audio Setup · F3 Track Parameters"
     return command_hint(buffer.document.text_before_cursor)
 
 
@@ -67,34 +68,46 @@ def _panel_bindings(rfile, wfile) -> KeyBindings:
     bindings = KeyBindings()
     panel_running = False
 
-    def request(data: dict[str, object]) -> list[str]:
-        wfile.write(AUDIO_SETUP_REQUEST + " " + json.dumps(data) + "\n")
+    def request(protocol: str, data: dict[str, object]) -> list[str]:
+        wfile.write(protocol + " " + json.dumps(data) + "\n")
         wfile.flush()
         lines = _read_response_lines(rfile)
         if lines is None:
             raise ConnectionError("daemon closed the connection before completing its response")
         return lines
 
-    @bindings.add("f2")
-    def open_audio_setup(event) -> None:
+    def open_panel_for(event, protocol, factory) -> None:
         nonlocal panel_running
         if panel_running:
             return
+        from vcpi.tui_panels import run_panel
+
         panel_running = True
-        from vcpi.tui_audio_setup import run_audio_setup
 
         async def open_panel() -> None:
             nonlocal panel_running
             try:
                 # Let Textual own the terminal without accepting the input buffer.
                 async with in_terminal():
-                    await run_audio_setup(request)
+                    await run_panel(factory, lambda data: request(protocol, data))
             except OSError as exc:
                 event.app.exit(exception=exc)
             finally:
                 panel_running = False
 
         event.app.create_background_task(open_panel())
+
+    @bindings.add("f2")
+    def open_audio_setup(event) -> None:
+        from vcpi.tui_audio_setup import AudioSetup
+
+        open_panel_for(event, AUDIO_SETUP_REQUEST, AudioSetup)
+
+    @bindings.add("f3")
+    def open_parameters(event) -> None:
+        from vcpi.tui_parameters import ParameterPanel
+
+        open_panel_for(event, PARAMETER_PANEL_REQUEST, ParameterPanel)
 
     return bindings
 
