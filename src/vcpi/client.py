@@ -36,7 +36,6 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.key_binding.key_processor import KeyPress
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import ConditionalContainer, FormattedTextControl, HSplit, Window
-from prompt_toolkit.mouse_events import MouseEventType
 from prompt_toolkit.styles import Style
 from rich.console import Console
 from rich.text import Text
@@ -137,19 +136,12 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
     def on_key(event) -> None:
         open_panel(event.app, event.key_sequence[-1].key.value)
 
-    def on_click(key):
-        def handle(event):
-            if event.event_type == MouseEventType.MOUSE_UP:
-                open_panel(get_app(), key)
-        return handle
-
     shortcuts = FormattedText()
     for key, label in PANEL_SHORTCUTS:
         bindings.add(key)(on_key)
-        click = on_click(key)
         active = "class:bottom-toolbar.active" if key == "f1" else ""
-        shortcuts.extend(((f"class:bottom-toolbar.key {active}".strip(), f" {key.upper()} ", click),
-                          (active, f"{label} ", click)))
+        shortcuts.extend(((f"class:bottom-toolbar.key {active}".strip(), f" {key.upper()} "),
+                          (active, f"{label} ")))
 
     def toolbar_text() -> FormattedText:
         hint = _prompt_hint()
@@ -206,7 +198,6 @@ def connect(sock_path: str | Path | None = None, *, panels: bool = True):
                 complete_while_typing=False,
                 key_bindings=navigation[0] if navigation else None,
                 bottom_toolbar=None if navigation else _prompt_hint,
-                mouse_support=bool(navigation),
                 style=Style.from_dict({
                     "bottom-toolbar": "noreverse",
                     "bottom-toolbar.text": "dim",

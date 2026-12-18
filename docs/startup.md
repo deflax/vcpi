@@ -47,7 +47,9 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 Parameters), and **F4** (Mixer) switch pages directly, even from inside another
 The `vcpi>` prompt and any unfinished command stay below the shortcut bar.
 The bottom shortcut bar on Command and every panel lists **F1 Command**, **F2 Audio Setup**, **F3 Track
-Parameters**, and **F4 Mixer**. Press **F1** or click **F1 Command** to return immediately.
+Parameters**, and **F4 Mixer**. On Command, use the function keys so the terminal
+keeps its normal mouse scrolling and text selection. Inside a panel the shortcuts
+are also clickable; **F1** returns to Command.
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
 Press **Enter** to submit and see the result on Command. The prompt uses the same
 history and completion as Command.
