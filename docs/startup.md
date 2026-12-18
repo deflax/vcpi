@@ -46,9 +46,10 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 `./vcpi` opens the normal `vcpi>` prompt. **F2** (Audio Setup), **F3** (Track
 Parameters), **F4** (Mixer), **F5** (Decks), and **F6** (MIDI Setup) switch pages
 directly, even from inside another panel. The `vcpi>` prompt and any unfinished
-command stay below the shortcut bar. On Command, use the function keys so the terminal
-keeps its normal mouse scrolling and text selection. Inside a panel the shortcuts
-are also clickable; **F1** returns to Command.
+command stay below the shortcut bar. On Command, the bar shows **F2–F6**;
+use those function keys so the terminal keeps its normal mouse scrolling and
+text selection. Inside a panel the shortcuts are also clickable, and **F1**
+returns to Command.
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
 Press **Enter** to submit and see the result on Command. The prompt uses the same
 history and completion as Command.

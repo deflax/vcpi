@@ -51,7 +51,7 @@ from vcpi.presentation.flow_display import display_flow
 from vcpi.presentation.logo import logo_colour
 from vcpi.presentation.show_request import parse_show
 from vcpi.presentation.terminal_text import terminal_literal
-from vcpi.presentation.tui import BANGFACE_YELLOW, PANEL_SHORTCUTS, VIOLACEA_VIOLET
+from vcpi.presentation.tui import BANGFACE_YELLOW, PANEL_SHORTCUTS
 from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
 
 # Must match the sentinel used by server.py
@@ -95,7 +95,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
 
     def open_panel(app, initial: str) -> None:
         nonlocal panel_running
-        if panel_running or initial == "f1":
+        if panel_running:
             return
         from vcpi.presentation.tui.audio_setup import AudioSetup
         from vcpi.presentation.tui.decks import DecksPanel
@@ -144,10 +144,10 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
 
     shortcuts = FormattedText()
     for key, label in PANEL_SHORTCUTS:
+        if key == "f1":
+            continue
         bindings.add(key)(on_key)
-        active = "class:bottom-toolbar.active" if key == "f1" else ""
-        shortcuts.extend(((f"class:bottom-toolbar.key {active}".strip(), f" {key.upper()} "),
-                          (active, label)))
+        shortcuts.extend((("class:bottom-toolbar.key", f" {key.upper()} "), ("", label)))
 
     def toolbar_text() -> FormattedText:
         hint = _prompt_hint()
@@ -208,7 +208,6 @@ def connect(sock_path: str | Path | None = None, *, panels: bool = True):
                     "bottom-toolbar": "noreverse",
                     "bottom-toolbar.text": "dim",
                     "bottom-toolbar.key": f"{BANGFACE_YELLOW} bold",
-                    "bottom-toolbar.active": f"bg:{VIOLACEA_VIOLET}",
                 }),
             )
             if interactive else None
