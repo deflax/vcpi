@@ -185,8 +185,8 @@ class PanelScreen(Screen[None]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="panel-page"):
             yield from self.compose_page()
-        yield self.command_prompt
         yield _ShortcutBar(self._panel_app.active_page)
+        yield self.command_prompt
 
     def compose_page(self) -> ComposeResult:
         raise NotImplementedError

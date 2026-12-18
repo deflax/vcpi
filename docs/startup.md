@@ -45,7 +45,7 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 
 `./vcpi` opens the normal `vcpi>` prompt. **F2** (Audio Setup), **F3** (Track
 Parameters), and **F4** (Mixer) switch pages directly, even from inside another
-page. The prompt and any unfinished command stay visible at the bottom.
+The `vcpi>` prompt and any unfinished command stay below the shortcut bar.
 The bottom shortcut bar on Command and every panel lists **F1 Command**, **F2 Audio Setup**, **F3 Track
 Parameters**, and **F4 Mixer**. Press **F1** or click **F1 Command** to return immediately.
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.

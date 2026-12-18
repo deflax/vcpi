@@ -217,7 +217,7 @@ def connect(sock_path: str | Path | None = None, *, panels: bool = True):
             if interactive else None
         )
         if navigation and session:
-            session.layout.container = HSplit([session.layout.container, navigation[1]])
+            session.layout.container = HSplit([navigation[1], session.layout.container])
         while True:
             try:
                 line = session.prompt(_PROMPT) if session else input(_PROMPT_TEXT)
