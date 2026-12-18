@@ -1,0 +1,207 @@
+"""Generic MIDI input connections and per-channel routing."""
+
+from collections.abc import Callable
+from typing import Any
+
+from rich.text import Text
+from textual.app import ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
+from textual.coordinate import Coordinate
+from textual.widgets import Button, DataTable, Label, OptionList, Static
+
+from vcpi.presentation.terminal_text import terminal_literal
+from vcpi.presentation.tui.panels import PanelReply, PanelScreen
+
+_GRID_WIDTH = 4
+
+
+def _line(text: str, style: str = "") -> Text:
+    return Text(terminal_literal(text), style=style, no_wrap=True, overflow="ellipsis")
+
+
+class MidiSetup(PanelScreen):
+    BINDINGS = [Binding("escape", "close", show=False), Binding("ctrl+r", "reload", show=False)]
+    DEFAULT_CSS = """
+    MidiSetup OptionList { height: 1fr; }
+    MidiSetup .midi-buttons { height: 1; }
+    MidiSetup .midi-buttons Button { width: 10; min-width: 0; margin-right: 1; }
+    MidiSetup #midi-disconnect { width: 12; }
+    MidiSetup #midi-reload { width: 8; margin-right: 0; }
+    MidiSetup #midi-grid { height: 4; }
+    MidiSetup .midi-line { height: 1; }
+    MidiSetup #midi-discovery { height: auto; color: $warning; }
+    """
+
+    def __init__(self, request: Callable[[dict[str, object]], None]):
+        super().__init__()
+        self._request = request
+        self._busy: str | None = None
+        self._ports: list[dict[str, Any]] = []
+        self._routes: list[int | None] = []
+        self._tracks: list[str | None] = []
+        self._channel: int | None = None
+        self._port_list = OptionList(id="midi-ports")
+        self._connect = Button("Connect", classes="panel-action", disabled=True)
+        self._disconnect = Button("Disconnect", id="midi-disconnect", classes="panel-action", disabled=True)
+        self._reload = Button("Reload", id="midi-reload", classes="panel-action")
+        self._discovery = Static(classes="midi-line", id="midi-discovery", markup=False)
+        self._grid = DataTable(id="midi-grid", show_header=False, disabled=True)
+        self._destinations = OptionList(id="midi-destinations", disabled=True)
+        self._change = Static("Select a channel to edit its route.", classes="midi-line", markup=False)
+        self._apply = Button("Apply", classes="panel-action", variant="primary", disabled=True)
+        self._status = Static("Reading MIDI setup…", classes="midi-line", markup=False)
+
+    def compose_page(self) -> ComposeResult:
+        with Vertical(classes="split-page"):
+            yield Label("MIDI Setup", classes="panel-heading")
+            yield Label("Arrows Browse · Enter Select · Tab Controls · Ctrl+R Reload · Esc Close")
+            with Horizontal(classes="split-browser"):
+                with Vertical(classes="split-sidebar"):
+                    yield Label("Generic MIDI inputs", classes="panel-heading")
+                    yield self._discovery
+                    yield self._port_list
+                    yield Horizontal(self._connect, self._disconnect, self._reload, classes="midi-buttons")
+                with Vertical(classes="split-detail"):
+                    yield Label("Channel → Track · shared by all generic inputs", classes="panel-heading")
+                    yield self._grid
+                    yield self._change
+                    yield self._destinations
+                    yield Horizontal(self._apply, classes="midi-buttons")
+            yield self._status
+
+    def on_mount(self) -> None:
+        for _ in range(_GRID_WIDTH):
+            self._grid.add_column("", width=8)
+        for i in range(0, 16, _GRID_WIDTH):
+            self._grid.add_row(*(f"{j + 1:02} → —" for j in range(i, i + _GRID_WIDTH)))
+        self._port_list.focus()
+        self.action_reload()
+
+    def action_close(self) -> None:
+        self.return_to_prompt()
+
+    def action_reload(self) -> None:
+        self._send("read", {}, "Reading MIDI setup…")
+
+    def _send(self, action: str, payload: dict[str, object], status: str) -> None:
+        if self._busy is None:
+            self._busy = action
+            self._status.update(status)
+            self._request(payload)
+
+    def _port(self) -> dict[str, Any] | None:
+        index = self._port_list.highlighted
+        return None if index is None else self._ports[index]
+
+    def _port_controls(self) -> None:
+        port = self._port()
+        self._connect.disabled = not (port and port["can_connect"])
+        self._disconnect.disabled = not (port and (port["connected"] or port["saved"]))
+        self._disconnect.label = "Forget" if port and not port["connected"] and port["saved"] else "Disconnect"
+
+    def _route_controls(self) -> None:
+        if self._channel is None:
+            return
+        current, target = self._routes[self._channel], self._destinations.highlighted or None
+        title = f"Channel {self._channel + 1:02}: "
+        before = f"Track {current:02}" if current is not None else "Unassigned"
+        after = f"Track {target:02}" if target is not None else "Unassigned"
+        self._change.update(_line(title + (before if target == current else f"{before} → {after}")))
+        self._apply.disabled = target == current
+        self._apply.label = "Clear" if target is None else "Assign" if current is None else "Move"
+
+    def _select_channel(self, coordinate: Coordinate) -> None:
+        channel = coordinate.row * _GRID_WIDTH + coordinate.column
+        if not self._routes or channel == self._channel:
+            return
+        self._channel = channel
+        self._destinations.disabled = False
+        self._destinations.highlighted = self._routes[channel] or 0
+        self._route_controls()
+
+    def on_data_table_cell_highlighted(self, event: DataTable.CellHighlighted) -> None:
+        self._select_channel(event.coordinate)
+
+    def on_data_table_cell_selected(self, event: DataTable.CellSelected) -> None:
+        self._select_channel(event.coordinate)
+        self._destinations.focus()
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        if event.option_list is self._port_list:
+            self._port_controls()
+        elif event.option_list is self._destinations:
+            self._route_controls()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if event.option_list is self._port_list:
+            button = next(button for button in (self._connect, self._disconnect, self._reload) if not button.disabled)
+            button.focus()
+        elif event.option_list is self._destinations and not self._apply.disabled:
+            self._apply.focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        button = event.button
+        if button is self._reload:
+            self.action_reload()
+        elif button is self._apply and self._channel is not None:
+            self._send("route", {"channel": self._channel + 1, "track": self._destinations.highlighted or None,
+                                 "expected": self._routes[self._channel]}, "Applying MIDI route…")
+        elif button in (self._connect, self._disconnect) and (port := self._port()) is not None:
+            action = "connect" if button is self._connect else "disconnect"
+            self._send(action, {"action": action, "port": port["name"]}, "Updating MIDI input…")
+
+    async def receive_reply(self, reply: PanelReply) -> None:
+        action, self._busy = self._busy, None
+        data = reply.data
+        if data is None:
+            self._status.update(_line(reply.error, "red"))
+            return
+        if "ports" in data:
+            self._show_ports(data["ports"], data["discovery_error"])
+        self._show_routes(data["tracks"], data["routes"])
+        conflict = data.get("conflict")
+        message = conflict or data.get("message", "")
+        self._status.update(_line(message, "yellow" if conflict else "green"))
+        if self.command_prompt.has_focus:
+            return
+        if action == "route" or not self._ports and self._port_list.has_focus:
+            self._grid.focus()
+        elif action in ("connect", "disconnect"):
+            self._port_list.focus()
+
+    def _show_ports(self, ports: list[dict[str, Any]], error: str | None) -> None:
+        if ports != self._ports:
+            port = self._port()
+            self._ports = ports
+            names = [entry["name"] for entry in ports]
+            self._port_list.clear_options().add_options(
+                _line(f"{entry['status']} · {entry['name']}") for entry in ports
+            )
+            if names:
+                self._port_list.highlighted = names.index(port["name"]) if port and port["name"] in names else 0
+        if error is not None:
+            note = f"Discovery failed: {error}"
+        else:
+            note = "" if ports else "No MIDI inputs found."
+        self._discovery.update(_line(note))
+        self._port_controls()
+
+    def _show_routes(self, tracks: list[str | None], routes: list[int | None]) -> None:
+        previous, self._routes = self._routes, routes
+        if self._tracks != tracks:
+            highlighted = self._destinations.highlighted or 0
+            self._tracks = tracks
+            self._destinations.clear_options().add_options([
+                "Unassigned",
+                *(_line(f"Track {i:02} · {name if name is not None else 'Empty'}") for i, name in enumerate(tracks, 1)),
+            ])
+            self._destinations.highlighted = highlighted
+        for index, owner in enumerate(routes):
+            if not previous or previous[index] != owner:
+                label = f"T{owner:02}" if owner is not None else "—"
+                self._grid.update_cell_at(Coordinate(*divmod(index, _GRID_WIDTH)), f"{index + 1:02} → {label}")
+        self._grid.disabled = False
+        if self._channel is not None and routes[self._channel] != previous[self._channel]:
+            self._destinations.highlighted = routes[self._channel] or 0
+        self._route_controls()

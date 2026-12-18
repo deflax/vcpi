@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import ExitStack, contextmanager
 import logging
 import threading
@@ -103,6 +104,55 @@ class MidiPorts:
         with self._lock:
             return [name for ctrl in self.inputs if (name := ctrl.port_name)]
 
+    def _controller_inputs(self, available):
+        owners = {}
+        for controller, preferred, exact, label in (
+            (self.midimix, self.preferred_midimix_ports["input"], False, "MIDI Mix"),
+            (self.beatstep, self.preferred_beatstep_input, self.beatstep_input_exact, "BeatStep Pro"),
+            (self.xonek2, self.preferred_xonek2_ports["input"], False, "Xone:K2"),
+        ):
+            if name := controller.input_port_name:
+                owners[name] = label
+            elif name := self._saved_input_name(preferred, available, exact=exact):
+                owners[name] = f"Reserved: {label}"
+        return owners
+
+    def generic_input_options(self) -> tuple[list[dict[str, object]], str | None]:
+        """List discovered inputs and retained generic selections without changing them."""
+        try:
+            available = list_midi_input_ports()
+            error = None
+        except Exception as exc:
+            available = []
+            error = str(exc)
+        found = Counter(available)
+        with self._lock:
+            active = set(self.input_names)
+            saved = set(self.preferred_inputs)
+            owners = self._controller_inputs(available)
+            names = dict.fromkeys((*found, *self.preferred_inputs, *active))
+        ports = []
+        for name in names:
+            count = found[name]
+            if name in active:
+                status = "Connected"
+            elif name in owners:
+                status = owners[name]
+            elif count > 1:
+                status = "Ambiguous"
+            elif name in saved:
+                status = "Saved" if count or error else "Offline"
+            else:
+                status = "Available"
+            ports.append({"name": name, "status": status, "connected": name in active,
+                          "saved": name in saved, "can_connect": count == 1 and name not in active
+                          and name not in owners})
+        return ports, error
+
+    def connect_generic_input(self, name: str) -> None:
+        """Connect from setup without taking over a controller's saved port."""
+        self._open_generic_input(name, restoring=False, protect_controllers=True)
+
     @contextmanager
     def reserve_startup_inputs(self, generic, midimix, beatstep):
         """Keep saved roles off explicitly selected inputs during startup restore."""
@@ -203,11 +253,17 @@ class MidiPorts:
 
     def open_input(self, port: str, *, restoring=False) -> MidiInputController:
         """Add one uniquely named hardware input to the generic MIDI map."""
+        return self._open_generic_input(port, restoring=restoring)
+
+    def _open_generic_input(self, port: str, *, restoring: bool,
+                            protect_controllers: bool = False) -> MidiInputController:
         with self._lock:
             if self._stop.is_set():
                 raise RuntimeError("MIDI ports are shutting down")
             self._retire_generic_inputs()
             name, names = self._resolve_port(port, "input", restoring)
+            if protect_controllers and (owner := self._controller_inputs(names).get(name)):
+                raise ValueError(f"{name!r} belongs to {owner}; change the controller connection first")
             if restoring and port != name and name in self.preferred_inputs:
                 # Another saved selector already owns this endpoint, even if
                 # its exact name comes later in the restore order.

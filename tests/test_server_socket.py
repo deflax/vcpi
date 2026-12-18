@@ -14,6 +14,7 @@ from _test_context import enter_context
 from vcpi.audio_state import PluginSnapshot, TrackSnapshot
 from vcpi.client import _read_response_lines
 from vcpi.commands.deck_panel import DECK_PANEL_REQUEST
+from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST
 from vcpi.commands.mixer import MIXER_PANEL_REQUEST
 from vcpi.host import VcpiCore
 from vcpi.models import NUM_TRACKS
@@ -210,6 +211,36 @@ class DeckSocketTests(unittest.TestCase):
     def test_deck_removal_returns_empty_view(self):
         self.engine.tracks[1] = None
         self.assertIsNone(self.request(track=2))
+
+
+class MidiSetupSocketTests(unittest.TestCase):
+    def test_move_requires_the_observed_owner_and_changes_only_one_channel(self):
+        routes = {0: 0, 1: 0, 15: 15}
+        engine = SimpleNamespace(tracks=[None] * NUM_TRACKS)
+        route = Mock(side_effect=lambda channel, track: routes.__setitem__(channel, track))
+        unroute = Mock(side_effect=routes.pop)
+        host = SimpleNamespace(channel_map=routes, engine=engine, route=route, unroute=unroute)
+        server = VcpiServer(host, Path("unused.sock"))
+
+        def request(**payload):
+            output, _ = server._run_command(MIDI_SETUP_REQUEST + " " + json.dumps(payload), "midi")
+            return json.loads(output)
+
+        conflict = request(channel=1, track=2, expected=None)
+        self.assertIn("Channel 1 changed", conflict["conflict"])
+        self.assertEqual(conflict["routes"][:2], [1, 1])
+        route.assert_not_called()
+        unroute.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "numbered track"):
+            request(channel=1, track=True, expected=1)
+
+        moved = request(channel=1, track=2, expected=1)
+        self.assertEqual(moved["routes"][:2], [2, 1])
+        route.assert_called_once_with(0, 1)
+        cleared = request(channel=16, track=None, expected=16)
+        self.assertIsNone(cleared["routes"][15])
+        unroute.assert_called_once_with(15)
+        self.assertEqual(routes, {0: 1, 1: 0})
 
 
 class PrivateSocketTests(unittest.TestCase):

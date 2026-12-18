@@ -43,6 +43,7 @@ from rich.text import Text
 from vcpi.commands.audio_setup import AUDIO_SETUP_REQUEST
 from vcpi.commands.deck_panel import DECK_PANEL_REQUEST
 from vcpi.commands.hints import command_hint
+from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST
 from vcpi.commands.mixer import MIXER_PANEL_REQUEST
 from vcpi.commands.parameter_panel import PARAMETER_PANEL_REQUEST
 from vcpi.presentation.client_display import display_response
@@ -98,6 +99,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
             return
         from vcpi.presentation.tui.audio_setup import AudioSetup
         from vcpi.presentation.tui.decks import DecksPanel
+        from vcpi.presentation.tui.midi_setup import MidiSetup
         from vcpi.presentation.tui.mixer import MixerPanel
         from vcpi.presentation.tui.panels import run_panels
         from vcpi.presentation.tui.parameters import ParameterPanel
@@ -107,6 +109,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
             "f3": (PARAMETER_PANEL_REQUEST, ParameterPanel),
             "f4": (MIXER_PANEL_REQUEST, MixerPanel),
             "f5": (DECK_PANEL_REQUEST, DecksPanel),
+            "f6": (MIDI_SETUP_REQUEST, MidiSetup),
         }
         prompt = Text.assemble(*((part, style) for style, part in _PROMPT))
 
@@ -144,7 +147,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
         bindings.add(key)(on_key)
         active = "class:bottom-toolbar.active" if key == "f1" else ""
         shortcuts.extend(((f"class:bottom-toolbar.key {active}".strip(), f" {key.upper()} "),
-                          (active, f"{label} ")))
+                          (active, label)))
 
     def toolbar_text() -> FormattedText:
         hint = _prompt_hint()

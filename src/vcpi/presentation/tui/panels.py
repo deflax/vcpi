@@ -138,7 +138,7 @@ class _ShortcutTab(Static):
     """
 
     def __init__(self, key: str, label: str, *, active: bool):
-        super().__init__(Text.assemble((f" {key.upper()} ", f"bold {BANGFACE_YELLOW}"), f"{label} "),
+        super().__init__(Text.assemble((f" {key.upper()} ", f"bold {BANGFACE_YELLOW}"), label),
                          classes="-active" if active else None)
         self._key = key
 

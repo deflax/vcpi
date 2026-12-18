@@ -44,9 +44,9 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 ## Terminal setup panels
 
 `./vcpi` opens the normal `vcpi>` prompt. **F2** (Audio Setup), **F3** (Track
-Parameters), **F4** (Mixer), and **F5** (Decks) switch pages directly, even from
-inside another panel. The `vcpi>` prompt and any unfinished command stay below
-the shortcut bar. On Command, use the function keys so the terminal
+Parameters), **F4** (Mixer), **F5** (Decks), and **F6** (MIDI Setup) switch pages
+directly, even from inside another panel. The `vcpi>` prompt and any unfinished
+command stay below the shortcut bar. On Command, use the function keys so the terminal
 keeps its normal mouse scrolling and text selection. Inside a panel the shortcuts
 are also clickable; **F1** returns to Command.
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
@@ -120,6 +120,23 @@ on the current song.
 Use **Tab** or the mouse for **Play/Pause**, **Cue** (recall and pause), and
 **Set Cue** (store the current position). Transport controls target the loaded
 song and are unavailable during a song switch. Press **Esc** to return to Command.
+
+### MIDI Setup
+
+Press **F6** to connect or disconnect generic MIDI inputs. Select a port on the
+left, then choose **Connect**, **Disconnect**, or **Forget** for a saved input
+that isn't connected. Ambiguous names and ports reserved by controller
+integrations cannot be opened here. Use **Reload** or **Ctrl+R** after plugging in
+hardware or changing MIDI configuration from another client.
+
+On the right, the grid shows all 16 MIDI channels and their assigned tracks
+(`—` means unassigned). All generic inputs share this grid. Use the arrow keys
+and **Enter**, or click a cell, to select a channel. Choose a destination track
+or **Unassigned**, then activate **Assign**, **Move**, or **Clear**. Moving an
+assigned channel shows both its old and new tracks before you apply. If another
+client changes the channel first, MIDI Setup shows the new assignment instead
+of overwriting it. You can route to an empty track before loading a source.
+Press **Esc** to return to Command.
 
 ## Web display
 

@@ -11,4 +11,5 @@ PANEL_SHORTCUTS = (
     ("f3", "Track Parameters"),
     ("f4", "Mixer"),
     ("f5", "Decks"),
+    ("f6", "MIDI Setup"),
 )

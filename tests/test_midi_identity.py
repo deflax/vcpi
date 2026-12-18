@@ -434,6 +434,37 @@ class MidiIdentityTests(unittest.TestCase):
         self.assertEqual(ports.preferred_inputs, ["Keys 21:1"])
         self.assertEqual(ports.input_names, ["Keys 21:1"])
 
+    def test_midi_setup_connects_unique_ports_and_does_not_take_controller_ports(self):
+        ports = self.host.midi
+        ports.preferred_midimix_ports["input"] = "Mix 21:0"
+        self.names[:] = ["Keys", "Mix 31:0", "Same", "Same"]
+        rows = {port["name"]: port for port in ports.generic_input_options()[0]}
+        self.assertTrue(rows["Keys"]["can_connect"])
+        self.assertEqual(rows["Mix 31:0"]["status"], "Reserved: MIDI Mix")
+        self.assertEqual(rows["Same"]["status"], "Ambiguous")
+        for name, message in (("Mix 31:0", "Reserved: MIDI Mix"), ("Same", "Ambiguous")):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, message):
+                ports.connect_generic_input(name)
+        ports.connect_generic_input("Keys")
+        self.assertEqual(self.opened, ["Keys"])
+        self.assertEqual(ports.preferred_midimix_ports["input"], "Mix 21:0")
+        self.assertEqual(ports.input_names, ["Keys"])
+
+    def test_midi_setup_keeps_offline_inputs_visible_and_can_forget_them(self):
+        ports = self.host.midi
+        self.names[:] = ["Keys"]
+        ports.open_input("Keys")
+        self.names.clear()
+        ports.check_generic_inputs()
+        rows, _ = ports.generic_input_options()
+        self.assertEqual([(row["name"], row["status"]) for row in rows], [("Keys", "Offline")])
+        with patch("vcpi.midi_ports.list_midi_input_ports", side_effect=OSError("busy")):
+            rows, error = ports.generic_input_options()
+            self.assertTrue(rows[0]["saved"])
+            self.assertEqual(error, "busy")
+        ports.close_input("Keys")
+        self.assertEqual(ports.generic_input_options()[0], [])
+
     def test_reassigning_controller_inputs_preserves_exact_pending_beatstep_selector(self):
         ports = self.host.midi
         ports.defer_beatstep("Controls 20:0")
