@@ -75,9 +75,11 @@ source and insert controls on the right, without changing daemon focus.
 Use **Tab** to move between controls and **R** from the track list to reload.
 
 Toggle **On** or **Off**, choose a radio option with **Space** or **Enter**,
-or adjust a slider with **←/→**. Sliders also have an exact value field.
-Use the **Apply** button next to a parameter to write it. Changing tracks,
-reloading, or closing with **Esc** drops unapplied edits.
+or click, drag, or use **←/→** to adjust a slider. Sliders also have an
+exact value field. Use **Apply** next to a parameter (or **Enter** on a focused
+slider) to write it. Controller and CLI changes update the displayed values
+without replacing unapplied edits. Changing tracks, pressing **R**, or closing
+with **Esc** drops those edits.
 
 ## Web display
 
