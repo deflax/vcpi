@@ -43,11 +43,15 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 
 ## Terminal setup panels
 
-`./vcpi` opens the normal `vcpi>` prompt. **F2** (Audio Setup), **F3** (Track
-Parameters), **F4** (Mixer), **F5** (Decks), **F6** (MIDI Setup), **F7** (Track
-Setup), **F8** (Sessions), **F9** (Clock & Transport), **F10** (Sequencer),
-**F11** (Signal Check), and **F12** (Loop Recorder) switch pages directly,
-even from inside another panel.
+`./vcpi` opens the normal `vcpi>` prompt. The shortcut bar groups pages by
+color, and the function keys switch directly from any panel:
+
+| Group | Shortcuts |
+|---|---|
+| Yellow — Setup | **F1** Command, **F2** Audio, **F3** MIDI, **F4** Tracks |
+| Green — Performance | **F5** Mixer, **F6** Track Parameters, **F7** Decks, **F8** Loop Recorder |
+| Purple — Less-used panels | **F9** Clock & Transport, **F10** Sequencer, **F11** Signal Check, **F12** Sessions |
+
 The `vcpi>` prompt and any unfinished command stay below the shortcut bar.
 On Command, the bar shows **F2–F12**; use those function keys to keep native
 mouse scrolling and text selection. Inside a panel the shortcuts are also
@@ -56,7 +60,6 @@ Start typing on any panel to edit `vcpi>` in place, unless a value field has foc
 Press **Enter** to submit and see the result on Command. The prompt uses the same
 history and completion as Command.
 Pressing **Enter** on an empty Command prompt leaves the shortcut bar in place.
-The panels use the CLI's violet, green, and yellow palette.
 Use `./vcpi --cli` to disable panels. Redirected input or output also uses the
 plain client with no panels.
 
@@ -93,7 +96,7 @@ to routing without discarding pending edits.
 
 ### Track Parameters
 
-Press **F3** at `vcpi>` to open Track Parameters. The focused track is selected
+Press **F6** at `vcpi>` to open Track Parameters. The focused track is selected
 initially. Use **↑/↓** in the list of all 16 tracks to show a different track's
 source and insert controls on the right, without changing daemon focus.
 Use **Tab** to move between controls and **Ctrl+R** from the track list to reload.
@@ -112,7 +115,7 @@ commits the change.
 
 ### Mixer
 
-Press **F4** at `vcpi>` to open the Mixer. The left list shows Master, Cue,
+Press **F5** at `vcpi>` to open the Mixer. The left list shows Master, Cue,
 and all 16 tracks. Meter bars show live peaks (post-fader on tracks), and
 **M** and **S** mark muted and soloed tracks. Use **↑/↓** or click to select
 a channel without changing the daemon's track focus.
@@ -125,7 +128,7 @@ Sliders and switches apply immediately. Type an exact value and press
 
 ### Decks
 
-Press **F5** to browse loaded deck and loop tracks without changing the daemon's
+Press **F7** to browse loaded deck and loop tracks without changing the daemon's
 track focus. Use **↑/↓** in the deck list, then **Enter** or **Tab** to move to
 the playlist. The playlist is sorted by detected BPM; slot numbers stay the same.
 Press **Enter** on a song or click it to request it. **Requested** means the
@@ -139,7 +142,7 @@ song and are unavailable during a song switch.
 
 #### Deck Performance
 
-In **F5 Decks**, click **Performance** or press **Ctrl+T**. The deck list stays
+In **F7 Decks**, click **Performance** or press **Ctrl+T**. The deck list stays
 on the left; the controls on the right affect the loaded song on that deck,
 not the highlighted playlist entry.
 
@@ -162,7 +165,7 @@ blocking an action rather than applying it to the next song. Press **Esc** or
 
 ### MIDI Setup
 
-Press **F6** to connect or disconnect generic MIDI inputs. Select a port on the
+Press **F3** to connect or disconnect generic MIDI inputs. Select a port on the
 left, then choose **Connect**, **Disconnect**, or **Forget** for a saved input
 that isn't connected. Ambiguous names and ports reserved by controller
 integrations cannot be opened here. Use **Reload** or **Ctrl+R** after plugging in
@@ -179,7 +182,7 @@ Press **Esc** to return to Command.
 
 #### Hardware Controllers
 
-In **F6 MIDI Setup**, click **Hardware Controllers** or press **Ctrl+T**.
+In **F3 MIDI Setup**, click **Hardware Controllers** or press **Ctrl+T**.
 Choose **MIDI Mix**, **BeatStep Pro**, or **Xone:K2** with the arrow keys or
 mouse. The view shows the active input, saved port if disconnected, and LED
 output where supported. Tab to the control list to inspect a binding's MIDI
@@ -192,7 +195,7 @@ MIDI routing.
 
 #### MIDI Monitor
 
-In **F6 MIDI Setup**, click **MIDI Monitor** or press **Ctrl+G**. The monitor
+In **F3 MIDI Setup**, click **MIDI Monitor** or press **Ctrl+G**. The monitor
 shows recent notes, CCs, pitch bend, and channel pressure from generic MIDI
 inputs. Each row shows the input port, channel, value, and the track assigned
 when the message arrived. **Unmapped** means the channel had no assignment.
@@ -206,7 +209,7 @@ stops capture for that client. Press **Esc** or **Ctrl+G** to return to routing.
 
 ### Track Setup
 
-Press **F7** to see a track's source and insert chain, or choose **Master** to
+Press **F4** to see a track's source and insert chain, or choose **Master** to
 see its inserts. Press **Enter** on a track to open its actions. Browse Pd or
 VCV patches, create a loop track, or append a VST3 effect. You can also enter an
 asset name or path on the daemon. For a deck, choose an audio file or load a whole directory as a
@@ -215,12 +218,12 @@ playlist. Turn off the sync-ready filter for audio that doesn't need a beat grid
 Select an insert to preview its removal. Loading, clearing, and removing inserts
 all show a preview before making changes.
 Read what will change, then choose **Confirm** to apply or **Cancel** to keep
-playing the current setup. Use **F3** to edit track parameters, **F5** for deck
-transport, and **F2** or **F6** to configure audio or MIDI routing.
+playing the current setup. Use **F6** to edit track parameters, **F7** for deck
+transport, and **F2** or **F3** to configure audio or MIDI routing.
 
 ### Sessions
 
-Press **F8** to browse named [sessions](sessions.md). The preview shows what the
+Press **F12** to browse named [sessions](sessions.md). The preview shows what the
 file would restore without changing the live set. Use **Save As** for a new
 name, **Overwrite** to replace the selected file, or **Load** to replace the
 live set. Review the change before confirming. **Ctrl+R** reloads the file list
@@ -238,7 +241,7 @@ to enter a BPM and enable or disable Ableton Link. An external clock can
 override a manually set tempo. **Start** resets to beat one, **Stop** pauses
 the shared transport, **Continue** resumes from the stopped position, and
 **Align** resets to beat one without changing whether transport is running.
-Deck play/pause remains independent in **F5 Decks**.
+Deck play/pause remains independent in **F7 Decks**.
 
 ### Sequencer
 
@@ -268,8 +271,8 @@ direct output.
 
 ### Loop Recorder
 
-Press **F12** to see the focused track and its capture input. Create a loop
-track in **F7 Tracks**, assign an audio input and open an audio output in
+Press **F8** to see the focused track and its capture input. Create a loop
+track in **F4 Tracks**, assign an audio input and open an audio output in
 **F2 Audio**, then use `focus <track>` to make that track the record target.
 The panel follows shared focus; it never changes it.
 

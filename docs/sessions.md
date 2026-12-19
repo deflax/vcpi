@@ -12,7 +12,7 @@ user, regardless of the working directory. The first named save creates the
 directory. You can also pass an absolute path. Tab completion lists names from
 the default directory; quote names containing spaces.
 
-In the terminal, **F8 Sessions** shows the named files in the default directory.
+In the terminal, **F12 Sessions** shows the named files in the default directory.
 Select a file to preview its saved tracks, master inserts, and audio and MIDI
 connections. The preview does not load plugins, reconnect devices, or change
 playback. **Save As** creates a new named file; **Overwrite** saves the live

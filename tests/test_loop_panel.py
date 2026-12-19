@@ -112,7 +112,7 @@ class LoopPanelTests(unittest.TestCase):
         self.host.track_focus.select(2)
         view = self.request()
         self.assertIsNone(view["action"])
-        self.assertIn("F7", view["blocker"])
+        self.assertIn("F4", view["blocker"])
         self.host.track_focus.select(0)
         preview = self.request()
         self.outputs.input_routes.pop(0)

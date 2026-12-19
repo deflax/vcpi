@@ -21,7 +21,7 @@ def _notice(flow: TrackFlow, source_panel: str) -> dict:
     if flow.blocked_at is None:
         return {"text": "No known blocker via " + ", ".join(flow.paths), "severity": "neutral", "panel": None}
     reason, severity = flow.state
-    panel = {"source": source_panel, "mixer": "f4", "output": "f2"}[flow.blocked_at]
+    panel = {"source": source_panel, "mixer": "f5", "output": "f2"}[flow.blocked_at]
     text = " ".join(reason.split())
     return {"text": text[:1].upper() + text[1:], "severity": severity, "panel": panel}
 
@@ -56,7 +56,7 @@ def _outputs(outputs, health: OutputHealth, flow: TrackFlow, index: int, focus: 
             source = cue_source_label(cue.mix, f"focus {focus + 1:02d}")
             tap = f"eligible via {flow.cue_tap}" if flow.cue_tap else "no contribution from this track"
             state = f"{source}; level {cue.level:g}; mix {cue.mix:g}; {tap}"
-        yield _stage("Cue", f"{device}; {state}", "f4" if health.cue_state in ("on", "off") else "f2")
+        yield _stage("Cue", f"{device}; {state}", "f5" if health.cue_state in ("on", "off") else "f2")
 
 
 def _peak(value: float) -> float | None:
@@ -80,7 +80,7 @@ def signal_panel_request(host: "VcpiCore", payload: str) -> dict[str, object]:
         stream = health.stream
         flow = track_flow(track, first_solo(tracks), health, engine.master_gain, index, focus, detailed=True)
         deck = is_deck_track(track)
-        source_panel = "f5" if deck and not track.worker_failure else "f7"
+        source_panel = "f7" if deck and not track.worker_failure else "f4"
         source = source_text(track)
         if deck:
             source += "; playing" if track.deck.get("play") else "; paused"
@@ -93,12 +93,12 @@ def signal_panel_request(host: "VcpiCore", payload: str) -> dict[str, object]:
             mixer = (f"{'enabled' if track.enabled else 'disabled'}; gain {track.gain:g}; "
                      f"mute {'on' if track.muted else 'off'}; solo {'on' if track.solo else 'off'}")
         stages = [
-            _stage("MIDI input", midi_path(host, index, deck), "f6"),
+            _stage("MIDI input", midi_path(host, index, deck), "f3"),
             _stage("Audio input", capture, "f2"),
             _stage("Source", source, source_panel),
-            _stage("Inserts", effect_chain(track.effects) if track else "No track", "f7"),
-            _stage("Mixer", mixer, "f4"),
-            _stage("Master", f"{effect_chain(engine.master_effects)}; gain {engine.master_gain:g}", "f4"),
+            _stage("Inserts", effect_chain(track.effects) if track else "No track", "f4"),
+            _stage("Mixer", mixer, "f5"),
+            _stage("Master", f"{effect_chain(engine.master_effects)}; gain {engine.master_gain:g}", "f5"),
             *_outputs(host.outputs, health, flow, index, focus),
         ]
         return {

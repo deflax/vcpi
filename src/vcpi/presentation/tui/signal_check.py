@@ -15,7 +15,7 @@ from vcpi.presentation.tui import PANEL_SHORTCUTS
 from vcpi.presentation.tui.panels import PanelReply, PanelScreen
 
 
-_PANELS = {key: f"{key.upper()} {label}" for key, label in PANEL_SHORTCUTS}
+_PANELS = {key: f"{key.upper()} {label}" for key, label, _ in PANEL_SHORTCUTS}
 
 
 def _track_prompt(number: int, name: str | None) -> Text:

@@ -57,7 +57,7 @@ from vcpi.presentation.flow_display import display_flow
 from vcpi.presentation.logo import logo_colour
 from vcpi.presentation.show_request import parse_show
 from vcpi.presentation.terminal_text import terminal_literal
-from vcpi.presentation.tui import BANGFACE_YELLOW, PANEL_SHORTCUTS
+from vcpi.presentation.tui import PANEL_SHORTCUTS
 from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
 
 # Must match the sentinel used by server.py
@@ -118,16 +118,16 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
 
         pages = {
             "f2": (AUDIO_SETUP_REQUEST, AudioSetup),
-            "f3": (PARAMETER_PANEL_REQUEST, ParameterPanel),
-            "f4": (MIXER_PANEL_REQUEST, MixerPanel),
-            "f5": (DECK_PANEL_REQUEST, DecksPanel),
-            "f6": (MIDI_SETUP_REQUEST, MidiSetup),
-            "f7": (TRACK_SETUP_REQUEST, TrackSetup),
-            "f8": (SESSIONS_PANEL_REQUEST, SessionsPanel),
+            "f3": (MIDI_SETUP_REQUEST, MidiSetup),
+            "f4": (TRACK_SETUP_REQUEST, TrackSetup),
+            "f5": (MIXER_PANEL_REQUEST, MixerPanel),
+            "f6": (PARAMETER_PANEL_REQUEST, ParameterPanel),
+            "f7": (DECK_PANEL_REQUEST, DecksPanel),
+            "f8": (LOOP_PANEL_REQUEST, LoopRecorderPanel),
             "f9": (CLOCK_PANEL_REQUEST, ClockPanel),
             "f10": (SEQUENCER_PANEL_REQUEST, SequencerPanel),
             "f11": (SIGNAL_PANEL_REQUEST, SignalCheckPanel),
-            "f12": (LOOP_PANEL_REQUEST, LoopRecorderPanel),
+            "f12": (SESSIONS_PANEL_REQUEST, SessionsPanel),
         }
         prompt = Text.assemble(*((part, style) for style, part in _PROMPT))
 
@@ -161,11 +161,11 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
         open_panel(event.app, event.key_sequence[-1].key.value)
 
     shortcuts = FormattedText()
-    for key, label in PANEL_SHORTCUTS:
+    for key, label, (foreground, background) in PANEL_SHORTCUTS:
         if key == "f1":
             continue
         bindings.add(key)(on_key)
-        shortcuts.extend((("class:bottom-toolbar.key", f" {key.upper()} "), ("", label)))
+        shortcuts.extend(((f"{foreground} bg:{background} bold", f" {key.upper()} "), ("", label)))
     width = sum(len(text) for _, text in shortcuts)
     split = (len(shortcuts) // 2 + 1) // 2 * 2
     wrapped = FormattedText([*shortcuts[:split], ("", "\n"), *shortcuts[split:]])
@@ -229,7 +229,6 @@ def connect(sock_path: str | Path | None = None, *, panels: bool = True):
                 style=Style.from_dict({
                     "bottom-toolbar": "noreverse",
                     "bottom-toolbar.text": "dim",
-                    "bottom-toolbar.key": f"{BANGFACE_YELLOW} bold",
                 }),
             )
             if interactive else None

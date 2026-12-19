@@ -30,7 +30,7 @@ from vcpi.presentation.tui import BANGFACE_YELLOW, DVAISKA_GREEN, PANEL_SHORTCUT
 PanelFactory = Callable[[Callable[[dict[str, object]], None]], "PanelScreen"]
 PanelPages = dict[str, tuple[str, PanelFactory]]
 
-_PAGE_KEYS = {key for key, _ in PANEL_SHORTCUTS}
+_PAGE_KEYS = {key for key, _, _ in PANEL_SHORTCUTS}
 _PROMPT_KEYS = {"enter": "c-m", "backspace": "c-h", "tab": "c-i"}
 _EDIT_KEYS = {
     "backspace", "delete", "left", "right", "home", "end", "up", "down", "tab", "shift+tab",
@@ -133,12 +133,13 @@ class _CommandPrompt(Static, can_focus=True):
 class _ShortcutTab(Static):
     DEFAULT_CSS = """
     _ShortcutTab { width: auto; height: 1; }
-    _ShortcutTab.-active { background: $primary; }
+    _ShortcutTab.-active { background: $panel-inactive; text-style: bold underline; }
     _ShortcutTab:hover { text-style: underline; }
     """
 
-    def __init__(self, key: str, label: str, *, active: bool):
-        super().__init__(Text.assemble((f" {key.upper()} ", f"bold {BANGFACE_YELLOW}"), label),
+    def __init__(self, key: str, label: str, colors: tuple[str, str], *, active: bool):
+        foreground, background = colors
+        super().__init__(Text.assemble((f" {key.upper()} ", f"bold {foreground} on {background}"), label),
                          classes="-active" if active else None)
         self._key = key
 
@@ -155,16 +156,16 @@ class _ShortcutBar(Vertical, can_focus=False, can_focus_children=False):
     """
 
     def __init__(self, active: str):
-        tabs = [_ShortcutTab(key, label, active=key == active) for key, label in PANEL_SHORTCUTS]
+        tabs = [_ShortcutTab(key, label, colors, active=key == active) for key, label, colors in PANEL_SHORTCUTS]
         split = (len(tabs) + 1) // 2
         self._tail = tabs[split:]
-        self._second_row = HorizontalScroll(*(_ShortcutTab(key, label, active=key == active)
-                                              for key, label in PANEL_SHORTCUTS[split:]))
+        self._second_row = HorizontalScroll(*(_ShortcutTab(key, label, colors, active=key == active)
+                                              for key, label, colors in PANEL_SHORTCUTS[split:]))
         self._second_row.display = False
         super().__init__(HorizontalScroll(*tabs), self._second_row)
 
     def on_resize(self, event: events.Resize) -> None:
-        wraps = event.size.width < sum(cell_len(label) + len(key) + 2 for key, label in PANEL_SHORTCUTS)
+        wraps = event.size.width < sum(cell_len(label) + len(key) + 2 for key, label, _ in PANEL_SHORTCUTS)
         if self._second_row.display != wraps:
             for tab in self._tail:
                 tab.display = not wraps
@@ -232,7 +233,7 @@ class _PanelApp(App[list[KeyPress]]):
     BINDINGS = [
         Binding(key, "return_to_prompt" if key == "f1" else f"open_page({key!r})",
                 label, show=False, priority=True)
-        for key, label in PANEL_SHORTCUTS
+        for key, label, _ in PANEL_SHORTCUTS
     ]
 
     def __init__(self, pages: PanelPages, initial: str, prompt: Text,

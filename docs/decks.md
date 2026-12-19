@@ -609,7 +609,7 @@ turning the position knob fully clockwise) also wraps while playing. While
 paused, an end seek parks at the end; Play from there restarts at cue. Temporary
 shortages fade to silence and hold position until matching data arrives.
 Status progress is capped at 10 Hz. The [Deck Timeline](startup.md#deck-performance)
-in F5 Performance shows a read-only waveform. There is no key lock/time
+in F7 Performance shows a read-only waveform. There is no key lock/time
 stretching, scratching, reverse, loop-point editing, or crossfader.
 
 Routed generic MIDI input uses the following local deck mapping. Route the device

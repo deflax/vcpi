@@ -192,7 +192,7 @@ configured to send MIDI Machine Control (MMC Record Strobe). Only the focused
 loop track records, and it needs an active `.in`. The take starts on the next
 bar of the shared clock and captures four bars in 4/4 at the tempo when armed
 (20–400 BPM).
-`rec status`, the dashboard, and [F12 Loop Recorder](startup.md#loop-recorder)
+`rec status`, the dashboard, and [F8 Loop Recorder](startup.md#loop-recorder)
 show when the take is armed, how many bars are left during recording, and when
 it is being saved.
 The recorder finds the first beat and rotates the stereo WAV to start there;
@@ -291,7 +291,7 @@ and plain clients.
 The MIDI group in `show <track>` is the track-specific view of the same routes,
 sequencer banks and controller mappings. Use `show midi` to compare across tracks
 and inspect controller connections, clock and global bindings.
-The same controller maps are available in [F6 → Hardware Controllers](startup.md#hardware-controllers).
+The same controller maps are available in [F3 → Hardware Controllers](startup.md#hardware-controllers).
 
 Controller views describe **configured expectations**, not mappings read from the
 hardware. The physical controller template must match vcpi's map; vcpi does not

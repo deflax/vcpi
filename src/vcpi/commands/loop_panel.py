@@ -20,9 +20,9 @@ def _blocker(host: "VcpiCore", index: int, track, route, running: bool) -> str |
     if recorder.queued_track is not None:
         return "Queue full. Wait for the next take to start."
     if track is None or track.source_type != "loop":
-        return f"Track {index + 1} is not a loop track. Choose a loop source in F7."
+        return f"Track {index + 1} is not a loop track. Choose a loop source in F4."
     if track.worker_failure:
-        return f"Loop worker failed: {track.worker_failure}. Reload the track in F7."
+        return f"Loop worker failed: {track.worker_failure}. Reload the track in F4."
     if route is None:
         return f"Assign a capture input to track {index + 1} in F2."
     if not running:
