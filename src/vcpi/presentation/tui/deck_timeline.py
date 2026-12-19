@@ -8,17 +8,24 @@ from rich.text import Text
 from textual.widgets import Static
 
 
+_WAVE_ROWS = 3
+_BARS = " ▁▂▃▄▅▆▇█"
+
+
 @lru_cache(maxsize=1)
 def _waveform(levels: str, width: int) -> str:
     # Keep short peaks when shrinking; repeat bins when the display is wider.
     bins = memoryview(bytes.fromhex(levels))
-    bars = []
+    heights = []
     for x in range(width):
         left = x * len(bins) // width
         right = (x + 1) * len(bins) // width
         peak = max(bins[left:right]) if right > left + 1 else bins[left]
-        bars.append("·▁▂▃▄▅▆▇█"[(peak + 31) // 32])
-    return "".join(bars)
+        heights.append((peak * (_WAVE_ROWS * 8) + 254) // 255)
+    return "\n".join(
+        "".join(_BARS[max(0, min(8, height - row * 8))] if height or row else "·" for height in heights)
+        for row in reversed(range(_WAVE_ROWS))
+    )
 
 
 def render_timeline(timeline: dict[str, Any] | None, width: int) -> Text:
@@ -26,7 +33,7 @@ def render_timeline(timeline: dict[str, Any] | None, width: int) -> Text:
     if width < 1:
         return Text()
     if timeline is None:
-        return Text("Timeline: no song loaded."[:width], style="dim")
+        return Text("Waveform unavailable."[:width], style="dim", no_wrap=True)
 
     def column(fraction: float) -> int:
         return max(0, min(width - 1, int(fraction * width)))
@@ -79,19 +86,20 @@ def render_timeline(timeline: dict[str, Any] | None, width: int) -> Text:
 
 
 class DeckTimeline(Static):
+    DEFAULT_CSS = "DeckTimeline { height: auto; }"
     _timeline: dict[str, Any] | None = None
-    _loaded = False
 
     def show_deck(self, deck: dict[str, Any] | None) -> None:
-        timeline = deck.get("timeline") if deck else None
-        loaded = bool(deck and deck["loaded"])
-        if timeline == self._timeline and loaded == self._loaded:
+        self.display = bool(deck and deck["loaded"])
+        timeline = deck["timeline"] if deck else None
+        if timeline == self._timeline:
             return
-        height_changed = (timeline is None) != (self._timeline is None)
-        self._timeline, self._loaded = timeline, loaded
+        previous, self._timeline = self._timeline, timeline
+        height_changed = (
+            (previous is None) != (timeline is None)
+            or bool(previous and previous["levels"]) != bool(timeline and timeline["levels"])
+        )
         self.refresh(layout=height_changed)
 
     def render(self) -> Text:
-        if self._loaded and self._timeline is None:
-            return Text("Timeline unavailable.", style="dim", no_wrap=True)
-        return render_timeline(self._timeline, max(1, self.content_size.width))
+        return render_timeline(self._timeline, self.content_size.width)

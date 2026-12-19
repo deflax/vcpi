@@ -1,6 +1,5 @@
 """Real spawned deck ownership and cache updates without audio devices."""
 
-import json
 import os
 import struct
 import tempfile
@@ -20,7 +19,6 @@ from vcpi.timeline import MusicalTimeline
 
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio_state import PluginSnapshot, hydrate_tracks
-from vcpi.commands.deck_panel import deck_panel_request
 from vcpi.deck_bank import make_catalog
 from vcpi.audio.control import AudioEngine
 from vcpi.host import VcpiCore
@@ -317,15 +315,14 @@ class DeckOwnerTests(unittest.TestCase):
         catalog = make_catalog("performance", [{"id": "pulse", "path": str(self.wav), "title": "Pulse"}])
         engine.request("load_deck", track_index=0, catalog=catalog)
         engine.set_deck_clock(0, 120, 0, time.monotonic())
-        target = {"track": 1, "generation": engine.tracks[0].generation, "song_id": "pulse"}
-        host = SimpleNamespace(engine=engine)
 
         def action(name, value):
-            return deck_panel_request(host, json.dumps({**target, "action": name, "value": value}))["deck"]["performance"]
+            engine.deck_command(0, name, value, expected_song_id="pulse")
+            return engine.tracks[0].deck
 
         self.assertTrue(action("sync", True)["sync"])
         self.assertFalse(action("sync", False)["sync"])
-        self.assertEqual(action("loop_bars", "1")["loop_bars"], "1")
+        self.assertEqual(action("loop_bars", 1)["loop_bars"], 1)
         self.assertEqual(action("loop", True)["loop_state"], "armed")
         self.assertIs(engine.deck_command(0, "loop", False, expected_song_id="different"), False)
         self.assertEqual(engine.tracks[0].deck["loop_state"], "armed")

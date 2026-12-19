@@ -222,86 +222,20 @@ class DeckSocketTests(unittest.TestCase):
             self.request(track=2, generation=11, action="cue", song_id="fast")
         self.engine.deck_command.assert_called_once_with(1, "cue", expected_song_id="fast")
 
-    def test_performance_controls_target_loaded_song_and_report_queued_loop_state(self):
-        self.deck.deck.update(bpm=140, sync=True, sync_active=True, loop_state="looping",
-                              loop_bars=8, active_loop_bars=8)
-
-        def apply(index, action, value, *, expected_song_id):
-            self.assertEqual((index, expected_song_id), (1, "fast"))
-            if action == "sync":
-                self.deck.deck.update(sync=value, sync_active=value)
-            elif action == "loop_bars":
-                self.deck.deck.update(loop_bars=value, loop_state="resize queued")
-            elif action == "loop":
-                self.deck.deck.update(loop_state="exit queued")
-
-        self.engine.deck_command.side_effect = apply
-        target = {"track": 2, "generation": 11, "song_id": "fast"}
-        self.assertFalse(self.request(**target, action="sync", value=False)["performance"]["sync"])
-        resized = self.request(**target, action="loop_bars", value="1/2")["performance"]
-        self.assertEqual((resized["loop_state"], resized["loop_bars"], resized["active_loop_bars"]),
-                         ("resize queued", "1/2", "8"))
-        exited = self.request(**target, action="loop", value=False)["performance"]
-        self.assertEqual((exited["loop_state"], exited["active_loop_bars"]), ("exit queued", "8"))
-
-    def test_performance_blocks_gridless_loops_active_loop_jumps_and_switching(self):
-        target = {"track": 2, "generation": 11, "song_id": "fast"}
-        self.deck.deck.update(bpm=0)
-        gridless = self.request()["performance"]
-        self.assertIn("beat grid", gridless["blockers"]["sync"].lower())
-        self.assertIn("beat grid", gridless["blockers"]["loop"].lower())
-        self.assertIn("beat grid", gridless["blockers"]["phrase"].lower())
-        with self.assertRaisesRegex(ValueError, "(?i)beat grid"):
-            self.request(**target, action="loop", value=True)
-        self.deck.deck.update(bpm=140, loop_state="armed", loop_bars=4)
-        armed = self.request()["performance"]
-        self.assertEqual(armed["loop_state"], "armed")
-        self.assertIsNone(armed["active_loop_bars"])
-        self.assertIn("loop", armed["blockers"]["phrase"].lower())
-        with self.assertRaisesRegex(ValueError, "(?i)loop"):
-            self.request(**target, action="phrase_next")
-        self.deck.deck.update(loading=True, requested_track_id="slow", loop_state="off")
-        self.assertTrue(all(self.request()["performance"]["blockers"].values()))
-        with self.assertRaisesRegex(ValueError, "(?i)switch|song"):
-            self.request(**target, action="sync", value=True)
-        self.engine.deck_command.assert_not_called()
-
-    def test_phrase_request_distinguishes_pending_seek_and_unavailable_direction(self):
-        self.deck.deck.update(bpm=140)
-        target = {"track": 2, "generation": 11, "song_id": "fast"}
-        self.engine.deck_command.return_value = False
-        with self.assertRaisesRegex(ValueError, "(?i)phrase"):
-            self.request(**target, action="phrase_previous")
-        self.engine.deck_command.assert_called_once_with(1, "phrase_previous", expected_song_id="fast")
-
-        def jump(*args, **kwargs):
-            self.deck.deck.update(loading=True, requested_seek=27.25)
-            return True
-
-        self.engine.deck_command.side_effect = jump
-        pending = self.request(**target, action="phrase_next")
-        self.assertFalse(pending["switching"])
-        self.assertEqual(pending["performance"]["pending_seek"], 27.25)
-        self.deck.deck.update(loading=False, requested_track_id="slow", track_id="slow", requested_seek=None)
-        with self.assertRaisesRegex(ValueError, "(?i)song changed"):
-            self.request(**target, action="loop_bars", value="4")
-        self.assertEqual(self.engine.deck_command.call_count, 2)
-
     def test_timeline_uses_loaded_overview_while_another_song_is_switching(self):
         deck = self.deck.deck
         deck.update(duration=120.0, position=30.25, cue_set=True, cue=0.0, bpm=120,
                     waveform=bytes((15, 99, 55, 240, 2, 1)), waveform_overview_markers=(0.2, 0.6),
                     waveform_markers=(0.8,), loop_state="resize queued", loop_start=24.0,
                     loop_bars=4, active_loop_bars=8, loading=True, requested_seek=47.5)
-        self.assertNotIn("timeline", self.request(track=2))
-        view = self.request(track=2, timeline=True)["timeline"]
+        view = self.request(track=2)["timeline"]
         self.assertEqual(view["levels"], "0ff0")
         self.assertEqual(view["phrases"], [0.2, 0.6])
         self.assertEqual((view["position"], view["cue"], view["pending"]), (30.25, 0, 47.5))
         self.assertEqual(view["loop"], [24, 40])  # Held eight bars, not the requested four.
 
         deck.update(requested_track_id="slow")
-        switching = self.request(track=2, timeline=True)
+        switching = self.request(track=2)
         self.assertEqual((switching["loaded"], switching["requested"]), ("fast", "slow"))
         self.assertEqual(switching["timeline"]["levels"], view["levels"])
         self.assertEqual(switching["timeline"]["phrases"], view["phrases"])
@@ -309,22 +243,21 @@ class DeckSocketTests(unittest.TestCase):
 
         deck.update(track_id="slow", loading=False, waveform=bytes((48, 0, 0)),
                     waveform_overview_markers=(), loop_state="off", cue_set=False)
-        committed = self.request(track=2, timeline=True)["timeline"]
-        self.assertEqual(committed["levels"], "30")
-        self.assertEqual(committed["phrases"], [])
-        self.assertIsNone(committed["loop"])
-        self.assertIsNone(committed["cue"])
+        committed = self.request(track=2)
+        self.assertEqual(committed["loaded"], "slow")
+        self.assertEqual(committed["timeline"]["levels"], "30")
+        self.assertEqual(committed["timeline"]["phrases"], [])
+        self.assertIsNone(committed["timeline"]["loop"])
+        self.assertIsNone(committed["timeline"]["cue"])
 
     def test_timeline_can_show_position_before_analysis_and_omits_an_unstarted_loop(self):
         self.deck.deck.update(position=2.5, duration=12.0, loop_state="armed", bpm=120)
-        view = self.request(track=2, generation=11, song_id="fast", action="cue_set", timeline=True)["timeline"]
+        view = self.request(track=2, generation=11, song_id="fast", action="cue_set")["timeline"]
         self.assertIsNone(view["levels"])
         self.assertEqual(view["position"], 2.5)
         self.assertIsNone(view["loop"])
         self.deck.deck.update(track_id=None, duration=0)
-        self.assertIsNone(self.request(track=2, timeline=True)["timeline"])
-        with self.assertRaises(ValueError):
-            self.request(track=2, timeline=1)
+        self.assertIsNone(self.request(track=2)["timeline"])
 
     def test_deck_removal_returns_empty_view(self):
         self.engine.tracks[1] = None

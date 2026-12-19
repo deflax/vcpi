@@ -141,29 +141,17 @@ Use **Tab** or the mouse for **Play/Pause**, **Cue** (recall and pause), and
 **Set Cue** (store the current position). Transport controls target the loaded
 song and are unavailable during a song switch.
 
-#### Deck Performance
+#### Deck Timeline
 
-In **F7 Decks**, click **Performance** or press **Ctrl+T**. The deck list stays
-on the left; the controls on the right affect the loaded song on that deck,
-not the highlighted playlist entry.
+Above the playlist, the loaded song’s ID and read-only waveform stay visible
+while you browse. The timeline shows the playhead, saved cue, phrase starts,
+and active loop range. A pending seek has its own marker until it takes effect.
+An armed loop has no range until it starts; a queued resize or exit still shows
+the current loop bounds. While another song is buffering, the ID and waveform
+stay on the loaded song.
 
-The read-only **Deck Timeline** shows the loaded song’s cached waveform,
-playhead, saved cue, phrase starts, and active loop range. A pending seek
-has its own marker until the seek takes effect. An armed loop has no range
-until it starts; a queued resize or exit still shows the current loop bounds.
-While a different song is buffering, the timeline stays on the loaded song.
-
-- **Sync** shows whether tempo and phase sync is off, requested, or active.
-- **Arm Loop** waits for the next shared downbeat. Cancel before it starts,
-  or exit an active loop at its end. Pick a loop length and choose **Set Size**;
-  if a resize is queued, the current and requested lengths are shown separately.
-- **Previous Phrase** and **Next Phrase** use the song's detected phrase starts.
-  Jumps require a beat grid and are unavailable until an engaged loop is off.
-
-Controls are unavailable during a song switch. The panel shows what is
-blocking an action rather than applying it to the next song. Click **Playlist**
-or press **Esc** or **Ctrl+T** to return to the playlist; press **Esc** there to
-return to Command.
+Use the [deck commands](decks.md) for sync, loop, and phrase controls.
+Press **Esc** to return to Command.
 
 ### MIDI Setup
 
