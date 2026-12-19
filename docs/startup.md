@@ -44,12 +44,12 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 ## Terminal setup panels
 
 `./vcpi` opens the normal `vcpi>` prompt. **F2** (Audio Setup), **F3** (Track
-Parameters), **F4** (Mixer), **F5** (Decks), **F6** (MIDI Setup), and **F7** (Track
-Setup) switch pages directly, even from inside another panel. The `vcpi>` prompt
-and any unfinished command stay below the shortcut bar. On Command, the bar
-shows **F2–F7**; use those function keys so the terminal keeps its normal mouse
-scrolling and text selection. Inside a panel the shortcuts are also clickable,
-and **F1** returns to Command.
+Parameters), **F4** (Mixer), **F5** (Decks), **F6** (MIDI Setup), **F7** (Track
+Setup), and **F8** (Sessions) switch pages directly, even from inside another
+panel. The `vcpi>` prompt and any unfinished command stay below the shortcut bar.
+On Command, the bar shows **F2–F8**; use those function keys to keep native
+mouse scrolling and text selection. Inside a panel the shortcuts are also
+clickable, and **F1** returns to Command.
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
 Press **Enter** to submit and see the result on Command. The prompt uses the same
 history and completion as Command.
@@ -152,6 +152,14 @@ all show a preview before making changes.
 Read what will change, then choose **Confirm** to apply or **Cancel** to keep
 playing the current setup. Use **F3** to edit track parameters, **F5** for deck
 transport, and **F2** or **F6** to configure audio or MIDI routing.
+
+### Sessions
+
+Press **F8** to browse named [sessions](sessions.md). The preview shows what the
+file would restore without changing the live set. Use **Save As** for a new
+name, **Overwrite** to replace the selected file, or **Load** to replace the
+live set. Review the change before confirming. **Ctrl+R** reloads the file list
+and preview; **Esc** cancels a preview or returns to Command.
 
 ## Web display
 

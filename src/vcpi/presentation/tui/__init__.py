@@ -9,9 +9,10 @@ BANGFACE_YELLOW = "#FFE037"
 PANEL_SHORTCUTS = (
     ("f1", "Command"),
     ("f2", "Audio"),
-    ("f3", "Track Params"),
+    ("f3", "Params"),
     ("f4", "Mixer"),
     ("f5", "Decks"),
     ("f6", "MIDI"),
-    ("f7", "Track Setup"),
+    ("f7", "Tracks"),
+    ("f8", "Sessions"),
 )

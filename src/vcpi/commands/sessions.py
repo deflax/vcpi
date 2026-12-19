@@ -47,32 +47,42 @@ def load(ctx, arg):
         return
     name = parts[0]
     path = assets.resolve_session_path(name)
-    if not path.exists():
-        ctx.emit(f"Error: session not found: {path}")
-        return
     try:
-        result = ctx.host.restore_session(str(path))
-        if result is None:
-            ctx.emit(f"Error: session not found: {path}")
-            return
-        ctx.host.midi.midimix.refresh_leds()
-        for warning in result.warnings:
-            ctx.emit(f"  Warning: {warning}")
-        if result.errors:
-            ctx.host.loaded_session_name = ctx.host.loaded_session_path = None
-            ctx.emit(f"  Loaded from {path} with errors; automatic session was not updated")
-            for error in result.errors:
-                ctx.emit(f"  Error: {error}")
-            return
-        # Track the loaded session for save-without-args and status.
-        ctx.host.loaded_session_name = name
-        ctx.host.loaded_session_path = path
-        # Checkpoint the loaded state immediately.
-        ctx.host.save_session()
-        ctx.emit(f"  Loaded from {path}")
-    except RestoreApplyError as e:
-        # A partial application no longer represents the previously loaded set.
-        ctx.host.loaded_session_name = ctx.host.loaded_session_path = None
-        ctx.emit(f"Error: {e}")
+        result = load_named_session(ctx.host, name, path, warn=lambda warning: ctx.emit(f"  Warning: {warning}"))
     except Exception as e:
         ctx.emit(f"Error: {e}")
+        return
+    if result.errors:
+        ctx.emit(f"  Loaded from {path} with errors; automatic session was not updated")
+        for error in result.errors:
+            ctx.emit(f"  Error: {error}")
+    else:
+        ctx.emit(f"  Loaded from {path}")
+
+
+def load_named_session(host, name, path, *, expected_revision=..., warn=None):
+    """Restore a named set and checkpoint it only after a successful application."""
+    try:
+        if expected_revision is ...:
+            if not path.exists():
+                raise FileNotFoundError(f"session not found: {path}")
+            result = host.restore_session(str(path))
+        else:
+            result = host.restore_session(str(path), expected_revision=expected_revision)
+    except RestoreApplyError:
+        # A partial application no longer represents the previously loaded set.
+        host.loaded_session_name = host.loaded_session_path = None
+        raise
+    if result is None:
+        raise FileNotFoundError(f"session not found: {path}")
+    host.midi.midimix.refresh_leds()
+    if warn is not None:
+        for warning in result.warnings:
+            warn(warning)
+    if result.errors:
+        host.loaded_session_name = host.loaded_session_path = None
+    else:
+        host.loaded_session_name = name
+        host.loaded_session_path = path
+        host.save_session()
+    return result

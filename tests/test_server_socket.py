@@ -1,5 +1,7 @@
 """Daemon socket trust, session limits and shutdown."""
 
+from contextlib import nullcontext
+from functools import partial
 import json
 import os
 import socket
@@ -16,11 +18,15 @@ from vcpi.client import _read_response_lines
 from vcpi.commands.deck_panel import DECK_PANEL_REQUEST
 from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST
 from vcpi.commands.mixer import MIXER_PANEL_REQUEST
+from vcpi.commands.sessions_panel import SESSIONS_PANEL_REQUEST
 from vcpi.commands.track_setup import TRACK_SETUP_REQUEST
 from vcpi.host import VcpiCore
 from vcpi.models import NUM_TRACKS
 from vcpi.paths import connect_socket
 from vcpi.server import VcpiServer, _CommandRequest
+from vcpi.sessions import persistence
+from vcpi.sessions.restore import RestoreResult
+from vcpi.sessions.snapshot import SESSION_VERSION
 
 
 class SocketPathTests(unittest.TestCase):
@@ -344,6 +350,141 @@ class TrackSetupSocketTests(unittest.TestCase):
         self.assertEqual(index, 1)
         self.assertEqual([entry["path"] for entry in json.loads(catalog)["tracks"]], [str(song)])
         self.assertFalse(json.loads(catalog)["sync_filter"])
+
+
+class SessionsPanelSocketTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(enter_context(self, tempfile.TemporaryDirectory()))
+        self.named = root / "sessions"
+        self.session = self.named / "Live Set.json"
+        self.host = SimpleNamespace(
+            engine=SimpleNamespace(sync_state=Mock(return_value=None), master_effects=[], state_lock=threading.Lock()),
+            outputs=SimpleNamespace(transaction=nullcontext()),
+            midi=SimpleNamespace(midimix=SimpleNamespace(refresh_leds=Mock())),
+            loaded_session_name=None, loaded_session_path=None, session_path=root / "automatic.json",
+            _checkpoint_blocked=False,
+        )
+        self.host.save_session = partial(VcpiCore.save_session, self.host)
+        self.host.restore_session = partial(VcpiCore.restore_session, self.host)
+        self.host._block_checkpoint = partial(VcpiCore._block_checkpoint, self.host)
+        self.server = VcpiServer(self.host, root / "vcpi.sock")
+        self.snapshot = enter_context(self, patch.object(persistence, "_snapshot", return_value={"version": SESSION_VERSION}))
+        self.restore = enter_context(self, patch.object(persistence, "apply_session", return_value=RestoreResult()))
+        enter_context(self, patch("vcpi.commands.assets.sessions_root", return_value=self.named))
+
+    def request(self, client="sessions", **payload):
+        output, _ = self.server._run_command(SESSIONS_PANEL_REQUEST + " " + json.dumps(payload), client)
+        return json.loads(output)
+
+    def saved(self, **fields):
+        self.named.mkdir(exist_ok=True)
+        self.session.write_text(json.dumps({"version": SESSION_VERSION, **fields}))
+
+    def preview(self, edit, name="Live Set"):
+        fields = {}
+        if edit != "save-as":
+            fields["revision"] = self.request(action="inspect", name=name)["revision"]
+        return self.request(action="preview", edit=edit, name=name, **fields)["token"]
+
+    def test_preview_reads_saved_metadata_without_touching_live_audio(self):
+        self.saved(tracks=[None, {"kind": "pd", "name": "Lead", "native_state": "DO NOT SEND"}],
+                   master_effects=[{"path": "/fx/Space.vst3", "native_state": "DO NOT SEND"}],
+                   connections={"audio_output": {"name": "Studio", "hostapi_name": "ALSA", "channels": [3, 4]},
+                                "midi_inputs": ["Keys"], "beatstep_in": "Pads"},
+                   routing={"3": 2})
+        self.assertIn("Live Set", self.request()["sessions"])
+        view = self.request(action="inspect", name="Live Set")
+        self.assertEqual(view["tracks"], [{"track": 2, "kind": "pd", "name": "Lead"}])
+        self.assertEqual(view["master_effects"], ["Space"])
+        self.assertIn("Studio", json.dumps(view["audio"]))
+        self.assertIn("Keys", json.dumps(view["midi"]))
+        self.assertIn("Pads", json.dumps(view["midi"]))
+        self.assertNotIn("DO NOT SEND", json.dumps(view))
+        self.restore.assert_not_called()
+        self.host.engine.sync_state.assert_not_called()
+
+    def test_save_as_cannot_clobber_a_file_created_during_capture(self):
+        token = self.preview("save-as")
+        self.host.engine.sync_state.side_effect = lambda: self.saved(bpm=133)
+        with self.assertRaises(ValueError):
+            self.request(action="apply", token=token)
+        self.assertEqual(json.loads(self.session.read_text())["bpm"], 133)
+        self.assertEqual(list(self.named.iterdir()), [self.session])
+        with self.assertRaises(ValueError):
+            self.preview("save-as")
+
+    def test_overwrite_requires_review_and_detects_a_changed_file(self):
+        self.saved(bpm=105)
+        token = self.preview("overwrite")
+        with self.assertRaises(ValueError):
+            self.request("other", action="apply", token=token)
+        self.saved(bpm=111)
+        with self.assertRaises(ValueError):
+            self.request(action="apply", token=token)
+        self.host.engine.sync_state.assert_not_called()
+        self.assertEqual(json.loads(self.session.read_text())["bpm"], 111)
+        token = self.preview("overwrite")
+        self.host.engine.sync_state.side_effect = lambda: self.saved(bpm=115)
+        with self.assertRaises(ValueError):
+            self.request(action="apply", token=token)
+        self.assertEqual(json.loads(self.session.read_text())["bpm"], 115)
+        self.assertEqual(list(self.named.iterdir()), [self.session])
+        self.host.engine.sync_state.side_effect = None
+        self.snapshot.return_value = {"version": SESSION_VERSION, "bpm": 120}
+        self.request(action="apply", token=self.preview("overwrite"))
+        self.assertEqual(json.loads(self.session.read_text())["bpm"], 120)
+        self.assertFalse(self.host.session_path.exists())
+
+    def test_load_cancel_stale_and_confirm_preserve_checkpoint_semantics(self):
+        self.saved(bpm=105)
+        token = self.preview("load")
+        self.request(action="cancel", token=token)
+        with self.assertRaises(ValueError):
+            self.request(action="apply", token=token)
+        token = self.preview("load")
+        self.saved(bpm=110)
+        with self.assertRaises(ValueError):
+            self.request(action="apply", token=token)
+        self.restore.assert_not_called()
+        self.assertFalse(self.host.session_path.exists())
+
+        self.restore.return_value = RestoreResult(warnings=("Offline controller",))
+        outcome = self.request(action="apply", token=self.preview("load"))
+        self.assertEqual(self.restore.call_args.args[1].bpm, 110)
+        self.assertEqual(outcome["warnings"], ["Offline controller"])
+        self.assertEqual(self.host.loaded_session_path, self.session)
+        self.assertTrue(self.host.session_path.exists())
+
+        self.restore.return_value = RestoreResult(errors=("Could not restore a plugin",))
+        outcome = self.request(action="apply", token=self.preview("load"))
+        self.assertEqual(outcome["errors"], ["Could not restore a plugin"])
+        self.assertIsNone(self.host.loaded_session_path)
+        self.assertEqual(self.host.engine.sync_state.call_count, 1)
+
+    def test_unsupported_format_can_be_replaced_but_not_loaded(self):
+        self.saved(version=SESSION_VERSION - 1)
+        view = self.request(action="inspect", name="Live Set")
+        self.assertIn("Unsupported session version", view["error"])
+        self.assertIsNotNone(view["revision"])
+        rejected = self.preview("load")
+        with self.assertRaisesRegex(ValueError, "Unsupported session version"):
+            self.request(action="apply", token=rejected)
+        self.request(action="apply", token=self.preview("overwrite"))
+        self.assertEqual(json.loads(self.session.read_text())["version"], SESSION_VERSION)
+        self.restore.assert_not_called()
+
+    def test_named_file_browser_does_not_follow_links_or_paths(self):
+        outside = self.named.parent / "Outside.json"
+        outside.write_text("{}")
+        self.named.mkdir()
+        self.session.symlink_to(outside)
+        self.assertEqual(self.request()["sessions"], [])
+        for name in ("Live Set", "../Outside", str(outside)):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.request(action="inspect", name=name)
+        self.assertEqual(outside.read_text(), "{}")
+        self.restore.assert_not_called()
+        self.host.engine.sync_state.assert_not_called()
 
 
 class PrivateSocketTests(unittest.TestCase):

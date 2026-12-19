@@ -413,23 +413,24 @@ class VcpiCore:
 
     # -- session persistence -------------------------------------------------
 
-    def save_session(self, path: Optional[str] = None):
+    def save_session(self, path: Optional[str] = None, *, expected_revision=...):
         """Save current state to a JSON session file."""
         session_module = importlib.import_module("vcpi.sessions.persistence")
         p = Path(path) if path else self.session_path
         with self.outputs.transaction:
             if path is None and self._checkpoint_blocked:
                 return
-            session_module.save(self, p)
+            session_module.save(self, p, expected_revision=expected_revision)
 
     def restore_session(self, path: Optional[str] = None, *,
-                        start_audio: bool = True, skip_settings=()):
+                        start_audio: bool = True, skip_settings=(), expected_revision=...):
         """Restore a session; startup may defer audio and override saved settings."""
         session_module = importlib.import_module("vcpi.sessions.persistence")
         p = Path(path) if path else self.session_path
         with self.outputs.transaction:
             try:
-                result = session_module.restore(self, p, start_audio=start_audio, skip_settings=skip_settings)
+                result = session_module.restore(self, p, start_audio=start_audio, skip_settings=skip_settings,
+                                                expected_revision=expected_revision)
             except BaseException as exc:
                 if path is None or isinstance(exc, RestoreApplyError) or not isinstance(exc, Exception):
                     self._block_checkpoint()
