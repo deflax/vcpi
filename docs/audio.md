@@ -142,6 +142,11 @@ the intended endpoint and channels.
 
 ### Diagnosing a running but silent engine
 
+For a quick check at the terminal, open [F11 Signal Check](startup.md#signal-check).
+It shows cached route status and live master-send and master-mix peaks without
+querying the audio owner. For transport counters and pre-mixer diagnostics,
+use `show audio`:
+
 `show audio` reads native engine/track transport counters and cached track
 metadata through the audio owner's control channel. It does not inspect plugins,
 refresh the device catalog, or stop rendering. The output includes the selected

@@ -1,12 +1,15 @@
 """Focused signal-path diagnostics without any MIDI ports or audio owners."""
 
+import json
 from threading import RLock
 from types import SimpleNamespace
 import unittest
 
-from vcpi.audio.routes import AudioRoute
 from vcpi.audio.cue import CueStatus
+from vcpi.audio.protocol import MASTER_PEAK_INDEX, TRACK_PEAKS_OFFSET
+from vcpi.audio.routes import AudioRoute
 from vcpi.audio_state import PluginSnapshot
+from vcpi.commands.signal_panel import signal_panel_request
 from vcpi.models import InstrumentTrack, NUM_TRACKS, TrackFocus
 from vcpi.presentation.screen_signal_check import signal_check_state
 from vcpi.sequencer import SequenceBank
@@ -20,7 +23,8 @@ class SignalCheckTests(unittest.TestCase):
         tracks[5] = self.track
         # No running/failure getters, RPCs, or serialization methods on this cache.
         self.engine = SimpleNamespace(tracks=tracks, state_lock=RLock(), master_effects=[],
-                                      master_gain=1.0, _closed=False, _failure=None, _health=[1, 0],
+                                      master_gain=1.0, _closed=False, _failure=None,
+                                      _health=[1, 0] + [0.0] * (TRACK_PEAKS_OFFSET + NUM_TRACKS - 2),
                                       audio_output_name="Stage Box", audio_output_index=3)
         self.host = SimpleNamespace(engine=self.engine, track_focus=TrackFocus(),
                                     outputs=SimpleNamespace(master_route=AudioRoute("Stage Box", "ALSA"),
@@ -28,6 +32,16 @@ class SignalCheckTests(unittest.TestCase):
                                                             cue=SimpleNamespace(snapshot=CueStatus)),
                                     channel_map={}, sequencer=SimpleNamespace(banks=[]),
                                     midi=SimpleNamespace(inputs=[], beatstep=SimpleNamespace(input_port_name=None)))
+        self.host.outputs.master_preference = self.host.outputs.master_route
+        self.host.outputs.direct_routes = {}
+        self.host.outputs.direct_preferences = {}
+        self.host.outputs.direct_errors = {}
+        self.host.outputs.input_routes = {}
+        self.host.outputs.input_preferences = {}
+        self.host.outputs.input_errors = {}
+        self.host.outputs.input_status = lambda index, *, running: (
+            "feeding source plugin" if running and index in self.host.outputs.input_routes else "waiting for input")
+        self.host.outputs.input_blocker = lambda _: None
         self.host.track_focus.select(5)
 
     def assert_notice(self, text, severity):
@@ -141,3 +155,78 @@ class SignalCheckTests(unittest.TestCase):
         self.assertEqual(stages["Track FX"], "Delay -> Reverb; gain 0.8")
         self.assertEqual(stages["Master"], "EQ -> Limiter; gain 0.5")
         self.assertEqual(stages["Output"], "Running: Stage Box (ALSA) ch 1 2")
+
+    def panel(self, track=None):
+        return signal_panel_request(self.host, json.dumps({} if track is None else {"track": track}))
+
+    def test_terminal_panel_browses_without_changing_cue_focus(self):
+        self.engine.tracks[6] = InstrumentTrack("Echo", "", PluginSnapshot(7), source_type="pd")
+        self.host.outputs.master_route = self.host.outputs.master_preference = None
+        self.host.outputs.cue.snapshot = lambda: CueStatus(route=AudioRoute("Phones", "ALSA"), armed=True)
+        default = self.panel()
+        self.assertEqual(default["track"], 6)
+        self.assertIsNone(default["notice"]["panel"])
+        self.assertIn("Phones", json.dumps(default["stages"]))
+        browsed = self.panel(7)
+        self.assertEqual(browsed["track"], 7)
+        self.assertEqual(browsed["tracks"][6], "Echo")
+        self.assertEqual(browsed["notice"]["severity"], "warning")
+        self.assertEqual(self.host.track_focus.snapshot()[0], 5)
+
+    def test_terminal_panel_points_to_cue_level_when_it_is_the_only_available_path(self):
+        self.host.outputs.master_route = self.host.outputs.master_preference = None
+        self.track.muted = True
+        self.host.outputs.cue.snapshot = lambda: CueStatus(route=AudioRoute("Phones", "ALSA"), armed=True, level=0)
+        notice = self.panel()["notice"]
+        self.assertIn("cue level zero", notice["text"].lower())
+        self.assertEqual(notice["panel"], "f4")
+
+    def test_terminal_panel_distinguishes_direct_routing_from_measured_master_send(self):
+        self.track.muted = True
+        self.engine._health[MASTER_PEAK_INDEX] = 0.25
+        self.engine._health[TRACK_PEAKS_OFFSET + 5] = 0.0
+        muted = self.panel()
+        self.assertIn("muted", muted["notice"]["text"].lower())
+        self.assertEqual(muted["notice"]["panel"], "f4")
+        self.host.outputs.direct_routes[5] = AudioRoute("Separate Pair", "ALSA", (7, 8))
+        direct = self.panel()
+        self.assertEqual(direct["notice"]["severity"], "neutral")
+        self.assertIn("Separate Pair", json.dumps(direct["stages"]))
+        self.assertEqual(direct["meters"], {"track": 0.0, "master": 0.25})
+        self.engine._health[TRACK_PEAKS_OFFSET + 5] = float("nan")
+        self.assertIsNone(self.panel()["meters"]["track"])
+        self.engine._health[0] = 0
+        stopped = self.panel()
+        self.assertEqual(stopped["meters"], {"track": None, "master": None})
+        self.assertEqual(stopped["notice"]["panel"], "f2")
+
+    def test_terminal_panel_keeps_waiting_preferences_distinct_from_active_outputs(self):
+        outputs = self.host.outputs
+        outputs.master_preference = outputs.master_route
+        outputs.master_route = None
+        outputs.direct_preferences[5] = AudioRoute("Separate Pair", "ALSA", (7, 8))
+        outputs.direct_errors[5] = "device disconnected"
+        view = self.panel()
+        self.assertEqual(view["notice"]["panel"], "f2")
+        trace = " ".join(stage["text"] for stage in view["stages"])
+        for label in ("Stage Box", "Separate Pair", "device disconnected"):
+            self.assertIn(label, trace)
+
+    def test_terminal_panel_shows_input_and_insert_chain_without_inventing_a_blocker(self):
+        self.track.effects = [PluginSnapshot(6, name="Delay")]
+        self.track.plugin.input_channels = 2
+        self.assertEqual(self.panel()["notice"]["severity"], "neutral")
+        capture = AudioRoute("Capture Pair", "ALSA", (3, 4))
+        self.host.outputs.input_preferences[5] = self.host.outputs.input_routes[5] = capture
+        view = self.panel()
+        self.assertEqual(view["notice"]["severity"], "neutral")
+        trace = " ".join(stage["text"] for stage in view["stages"])
+        for label in ("Capture Pair", "Pulse", "Delay", "Stage Box"):
+            self.assertIn(label, trace)
+        self.track.worker_failure = "patch crashed"
+        failed = self.panel()
+        self.assertIn("patch crashed", failed["notice"]["text"])
+        self.assertEqual(failed["notice"]["panel"], "f7")
+        for payload in ('{\"track\":true}', '{\"track\":17}', '{\"track\":6,\"action\":\"mute\"}'):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                signal_panel_request(self.host, payload)

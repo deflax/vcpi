@@ -25,7 +25,7 @@ class SignalCheckState(NamedTuple):
     stages: tuple[tuple[str, str], ...]
 
 
-def _midi_path(host: VcpiCore, index: int, is_deck: bool) -> str:
+def midi_path(host: VcpiCore, index: int, is_deck: bool) -> str:
     channel_map = host.channel_map
     channels = ",".join(str(ch + 1) for ch in range(16) if channel_map.get(ch) == index)
     ports = ", ".join(name for ctrl in host.midi.inputs if (name := ctrl.port_name))
@@ -43,7 +43,7 @@ def _midi_path(host: VcpiCore, index: int, is_deck: bool) -> str:
     return f"{route}; {port_status}"
 
 
-def _source_text(track) -> str:
+def source_text(track) -> str:
     if track is None:
         return "Empty"
     if is_deck_track(track):
@@ -74,8 +74,8 @@ def signal_check_state(host: VcpiCore) -> SignalCheckState:
         audio = "Failed" if failure else "Running" if running else "Stopped"
         device = format_audio_route(direct or health.master)
         stages = (
-            ("MIDI input", _midi_path(host, index, is_deck_track(track))),
-            ("Source", _source_text(track)),
+            ("MIDI input", midi_path(host, index, is_deck_track(track))),
+            ("Source", source_text(track)),
             ("Track FX", f"{effect_chain(track.effects)}; gain {track.gain:g}" if track else "No track"),
             ("Master", f"{effect_chain(engine.master_effects)}; gain {engine.master_gain:g}"),
             ("Output", f"{audio}: {device}"),

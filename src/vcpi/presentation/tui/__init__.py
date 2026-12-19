@@ -17,4 +17,5 @@ PANEL_SHORTCUTS = (
     ("f8", "Sessions"),
     ("f9", "Clock"),
     ("f10", "Sequencer"),
+    ("f11", "Signal"),
 )

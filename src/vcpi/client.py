@@ -49,6 +49,7 @@ from vcpi.commands.mixer import MIXER_PANEL_REQUEST
 from vcpi.commands.parameter_panel import PARAMETER_PANEL_REQUEST
 from vcpi.commands.sequencer_panel import SEQUENCER_PANEL_REQUEST
 from vcpi.commands.sessions_panel import SESSIONS_PANEL_REQUEST
+from vcpi.commands.signal_panel import SIGNAL_PANEL_REQUEST
 from vcpi.commands.track_setup import TRACK_SETUP_REQUEST
 from vcpi.presentation.client_display import display_response
 from vcpi.presentation.flow_display import display_flow
@@ -110,6 +111,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
         from vcpi.presentation.tui.parameters import ParameterPanel
         from vcpi.presentation.tui.sequencer import SequencerPanel
         from vcpi.presentation.tui.sessions import SessionsPanel
+        from vcpi.presentation.tui.signal_check import SignalCheckPanel
         from vcpi.presentation.tui.track_setup import TrackSetup
 
         pages = {
@@ -122,6 +124,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
             "f8": (SESSIONS_PANEL_REQUEST, SessionsPanel),
             "f9": (CLOCK_PANEL_REQUEST, ClockPanel),
             "f10": (SEQUENCER_PANEL_REQUEST, SequencerPanel),
+            "f11": (SIGNAL_PANEL_REQUEST, SignalCheckPanel),
         }
         prompt = Text.assemble(*((part, style) for style, part in _PROMPT))
 

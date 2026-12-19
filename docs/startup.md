@@ -45,12 +45,12 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 
 `./vcpi` opens the normal `vcpi>` prompt. **F2** (Audio Setup), **F3** (Track
 Parameters), **F4** (Mixer), **F5** (Decks), **F6** (MIDI Setup), **F7** (Track
-Setup), **F8** (Sessions), **F9** (Clock & Transport), and **F10** (Sequencer)
-switch pages directly, even from inside another panel. The `vcpi>` prompt and
-any unfinished command stay below the shortcut bar. On Command, the bar shows
-**F2–F10**; use those function keys to keep native mouse scrolling and text
-selection. Inside a panel the shortcuts are also clickable, and **F1** returns
-to Command.
+Setup), **F8** (Sessions), **F9** (Clock & Transport), **F10** (Sequencer), and
+**F11** (Signal Check) switch pages directly, even from inside another panel.
+The `vcpi>` prompt and any unfinished command stay below the shortcut bar.
+On Command, the bar shows **F2–F11**; use those function keys to keep native
+mouse scrolling and text selection. Inside a panel the shortcuts are also
+clickable, and **F1** returns to Command.
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
 Press **Enter** to submit and see the result on Command. The prompt uses the same
 history and completion as Command.
@@ -188,6 +188,19 @@ only that bank; other banks on the same track keep playing. **Clear Bank**
 asks before removing the pattern and link. **Ctrl+R** reloads the bank and
 discards its draft. Use **F9 Clock & Transport** to start or stop the shared
 transport.
+
+### Signal Check
+
+Press **F11** to trace a track from its configured MIDI and audio inputs
+through its source, inserts, mixer, and output routes. Use **↑/↓** or click a
+track to inspect it without changing the daemon's track focus. The panel shows
+the first known blocker and points to the relevant setup or performance panel.
+
+Routing status describes what could pass signal, not whether anything is
+playing. The separate peak readout measures the selected track's post-fader
+send to the master mix and the whole master mix. It does not measure inputs,
+direct outputs, or headphones. A muted master send can coexist with a working
+direct output.
 
 ## Web display
 

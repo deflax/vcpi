@@ -88,39 +88,48 @@ def effect_chain(effects) -> str:
     return " -> ".join(map(plugin_name, effects)) or "no FX"
 
 
-class _TrackFlow(NamedTuple):
+class TrackFlow(NamedTuple):
     state: tuple[str, str]
     mix_blocker: str | None = None
     direct: bool = False
     master: bool = False
     cue_tap: str = ""
+    blocked_at: str | None = None
+
+    @property
+    def paths(self) -> list[str]:
+        return [name for name, eligible in (("master", self.master), ("direct", self.direct),
+                                             ("cue", self.cue_tap)) if eligible]
 
 
-def _track_flow(track, solo, health, master_gain, index, focus) -> _TrackFlow:
-    if track is None:
-        return _TrackFlow(("empty", "neutral"))
-    if blocker := track_source_blocker(track, health):
-        return _TrackFlow(blocker)
+def track_flow(track, solo, health, master_gain, index, focus, *, detailed=False) -> TrackFlow:
+    """Classify all taps for one track; cue follows the daemon's focus, not the viewer."""
+    if track is None and not detailed:
+        return TrackFlow(("empty", "neutral"), blocked_at="source")
+    if blocker := track_source_blocker(track, health, detailed=detailed):
+        return TrackFlow(blocker, blocked_at="output" if health.stream.failure else "source")
     if not health.stream.running:
-        return _TrackFlow(("audio stopped", "warning"))
-    mix_blocker = master_mix_blocker(track, solo, master_gain)
+        return TrackFlow(("audio stopped", "warning"), blocked_at="output")
+    mix_blocker = master_mix_blocker(track, solo, master_gain, detailed=detailed)
     direct = index in health.direct
     master = health.master is not None and mix_blocker is None
     cue_tap = ""
-    if health.cue_state == "on" and health.cue.level > 0:
-        focused_tap = index == focus and health.cue.mix < 1
-        master_tap = health.cue.mix > 0 and mix_blocker is None
+    cue = health.cue
+    cue_on = health.cue_state == "on"
+    focused_tap = index == focus and cue.mix < 1
+    master_tap = cue.mix > 0 and mix_blocker is None
+    if cue_on and cue.level > 0:
         if focused_tap:
             cue_tap = "focused track + master mix" if master_tap else "focused track"
         elif master_tap:
             cue_tap = "master mix"
     if direct or master or cue_tap:
-        state = "eligible", "healthy"
-    elif mix_blocker and (health.master or (health.cue_state == "on" and health.cue.mix > 0)):
-        state = mix_blocker, "warning"
-    else:
-        state = "no active output path", "warning"
-    return _TrackFlow(state, mix_blocker, direct, master, cue_tap)
+        return TrackFlow(("eligible", "healthy"), mix_blocker, direct, master, cue_tap)
+    if cue_on and cue.level == 0 and (focused_tap or master_tap) and not health.master:
+        return TrackFlow(("cue level zero", "warning"), mix_blocker, blocked_at="mixer")
+    if mix_blocker and (health.master or (cue_on and cue.level > 0 and cue.mix > 0)):
+        return TrackFlow((mix_blocker, "warning"), mix_blocker, blocked_at="mixer")
+    return TrackFlow(("no active output path", "warning"), mix_blocker, blocked_at="output")
 
 
 def _pattern(bank) -> str:
@@ -224,7 +233,7 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
     running, failure = health.stream.running, health.stream.failure
     solo = first_solo(tracks)
     focus, _ = host.track_focus.snapshot()
-    track_flows = [_track_flow(track, solo, health, master_gain, index, focus)
+    track_flows = [track_flow(track, solo, health, master_gain, index, focus)
                    for index, track in enumerate(tracks)]
     statuses = [flow.state for flow in track_flows]
     inputs = [ctrl.port_name for ctrl in host.midi.inputs]
@@ -278,9 +287,7 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
                 problem_parts.append(f"{stage}: {track.source_type} selection failed")
         flow = track_flows[index]
         state, token = flow.state
-        paths = [name for name, eligible in (("master", flow.master), ("direct", flow.direct),
-                                             ("cue", flow.cue_tap)) if eligible]
-        if paths:
+        if paths := flow.paths:
             state = "eligible: " + "/".join(paths)
         overview.append([stage, source, "; ".join(route) or "-", state])
         overview_states.append(token)
