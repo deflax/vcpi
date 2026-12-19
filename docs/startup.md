@@ -60,6 +60,9 @@ clickable, the current panel is underlined, and **F1** returns to Command.
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
 Press **Enter** to submit and see the result on Command. The prompt uses the same
 history and completion as Command.
+**Tab** and **Shift+Tab** cycle completions in a single row above the shortcuts,
+both in Command and in panels. **Esc** dismisses the suggestions. With `--cli`,
+the same row appears directly above the prompt.
 Pressing **Enter** on an empty Command prompt leaves the shortcut bar in place.
 Use `./vcpi --cli` to disable panels. Redirected input or output also uses the
 plain client with no panels.

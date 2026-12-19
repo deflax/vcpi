@@ -23,6 +23,7 @@ from textual.theme import Theme
 from textual.timer import Timer
 from textual.widgets import Input, Static
 
+from vcpi.presentation.command_completion import completion_row
 from vcpi.presentation.terminal_text import terminal_literal
 from vcpi.presentation.tui import BANGFACE_YELLOW, DVAISKA_GREEN, PANEL_SHORTCUTS, VIOLACEA_VIOLET
 
@@ -87,6 +88,11 @@ class _CommandPrompt(Static, can_focus=True):
     _CommandPrompt:focus { background: $boost; }
     """
 
+    def __init__(self) -> None:
+        super().__init__()
+        self.completions = Static(classes="command-completions", markup=False)
+        self.completions.display = False
+
     @property
     def _panel_app(self) -> _PanelApp:
         return cast(_PanelApp, self.app)
@@ -101,6 +107,28 @@ class _CommandPrompt(Static, can_focus=True):
 
     def _refresh_buffer(self, _buffer: Buffer) -> None:
         self.refresh()
+        # Prompt Toolkit briefly clears the state while replacing a candidate.
+        self.call_next(self.refresh_completions)
+
+    def on_focus(self) -> None:
+        self.refresh_completions()
+
+    def on_blur(self) -> None:
+        self.refresh_completions()
+
+    def on_resize(self) -> None:
+        self.refresh_completions()
+
+    def refresh_completions(self) -> None:
+        state = self._panel_app.buffer.complete_state if self.has_focus else None
+        fragments = completion_row(state, self.content_size.width)
+        if fragments:
+            text = Text(no_wrap=True, overflow="crop")
+            for style, part in fragments:
+                text.append(part, style=style or None)
+            self.completions.update(text)
+        self.completions.display = bool(fragments)
+
 
     def render(self) -> Text:
         app = self._panel_app
@@ -119,10 +147,6 @@ class _CommandPrompt(Static, can_focus=True):
             text.append(before)
             text.append(after[:1] or " ", style="reverse")
             text.append(after[1:])
-            if buffer.complete_state is not None:
-                text.append("  ·  ")
-                text.append(" · ".join(item.display_text for item in buffer.complete_state.completions[:4]),
-                            style="dim")
         else:
             text.append(before)
             text.append(after)
@@ -177,6 +201,7 @@ class PanelScreen(Screen[None]):
     DEFAULT_CSS = """
     PanelScreen { layout: vertical; }
     PanelScreen .panel-page { height: 1fr; }
+    PanelScreen .command-completions { height: 1; padding: 0 1; background: $surface; }
     PanelScreen .split-page { height: 1fr; padding: 1 2; }
     PanelScreen .split-browser { height: 1fr; }
     PanelScreen .split-sidebar { width: 32; height: 1fr; }
@@ -202,6 +227,7 @@ class PanelScreen(Screen[None]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="panel-page"):
             yield from self.compose_page()
+        yield self.command_prompt.completions
         yield _ShortcutBar(self._panel_app.active_page)
         yield self.command_prompt
 
@@ -334,6 +360,7 @@ class _PanelApp(App[list[KeyPress]]):
                 if event.key == "escape":
                     if self.buffer.complete_state is not None:
                         self.buffer.cancel_completion()
+                        prompt.refresh_completions()
                     else:
                         self.action_return_to_prompt()
                     return
@@ -344,6 +371,7 @@ class _PanelApp(App[list[KeyPress]]):
                 if event.key == "ctrl+c":
                     self._edit_prompt(KeyPress(Keys.ControlC))
                     prompt.refresh()
+                    prompt.refresh_completions()
                     return
                 if event.key == "ctrl+d" and not self.buffer.text:
                     return

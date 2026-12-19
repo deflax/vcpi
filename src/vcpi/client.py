@@ -29,13 +29,14 @@ from prompt_toolkit.application.run_in_terminal import in_terminal
 from prompt_toolkit.completion import Completer, Completion, CompleteEvent
 from prompt_toolkit.document import Document
 from prompt_toolkit.enums import DEFAULT_BUFFER
-from prompt_toolkit.filters import Condition, has_focus, is_done
+from prompt_toolkit.filters import Condition, has_completions, has_focus, is_done
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.key_binding.key_processor import KeyPress
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout import ConditionalContainer, FormattedTextControl, HSplit, Window
+from prompt_toolkit.layout import ConditionalContainer, FloatContainer, FormattedTextControl, HSplit, Layout, Window
+from prompt_toolkit.layout.menus import CompletionsMenu, MultiColumnCompletionsMenu
 from prompt_toolkit.styles import Style
 from rich.console import Console
 from rich.text import Text
@@ -53,6 +54,7 @@ from vcpi.commands.sessions_panel import SESSIONS_PANEL_REQUEST
 from vcpi.commands.signal_panel import SIGNAL_PANEL_REQUEST
 from vcpi.commands.track_setup import TRACK_SETUP_REQUEST
 from vcpi.presentation.client_display import display_response
+from vcpi.presentation.command_completion import MUTED_PROMPT_TEXT, completion_row
 from vcpi.presentation.flow_display import display_flow
 from vcpi.presentation.logo import logo_colour
 from vcpi.presentation.show_request import parse_show
@@ -76,6 +78,28 @@ def _prompt_hint() -> str:
     if buffer.name != DEFAULT_BUFFER or buffer.complete_state is not None:
         return ""
     return command_hint(buffer.document.text_before_cursor)
+
+
+def _install_command_toolbar(layout: Layout, shortcuts: ConditionalContainer | None) -> None:
+    # Keep PromptSession's buffer and bindings, but replace its floating menus.
+    for container in layout.walk():
+        if isinstance(container, FloatContainer):
+            container.floats[:] = [
+                item for item in container.floats
+                if not isinstance(item.content, (CompletionsMenu, MultiColumnCompletionsMenu))
+            ]
+
+    def suggestions() -> FormattedText:
+        app = get_app()
+        width = app.output.get_size().columns - 2
+        return FormattedText([("", " "), *completion_row(app.current_buffer.complete_state, width)])
+
+    completions = ConditionalContainer(
+        Window(FormattedTextControl(suggestions), height=1, wrap_lines=False),
+        filter=has_focus(DEFAULT_BUFFER) & has_completions & ~is_done,
+    )
+    layout.container = HSplit([completions, shortcuts, layout.container] if shortcuts is not None
+                              else [completions, layout.container])
 
 
 def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, ConditionalContainer]:
@@ -219,22 +243,29 @@ def connect(sock_path: str | Path | None = None, *, panels: bool = True):
             history_path.parent.mkdir(parents=True, exist_ok=True)
         completer = CommandCompleter(rfile, wfile) if interactive else None
         navigation = _panel_navigation(completer) if completer is not None and panels else None
+        bindings = (navigation[0] if navigation else KeyBindings()) if interactive else None
+        if bindings is not None:
+            @bindings.add("escape", filter=has_focus(DEFAULT_BUFFER) & has_completions)
+            def cancel_completion(event) -> None:
+                event.current_buffer.cancel_completion()
+
         session = (
             PromptSession(
                 completer=completer,
                 history=FileHistory(history_path),
                 complete_while_typing=False,
-                key_bindings=navigation[0] if navigation else None,
+                reserve_space_for_menu=0,
+                key_bindings=bindings,
                 bottom_toolbar=None if navigation else _prompt_hint,
                 style=Style.from_dict({
                     "bottom-toolbar": "noreverse",
-                    "bottom-toolbar.text": "dim",
+                    "bottom-toolbar.text": MUTED_PROMPT_TEXT,
                 }),
             )
             if interactive else None
         )
-        if navigation and session:
-            session.layout.container = HSplit([navigation[1], session.layout.container])
+        if session is not None:
+            _install_command_toolbar(session.layout, navigation[1] if navigation else None)
         while True:
             try:
                 line = session.prompt(_PROMPT) if session else input(_PROMPT_TEXT)
