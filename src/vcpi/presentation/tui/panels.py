@@ -208,6 +208,15 @@ class PanelScreen(Screen[None]):
     def return_to_prompt(self) -> None:
         self._panel_app.action_return_to_prompt()
 
+    @property
+    def departing(self) -> bool:
+        app = self._panel_app
+        return app._returning or app._next_page != app.active_page
+
+    def prepare_departure(self) -> bool:
+        """Return true if a final request must finish before leaving this panel."""
+        return False
+
     async def on_panel_reply(self, reply: PanelReply) -> None:
         app = self._panel_app
         pending = app.pending
@@ -279,12 +288,15 @@ class _PanelApp(App[list[KeyPress]]):
         self._advance()
 
     def _advance(self) -> None:
-        if self.pending is not None:
+        if self.pending is not None or not isinstance(screen := self.screen, PanelScreen) or not screen.departing:
+            return
+        if self._returning and self._prompt_drain is not None:
+            return
+        if screen.prepare_departure():
             return
         if self._returning:
-            if self._prompt_drain is None:
-                self.exit(self._keys)
-        elif self._next_page != self._page:
+            self.exit(self._keys)
+        else:
             self._page = self._next_page
             page = self._make_page(self._page)
             keep_prompt_focus = isinstance(self.focused, _CommandPrompt)

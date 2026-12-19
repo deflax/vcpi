@@ -14,6 +14,7 @@ from typing import Optional
 
 from vcpi.controllers.bindings import deck_loop_bars_from_cc
 from vcpi.controllers.held_midi import DeckTarget, HeldMidi, HeldNudges
+from vcpi.controllers.midi_monitor import MidiMonitor
 from vcpi.deck_bank import playlist_by_bpm
 from vcpi.deps import HAS_MIDO, mido
 from vcpi.midi import MidiInPort
@@ -36,8 +37,9 @@ DECK_LOOP_BARS_CC = 22
 class MidiInputController:
     """Forward MIDI input from any device into routed instrument tracks."""
 
-    def __init__(self, engine, label: str = "MIDI-in", *, nudges=None):
+    def __init__(self, engine, label: str = "MIDI-in", *, nudges=None, monitor: MidiMonitor | None = None):
         self._engine = engine
+        self._monitor = monitor
         self._port = MidiInPort()
         self.label = label  # human-readable name for logging / status
         self._deck_holds: dict[tuple[int, DeckTarget], set[int]] = {}
@@ -165,6 +167,9 @@ class MidiInputController:
                 with self._deck_lock:
                     track_index = self._engine.channel_map.get(channel)
                     track = self._engine.tracks[track_index] if track_index is not None else None
+                    if self._monitor is not None and self._monitor.active:
+                        self._monitor.record(self.port_name or self.label, msg, track_index,
+                                             empty=track_index is not None and track is None)
                     if not self._instruments.dispatch(msg, track_index, track):
                         if is_deck_track(track) and not is_empty_loop(track):
                             self._handle_deck_midi(track_index, track, msg)

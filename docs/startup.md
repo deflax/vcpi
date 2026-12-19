@@ -190,6 +190,20 @@ what it has read from the controller. It doesn't change ports or mappings.
 Press **Esc** or **Ctrl+T** from the controller browser to return to generic
 MIDI routing.
 
+#### MIDI Monitor
+
+In **F6 MIDI Setup**, click **MIDI Monitor** or press **Ctrl+G**. The monitor
+shows recent notes, CCs, pitch bend, and channel pressure from generic MIDI
+inputs. Each row shows the input port, channel, value, and the track assigned
+when the message arrived. **Unmapped** means the channel had no assignment.
+This confirms receipt, not that a plugin produced sound.
+
+Use the filter to narrow the history by port, message, channel, or track.
+**Pause** freezes the view without recording events from the pause; **Clear**
+clears only your history. The daemon keeps a short, in-memory history while
+monitoring is active. Leaving the view, switching panels, or disconnecting
+stops capture for that client. Press **Esc** or **Ctrl+G** to return to routing.
+
 ### Track Setup
 
 Press **F7** to see a track's source and insert chain, or choose **Master** to

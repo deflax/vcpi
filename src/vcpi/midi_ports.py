@@ -9,6 +9,7 @@ import threading
 
 from vcpi.controllers.akai_midimix import MidiMixController
 from vcpi.controllers.midi_input import MidiInputController
+from vcpi.controllers.midi_monitor import MidiMonitor
 from vcpi.controllers.beatstep_pro import BeatStepProController
 from vcpi.controllers.xone_k2 import XoneK2Controller
 from vcpi.controllers.held_midi import HeldNudges
@@ -28,6 +29,7 @@ class MidiPorts:
         self._stop = threading.Event()
         self._monitor: threading.Thread | None = None
         self._nudges = HeldNudges(engine)
+        self.monitor = MidiMonitor()
         self.inputs: list[MidiInputController] = []
         self.preferred_inputs: list[str] = []
         self.preferred_midimix_ports: dict[str, str | None] = {"input": None, "output": None}
@@ -280,7 +282,7 @@ class MidiPorts:
                 raise ValueError("Xone:K2 input is already owned by its controller integration")
             if self.midimix.input_port_name == name:
                 raise ValueError("MIDI Mix input is already owned by its controller integration")
-            ctrl = MidiInputController(self.engine, nudges=self._nudges)
+            ctrl = MidiInputController(self.engine, nudges=self._nudges, monitor=self.monitor)
             ctrl.open(name)
             if not restoring:
                 self._reassign_input(None, name, names)

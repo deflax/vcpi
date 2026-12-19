@@ -450,6 +450,20 @@ class MidiIdentityTests(unittest.TestCase):
         self.assertEqual(ports.preferred_midimix_ports["input"], "Mix 21:0")
         self.assertEqual(ports.input_names, ["Keys"])
 
+    @unittest.skipUnless(HAS_MIDO, "mido required for raw MIDI dispatch")
+    def test_generic_ports_opened_during_monitoring_report_the_actual_input_name(self):
+        self.names[:] = ["Stage Keys", "Pads"]
+        self.engine.channel_map = {}
+        self.engine.tracks = []
+        ports = self.host.midi
+        cursor = ports.monitor.open("terminal")
+        for name in self.names:
+            ports.connect_generic_input(name)
+            self.send(name, [0x90, 60, 127])
+        events = ports.monitor.read("terminal", cursor)["events"]
+        self.assertEqual([(event["port"], event["track"]) for event in events],
+                         [("Stage Keys", None), ("Pads", None)])
+
     def test_midi_setup_keeps_offline_inputs_visible_and_can_forget_them(self):
         ports = self.host.midi
         self.names[:] = ["Keys"]

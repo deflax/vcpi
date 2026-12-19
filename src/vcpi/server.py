@@ -216,6 +216,8 @@ class VcpiServer:
                     self._confirmations.pop(req.client_id, None)
                     self._session_confirmations.pop(req.client_id, None)
                     self._track_setup_confirmations.pop(req.client_id, None)
+                    if (monitor := getattr(getattr(self.host, "midi", None), "monitor", None)) is not None:
+                        monitor.close(req.client_id)
                     self._release_benchmark(req.client_id)
                     req.result_box[:] = [None, False]
                     continue
@@ -466,7 +468,7 @@ class VcpiServer:
             return json.dumps(deck_panel_request(self.host, payload), separators=(",", ":")) + "\n", False
         if line.startswith(MIDI_SETUP_REQUEST + " "):
             payload = line[len(MIDI_SETUP_REQUEST) + 1:]
-            return json.dumps(midi_setup_request(self.host, payload), separators=(",", ":")) + "\n", False
+            return json.dumps(midi_setup_request(self.host, payload, client_id), separators=(",", ":")) + "\n", False
         if line.startswith(TRACK_SETUP_REQUEST + " "):
             payload = line[len(TRACK_SETUP_REQUEST) + 1:]
             response = track_setup_request(self.host, payload, self._track_setup_confirmations, client_id)

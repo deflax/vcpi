@@ -1,4 +1,4 @@
-"""Port discovery, single-channel edits and cached controller views for MIDI Setup."""
+"""Generic MIDI setup, cached controller views, and per-client input monitoring."""
 
 import json
 from typing import TYPE_CHECKING
@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from vcpi.presentation.signal_flow import build_controller_snapshot
 
 from .context import channel_index, track_index
+from .midi_monitor import midi_monitor_request
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
@@ -34,12 +35,14 @@ def _target(value: object) -> int | None:
     return track_index(value)
 
 
-def midi_setup_request(host: "VcpiCore", payload: str) -> dict[str, object]:
+def midi_setup_request(host: "VcpiCore", payload: str, client_id: str) -> dict[str, object]:
     request = json.loads(payload)
     if request == {}:
         return _view(host, scan_ports=True)
     if not isinstance(request, dict):
         raise ValueError("expected a MIDI port or channel edit")
+    if "monitor" in request:
+        return midi_monitor_request(host.midi.monitor, request, client_id)
     if request.keys() == {"controller"}:
         return build_controller_snapshot(host, request["controller"])
     if request.keys() == _PORT_EDIT:

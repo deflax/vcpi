@@ -1,4 +1,4 @@
-"""Generic MIDI routing and read-only hardware controller inspection."""
+"""Generic MIDI routing, hardware map inspection, and live input monitoring."""
 
 from collections.abc import Callable
 from typing import Any
@@ -12,6 +12,7 @@ from textual.widgets import Button, ContentSwitcher, DataTable, Label, OptionLis
 
 from vcpi.presentation.terminal_text import terminal_literal
 from vcpi.presentation.tui.hardware_controllers import HardwareControllers
+from vcpi.presentation.tui.midi_monitor import MidiMonitorView
 from vcpi.presentation.tui.panels import PanelReply, PanelScreen
 
 _GRID_WIDTH = 4
@@ -26,11 +27,13 @@ class MidiSetup(PanelScreen):
         Binding("escape", "close", show=False),
         Binding("ctrl+r", "reload", show=False),
         Binding("ctrl+t", "toggle_view", show=False),
+        Binding("ctrl+g", "toggle_monitor", show=False),
     ]
     DEFAULT_CSS = """
     MidiSetup #midi-heading { height: 1; }
     MidiSetup #midi-heading Label { width: 1fr; }
     MidiSetup #midi-toggle-view { width: 24; }
+    MidiSetup #midi-monitor-view { width: 18; }
     MidiSetup #midi-subpages, MidiSetup #midi-routing { height: 1fr; }
     MidiSetup #midi-routing OptionList { height: 1fr; }
     MidiSetup .midi-buttons { height: 1; }
@@ -50,6 +53,13 @@ class MidiSetup(PanelScreen):
         self._subpages = ContentSwitcher(initial="midi-routing", id="midi-subpages")
         self._toggle_view = Button("Hardware Controllers", id="midi-toggle-view", classes="panel-action")
         self._controllers = HardwareControllers(self._request_controller, id="midi-controllers")
+        self._toggle_monitor = Button("MIDI Monitor", id="midi-monitor-view", classes="panel-action")
+        self._monitor = MidiMonitorView(self._pause_monitor, self._clear_monitor, id="midi-monitor")
+        self._monitor_open = False
+        self._monitor_paused = False
+        self._monitor_cursor = 0
+        self._monitor_clear_pending = False
+        self._monitor_close_pending = False
         self._ports: list[dict[str, Any]] = []
         self._routes: list[int | None] = []
         self._tracks: list[str | None] = []
@@ -70,9 +80,10 @@ class MidiSetup(PanelScreen):
             with Horizontal(id="midi-heading"):
                 yield Label("MIDI Setup", classes="panel-heading")
                 yield self._toggle_view
+                yield self._toggle_monitor
             with self._subpages:
                 with Vertical(id="midi-routing"):
-                    yield Label("Arrows Browse · Enter Select · Ctrl+T Controllers · Ctrl+R Reload")
+                    yield Label("Enter Select · Ctrl+T Controllers · Ctrl+G Monitor · Ctrl+R Reload")
                     with Horizontal(classes="split-browser"):
                         with Vertical(classes="split-sidebar"):
                             yield Label("Generic MIDI inputs", classes="panel-heading")
@@ -87,6 +98,7 @@ class MidiSetup(PanelScreen):
                             yield Horizontal(self._apply, classes="midi-buttons")
                     yield self._status
                 yield self._controllers
+                yield self._monitor
 
     def on_mount(self) -> None:
         for _ in range(_GRID_WIDTH):
@@ -96,33 +108,101 @@ class MidiSetup(PanelScreen):
         self._port_list.focus()
         self.action_reload()
         self.set_interval(0.75, self._refresh_controllers)
+        self.set_interval(0.35, self._poll_monitor)
 
     def action_close(self) -> None:
-        if self._subpages.current == "midi-controllers":
-            self.action_toggle_view()
+        if self._subpages.current != "midi-routing":
+            self._show_view("midi-routing")
         else:
             self.return_to_prompt()
 
     def action_toggle_view(self) -> None:
-        if self._subpages.current == "midi-controllers":
-            self._subpages.current = "midi-routing"
-            self._toggle_view.label = "Hardware Controllers"
-            self._toggle_view.focus()
-        else:
-            self._subpages.current = "midi-controllers"
-            self._toggle_view.label = "Back to MIDI Routing"
-            self.call_after_refresh(self._activate_controllers)
+        self._show_view("midi-routing" if self._subpages.current == "midi-controllers" else "midi-controllers")
 
-    def _activate_controllers(self) -> None:
-        if self._subpages.current == "midi-controllers":
-            self._controllers.activate()
+    def action_toggle_monitor(self) -> None:
+        self._show_view("midi-routing" if self._subpages.current == "midi-monitor" else "midi-monitor")
+
+    def _show_view(self, view: str) -> None:
+        previous = self._subpages.current
+        if previous == "midi-monitor":
+            # Finish stopping the old observation window even if the user
+            # reopens the view before its last poll comes back.
+            self._monitor_close_pending = True
+        self._subpages.current = view
+        self._toggle_view.label = "Back to MIDI Routing" if view == "midi-controllers" else "Hardware Controllers"
+        self._toggle_monitor.label = "Back to Routing" if view == "midi-monitor" else "MIDI Monitor"
+        if view == "midi-monitor":
+            self._monitor_paused = False
+            self._monitor.reset_view()
+            self._monitor.set_paused(False)
+        else:
+            self._monitor_clear_pending = False
+        self._sync_monitor()
+        if view == "midi-routing":
+            (self._toggle_monitor if previous == "midi-monitor" else self._toggle_view).focus()
+        else:
+            self.call_after_refresh(self._focus_view, view)
+
+    def _focus_view(self, view: str) -> None:
+        if self._subpages.current == view:
+            (self._monitor if view == "midi-monitor" else self._controllers).activate()
+
+    def prepare_departure(self) -> bool:
+        if self._monitor_open:
+            self._send_monitor("close")
+            return True
+        return False
+
+    def _send_monitor(self, operation: str) -> None:
+        self._busy = f"monitor:{operation}"
+        payload: dict[str, object] = {"monitor": operation}
+        if operation == "read":
+            payload["cursor"] = self._monitor_cursor
+        elif operation == "close":
+            self._monitor_open = False
+        self._request(payload)
+
+    def _sync_monitor(self, *, sample: bool = False) -> None:
+        if self._busy is not None or self._controller_inflight is not None:
+            return
+        if self._monitor_close_pending:
+            self._monitor_close_pending = False
+            if self._monitor_open:
+                self._send_monitor("close")
+                return
+        live = self._subpages.current == "midi-monitor" and not self._monitor_paused and not self.departing
+        if live != self._monitor_open:
+            self._send_monitor("open" if live else "close")
+        elif live and self._monitor_clear_pending:
+            self._monitor_clear_pending = False
+            self._send_monitor("clear")
+        elif live and sample:
+            self._send_monitor("read")
+
+    def _poll_monitor(self) -> None:
+        if self._subpages.current == "midi-monitor":
+            self._sync_monitor(sample=True)
+
+    def _pause_monitor(self, paused: bool) -> None:
+        self._monitor_paused = paused
+        if paused:
+            self._monitor_close_pending = True
+            self._monitor_clear_pending = False
+        self._monitor.set_paused(paused)
+        self._sync_monitor()
+
+    def _clear_monitor(self) -> None:
+        self._monitor.clear_history()
+        if not self._monitor_paused:
+            self._monitor_clear_pending = True
+            self._sync_monitor()
 
     def _refresh_controllers(self) -> None:
         if self._subpages.current == "midi-controllers":
             self._controllers.refresh_controller()
 
     def _request_controller(self, controller: str) -> None:
-        if (self._subpages.current == "midi-controllers" and self._busy is None
+        if (self._subpages.current == "midi-controllers" and not self.departing and self._busy is None
                 and self._controller_inflight is None):
             self._controller_inflight = controller
             self._request({"controller": controller})
@@ -130,6 +210,8 @@ class MidiSetup(PanelScreen):
     def action_reload(self) -> None:
         if self._subpages.current == "midi-controllers":
             self._refresh_controllers()
+        elif self._subpages.current == "midi-monitor":
+            self._poll_monitor()
         else:
             self._send("read", {}, "Reading MIDI setup…")
 
@@ -170,11 +252,13 @@ class MidiSetup(PanelScreen):
         self._route_controls()
 
     def on_data_table_cell_highlighted(self, event: DataTable.CellHighlighted) -> None:
-        self._select_channel(event.coordinate)
+        if event.data_table is self._grid:
+            self._select_channel(event.coordinate)
 
     def on_data_table_cell_selected(self, event: DataTable.CellSelected) -> None:
-        self._select_channel(event.coordinate)
-        self._destinations.focus()
+        if event.data_table is self._grid:
+            self._select_channel(event.coordinate)
+            self._destinations.focus()
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
         if event.option_list is self._port_list:
@@ -193,6 +277,8 @@ class MidiSetup(PanelScreen):
         button = event.button
         if button is self._toggle_view:
             self.action_toggle_view()
+        elif button is self._toggle_monitor:
+            self.action_toggle_monitor()
         elif button is self._reload:
             self.action_reload()
         elif button is self._apply and self._channel is not None:
@@ -205,10 +291,33 @@ class MidiSetup(PanelScreen):
     async def receive_reply(self, reply: PanelReply) -> None:
         if (controller := self._controller_inflight) is not None:
             self._controller_inflight = None
+            self._sync_monitor()
             if self._subpages.current == "midi-controllers":
                 self._controllers.receive_controller(controller, reply)
             return
         action, self._busy = self._busy, None
+        if action and action.startswith("monitor:"):
+            self._receive_monitor(action.removeprefix("monitor:"), reply)
+        else:
+            self._receive_routing(action, reply)
+        self._sync_monitor()
+
+    def _receive_monitor(self, operation: str, reply: PanelReply) -> None:
+        if operation == "open":
+            self._monitor_open = reply.data is not None
+        if reply.data is not None:
+            self._monitor_cursor = reply.data["cursor"]
+        if self._subpages.current != "midi-monitor":
+            return
+        if operation == "read" and (self._monitor_paused or self._monitor_clear_pending or self._monitor_close_pending):
+            return
+        if reply.data is None:
+            self._monitor_paused = True
+            self._monitor_clear_pending = False
+            self._monitor.set_paused(True)
+        self._monitor.receive_monitor(operation, reply)
+
+    def _receive_routing(self, action: str | None, reply: PanelReply) -> None:
         data = reply.data
         if data is None:
             self._status.update(_line(reply.error, "red"))
