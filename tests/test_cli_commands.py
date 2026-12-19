@@ -71,6 +71,7 @@ class CLICommandTests(unittest.TestCase):
                 if marker is not None:
                     (root / ".vcpi-revision").write_text(f"{marker}\n", encoding="ascii")
                 text, short_revision = _build_startup_info(root)
+                self.assertIn("buhl - Native VST3 host with Ableton Link tempo sync", text.splitlines())
                 self.assertIn(f"Revision: {expected}", text.splitlines())
                 self.assertEqual(short_revision, expected_short)
 

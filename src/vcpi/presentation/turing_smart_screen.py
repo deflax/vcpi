@@ -13,8 +13,6 @@ from dataclasses import dataclass
 from threading import Event, Thread
 from typing import TYPE_CHECKING
 
-from vcpi.presentation.logo import LOGO, logo_colour
-
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
 
@@ -26,6 +24,7 @@ _WIDTH, _HEIGHT = 480, 320
 _CHUNK_SIZE = 4096  # Whole 64-byte USB packets for the Rev A firmware.
 _DASHBOARD_INTERVAL = 0.25
 _CUE_INTERVAL = 0.10  # Deck status is published at up to 10 Hz.
+_SPLASH_INTERVAL = 0.08
 _Write = Callable[[bytes | memoryview], int | None]
 
 
@@ -33,40 +32,6 @@ _Write = Callable[[bytes | memoryview], int | None]
 class _ScreenConnection:
     write: _Write
     check_connected: Callable[[], None] | None = None
-
-
-def _rgb565(red: int, green: int, blue: int) -> bytes:
-    return struct.pack("<H", ((red >> 3) << 11) | ((green >> 2) << 5) | (blue >> 3))
-
-
-def _logo_frame() -> bytes:
-    logo = LOGO.splitlines()
-    columns = max(map(len, logo))
-    # Terminal glyph cells are roughly twice as tall as they are wide.
-    cell_width = min((_WIDTH - 48) // columns, (_HEIGHT - 48) // (2 * len(logo)))
-    cell_height = 2 * cell_width
-    left = (_WIDTH - columns * cell_width) // 2
-    top = (_HEIGHT - len(logo) * cell_height) // 2
-    background = _rgb565(0, 0, 0)
-    blank_cell = background * cell_width
-    blank_row = background * _WIDTH
-    rows = [blank_row] * top
-    left_pad = background * left
-    for y, line in enumerate(logo):
-        row = [left_pad]
-        for x, cell in enumerate(line):
-            if cell == " ":
-                row.append(blank_cell)
-                continue
-            red, green, blue = logo_colour(x, y, columns, len(logo))
-            if cell == "░":
-                # Blend the terminal's shaded blocks into the LCD background.
-                red, green, blue = red // 2, green // 2, blue // 2
-            row.append(_rgb565(red, green, blue) * cell_width)
-        row.append(background * (_WIDTH - left - len(line) * cell_width))
-        rows.extend([b"".join(row)] * cell_height)
-    rows.extend([blank_row] * (_HEIGHT - len(rows)))
-    return b"".join(rows)
 
 
 def _send(write: _Write, data: bytes | memoryview) -> None:
@@ -85,7 +50,10 @@ def _send_bitmap(write: _Write, x: int, y: int, width: int, height: int,
         _send(write, frame[offset:offset + _CHUNK_SIZE])
 
 
-def _send_logo(write: _Write) -> None:
+def _send_logo(write: _Write, stopping: Event) -> None:
+    from vcpi.presentation.screen_dashboard import rgb565
+    from vcpi.presentation.screen_owl import EYE_BOX, LAST_FRAME, owl_eyes, owl_face
+
     commands = (
         b"\x00\x00\x00\x00\x00\x6d",  # Screen on.
         (178 << 30).to_bytes(5, "big") + b"\x6e",  # Backlight at 30%, inverted scale.
@@ -95,7 +63,16 @@ def _send_logo(write: _Write) -> None:
     for command in commands:
         _send(write, command)
     time.sleep(0.05)
-    _send_bitmap(write, 0, 0, _WIDTH, _HEIGHT, _logo_frame())
+    face = owl_face((_WIDTH, _HEIGHT))
+    eyes = face.crop(EYE_BOX)
+    x, y = EYE_BOX[:2]
+    face.paste(owl_eyes(eyes, 0), (x, y))
+    _send_bitmap(write, 0, 0, _WIDTH, _HEIGHT, rgb565(face))
+    for frame in range(1, LAST_FRAME + 1):
+        if stopping.wait(_SPLASH_INTERVAL):
+            return
+        tile = owl_eyes(eyes, frame)
+        _send_bitmap(write, x, y, tile.width, tile.height, rgb565(tile))
 
 
 def _screen_off(write: _Write) -> None:
@@ -212,9 +189,9 @@ def _run_screen(stopping: Event, get_host: Callable[[], VcpiCore | None]) -> Non
                 if stopping.is_set():
                     return
                 if screen is not None:
-                    _send_logo(screen.write)
+                    _send_logo(screen.write, stopping)
                     last_error = None
-                    if not stopping.wait(0.75) and (host := get_host()) is not None:
+                    if not stopping.wait(0.25) and (host := get_host()) is not None:
                         _show_dashboard(screen.write, host, stopping, screen.check_connected)
                     _screen_off(screen.write)
                     return

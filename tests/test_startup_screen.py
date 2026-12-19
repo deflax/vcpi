@@ -12,7 +12,6 @@ from unittest.mock import Mock, patch
 
 from vcpi.audio.cue import CueStatus
 from vcpi.models import ScreenPages, TrackFocus
-from vcpi.presentation.logo import LOGO
 from vcpi.presentation.turing_smart_screen import (
     _run_screen,
     _ScreenConnection,
@@ -33,44 +32,52 @@ def _deck_host(*tracks):
 
 
 class StartupScreenTests(unittest.TestCase):
-    def test_sends_centered_logo_as_a_complete_reverse_landscape_frame(self):
-        transfers = []
+    def test_splash_eyes_drift_then_rotate_in_sync(self):
+        frames = []
+        orientation = []
 
         def write(data):
-            transfers.append(bytes(data))
+            if len(data) == 11:
+                orientation.append(struct.unpack(">6xBHH", data))
+            if len(data) == 6 and data[-1] == 197:
+                coordinates = int.from_bytes(data[:-1], "big")
+                bounds = tuple((coordinates >> shift) & 1023 for shift in (30, 20, 10, 0))
+                frames.append((bounds, bytearray()))
+            elif len(data) >= 64:
+                self.assertEqual(len(data) % 64, 0)
+                frames[-1][1].extend(data)
             return len(data)
 
-        _send_logo(write)
+        def highlights(bounds, data):
+            x, y, right, bottom = bounds
+            width, height = right - x + 1, bottom - y + 1
+            pixels = struct.unpack(f"<{width * height}H", data)
+            # Compare the yellow spiral pixels relative to each eye centre.
+            return tuple({(dx, dy) for dy in range(-26, 27) for dx in range(-26, 27)
+                          if pixels[(cy + dy - y) * width + cx + dx - x] == 0xFF06}
+                         for cx, cy in ((201, 140), (279, 134)))
 
-        orientation, width, height = struct.unpack(">6xBHH", transfers[2])
-        self.assertEqual((orientation, width, height), (103, 480, 320))
-        header, *chunks = transfers[3:]
-        self.assertEqual(header[-1], 197)
-        coordinates = int.from_bytes(header[:-1], "big")
-        self.assertEqual((coordinates >> 30, (coordinates >> 20) & 1023), (0, 0))
-        self.assertEqual(((coordinates >> 10) & 1023, coordinates & 1023), (479, 319))
-        self.assertTrue(all(chunk and len(chunk) % 64 == 0 for chunk in chunks))
+        stopping = Event()
+        with patch.object(stopping, "wait", return_value=False), \
+                patch("vcpi.presentation.turing_smart_screen.time.sleep"):
+            _send_logo(write, stopping)
 
-        frame = b"".join(chunks)
-        self.assertEqual(len(frame), width * height * 2)
-        pixels = struct.unpack(f"<{width * height}H", frame)
-        background = pixels[0]
-        self.assertEqual(background, 0)  # Pure black in RGB565.
-        artwork = [divmod(i, width) for i, pixel in enumerate(pixels) if pixel != background]
-        colors = {pixels[y * width + x] for y, x in artwork}
-        self.assertIn(0xFF06, colors)  # Yellow at the left.
-        self.assertIn(0x803B, colors)  # Purple at the right.
-        self.assertTrue(
-            any((pixel >> 11) <= 2 and ((pixel >> 5) & 63) >= 44 and (pixel & 31) <= 4
-                for pixel in colors),
-            "expected green in the middle of the logo gradient",
-        )
-        ys, xs = zip(*artwork)
-        self.assertAlmostEqual(min(xs), width - 1 - max(xs), delta=1)
-        self.assertAlmostEqual(min(ys), height - 1 - max(ys), delta=1)
-        art_width, art_height = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
-        logo = LOGO.splitlines()
-        self.assertAlmostEqual(art_height / art_width, 2 * len(logo) / max(map(len, logo)))
+        self.assertEqual(orientation, [(103, 480, 320)])
+        self.assertEqual(frames[0][0], (0, 0, 479, 319))
+        landscape = struct.unpack("<153600H", frames[0][1])
+        for side in (slice(0, 120), slice(360, 480)):
+            self.assertGreater(len({c for y in range(320) for c in landscape[y * 480:(y + 1) * 480][side]}), 1)
+        for bounds, _ in frames[1:]:
+            self.assertEqual(bounds, (160, 96, 319, 175))
+        initial, drifting, *_, locked, final = [highlights(*frame) for frame in frames]
+        self.assertTrue(all(initial + drifting + locked + final))
+        self.assertNotEqual(initial[0], initial[1])
+        self.assertNotEqual(drifting[0], drifting[1])
+        self.assertNotEqual(initial[0], drifting[0])
+        self.assertNotEqual(initial[1], drifting[1])
+        self.assertEqual(locked[0], locked[1])
+        self.assertEqual(final[0], final[1])
+        self.assertNotEqual(locked[0], final[0])
 
     def test_short_pixel_transfer_stops_before_sending_more(self):
         transfers = []
@@ -80,7 +87,7 @@ class StartupScreenTests(unittest.TestCase):
             return len(data) - 1 if len(data) >= 64 else len(data)
 
         with self.assertRaisesRegex(OSError, "short write"):
-            _send_logo(write)
+            _send_logo(write, Event())
         self.assertEqual(sum(size >= 64 for size in transfers), 1)
 
     def test_shutdown_mid_frame_sends_screen_off_after_all_pixels(self):
@@ -138,7 +145,7 @@ class StartupScreenTests(unittest.TestCase):
         def open_screen():
             yield next(connections)
 
-        waits = iter(range(8))
+        waits = iter(range(40))
 
         def wait(_):
             next(waits)  # Bound the worker loop if the dashboard never redraws.

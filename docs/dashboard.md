@@ -4,7 +4,7 @@
 
 These examples show the seven dashboard pages with sample data. Open
 `http://<vcpi-host-ip>:8420` to see the read-only dashboard in a browser, or use
-a supported USB screen. Enter the `screen` commands below at a `vcpi>` prompt.
+a supported USB screen. Enter the `screen` commands below at a `buhl>` prompt.
 A named page stays pinned until you choose another page or run `screen follow`.
 While a loop take is active, every page shows the track and recording state in
 the header: armed for the next bar, recording with a bars-left countdown, or saving.

@@ -1,4 +1,4 @@
-# vcpi codemap
+# buhl codemap
 
 This map follows a source checkout. For setup and command syntax, start at the
 [documentation index](README.md); for build-cache details, see [Development](development.md).

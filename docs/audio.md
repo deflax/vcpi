@@ -179,10 +179,10 @@ For a concrete test, use an already loaded instrument track and take before/afte
 snapshots (replace `1` with its track number):
 
 ```text
-vcpi> show audio
-vcpi> note 1 60 --velocity 100 --duration-ms 1000
+buhl> show audio
+buhl> note 1 60 --velocity 100 --duration-ms 1000
 # Wait at least a second for the note and note-off to reach the renderer.
-vcpi> show audio
+buhl> show audio
 ```
 
 Compare the MIDI counters and inspect the signal chain in order:

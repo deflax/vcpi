@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Event, Lock, Thread
 from uuid import uuid4
 
+from vcpi._branding import DISPLAY_NAME
 from vcpi.presentation.screen_state import SAMPLE_ERRORS
 
 logger = logging.getLogger(__name__)
@@ -25,7 +26,7 @@ _PAGE = b'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>vcpi dashboard</title>
+<title>@brand@ dashboard</title>
 <style>
 * { box-sizing: border-box }
 body { margin: 0; height: 100vh; height: 100dvh;
@@ -43,7 +44,7 @@ img { width: 100%; height: 100%; display: block; object-fit: contain }
 :-webkit-full-screen #fullscreen-controls { display: none }
 </style></head>
 <body><main id="screen" aria-label="Dashboard"></main>
-<div id="status" role="status">Connecting to vcpi</div>
+<div id="status" role="status">Connecting to @brand@</div>
 <div id="fullscreen-controls">
 <button id="fullscreen" type="button" aria-controls="fullscreen-help" hidden>Fullscreen</button>
 <p id="fullscreen-help" hidden>This browser can't make the dashboard fullscreen
@@ -93,7 +94,7 @@ async function poll() {
       if (useWide !== wide.matches) return;
       const url = URL.createObjectURL(blob);
       const image = new Image();
-      image.alt = 'vcpi dashboard';
+      image.alt = '@brand@ dashboard';
       image.src = url;
       try { await image.decode(); }
       catch (error) { URL.revokeObjectURL(url); throw error; }
@@ -107,7 +108,7 @@ async function poll() {
     if (useWide === wide.matches) statusLabel.hidden = true;
   } catch (error) {
     if (useWide !== wide.matches) return;
-    statusLabel.textContent = 'Disconnected from vcpi';
+    statusLabel.textContent = 'Disconnected from @brand@';
     statusLabel.hidden = false;
     delay = 1000;
   } finally {
@@ -116,7 +117,7 @@ async function poll() {
   }
 }
 poll();
-</script></body></html>'''
+</script></body></html>'''.replace(b"@brand@", DISPLAY_NAME.encode("ascii"))
 
 
 class _Handler(BaseHTTPRequestHandler):

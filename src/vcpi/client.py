@@ -41,6 +41,7 @@ from prompt_toolkit.styles import Style
 from rich.console import Console
 from rich.text import Text
 
+from vcpi._branding import DISPLAY_NAME
 from vcpi.commands.audio_setup import AUDIO_SETUP_REQUEST
 from vcpi.commands.clock_panel import CLOCK_PANEL_REQUEST
 from vcpi.commands.deck_panel import DECK_PANEL_REQUEST
@@ -66,11 +67,11 @@ from vcpi.paths import DEFAULT_SOCK_PATH, connect_socket
 END_OF_RESPONSE = "\x00"
 CONFIRMATION_REQUEST = "\x04"
 
-_PROMPT_TEXT = "vcpi> "
+_PROMPT_TEXT = f"{DISPLAY_NAME}> "
 _PROMPT = FormattedText([
     (f"#{bytes(logo_colour(i, i, 3, 3)).hex()}", letters)
-    for i, letters in enumerate(("v", "c", "pi"))
-] + [("", "> ")])
+    for i, letters in enumerate((DISPLAY_NAME[:1], DISPLAY_NAME[1:2], DISPLAY_NAME[2:]))
+] + [("", _PROMPT_TEXT[len(DISPLAY_NAME):])])
 
 
 def _prompt_hint() -> str:

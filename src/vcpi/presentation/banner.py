@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 
+from vcpi._branding import DISPLAY_NAME
 from vcpi.presentation.logo import LOGO
 from vcpi.resources import repo_root
 
@@ -32,7 +33,7 @@ def _build_startup_info(root: Path) -> tuple[str, str | None]:
         label += " (image snapshot; may include local changes)"
     banner = (
         f"{LOGO}\n\n"
-        "vcpi - Native VST3 host with Ableton Link tempo sync\n"
+        f"{DISPLAY_NAME} - Native VST3 host with Ableton Link tempo sync\n"
         f"Revision: {label}\n"
         "License: AGPL-3.0 (see LICENSE); no warranty.\n"
         "Redistribution is permitted under the license.\n"

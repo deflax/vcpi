@@ -249,7 +249,7 @@ Run `midi xonek2 input <input-name>` for controls and `midi xonek2 leds <output-
 for LEDs, using names from the corresponding direction. Do not open the same K2
 input as generic MIDI. Sessions remember both
 ports by name and reopen them on load or daemon restart when available. If you
-replug the K2 while vcpi is running, reopen the ports manually. Use
+replug the K2 while buhl is running, reopen the ports manually. Use
 `show midi xonek2` to inspect them.
 
 | Physical control | Red-layer action |
@@ -368,7 +368,7 @@ resets both shifts. Preview off silences both headphone sources.
 
 ## Sequencer Commands
 
-vcpi has a built-in step sequencer with up to 16 sequence banks. Notes in
+buhl has a built-in step sequencer with up to 16 sequence banks. Notes in
 a bank loop over one bar at the current tempo. Notes are evenly spaced:
 1 note plays once per bar, 4 notes play as quarter notes, etc.
 Playback follows the shared musical timeline and transport, with or without
@@ -395,13 +395,13 @@ suffixes (`C5`, `F#3`) are supported. Default octave is 4 (middle C).
 Examples:
 
 ```text
-vcpi> seq 1 d c b a        # bank 1: D4 C4 B4 A4, plays as 4 quarter notes
-vcpi> seq 2 c              # bank 2: just C4, plays once per bar
-vcpi> seq 3 C#5 Bb4 G4     # bank 3: 3 notes per bar
-vcpi> seq link 1 5          # play bank 1 through track 5
-vcpi> seq link 2 3          # play bank 2 through track 3
-vcpi> seq cut 5             # stop sequence on track 5
-vcpi> seq clear 1           # remove bank 1
+buhl> seq 1 d c b a        # bank 1: D4 C4 B4 A4, plays as 4 quarter notes
+buhl> seq 2 c              # bank 2: just C4, plays once per bar
+buhl> seq 3 C#5 Bb4 G4     # bank 3: 3 notes per bar
+buhl> seq link 1 5          # play bank 1 through track 5
+buhl> seq link 2 3          # play bank 2 through track 5
+buhl> seq cut 5             # stop sequence on track 5
+buhl> seq clear 1           # remove bank 1
 ```
 
 Linking a bank does not start a stopped transport. All banks obey `clock`

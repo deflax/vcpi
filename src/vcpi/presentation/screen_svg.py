@@ -9,6 +9,7 @@ from html import escape
 
 from PIL import ImageFont
 
+from vcpi._branding import DISPLAY_NAME
 from vcpi.presentation.logo import logo_colour
 
 _Font = ImageFont.FreeTypeFont | ImageFont.ImageFont
@@ -89,7 +90,7 @@ class SvgTile:
 
 def svg_wordmark(font: _Font) -> tuple[SvgTile, tuple[int, int]]:
     """Return the gradient wordmark tile and its origin relative to the header baseline."""
-    left, top, right, bottom = map(int, font.getbbox("vcpi", anchor="ls"))
+    left, top, right, bottom = map(int, font.getbbox(DISPLAY_NAME, anchor="ls"))
     tile = SvgTile((right - left, bottom - top), "#000000")
     # logo_colour uses t = .8 * normalized_x + .2 * normalized_y. SVG projects onto
     # the gradient vector, so its endpoint is the slope vector divided by its squared length.
@@ -101,5 +102,5 @@ def svg_wordmark(font: _Font) -> tuple[SvgTile, tuple[int, int]]:
         colour = bytes(logo_colour(i, i, 3, 3)).hex()
         tile._parts.append(f'<stop offset="{.1 + .8 * stop:g}" stop-color="#{colour}"/>')
     tile._parts.append('</linearGradient></defs>')
-    tile.text((-left, -top), "vcpi", "url(#wordmark)", font=font, anchor="ls")
+    tile.text((-left, -top), DISPLAY_NAME, "url(#wordmark)", font=font, anchor="ls")
     return tile, (left, top)

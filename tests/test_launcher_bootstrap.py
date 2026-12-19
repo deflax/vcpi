@@ -156,7 +156,7 @@ if sys.argv[1] == "cli":
         (package / "client.py").write_text("""\
 import runpy
 from pathlib import Path
-def connect(path):
+def connect(path, *, panels=True):
     probe = runpy.run_path(str(Path.home() / "try-update.py"))
     probe["try_update"]("allowed", "connected")
 """)

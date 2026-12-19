@@ -12,7 +12,7 @@
 | `python -m vcpi cli` | Connects to a running headless server |
 | `./vcpi --cli` | Opens the same prompt without full-screen setup panels |
 
-Server startup displays the vcpi logo, source revision (if known), license, and
+Server startup displays the buhl logo, source revision (if known), license, and
 project URL before initializing the host, regardless of `LOG_LEVEL`. The CLI
 shows the daemon’s project information when it connects.
 
@@ -43,7 +43,7 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 
 ## Terminal setup panels
 
-`./vcpi` opens the normal `vcpi>` prompt. The shortcut bar groups pages by
+`./vcpi` opens the normal `buhl>` prompt. The shortcut bar groups pages by
 color, and the function keys switch directly from any panel:
 
 | Group | Shortcuts |
@@ -52,14 +52,14 @@ color, and the function keys switch directly from any panel:
 | Green — Performance | **F5** Mixer, **F6** Track Parameters, **F7** Decks, **F8** Loop Recorder |
 | Purple — Less-used panels | **F9** Clock & Transport, **F10** Sequencer, **F11** Signal Check, **F12** Sessions |
 
-The shortcut bar is right-aligned in Command and in panels. The `vcpi>` prompt
+The shortcut bar is right-aligned in Command and in panels. The `buhl>` prompt
 and any unfinished command stay below it.
 Inside a panel, the prompt is aligned to the right.
 On Command, the bar shows **F2–F12**; use those function keys to keep native
 mouse scrolling and text selection. Inside a panel the shortcuts are also
 clickable and the current panel is underlined. **F1** or **Ctrl+D** returns to
 Command. At an empty Command prompt, **Ctrl+D** disconnects.
-Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
+Start typing on any panel to edit `buhl>` in place, unless a value field has focus.
 Press **Enter** to submit and see the result on Command. The prompt uses the same
 history and completion as Command.
 **Tab** and **Shift+Tab** cycle completions in a single row above the shortcuts,
@@ -102,7 +102,7 @@ to routing without discarding pending edits.
 
 ### Track Parameters
 
-Press **F6** at `vcpi>` to open Track Parameters. The focused track is selected
+Press **F6** at `buhl>` to open Track Parameters. The focused track is selected
 initially. Use **↑/↓** in the list of all 16 tracks to show a different track's
 source and insert controls on the right, without changing daemon focus.
 Use **Tab** to move between controls and **Ctrl+R** from the track list to reload.
@@ -121,7 +121,7 @@ commits the change.
 
 ### Mixer
 
-Press **F5** at `vcpi>` to open the Mixer. The left list shows Master, Cue,
+Press **F5** at `buhl>` to open the Mixer. The left list shows Master, Cue,
 and all 16 tracks. Meter bars show live peaks (post-fader on tracks), and
 **M** and **S** mark muted and soloed tracks. Use **↑/↓** or click to select
 a channel without changing the daemon's track focus.
@@ -402,11 +402,12 @@ instead. The server lock is released when the process exits, even after a crash.
 
 ## USB startup screen
 
-On macOS and Linux, the daemon automatically draws the vcpi logo when it finds
-a Turing/TURZX 3.5-inch Rev A screen (`1a86:5722`, `USB35INCHIPSV2`). The logo
-and dashboard are rotated 180° from standard landscape. If the
-screen is absent or disconnects, the daemon looks for it once a second and
-redraws the dashboard when it returns. No flag or separate driver setup is needed.
+On macOS and Linux, the daemon automatically shows a neon owl in a moonlit
+forest when it finds a Turing/TURZX 3.5-inch Rev A screen (`1a86:5722`,
+`USB35INCHIPSV2`). The spirals in its eyes drift apart, then snap into sync.
+The splash and dashboard are rotated 180° from standard landscape. If the screen
+is absent or disconnects, the daemon looks for it once a second and redraws
+the dashboard when it returns. No flag or separate driver setup is needed.
 Unplugging is detected even when the dashboard is idle. On Linux, the daemon
 user needs read/write access to the panel's `/dev/ttyACM*` device (usually through
 the `dialout` group or a udev rule). Only one program should drive the screen at
@@ -423,7 +424,7 @@ transport and freeze when it stops.
 **ON** means the output is enabled, not that sound is necessarily playing.
 Below **CUE OUT**, **VOL** and **MIX** show the headphone settings as percentages,
 even when cue is off. A mix of 100% is master-only.
-Each dashboard page shows the daemon's seven-character commit ID beside the vcpi
+Each dashboard page shows the daemon's seven-character commit ID beside the buhl
 wordmark when the revision is known.
 Clock health shows Link peer count, BeatStep Pro lock, or waiting/holdover
 status. The warning line stays blank when healthy. An audio output or owner

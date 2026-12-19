@@ -11,7 +11,7 @@ at first boot or during normal use. SSH and Ableton Link use the local network.
   called only by `prepare-image.sh` inside the mounted image
 - [`vcpiadm`](../vcpiadm) (in the repository root) - updates an installed Pi and rolls back releases
 - `services/wifi-unblock.service` - unblocks rfkill and enables Wi-Fi at startup
-- `services/payload.service` - starts vcpi daemon on boot
+- `services/payload.service` - starts the buhl daemon on boot
 - `services/journald-console.conf` - mirrors journal logs to root console (tty1)
 - `userconf.txt.dist` - template for Raspberry Pi credentials
 - `wpa_supplicant.conf.dist` - template Wi-Fi config

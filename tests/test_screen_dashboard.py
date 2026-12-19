@@ -1025,19 +1025,18 @@ class ScreenDashboardTests(unittest.TestCase):
     def test_revision_is_drawn_beside_the_wordmark_only_when_known(self):
         dashboard = Dashboard((480, 320))
         state = DashboardState("120.0", "Internal", "STOPPED", 1, 0, _STOPPED_MASTER, _CLOSED_CUE, 10, 0)
-        region = (84, 0, 160, 46)
+        region = (32, 0, 180, 46)
         with patch("vcpi.presentation.screen_dashboard.SHORT_REVISION", None):
             (_, _, unknown), = dashboard.updates(state)
-        blank = unknown.crop(region)
-        background = Image.new("RGB", blank.size, unknown.getpixel((0, 0)))
-        self.assertIsNone(ImageChops.difference(blank, background).getbbox())
+        wordmark = unknown.crop(region).getbbox()
+        self.assertIsNotNone(wordmark)
 
         with patch("vcpi.presentation.screen_dashboard.SHORT_REVISION", "0123456"):
             (_, _, known), = dashboard.updates(state)
         bounds = ImageChops.difference(known, unknown).getbbox()
         self.assertIsNotNone(bounds)
         left, top, right, bottom = bounds
-        self.assertTrue(region[0] <= left < right <= region[2])
+        self.assertTrue(region[0] + wordmark[2] <= left < right <= region[2])
         self.assertTrue(region[1] < top < bottom < region[3])
         self.assertIn(ImageColor.getrgb("#8404D9"), (colour for _, colour in known.crop(bounds).getcolors()))
 

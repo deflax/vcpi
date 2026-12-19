@@ -35,7 +35,7 @@ The interactive overview uses one compact table, with a different colour for eac
 category's heading and command names; descriptions remain neutral. Descriptions
 wrap to the terminal width; detailed help remains readable plain text.
 
-The interactive client uses `prompt_toolkit` for the `vcpi>` command line
+The interactive client uses `prompt_toolkit` for the `buhl>` command line
 and Rich for terminal presentation. `help`, `get`, `status`, and the cached
 `show` views use tables. Bare `show` prints a compact overview at the prompt.
 Piped output remains plain text. Detailed responses such as `help <command>`
@@ -396,7 +396,7 @@ Choice parameters list available choices instead of a numeric range:
 | `status` | Show system status, including master output, headphone cue, MIDI connections (including Xone:K2 input and output), and dependency availability |
 | `ps [--all] [--cpu\|--mem]` | Show daemon/child processes and threads; optionally sort by descending CPU or resident memory |
 | `debug [on\|off]` | Show current logging level; enable DEBUG or return to INFO |
-| `shutdown` | Shut down the vcpi daemon process |
+| `shutdown` | Shut down the buhl daemon process |
 | `quit` / `exit` / `Ctrl-D` | Disconnect this client session |
 
 On a clean shutdown, the daemon drains inputs already queued for the audio owner

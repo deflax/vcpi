@@ -9,6 +9,7 @@ import cmd
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from vcpi._branding import DISPLAY_NAME
 from vcpi.presentation.banner import STARTUP_BANNER
 
 from . import devices, help, inspection, parameters, sequencing, sessions, tracks
@@ -29,7 +30,7 @@ class HostCLI(cmd.Cmd):
         "Type 'help' for available commands.\n"
         "Tracks are numbered 1-16.  MIDI channels are numbered 1-16."
     )
-    prompt = "vcpi> "
+    prompt = f"{DISPLAY_NAME}> "
 
     def __init__(self, host: VcpiCore, stdout=None, owns_host: bool = True, *,
                  confirm: Callable[[Confirmation], None] | None = None):

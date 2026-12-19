@@ -1,4 +1,4 @@
-# vcpi Documentation
+# buhl Documentation
 
 For installation and your first session, start with the [project README](../README.md).
 Use these guides for startup options, interactive commands, and development.

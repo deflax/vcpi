@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Generic, NamedTuple, TypeVar
 
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 
+from vcpi._branding import DISPLAY_NAME
 from vcpi.controllers.akai_midimix import STRIPS_PER_BANK
 from vcpi.deck_bank import deck_loop_bars_label
 from vcpi.models import SCREEN_PAGES
@@ -176,11 +177,10 @@ def _wrapped_lines(text: str, width: int, font: ImageFont.FreeTypeFont | ImageFo
 
 
 def _wordmark(font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> tuple[Image.Image, tuple[int, int]]:
-    text = "vcpi"
-    left, top, right, bottom = font.getbbox(text, anchor="ls")
+    left, top, right, bottom = font.getbbox(DISPLAY_NAME, anchor="ls")
     width, height = right - left, bottom - top
     mask = Image.new("L", (width, height))
-    ImageDraw.Draw(mask).text((-left, -top), text, 255, font=font, anchor="ls")
+    ImageDraw.Draw(mask).text((-left, -top), DISPLAY_NAME, 255, font=font, anchor="ls")
     gradient = Image.new("RGB", mask.size)
     gradient.putdata([logo_colour(x, y, width, height) for y in range(height) for x in range(width)])
     tile = Image.new("RGB", mask.size, _BACKGROUND)

@@ -63,7 +63,7 @@ class WebDisplayTests(unittest.TestCase):
         status, headers, page = request(display, "/")
         self.assertEqual(status, 200)
         self.assertEqual(headers.get_content_type(), "text/html")
-        self.assertIn(b"vcpi dashboard", page)
+        self.assertIn(b"<title>buhl dashboard</title>", page)
         status, headers, body = request(display, "/", method="HEAD")
         self.assertEqual((status, int(headers["Content-Length"]), body), (200, len(page), b""))
 

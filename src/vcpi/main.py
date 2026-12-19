@@ -15,6 +15,7 @@ import signal
 import sys
 from typing import TYPE_CHECKING
 
+from vcpi._branding import DISPLAY_NAME
 from vcpi.logging_setup import configure_logging
 from vcpi.link import validate_bpm
 from vcpi.paths import DEFAULT_SOCK_PATH, config_dir
@@ -185,7 +186,7 @@ def _cmd_serve(args):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            sys.exit("Error: vcpi server is already running for this user. "
+            sys.exit(f"Error: {DISPLAY_NAME} server is already running for this user. "
                      "Connect with vcpi (use --socket if needed).")
 
         from vcpi.presentation.banner import STARTUP_BANNER
@@ -196,7 +197,7 @@ def _cmd_serve(args):
 
         with native_output("daemon"):
             level = configure_logging()
-            logger.info("vcpi server starting (log level: %s)", logging.getLevelName(level))
+            logger.info("%s server starting (log level: %s)", DISPLAY_NAME, logging.getLevelName(level))
 
             # Install before booting: unwind active RPCs instead of re-entering their
             # locks from a signal handler. Resource cleanup happens in finally blocks.
@@ -238,7 +239,7 @@ def _cmd_cli(args):
 
 def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
-        description="vcpi - Native VST3 Host + Ableton Link", allow_abbrev=False)
+        description=f"{DISPLAY_NAME} - Native VST3 Host + Ableton Link", allow_abbrev=False)
     sub = ap.add_subparsers(dest="command")
 
     # -- serve ---------------------------------------------------------------
@@ -260,8 +261,8 @@ def _build_parser() -> argparse.ArgumentParser:
     # -- cli -----------------------------------------------------------------
     sp_cli = sub.add_parser(
         "cli",
-        help="Connect to a running vcpi server",
-        description="Open an interactive command session with a running vcpi server.",
+        help=f"Connect to a running {DISPLAY_NAME} server",
+        description=f"Open an interactive command session with a running {DISPLAY_NAME} server.",
         epilog="Type help for commands; shutdown stops the server; quit disconnects.",
         allow_abbrev=False)
     sp_cli.add_argument(
