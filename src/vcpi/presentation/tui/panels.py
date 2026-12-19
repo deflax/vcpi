@@ -150,7 +150,6 @@ class _CommandPrompt(Static, can_focus=True):
         else:
             text.append(before)
             text.append(after)
-        text.pad_left(max(0, self.content_size.width - text.cell_len))
         text.no_wrap = True
         text.overflow = "crop"
         return text
