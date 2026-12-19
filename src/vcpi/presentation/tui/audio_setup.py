@@ -1,4 +1,4 @@
-"""Keyboard-driven audio routing panels for the terminal shell."""
+"""Audio routing and on-demand engine diagnostics for the terminal shell."""
 
 from __future__ import annotations
 
@@ -9,9 +9,10 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, Label, OptionList, Static
+from textual.widgets import Button, ContentSwitcher, Label, OptionList, Static
 
 from vcpi.presentation.terminal_text import terminal_literal
+from vcpi.presentation.tui.audio_diagnostics import AudioDiagnostics
 from vcpi.presentation.tui.panels import PanelReply, PanelScreen
 
 
@@ -31,8 +32,14 @@ class AudioSetup(PanelScreen):
         Binding("enter", "configure", "Configure", show=False, priority=True),
         Binding("left", "move_field(-1)", show=False),
         Binding("right", "move_field(1)", show=False),
+        Binding("ctrl+t", "toggle_diagnostics", show=False),
+        Binding("ctrl+r", "refresh_diagnostics", show=False),
     ]
     DEFAULT_CSS = """
+    AudioSetup #audio-header { height: 1; }
+    AudioSetup #audio-header Label { width: 1fr; }
+    AudioSetup #audio-toggle-view { width: 18; }
+    AudioSetup #audio-views, AudioSetup #audio-routing { height: 1fr; }
     AudioSetup #audio-settings { height: 1fr; }
     AudioSetup #audio-endpoint { height: auto; max-height: 34vh; }
     AudioSetup #audio-current, AudioSetup #audio-note, AudioSetup #audio-status,
@@ -63,6 +70,10 @@ class AudioSetup(PanelScreen):
         self._busy: str | None = None
         self._targets = OptionList(id="audio-targets", classes="split-sidebar")
         self._title = Label(_PICKER_TITLE, classes="panel-heading")
+        self._toggle_view = Button("Diagnostics", id="audio-toggle-view", classes="panel-action")
+        self._views = ContentSwitcher(initial="audio-routing", id="audio-views")
+        self._diagnostics = AudioDiagnostics(self.action_refresh_diagnostics, id="audio-diagnostics")
+        self._diagnostics_pending = False
         self._endpoint = OptionList(id="audio-endpoint", disabled=True)
         self._left = OptionList(id="audio-left", disabled=True)
         self._right = OptionList(id="audio-right", disabled=True)
@@ -75,28 +86,33 @@ class AudioSetup(PanelScreen):
 
     def compose_page(self) -> ComposeResult:
         with Vertical(classes="split-page"):
-            yield self._title
-            yield Label("↑/↓ Select · Enter Configure · Tab Controls · Esc Back")
-            with Horizontal(classes="split-browser"):
-                yield self._targets
-                with Vertical(classes="split-detail"):
-                    with VerticalScroll(id="audio-settings"):
-                        yield self._current
-                        yield Label("Device", classes="panel-heading")
-                        yield self._endpoint
-                        with Horizontal(id="audio-fields"):
-                            with Vertical():
-                                yield Label("Left channel", classes="panel-heading")
-                                yield self._left
-                            with Vertical(id="audio-right-column"):
-                                yield Label("Right channel", classes="panel-heading")
-                                yield self._right
-                        yield self._notes
-                        yield self._validation
-                    with Horizontal(id="audio-buttons"):
-                        yield self._apply
-                        yield self._reload
-            yield self._status
+            with Horizontal(id="audio-header"):
+                yield self._title
+                yield self._toggle_view
+            with self._views:
+                with Vertical(id="audio-routing"):
+                    yield Label("↑/↓ Select · Enter Configure · Tab Controls · Ctrl+T Diagnostics · Esc Back")
+                    with Horizontal(classes="split-browser"):
+                        yield self._targets
+                        with Vertical(classes="split-detail"):
+                            with VerticalScroll(id="audio-settings"):
+                                yield self._current
+                                yield Label("Device", classes="panel-heading")
+                                yield self._endpoint
+                                with Horizontal(id="audio-fields"):
+                                    with Vertical():
+                                        yield Label("Left channel", classes="panel-heading")
+                                        yield self._left
+                                    with Vertical(id="audio-right-column"):
+                                        yield Label("Right channel", classes="panel-heading")
+                                        yield self._right
+                                yield self._notes
+                                yield self._validation
+                            with Horizontal(id="audio-buttons"):
+                                yield self._apply
+                                yield self._reload
+                    yield self._status
+                yield self._diagnostics
 
     def on_mount(self) -> None:
         self._targets.focus()
@@ -105,13 +121,42 @@ class AudioSetup(PanelScreen):
         self._update_controls()
         self._request({})
 
+    def action_toggle_diagnostics(self) -> None:
+        if self._views.current == "audio-diagnostics":
+            self._diagnostics_pending = False
+            self._views.current = "audio-routing"
+            self._title.update(f"{_PICKER_TITLE} · {_route_label(*self._target)}" if self._target else _PICKER_TITLE)
+            self._toggle_view.label = "Diagnostics"
+            self._toggle_view.focus()
+            self._update_controls()
+            self._select_route()
+        else:
+            self._views.current = "audio-diagnostics"
+            self._title.update(_PICKER_TITLE)
+            self._toggle_view.label = "Back to Routes"
+            self.call_after_refresh(self._focus_diagnostics)
+            self.action_refresh_diagnostics()
+
+    def _focus_diagnostics(self) -> None:
+        if self._views.current == "audio-diagnostics":
+            self._diagnostics.activate()
+
+    def action_refresh_diagnostics(self) -> None:
+        if self._views.current != "audio-diagnostics" or self._busy == "diagnostics":
+            return
+        self._diagnostics.set_reading()
+        self._diagnostics_pending = self._busy is not None
+        if not self._diagnostics_pending:
+            self._busy = "diagnostics"
+            self._request({"diagnostics": True})
+
     def _highlighted_route(self) -> tuple[str, str | int] | None:
         index = self._targets.highlighted
         return None if index is None else self._choices[index]
 
     def _select_route(self) -> None:
         target = self._highlighted_route()
-        if target is None or target == self._target or self._busy is not None:
+        if self._views.current != "audio-routing" or target is None or target == self._target or self._busy is not None:
             return
         self._target = target
         self._ready = False
@@ -128,6 +173,8 @@ class AudioSetup(PanelScreen):
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         if action == "configure":
             return self._targets.has_focus
+        if action == "refresh_diagnostics":
+            return self._views.current == "audio-diagnostics"
         return super().check_action(action, parameters)
 
     def action_configure(self) -> None:
@@ -137,11 +184,11 @@ class AudioSetup(PanelScreen):
             self._focus_target = self._highlighted_route()
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        if event.option_list is not self._targets:
+        if event.option_list in (self._endpoint, self._left, self._right):
             self.action_move_field(1)
 
     def action_move_field(self, step: int) -> None:
-        if self._target is None:
+        if self._target is None or self._views.current != "audio-routing":
             return
         fields = (self._targets, self._endpoint, self._left, self._right, self._apply, self._reload)
         focused = self.focused
@@ -165,8 +212,19 @@ class AudioSetup(PanelScreen):
         self._request({"direction": direction, "target": target, **(settings or {})})
 
     async def receive_reply(self, reply: PanelReply) -> None:
-        prompt_focused = self.command_prompt.has_focus
         action, self._busy = self._busy, None
+        if action == "diagnostics":
+            self._diagnostics.receive_diagnostics(reply)
+            if self._views.current == "audio-routing":
+                self._update_controls()
+                self._select_route()
+            return
+        self._receive_routing_reply(action, reply)
+        if self._diagnostics_pending:
+            self.action_refresh_diagnostics()
+
+    def _receive_routing_reply(self, action: str | None, reply: PanelReply) -> None:
+        prompt_focused = self.command_prompt.has_focus or self._views.current != "audio-routing"
         if action != "targets" and self._highlighted_route() != self._target:
             self._select_route()
             return
@@ -274,6 +332,8 @@ class AudioSetup(PanelScreen):
         self._validation.update("Choose two distinct channels." if duplicate else "")
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        if event.option_list not in (self._targets, self._endpoint, self._left, self._right):
+            return
         if event.option_list is self._targets:
             if self._focus_target != self._highlighted_route():
                 self._focus_target = None
@@ -290,7 +350,9 @@ class AudioSetup(PanelScreen):
         self._update_controls()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button is self._reload:
+        if event.button is self._toggle_view:
+            self.action_toggle_diagnostics()
+        elif event.button is self._reload:
             self._send()
         elif event.button is self._apply and self._target == self._highlighted_route() and self._valid():
             selector = self._selected_endpoint or None
@@ -302,6 +364,9 @@ class AudioSetup(PanelScreen):
             self._send({"selector": selector, "channels": channels})
 
     def action_cancel(self) -> None:
+        if self._views.current == "audio-diagnostics":
+            self.action_toggle_diagnostics()
+            return
         if self._targets.has_focus or self._busy == "apply":
             self.return_to_prompt()
             return

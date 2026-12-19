@@ -1,10 +1,11 @@
-"""Structured audio route discovery and edits for the terminal setup form."""
+"""Audio route discovery, edits and live diagnostics for the terminal setup form."""
 
 import json
 from typing import TYPE_CHECKING
 
 from vcpi.audio.routes import AudioRoute, channel_pair
 from vcpi.models import NUM_TRACKS
+from vcpi.presentation.signal_flow import build_audio_diagnostics
 
 if TYPE_CHECKING:
     from vcpi.host import VcpiCore
@@ -24,8 +25,13 @@ def _preference(route: AudioRoute | str | None) -> dict[str, object] | None:
 
 
 def audio_setup_request(host: "VcpiCore", payload: str) -> dict[str, object]:
-    outputs = host.outputs
     request = json.loads(payload)
+    if isinstance(request, dict) and "diagnostics" in request:
+        if len(request) != 1 or request["diagnostics"] is not True:
+            raise ValueError("expected only diagnostics: true")
+        return {"diagnostics": build_audio_diagnostics(host)}
+
+    outputs = host.outputs
     if request == {}:
         targets = [("output", "master"), ("output", "cue")]
         for index, track in enumerate(host.engine.tracks):

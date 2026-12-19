@@ -16,6 +16,7 @@ from _test_context import enter_context
 from vcpi import deps
 from vcpi.audio_state import PluginSnapshot, TrackSnapshot
 from vcpi.client import _read_response_lines
+from vcpi.commands.audio_setup import AUDIO_SETUP_REQUEST
 from vcpi.commands.clock_panel import CLOCK_PANEL_REQUEST
 from vcpi.commands.deck_panel import DECK_PANEL_REQUEST
 from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST
@@ -289,6 +290,63 @@ class DeckSocketTests(unittest.TestCase):
     def test_deck_removal_returns_empty_view(self):
         self.engine.tracks[1] = None
         self.assertIsNone(self.request(track=2))
+
+
+class AudioDiagnosticsSocketTests(unittest.TestCase):
+    def setUp(self):
+        self.output = dict(running=True, output_index=7, output_name="Studio USB", backend_label="ALSA",
+                           output_channels=6, input_channels=2, master_gain=1.0, realtime={},
+                           callback_count=30, render_errors=2, underruns=3, deadline_misses=4, output_peak=0.25)
+        self.track = dict(index=4, name="Percussion", gain=0.8, muted=True, solo=False, realtime={},
+                          midi_sent=45, midi_consumed=41, midi_pending=4, misses=9, audio_peak=0.125,
+                          worker_failure="source worker disconnected")
+        self.engine = SimpleNamespace(sample_rate=48000, buffer_size=256,
+                                      request=Mock(return_value={"output": self.output, "tracks": [self.track]}))
+        # No routing, MIDI, or plug-in interfaces: diagnostics only reads the audio owner.
+        self.server = VcpiServer(SimpleNamespace(engine=self.engine), Path("unused.sock"))
+
+    def request(self, **payload):
+        output, _ = self.server._run_command(
+            AUDIO_SETUP_REQUEST + " " + json.dumps(payload or {"diagnostics": True}), "diagnostics")
+        return json.loads(output)["diagnostics"]
+
+    def test_explicit_audio_sample_reports_stream_and_track_counters(self):
+        engine, track = self.request()
+        self.engine.request.assert_called_once_with("diagnose")
+        rows = dict(engine["rows"])
+        self.assertEqual(rows["Primary device"], "Studio USB (index 7)")
+        self.assertEqual(rows["Stream format"], "48000 Hz; 256 frames")
+        self.assertEqual(rows["Primary input channels"], "2")
+        self.assertEqual([rows[label] for label in ("Render errors", "Underruns", "Deadline misses")], ["2", "3", "4"])
+        self.assertIn("lifetime", engine["description"])
+        self.assertIn("not current levels", engine["description"])
+        self.assertEqual(track["title"], "Track 4 — Percussion")
+        rows = dict(track["rows"])
+        self.assertEqual([rows[label] for label in ("MIDI sent", "MIDI consumed", "MIDI pending")], ["45", "41", "4"])
+        self.assertEqual(rows["Audio peak"], "0.125")
+        self.assertEqual(rows["Missing blocks"], "9")
+        self.assertEqual(rows["Worker failure"], "source worker disconnected")
+
+    def test_stopped_and_failed_samples_do_not_report_stale_hardware_or_peaks(self):
+        self.output["running"] = False
+        engine, _ = self.request()
+        rows = dict(engine["rows"])
+        self.assertEqual(rows["Primary device"], "closed")
+        self.assertEqual(rows["Configured format"], "48000 Hz; 256 frames")
+        self.assertNotIn("Primary output channels", rows)
+        # Lifetime totals are still readable if the owner exists and only the stream stopped.
+        self.assertEqual(rows["Primary output peak"], "0.25")
+        self.engine.request.side_effect = RuntimeError("Audio owner ended")
+        engine, = self.request()
+        self.assertEqual(dict(engine["rows"]), {"Unavailable": "Audio owner ended",
+                                                "Configured format": "48000 Hz; 256 frames"})
+        self.assertEqual(self.engine.request.call_count, 2)
+
+    def test_diagnostics_never_accepts_route_edits(self):
+        for request in ({"diagnostics": 1}, {"diagnostics": True, "selector": "Other card"}):
+            with self.subTest(request=request), self.assertRaisesRegex(ValueError, "only diagnostics"):
+                self.request(**request)
+        self.engine.request.assert_not_called()
 
 
 class MidiSetupSocketTests(unittest.TestCase):

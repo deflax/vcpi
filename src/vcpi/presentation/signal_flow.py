@@ -233,16 +233,24 @@ def build_flow_snapshot(host) -> dict:
 def build_audio_snapshot(host) -> dict:
     """Fetch live diagnostics only for an explicit audio view."""
     output_summary, = select_flow_sections(build_flow_snapshot(host), "audio")
-    sections = []
-    snapshot = {"title": "vcpi Audio", "sections": sections}
+    sections = build_audio_diagnostics(host)
+    for section in sections:
+        section["parent"] = "audio"
+    sections.append(sections.pop(0))  # show audio lists tracks before the engine.
+    sections.append(output_summary)
+    return {"title": "vcpi Audio", "sections": sections}
+
+
+def build_audio_diagnostics(host) -> list[dict]:
+    """Sample the owner once, without consulting routing or plugin state."""
+    engine = host.engine
     columns = ("Field", "Value")
+    stream_format = f"{engine.sample_rate} Hz; {engine.buffer_size} frames"
     try:
-        diagnosis = host.engine.request("diagnose")
+        diagnosis = engine.request("diagnose")
     except Exception as error:
-        sections.append(_section("audiolive", "Live audio diagnostics", columns,
-                                 [("Unavailable", str(error))], states=["warning"], parent="audio"))
-        sections.append(output_summary)
-        return snapshot
+        rows = [("Unavailable", str(error) or type(error).__name__), ("Configured format", stream_format)]
+        return [_section("audiolive", "Live audio diagnostics", columns, rows, states=["warning", None])]
 
     output = diagnosis["output"]
     # Native stats retain the previous endpoint after the stream stops.
@@ -252,6 +260,14 @@ def build_audio_snapshot(host) -> dict:
         ("Backend", output["backend_label"]),
         ("Stream running", _value(output["running"])),
         ("Primary device", device),
+        ("Stream format" if output["running"] else "Configured format", stream_format),
+    ]
+    if output["running"]:
+        rows.extend([
+            ("Primary output channels", output.get("output_channels", "unavailable")),
+            ("Primary input channels", output.get("input_channels", "unavailable")),
+        ])
+    rows.extend([
         ("Master gain", f"{output['master_gain']:.3f}"),
         ("Realtime", format_realtime(output["realtime"])),
         ("Callbacks", output["callback_count"]),
@@ -259,17 +275,16 @@ def build_audio_snapshot(host) -> dict:
         ("Underruns", output["underruns"]),
         ("Deadline misses", output["deadline_misses"]),
         ("Primary output peak", _value(output["output_peak"])),
-    ]
-    if output.get("input_channels"):
-        rows.insert(3, ("Primary input channels", output["input_channels"]))
+    ])
     if not diagnosis["tracks"]:
         rows.append(("Tracks", "No loaded tracks."))
-    live = _section("audiolive", "Live audio diagnostics", columns, rows, parent="audio")
+    live = _section("audiolive", "Live audio diagnostics", columns, rows)
     live["description"] = (
-        "Peaks are absolute-sample high-water marks, not current levels. Primary output peak covers "
-        "only the primary device's final samples since audio-owner creation, not separate outputs. "
-        "Track peaks are measured before mixer gain, mute and solo since each track was created."
+        "Peaks are lifetime absolute-sample high-water marks, not current levels. Primary output peak "
+        "covers only the primary output callback since audio-owner creation, not separate outputs. "
+        "Track peaks are measured after inserts, before the mixer, since each track was created."
     )
+    sections = [live]
     for track in diagnosis["tracks"]:
         index = track["index"]
         rows = [
@@ -285,9 +300,8 @@ def build_audio_snapshot(host) -> dict:
             ("Realtime", format_realtime(track["realtime"])),
         ]
         sections.append(_section(f"audiotrack{index}", f"Track {index} — {track['name']}",
-                                 columns, rows, parent="audio"))
-    sections.extend((live, output_summary))
-    return snapshot
+                                 columns, rows))
+    return sections
 
 
 def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):

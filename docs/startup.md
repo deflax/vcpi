@@ -78,6 +78,19 @@ the route, or **Reload** to rescan devices and reload the configured route.
 **Esc** goes back without applying pending edits; from the route list it
 returns to the prompt.
 
+#### Audio Diagnostics
+
+In **F2 Audio Setup**, click **Diagnostics** or press **Ctrl+T**. The first
+snapshot loads when you open the view. Choose the audio engine or a loaded
+track on the left, and use **Tab** to scroll its details. Click **Refresh**
+or press **Ctrl+R** for a new snapshot; the view does not poll the audio owner.
+
+The engine page shows stream format, callback errors, underruns, and deadline
+misses. Track pages show worker failures, missed blocks, and MIDI queue
+counts. Peaks are lifetime high-water marks, not live meters; use **F11
+Signal Check** for current mixer peaks. Press **Esc** or **Ctrl+T** to return
+to routing without discarding pending edits.
+
 ### Track Parameters
 
 Press **F3** at `vcpi>` to open Track Parameters. The focused track is selected
