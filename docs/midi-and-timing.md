@@ -375,6 +375,11 @@ Playback follows the shared musical timeline and transport, with or without
 Link. Mixed pattern lengths share the same bar grid. Late wake-ups skip expired
 positions instead of retriggering notes or emitting a catch-up burst.
 
+In the terminal, **F10 Sequencer** shows all banks, their links, and the
+current step. Use it to edit notes and link or unlink a bank without issuing
+commands. Starting and stopping the shared transport stays in **F9 Clock &
+Transport**.
+
 | Command | Description |
 |---|---|
 | `seq` | Show all sequence banks |

@@ -13,18 +13,21 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from _test_context import enter_context
+from vcpi import deps
 from vcpi.audio_state import PluginSnapshot, TrackSnapshot
 from vcpi.client import _read_response_lines
 from vcpi.commands.clock_panel import CLOCK_PANEL_REQUEST
 from vcpi.commands.deck_panel import DECK_PANEL_REQUEST
 from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST
 from vcpi.commands.mixer import MIXER_PANEL_REQUEST
+from vcpi.commands.sequencer_panel import SEQUENCER_PANEL_REQUEST
 from vcpi.commands.sessions_panel import SESSIONS_PANEL_REQUEST
 from vcpi.commands.track_setup import TRACK_SETUP_REQUEST
 from vcpi.host import VcpiCore
 from vcpi.link import LinkSync
 from vcpi.models import NUM_TRACKS
 from vcpi.paths import connect_socket
+from vcpi.sequencer import Sequencer
 from vcpi.server import VcpiServer, _CommandRequest
 from vcpi.sessions import persistence
 from vcpi.sessions.restore import RestoreResult
@@ -555,6 +558,85 @@ class ClockPanelSocketTests(unittest.TestCase):
         self.request(action="link", value=False)
         self.host.start_link.assert_called_once_with()
         self.host.stop_link.assert_called_once_with()
+
+
+class SequencerPanelSocketTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0.0
+        self.timeline = MusicalTimeline(LinkSync(), clock=lambda: self.now)
+        self.engine = SimpleNamespace(
+            running=True, enqueue_midi=Mock(),
+            tracks=[TrackSnapshot("Lead", "", PluginSnapshot(1), source_type="pd", generation=11)]
+                   + [None] * (NUM_TRACKS - 1),
+        )
+        self.host = SimpleNamespace(timeline=self.timeline, engine=self.engine)
+        self.seq = self.host.sequencer = Sequencer(self.host)
+        self.addCleanup(self.seq.stop)
+        enter_context(self, patch.object(self.seq, "start", side_effect=lambda: setattr(self.seq, "_running", True)))
+        self.server = VcpiServer(self.host, Path("unused.sock"))
+
+    def request(self, **payload):
+        output, _ = self.server._run_command(SEQUENCER_PANEL_REQUEST + " " + json.dumps(payload), "sequencer")
+        return json.loads(output)
+
+    def write(self, bank, action, **payload):
+        revision = self.request(bank=bank)["revision"]
+        return self.request(bank=bank, revision=revision, action=action, **payload)
+
+    def tick(self, now):
+        self.now = now
+        self.seq._tick(self.timeline.snapshot(), deps.mido)
+
+    def test_scheduled_step_is_hidden_until_launch_and_while_transport_is_stopped(self):
+        self.write(1, "notes", value="C4 E4 G4 C5")
+        self.tick(0.25)
+        linked = self.write(1, "link", value=1)
+        self.assertEqual((linked["state"], linked["step"]), ("queued", None))
+        self.tick(1.99)
+        self.assertEqual(self.request()["state"], "queued")
+        self.engine.enqueue_midi.assert_not_called()
+
+        self.tick(2)
+        playing = self.request()
+        self.assertEqual((playing["state"], playing["step"]), ("playing", 1))
+        self.assertEqual(self.engine.enqueue_midi.call_args.args[1].note, 60)
+        self.tick(2.5)
+        self.assertEqual(self.request()["step"], 2)
+
+        self.timeline.stop()
+        stopped = self.request()
+        self.assertEqual((stopped["state"], stopped["step"]), ("transport_stopped", None))
+        self.tick(3)
+        self.assertEqual(self.engine.enqueue_midi.call_args.args[1].type, "note_off")
+        edited = self.write(1, "notes", value="A4 Bb4")
+        self.assertEqual((edited["track"], edited["state"], edited["step"]), (1, "transport_stopped", None))
+        self.timeline.resume()
+        self.assertEqual(self.request()["state"], "queued")
+
+    def test_unlink_and_clear_leave_other_banks_on_the_same_track(self):
+        for bank in (1, 16):
+            self.write(bank, "notes", value="D4")
+            self.write(bank, "link", value=1)
+        unlinked = self.write(1, "unlink")
+        self.assertEqual((unlinked["notes"], unlinked["track"], unlinked["state"]), (["D4"], None, "unlinked"))
+        self.assertEqual(unlinked["banks"][15]["track"], 1)
+        cleared = self.write(1, "clear")
+        self.assertEqual((cleared["notes"], cleared["state"]), ([], "empty"))
+        self.assertEqual(self.request(bank=16)["track"], 1)
+
+    def test_invalid_or_stale_edits_do_not_replace_recent_notes(self):
+        self.seq.set_bank(0, ["A4"], velocity=67)
+        edited = self.write(1, "notes", value="Cb4  Bb4 F#3")
+        self.assertEqual(edited["notes"], ["B3", "A#4", "F#3"])
+        self.assertEqual(self.seq.snapshot()[0]["velocity"], 67)
+        for text in ("", "H4"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.write(1, "notes", value=text)
+        self.assertEqual(self.request()["notes"], edited["notes"])
+        self.seq.set_bank(0, ["G5"])
+        with self.assertRaises(ValueError):
+            self.request(bank=1, revision=edited["revision"], action="clear")
+        self.assertEqual(self.request()["notes"], ["G5"])
 
 
 class PrivateSocketTests(unittest.TestCase):

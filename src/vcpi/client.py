@@ -47,6 +47,7 @@ from vcpi.commands.hints import command_hint
 from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST
 from vcpi.commands.mixer import MIXER_PANEL_REQUEST
 from vcpi.commands.parameter_panel import PARAMETER_PANEL_REQUEST
+from vcpi.commands.sequencer_panel import SEQUENCER_PANEL_REQUEST
 from vcpi.commands.sessions_panel import SESSIONS_PANEL_REQUEST
 from vcpi.commands.track_setup import TRACK_SETUP_REQUEST
 from vcpi.presentation.client_display import display_response
@@ -107,6 +108,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
         from vcpi.presentation.tui.mixer import MixerPanel
         from vcpi.presentation.tui.panels import run_panels
         from vcpi.presentation.tui.parameters import ParameterPanel
+        from vcpi.presentation.tui.sequencer import SequencerPanel
         from vcpi.presentation.tui.sessions import SessionsPanel
         from vcpi.presentation.tui.track_setup import TrackSetup
 
@@ -119,6 +121,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
             "f7": (TRACK_SETUP_REQUEST, TrackSetup),
             "f8": (SESSIONS_PANEL_REQUEST, SessionsPanel),
             "f9": (CLOCK_PANEL_REQUEST, ClockPanel),
+            "f10": (SEQUENCER_PANEL_REQUEST, SequencerPanel),
         }
         prompt = Text.assemble(*((part, style) for style, part in _PROMPT))
 
@@ -157,10 +160,14 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
             continue
         bindings.add(key)(on_key)
         shortcuts.extend((("class:bottom-toolbar.key", f" {key.upper()} "), ("", label)))
+    width = sum(len(text) for _, text in shortcuts)
+    split = (len(shortcuts) // 2 + 1) // 2 * 2
+    wrapped = FormattedText([*shortcuts[:split], ("", "\n"), *shortcuts[split:]])
 
     def toolbar_text() -> FormattedText:
         hint = _prompt_hint()
-        return FormattedText([("class:bottom-toolbar.text", hint), ("", "\n"), *shortcuts]) if hint else shortcuts
+        bar = shortcuts if get_app().output.get_size().columns >= width else wrapped
+        return FormattedText([("class:bottom-toolbar.text", hint), ("", "\n"), *bar]) if hint else bar
 
     # Keep shortcuts visible even on terminals without a cursor-position report.
     toolbar = ConditionalContainer(

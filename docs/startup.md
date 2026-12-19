@@ -45,11 +45,12 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 
 `./vcpi` opens the normal `vcpi>` prompt. **F2** (Audio Setup), **F3** (Track
 Parameters), **F4** (Mixer), **F5** (Decks), **F6** (MIDI Setup), **F7** (Track
-Setup), **F8** (Sessions), and **F9** (Clock & Transport) switch pages directly,
-even from inside another panel. The `vcpi>` prompt and any unfinished command
-stay below the shortcut bar. On Command, the bar shows **F2–F9**; use those
-function keys to keep native mouse scrolling and text selection. Inside a panel
-the shortcuts are also clickable, and **F1** returns to Command.
+Setup), **F8** (Sessions), **F9** (Clock & Transport), and **F10** (Sequencer)
+switch pages directly, even from inside another panel. The `vcpi>` prompt and
+any unfinished command stay below the shortcut bar. On Command, the bar shows
+**F2–F10**; use those function keys to keep native mouse scrolling and text
+selection. Inside a panel the shortcuts are also clickable, and **F1** returns
+to Command.
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
 Press **Enter** to submit and see the result on Command. The prompt uses the same
 history and completion as Command.
@@ -174,6 +175,19 @@ override a manually set tempo. **Start** resets to beat one, **Stop** pauses
 the shared transport, **Continue** resumes from the stopped position, and
 **Align** resets to beat one without changing whether transport is running.
 Deck play/pause remains independent in **F5 Decks**.
+
+### Sequencer
+
+Press **F10** to browse the 16 sequence banks. The selected bank shows its
+one-bar pattern, the current step, and whether it is queued for the next bar,
+playing, or waiting for transport or audio.
+
+Enter space-separated note names such as `C4 Eb4 G4` and apply the pattern.
+Choose a destination track and **Link** to route the bank. **Unlink** detaches
+only that bank; other banks on the same track keep playing. **Clear Bank**
+asks before removing the pattern and link. **Ctrl+R** reloads the bank and
+discards its draft. Use **F9 Clock & Transport** to start or stop the shared
+transport.
 
 ## Web display
 

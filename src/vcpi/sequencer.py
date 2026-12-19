@@ -75,6 +75,7 @@ class Sequencer:
     def __init__(self, host: VcpiCore):
         self._host = host
         self.banks: list[SequenceBank | None] = [None] * NUM_SEQ_BANKS
+        self._bank_revisions = [0] * NUM_SEQ_BANKS
         self._running = False
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
@@ -97,6 +98,7 @@ class Sequencer:
                 bank = self.banks[bank_index] = SequenceBank()
             bank.notes = notes
             bank.velocity = velocity
+            self._bank_revisions[bank_index] += 1
             self._discard(bank_index)
             if bank.linked_track is not None:
                 self._playback[bank_index] = self._pending_playback(
@@ -115,6 +117,7 @@ class Sequencer:
                 raise ValueError(f"sequence bank {bank_index + 1} is empty")
             self._discard(bank_index)
             bank.linked_track = track_index
+            self._bank_revisions[bank_index] += 1
             sample = self._host.timeline.snapshot()
             self._playback[bank_index] = self._pending_playback(bank, sample)
         self.start()
@@ -125,6 +128,7 @@ class Sequencer:
                 if bank is not None and bank.linked_track == track_index:
                     self._discard(index)
                     bank.linked_track = None
+                    self._bank_revisions[index] += 1
             linked = any(b and b.linked_track is not None for b in self.banks)
         if not linked:
             self.stop()
@@ -141,6 +145,7 @@ class Sequencer:
                 self.banks[bank_index] = None
             elif bank is not None:
                 bank.linked_track = None
+            self._bank_revisions[bank_index] += 1
             linked = any(b and b.linked_track is not None for b in self.banks)
         if not linked:
             self.stop()
@@ -298,6 +303,57 @@ class Sequencer:
             with self._lock:
                 self._silence()
 
+    def bank_for_edit(self, bank_index: int, revision: int) -> SequenceBank | None:
+        """Check a main-thread edit; only playback changes on the worker."""
+        self._check_index(bank_index)
+        with self._lock:
+            if type(revision) is not int or revision != self._bank_revisions[bank_index]:
+                raise ValueError("Sequence bank changed. Reload the bank before editing.")
+            return self.banks[bank_index]
+
+    def playback_view(self, bank_index: int) -> dict[str, object]:
+        """Report the scheduler's cursor, never a prediction from the clock."""
+        self._check_index(bank_index)
+        engine = self._host.engine
+        tracks = [track.name if track is not None else None for track in engine.tracks]
+        audio_running = engine.running
+        banks = []
+        step = None
+        with self._lock:
+            sample = self._host.timeline.cached_snapshot
+            for index, bank in enumerate(self.banks):
+                count = len(bank.notes) if bank is not None else 0
+                target = bank.linked_track if bank is not None else None
+                playback = self._playback.get(index)
+                if not count:
+                    state = "empty"
+                elif target is None:
+                    state = "unlinked"
+                elif not sample.running:
+                    state = "transport_stopped"
+                elif not audio_running:
+                    state = "audio_stopped"
+                elif tracks[target] is None:
+                    state = "target_empty"
+                elif not self._running:
+                    state = "worker_stopped"
+                elif playback is None or playback.last_step is None:
+                    state = "queued"
+                else:
+                    state = "playing"
+                    if index == bank_index and playback.revision == sample.revision:
+                        step = playback.last_step % count + 1
+                banks.append({"count": count, "track": target + 1 if target is not None else None,
+                              "state": state})
+            selected = self.banks[bank_index]
+            notes = selected.notes if selected is not None else ()
+            revision = self._bank_revisions[bank_index]
+        return {
+            "bank": bank_index + 1, "banks": banks, "tracks": tracks,
+            "notes": [midi_to_note_name(note) for note in notes], "revision": revision,
+            "track": banks[bank_index]["track"], "state": banks[bank_index]["state"], "step": step,
+        }
+
     def snapshot(self):
         with self._lock:
             return [None if bank is None else {
@@ -333,6 +389,8 @@ class Sequencer:
             self._silence()
             sample = self._host.timeline.snapshot()
             self.banks = banks
+            for index in range(NUM_SEQ_BANKS):
+                self._bank_revisions[index] += 1
             self._playback = {i: self._pending_playback(bank, sample)
                               for i, bank in enumerate(banks)
                               if bank is not None and bank.linked_track is not None}
