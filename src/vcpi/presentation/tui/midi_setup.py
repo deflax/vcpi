@@ -1,4 +1,4 @@
-"""Generic MIDI input connections and per-channel routing."""
+"""Generic MIDI routing and read-only hardware controller inspection."""
 
 from collections.abc import Callable
 from typing import Any
@@ -8,9 +8,10 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.coordinate import Coordinate
-from textual.widgets import Button, DataTable, Label, OptionList, Static
+from textual.widgets import Button, ContentSwitcher, DataTable, Label, OptionList, Static
 
 from vcpi.presentation.terminal_text import terminal_literal
+from vcpi.presentation.tui.hardware_controllers import HardwareControllers
 from vcpi.presentation.tui.panels import PanelReply, PanelScreen
 
 _GRID_WIDTH = 4
@@ -21,9 +22,17 @@ def _line(text: str, style: str = "") -> Text:
 
 
 class MidiSetup(PanelScreen):
-    BINDINGS = [Binding("escape", "close", show=False), Binding("ctrl+r", "reload", show=False)]
+    BINDINGS = [
+        Binding("escape", "close", show=False),
+        Binding("ctrl+r", "reload", show=False),
+        Binding("ctrl+t", "toggle_view", show=False),
+    ]
     DEFAULT_CSS = """
-    MidiSetup OptionList { height: 1fr; }
+    MidiSetup #midi-heading { height: 1; }
+    MidiSetup #midi-heading Label { width: 1fr; }
+    MidiSetup #midi-toggle-view { width: 24; }
+    MidiSetup #midi-subpages, MidiSetup #midi-routing { height: 1fr; }
+    MidiSetup #midi-routing OptionList { height: 1fr; }
     MidiSetup .midi-buttons { height: 1; }
     MidiSetup .midi-buttons Button { width: 10; min-width: 0; margin-right: 1; }
     MidiSetup #midi-disconnect { width: 12; }
@@ -37,6 +46,10 @@ class MidiSetup(PanelScreen):
         super().__init__()
         self._request = request
         self._busy: str | None = None
+        self._controller_inflight: str | None = None
+        self._subpages = ContentSwitcher(initial="midi-routing", id="midi-subpages")
+        self._toggle_view = Button("Hardware Controllers", id="midi-toggle-view", classes="panel-action")
+        self._controllers = HardwareControllers(self._request_controller, id="midi-controllers")
         self._ports: list[dict[str, Any]] = []
         self._routes: list[int | None] = []
         self._tracks: list[str | None] = []
@@ -54,21 +67,26 @@ class MidiSetup(PanelScreen):
 
     def compose_page(self) -> ComposeResult:
         with Vertical(classes="split-page"):
-            yield Label("MIDI Setup", classes="panel-heading")
-            yield Label("Arrows Browse · Enter Select · Tab Controls · Ctrl+R Reload · Esc Close")
-            with Horizontal(classes="split-browser"):
-                with Vertical(classes="split-sidebar"):
-                    yield Label("Generic MIDI inputs", classes="panel-heading")
-                    yield self._discovery
-                    yield self._port_list
-                    yield Horizontal(self._connect, self._disconnect, self._reload, classes="midi-buttons")
-                with Vertical(classes="split-detail"):
-                    yield Label("Channel → Track · shared by all generic inputs", classes="panel-heading")
-                    yield self._grid
-                    yield self._change
-                    yield self._destinations
-                    yield Horizontal(self._apply, classes="midi-buttons")
-            yield self._status
+            with Horizontal(id="midi-heading"):
+                yield Label("MIDI Setup", classes="panel-heading")
+                yield self._toggle_view
+            with self._subpages:
+                with Vertical(id="midi-routing"):
+                    yield Label("Arrows Browse · Enter Select · Ctrl+T Controllers · Ctrl+R Reload")
+                    with Horizontal(classes="split-browser"):
+                        with Vertical(classes="split-sidebar"):
+                            yield Label("Generic MIDI inputs", classes="panel-heading")
+                            yield self._discovery
+                            yield self._port_list
+                            yield Horizontal(self._connect, self._disconnect, self._reload, classes="midi-buttons")
+                        with Vertical(classes="split-detail"):
+                            yield Label("Channel → Track · shared by all generic inputs", classes="panel-heading")
+                            yield self._grid
+                            yield self._change
+                            yield self._destinations
+                            yield Horizontal(self._apply, classes="midi-buttons")
+                    yield self._status
+                yield self._controllers
 
     def on_mount(self) -> None:
         for _ in range(_GRID_WIDTH):
@@ -77,15 +95,46 @@ class MidiSetup(PanelScreen):
             self._grid.add_row(*(f"{j + 1:02} → —" for j in range(i, i + _GRID_WIDTH)))
         self._port_list.focus()
         self.action_reload()
+        self.set_interval(0.75, self._refresh_controllers)
 
     def action_close(self) -> None:
-        self.return_to_prompt()
+        if self._subpages.current == "midi-controllers":
+            self.action_toggle_view()
+        else:
+            self.return_to_prompt()
+
+    def action_toggle_view(self) -> None:
+        if self._subpages.current == "midi-controllers":
+            self._subpages.current = "midi-routing"
+            self._toggle_view.label = "Hardware Controllers"
+            self._toggle_view.focus()
+        else:
+            self._subpages.current = "midi-controllers"
+            self._toggle_view.label = "Back to MIDI Routing"
+            self.call_after_refresh(self._activate_controllers)
+
+    def _activate_controllers(self) -> None:
+        if self._subpages.current == "midi-controllers":
+            self._controllers.activate()
+
+    def _refresh_controllers(self) -> None:
+        if self._subpages.current == "midi-controllers":
+            self._controllers.refresh_controller()
+
+    def _request_controller(self, controller: str) -> None:
+        if (self._subpages.current == "midi-controllers" and self._busy is None
+                and self._controller_inflight is None):
+            self._controller_inflight = controller
+            self._request({"controller": controller})
 
     def action_reload(self) -> None:
-        self._send("read", {}, "Reading MIDI setup…")
+        if self._subpages.current == "midi-controllers":
+            self._refresh_controllers()
+        else:
+            self._send("read", {}, "Reading MIDI setup…")
 
     def _send(self, action: str, payload: dict[str, object], status: str) -> None:
-        if self._busy is None:
+        if self._busy is None and self._controller_inflight is None:
             self._busy = action
             self._status.update(status)
             self._request(payload)
@@ -142,7 +191,9 @@ class MidiSetup(PanelScreen):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button = event.button
-        if button is self._reload:
+        if button is self._toggle_view:
+            self.action_toggle_view()
+        elif button is self._reload:
             self.action_reload()
         elif button is self._apply and self._channel is not None:
             self._send("route", {"channel": self._channel + 1, "track": self._destinations.highlighted or None,
@@ -152,6 +203,11 @@ class MidiSetup(PanelScreen):
             self._send(action, {"action": action, "port": port["name"]}, "Updating MIDI input…")
 
     async def receive_reply(self, reply: PanelReply) -> None:
+        if (controller := self._controller_inflight) is not None:
+            self._controller_inflight = None
+            if self._subpages.current == "midi-controllers":
+                self._controllers.receive_controller(controller, reply)
+            return
         action, self._busy = self._busy, None
         data = reply.data
         if data is None:
@@ -163,7 +219,7 @@ class MidiSetup(PanelScreen):
         conflict = data.get("conflict")
         message = conflict or data.get("message", "")
         self._status.update(_line(message, "yellow" if conflict else "green"))
-        if self.command_prompt.has_focus:
+        if self._subpages.current != "midi-routing" or self.command_prompt.has_focus:
             return
         if action == "route" or not self._ports and self._port_list.has_focus:
             self._grid.focus()

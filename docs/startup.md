@@ -141,6 +141,19 @@ client changes the channel first, MIDI Setup shows the new assignment instead
 of overwriting it. You can route to an empty track before loading a source.
 Press **Esc** to return to Command.
 
+#### Hardware Controllers
+
+In **F6 MIDI Setup**, click **Hardware Controllers** or press **Ctrl+T**.
+Choose **MIDI Mix**, **BeatStep Pro**, or **Xone:K2** with the arrow keys or
+mouse. The view shows the active input, saved port if disconnected, and LED
+output where supported. Tab to the control list to inspect a binding's MIDI
+message, current target, cached value, and why it may be inactive.
+
+The view refreshes from the daemon's cache. It shows what vcpi expects, not
+what it has read from the controller. It doesn't change ports or mappings.
+Press **Esc** or **Ctrl+T** from the controller browser to return to generic
+MIDI routing.
+
 ### Track Setup
 
 Press **F7** to see a track's source and insert chain, or choose **Master** to

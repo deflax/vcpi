@@ -32,6 +32,11 @@ _BINDING_STATES = {
     "unsupported": "warning", "unavailable": "warning",
 }
 _CONTROLLER_NAMES = {"midimix": "MIDI Mix", "beatstep": "BeatStep Pro", "xonek2": "Xone:K2"}
+_CONTROLLER_DESCRIPTIONS = {
+    "midimix": "Fixed CC/note map; all input channels. Device template not verified.",
+    "beatstep": PROFILE_NOTE,
+    "xonek2": "All Controls latching, red only. Device mode not verified.",
+}
 
 
 def plugin_name(plugin) -> str:
@@ -138,6 +143,10 @@ def _pattern(bank) -> str:
     return " ".join(f"{midi_to_note_name(note)} ({note})" for note in bank.notes)
 
 
+def _ordered_bindings(bindings):
+    return sorted(bindings, key=lambda binding: binding.track if binding.track is not None else NUM_TRACKS + 1)
+
+
 def _binding_row(binding):
     value = binding.value or "-"
     state = binding.availability
@@ -148,6 +157,63 @@ def _binding_row(binding):
     if binding.reason:
         state += f": {binding.reason}"
     return [binding.control, binding.message, binding.target, value, state]
+
+
+def _beatstep_routes(beatstep, port, tracks, statuses=None):
+    routes = {}
+    for name, channel, target in zip(
+            ("SEQ1", "SEQ2", "DRUM"), beatstep.profile.sequence_channels, SEQUENCE_TRACKS):
+        track = tracks[target]
+        # The flow report also describes downstream audio. MIDI Setup only
+        # shows whether this note route is mapped, not whether its audio is audible.
+        if statuses is not None:
+            state, token = statuses[target]
+        elif track is None:
+            state, token = "unavailable: empty track", "warning"
+        else:
+            state, token = "mapped", "healthy"
+        if is_deck_track(track):
+            state, token = f"unsupported: {track.source_type} ignores sequencer notes", "warning"
+        if not port:
+            state = ("disconnected: controller input disconnected" if statuses is None and state == "mapped"
+                     else "disconnected; " + state)
+            token = "warning" if token != "error" else token
+        routes[target] = ([name, f"ch {channel + 1}", _target(tracks, target), "-", state], token)
+    return routes
+
+
+def build_controller_snapshot(host, key: str) -> dict:
+    """Read one expected controller map without discovering ports or requesting live state."""
+    if not isinstance(key, str) or key not in _CONTROLLER_NAMES:
+        raise ValueError("choose a MIDI controller: midimix, beatstep or xonek2")
+    midi, engine = host.midi, host.engine
+    controller = getattr(midi, key)
+    port = controller.input_port_name
+    rows = []
+    if key == "beatstep":
+        preferred_input = getattr(midi, "preferred_beatstep_input", None)
+        led = None
+        # A MIDI callback may publish an engine failure while holding the binding lock.
+        bindings = controller.control_bindings()
+        with getattr(engine, "state_lock", nullcontext()):
+            routes = _beatstep_routes(controller, port, engine.tracks)
+        rows.extend(row for row, _ in routes.values())
+    else:
+        preferred = getattr(midi, f"preferred_{key}_ports", {})
+        preferred_input = preferred.get("input")
+        output = controller.output_port_name
+        led = {"port": output, "preferred": preferred.get("output")}
+        if key == "midimix":
+            with getattr(engine, "state_lock", nullcontext()):
+                focus, _ = host.track_focus.snapshot()
+                bindings = midimix_bindings(engine, port, output, focus, controller.bank_offset)
+        else:
+            bindings = controller.control_bindings()
+    rows.extend(_binding_row(binding) for binding in _ordered_bindings(bindings))
+    return {
+        "controller": key, "title": _CONTROLLER_NAMES[key], "description": _CONTROLLER_DESCRIPTIONS[key],
+        "input": {"port": port, "preferred": preferred_input}, "led": led, "rows": rows,
+    }
 
 
 def _effect_section(section_id, title, plugin):
@@ -359,17 +425,7 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
     sections.append(_section("midi", "MIDI routing & sequencer", ["Source / route", "Destination", "State"],
                              midi_rows, states=midi_states))
 
-    beatstep_routes = {}
-    for name, channel, target in zip(
-            ("SEQ1", "SEQ2", "DRUM"), host.midi.beatstep.profile.sequence_channels, SEQUENCE_TRACKS):
-        state, token = statuses[target]
-        track = tracks[target]
-        if is_deck_track(track):
-            state, token = f"unsupported: {track.source_type} ignores sequencer notes", "warning"
-        if not beatstep_input:
-            state = "disconnected; " + state
-            token = "warning" if token != "error" else token
-        beatstep_routes[target] = ([name, f"ch {channel + 1}", _target(tracks, target), "-", state], token)
+    beatstep_routes = _beatstep_routes(host.midi.beatstep, beatstep_input, tracks, statuses)
 
     track_bindings = [[] for _ in tracks]
     master_bindings = []
@@ -384,8 +440,7 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
             for row, token in beatstep_routes.values():
                 rows.append(row)
                 states.append(token)
-        for binding in sorted(controller_bindings,
-                              key=lambda binding: binding.track if binding.track is not None else NUM_TRACKS + 1):
+        for binding in _ordered_bindings(controller_bindings):
             row = _binding_row(binding)
             token = _BINDING_STATES[binding.availability]
             rows.append(row)
@@ -407,11 +462,7 @@ def _build_flow_snapshot(host, engine, beatstep_bindings, xonek2_bindings):
         section = _section(f"midi{key}", name,
                            ["Control", "Message", "Target", "Cached value", "State"], rows,
                            states=states, parent="midi")
-        section["description"] = {
-            "midimix": "Fixed CC/note map; all input channels. Device template not verified.",
-            "beatstep": PROFILE_NOTE,
-            "xonek2": "All Controls latching, red only. Device mode not verified.",
-        }[key]
+        section["description"] = _CONTROLLER_DESCRIPTIONS[key]
         sections.append(section)
 
     audio_rows = [["Backend", backend, "cached configuration"],

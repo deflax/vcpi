@@ -147,20 +147,21 @@ class BeatStepProController:
     def port_name(self):
         return self.input_port_name
 
-    def _source_bank(self, index, track):
+    def _source_bank(self, index, track, *, remember=True):
         parameters = list(_parameter_items(track.plugin))
         generation, bank = self._banks.get(index, (track.generation, 0))
         if generation != track.generation:
             bank = 0
         last = max(0, (len(parameters) - 1) // SOURCE_BANK_SIZE)
         bank = min(bank, last)
-        self._banks[index] = (track.generation, bank)
+        if remember:
+            self._banks[index] = (track.generation, bank)
         return parameters, bank, last
 
-    def _binding(self, index, track, rotary):
+    def _binding(self, index, track, rotary, source_bank=None):
         if is_deck_track(track):
             return _effect_binding(track, rotary - FIRST_FX) if rotary >= FIRST_FX else None
-        parameters, bank, _ = self._source_bank(index, track)
+        parameters, bank, _ = source_bank or self._source_bank(index, track)
         ordinal = rotary - (2 if rotary < SELECT else 3)
         ordinal += bank * SOURCE_BANK_SIZE
         if 0 <= ordinal < len(parameters):
@@ -185,7 +186,8 @@ class BeatStepProController:
         bindings = []
         channel = self.profile.control_channel + 1
         connected = input_availability(self.input_port_name)
-        index = self._focused_index()
+        # Only incoming controls should reset pickup or change the remembered parameter bank.
+        index, _ = self._track_focus.snapshot()
         track = self._engine.tracks[index]
         base = connected if track is not None else ("unavailable", "empty track")
         is_deck = is_deck_track(track)
@@ -242,6 +244,7 @@ class BeatStepProController:
                 page, *connected, mode="Gate: press",
             ))
             shifted(f"Pad {label}", f"NOTE {note}", "previous phrase" if offset < 0 else "next phrase", phrase_state)
+        source_bank = self._source_bank(index, track, remember=False) if track is not None and not is_deck else None
         for rotary, number in enumerate(self.profile.rotary_ccs):
             state, value, bounds = base, "", ""
             target = "unassigned"
@@ -260,8 +263,8 @@ class BeatStepProController:
                         count = len(track.deck.get("tracks", ()))
                         value = cached_value(track.plugin.values.get("index", 1)) if count else ""
                         bounds = f"1 .. {count}" if count else ""
-                    else:
-                        _, bank, last = self._source_bank(index, track)
+                    elif source_bank is not None:
+                        _, bank, last = source_bank
                         target, value, bounds = "parameter bank", str(bank + 1), f"1 .. {last + 1}"
                 elif deck and PHASE <= rotary <= FINE:
                     target = ("phase_offset", "pitch", "coarse seek", "fine seek")[rotary - PHASE]
@@ -276,7 +279,7 @@ class BeatStepProController:
                     value = f"{deck_loop_bars_label(track.deck.get(target, 16))} bars"
                     bounds = " / ".join(DECK_LOOP_BARS_BY_LABEL)
                 else:
-                    binding = self._binding(index, track, rotary)
+                    binding = self._binding(index, track, rotary, source_bank)
                     if binding is None:
                         state = ("unbound", "no control assigned")
                     else:

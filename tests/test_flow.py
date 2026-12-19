@@ -2,7 +2,9 @@
 
 import copy
 import io
+import json
 import re
+from pathlib import Path
 from threading import Lock
 from types import SimpleNamespace
 import unittest
@@ -15,11 +17,13 @@ from vcpi.audio.outputs import OutputRouting
 from vcpi.audio.routes import AudioRoute
 from vcpi.audio_state import ParameterSnapshot, PluginSnapshot
 from vcpi.commands.cli import HostCLI
+from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST
 from vcpi.models import NUM_TRACKS, InstrumentTrack, ScreenPages, TrackFocus
 from vcpi.sequencer import SequenceBank
 from vcpi.presentation.signal_flow import build_flow_snapshot, render_flow_snapshot
 from vcpi.presentation import flow_display
 from vcpi.presentation.show_request import parse_show
+from vcpi.server import VcpiServer
 from vcpi.link import LinkSync
 from vcpi.timeline import MusicalTimeline
 from vcpi.controllers.beatstep_pro import BeatStepProController
@@ -747,6 +751,53 @@ class FlowTests(unittest.TestCase):
             render_flow_snapshot(snapshot)
         forbidden.assert_not_called()
         self.assertEqual((self.track, self.engine.master_effects), original)
+
+    def controller_panel(self, name):
+        output, _ = VcpiServer(self.host, Path("unused.sock"))._run_command(
+            MIDI_SETUP_REQUEST + " " + json.dumps({"controller": name}), "controller-inspection")
+        return json.loads(output)
+
+    def test_controller_panel_observes_selected_mixer_bank_and_cached_ports_only(self):
+        forbidden = Mock(side_effect=AssertionError("controller inspection requested unrelated live state"))
+        self.host.midi.generic_input_options = self.engine.request = forbidden
+        self.host.midi.beatstep.control_bindings = self.host.midi.xonek2.control_bindings = forbidden
+        self.host.midi.preferred_midimix_ports = {"output": "Saved LEDs"}
+        self.engine.tracks[8] = self.track
+        self.host.midi.midimix.bank_offset = 8
+        view = self.controller_panel("midimix")
+        self.assertEqual(view["input"]["port"], "Mixer")
+        self.assertEqual(view["led"], {"port": None, "preferred": "Saved LEDs"})
+        knob = next(row for row in view["rows"] if row[0] == "Track 9 knob 1")
+        self.assertIn("CC", knob[1])
+        self.assertEqual(knob[2], "Track 9 high EQ")
+        self.assertEqual(knob[-1], "mapped")
+        self.host.midi.midimix.input_port_name = None
+        self.host.midi.midimix.output_port_name = "Live LEDs"
+        view = self.controller_panel("midimix")
+        self.assertIsNone(view["input"]["port"])
+        self.assertEqual(view["led"]["port"], "Live LEDs")
+        knob = next(row for row in view["rows"] if row[0] == "Track 9 knob 1")
+        self.assertEqual(knob[2], "Track 9 high EQ")
+        self.assertEqual(knob[-1], "disconnected: controller input disconnected")
+
+    def test_controller_panel_shows_beatstep_sequence_routes_and_focused_k2_reasons(self):
+        beatstep = self.controller_panel("beatstep")
+        self.assertIsNone(beatstep["led"])
+        seq = next(row for row in beatstep["rows"] if row[0] == "SEQ1")
+        self.assertEqual(seq[1:3], ["ch 1", "Track 5: empty"])
+        self.assertIn("unavailable: empty track", seq[-1])
+        self.engine.tracks[4] = self.track
+        self.track.muted = True
+        with patch.object(BeatStepProController, "input_port_name", new_callable=PropertyMock, return_value="BeatStep"):
+            beatstep = self.controller_panel("beatstep")
+        seq = next(row for row in beatstep["rows"] if row[0] == "SEQ1")
+        self.assertEqual(seq[-1], "mapped")
+        self.host.track_focus.select(5)
+        k2 = self.controller_panel("xonek2")
+        self.assertEqual(k2["led"]["port"], None)
+        phase = next(row for row in k2["rows"] if row[0] == "Left lower encoder")
+        self.assertEqual(phase[2], "Track 6 phase / seek")
+        self.assertIn("unavailable: focus requires deck", phase[-1])
 
     def test_controller_binding_snapshot_leaves_engine_failure_lock_available(self):
         state_lock = self.engine.state_lock = Lock()
