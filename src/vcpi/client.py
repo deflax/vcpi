@@ -44,6 +44,7 @@ from vcpi.commands.audio_setup import AUDIO_SETUP_REQUEST
 from vcpi.commands.clock_panel import CLOCK_PANEL_REQUEST
 from vcpi.commands.deck_panel import DECK_PANEL_REQUEST
 from vcpi.commands.hints import command_hint
+from vcpi.commands.loop_panel import LOOP_PANEL_REQUEST
 from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST
 from vcpi.commands.mixer import MIXER_PANEL_REQUEST
 from vcpi.commands.parameter_panel import PARAMETER_PANEL_REQUEST
@@ -105,6 +106,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
         from vcpi.presentation.tui.audio_setup import AudioSetup
         from vcpi.presentation.tui.clock import ClockPanel
         from vcpi.presentation.tui.decks import DecksPanel
+        from vcpi.presentation.tui.loop_recorder import LoopRecorderPanel
         from vcpi.presentation.tui.midi_setup import MidiSetup
         from vcpi.presentation.tui.mixer import MixerPanel
         from vcpi.presentation.tui.panels import run_panels
@@ -125,6 +127,7 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
             "f9": (CLOCK_PANEL_REQUEST, ClockPanel),
             "f10": (SEQUENCER_PANEL_REQUEST, SequencerPanel),
             "f11": (SIGNAL_PANEL_REQUEST, SignalCheckPanel),
+            "f12": (LOOP_PANEL_REQUEST, LoopRecorderPanel),
         }
         prompt = Text.assemble(*((part, style) for style, part in _PROMPT))
 

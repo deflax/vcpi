@@ -192,8 +192,9 @@ configured to send MIDI Machine Control (MMC Record Strobe). Only the focused
 loop track records, and it needs an active `.in`. The take starts on the next
 bar of the shared clock and captures four bars in 4/4 at the tempo when armed
 (20–400 BPM).
-`rec status` and the dashboard show when the take is armed, how many bars are
-left during recording, and when it is being saved.
+`rec status`, the dashboard, and [F12 Loop Recorder](startup.md#loop-recorder)
+show when the take is armed, how many bars are left during recording, and when
+it is being saved.
 The recorder finds the first beat and rotates the stereo WAV to start there;
 without a clear beat it keeps the original start.
 

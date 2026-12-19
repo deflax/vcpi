@@ -27,6 +27,10 @@ _BEATS = 4 * _BARS
 _STALL_SECONDS = 2
 
 
+def valid_loop_tempo(bpm: float) -> bool:
+    return 20 <= bpm <= 400
+
+
 @dataclass(frozen=True, slots=True)
 class RecordingProgress:
     track: int  # 1-based, for display
@@ -72,6 +76,11 @@ class LoopRecorder:
         return self._progress
 
     @property
+    def queued_track(self) -> int | None:
+        """One-based destination of the next take, if any."""
+        return self._queued[0] + 1 if self._queued is not None else None
+
+    @property
     def status(self):
         progress = self.progress
         message = self._status
@@ -82,12 +91,15 @@ class LoopRecorder:
                 message = f"Recording track {progress.track}: {progress.remaining}."
             else:
                 message = f"Saving loop for track {progress.track}."
-        if self._queued is not None:
-            return f"{message} Next take queued for track {self._queued[0] + 1}."
+        if (queued := self.queued_track) is not None:
+            return f"{message} Next take queued for track {queued}."
         return message
 
-    def start(self):
-        index, _ = self._host.track_focus.snapshot()
+    def start(self, *, expected_focus: tuple[int, int] | None = None):
+        focus = self._host.track_focus.snapshot()
+        if expected_focus is not None and focus != expected_focus:
+            raise ValueError("Focus changed. Check the target before recording.")
+        index, _ = focus
         return self._request(index)
 
     def _request(self, index: int, generation: int | None = None):
@@ -101,12 +113,12 @@ class LoopRecorder:
         if path is None:
             raise ValueError(f"Loop track {index + 1} has no active input. Assign .in and open an audio output.")
         if self._take is not None:
-            if self._queued is not None:
-                return f"Next take is already queued for track {self._queued[0] + 1}."
+            if (queued := self.queued_track) is not None:
+                return f"Next take is already queued for track {queued}."
             self._queued = index, track.generation
             return f"Next take queued for track {index + 1}; the current take will finish all four bars."
         clock = host.timeline.clock_timeline()
-        if not 20 <= clock[0] <= 400:
+        if not valid_loop_tempo(clock[0]):
             raise ValueError("Loop recording requires a clock tempo between 20 and 400 BPM")
         target = _Input(index, track.generation, path)
         self._progress = RecordingProgress(index + 1, "armed")

@@ -54,6 +54,7 @@ from vcpi.commands.cli import Confirmation, HostCLI
 from vcpi.commands.clock_panel import CLOCK_PANEL_REQUEST, clock_panel_request
 from vcpi.commands.completion import complete_line
 from vcpi.commands.deck_panel import DECK_PANEL_REQUEST, deck_panel_request
+from vcpi.commands.loop_panel import LOOP_PANEL_REQUEST, loop_panel_request
 from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST, midi_setup_request
 from vcpi.commands.mixer import MIXER_PANEL_REQUEST, mixer_panel_request
 from vcpi.commands.parameter_panel import PARAMETER_PANEL_REQUEST, parameter_panel_request
@@ -483,6 +484,9 @@ class VcpiServer:
         if line.startswith(SIGNAL_PANEL_REQUEST + " "):
             payload = line[len(SIGNAL_PANEL_REQUEST) + 1:]
             return json.dumps(signal_panel_request(self.host, payload), separators=(",", ":")) + "\n", False
+        if line.startswith(LOOP_PANEL_REQUEST + " "):
+            payload = line[len(LOOP_PANEL_REQUEST) + 1:]
+            return json.dumps(loop_panel_request(self.host, payload), separators=(",", ":")) + "\n", False
         buf = io.StringIO()
 
         def defer_confirmation(action: Confirmation):

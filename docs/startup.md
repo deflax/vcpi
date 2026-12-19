@@ -45,10 +45,11 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 
 `./vcpi` opens the normal `vcpi>` prompt. **F2** (Audio Setup), **F3** (Track
 Parameters), **F4** (Mixer), **F5** (Decks), **F6** (MIDI Setup), **F7** (Track
-Setup), **F8** (Sessions), **F9** (Clock & Transport), **F10** (Sequencer), and
-**F11** (Signal Check) switch pages directly, even from inside another panel.
+Setup), **F8** (Sessions), **F9** (Clock & Transport), **F10** (Sequencer),
+**F11** (Signal Check), and **F12** (Loop Recorder) switch pages directly,
+even from inside another panel.
 The `vcpi>` prompt and any unfinished command stay below the shortcut bar.
-On Command, the bar shows **F2–F11**; use those function keys to keep native
+On Command, the bar shows **F2–F12**; use those function keys to keep native
 mouse scrolling and text selection. Inside a panel the shortcuts are also
 clickable, and **F1** returns to Command.
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
@@ -201,6 +202,20 @@ playing. The separate peak readout measures the selected track's post-fader
 send to the master mix and the whole master mix. It does not measure inputs,
 direct outputs, or headphones. A muted master send can coexist with a working
 direct output.
+
+### Loop Recorder
+
+Press **F12** to see the focused track and its capture input. Create a loop
+track in **F7 Tracks**, assign an audio input and open an audio output in
+**F2 Audio**, then use `focus <track>` to make that track the record target.
+The panel follows shared focus; it never changes it.
+
+Click **Record**, or press **Tab** to focus it and **Enter** to start a take.
+The recorder arms for the next bar and captures four bars. The panel shows
+the active track, bars left, and when the take is being saved. **Queue Next
+Take** schedules one more recording for the focused track without interrupting
+the current take. Changing focus does not retarget an armed or queued take.
+The previous loop keeps playing until the new take is ready.
 
 ## Web display
 
