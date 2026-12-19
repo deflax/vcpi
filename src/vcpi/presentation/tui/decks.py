@@ -107,6 +107,7 @@ class DecksPanel(PanelScreen):
         if performance:
             self._performance.show_deck(self._current())
             self.call_after_refresh(self._focus_performance)
+            self._read()
         else:
             self._toggle_view.focus()
 
@@ -119,6 +120,8 @@ class DecksPanel(PanelScreen):
         return None if index is None else self._decks[index]["track"]
 
     def _send(self, payload: dict[str, object]) -> None:
+        if self._views.current == "deck-performance":
+            payload["timeline"] = True
         self._busy = True
         self._request(payload)
 

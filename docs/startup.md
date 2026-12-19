@@ -143,6 +143,12 @@ In **F5 Decks**, click **Performance** or press **Ctrl+T**. The deck list stays
 on the left; the controls on the right affect the loaded song on that deck,
 not the highlighted playlist entry.
 
+The read-only **Deck Timeline** shows the loaded song’s cached waveform,
+playhead, saved cue, phrase starts, and active loop range. A pending seek
+has its own marker until the seek takes effect. An armed loop has no range
+until it starts; a queued resize or exit still shows the current loop bounds.
+While a different song is buffering, the timeline stays on the loaded song.
+
 - **Sync** shows whether tempo and phase sync is off, requested, or active.
 - **Arm Loop** waits for the next shared downbeat. Cancel before it starts,
   or exit an active loop at its end. Pick a loop length and choose **Set Size**;

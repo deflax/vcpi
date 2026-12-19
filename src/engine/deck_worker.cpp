@@ -167,6 +167,23 @@ bool Deck::scanWaveform(WaveformScan& scan) {
             scan.levels.phraseStarts = source.grid.phraseStarts;
             const auto length = scan.reader->lengthInSamples;
             const auto overviewBins = std::min<juce::int64>(waveformOverviewBins, length);
+            if (scan.levels.phraseStarts) {
+                // Keep the first exact onset in each overview bin. The dashboard's
+                // zoomed cue view and phrase jumps still use the full onset map.
+                const auto& starts = *scan.levels.phraseStarts;
+                const auto duration = length / scan.reader->sampleRate;
+                auto markers = std::make_shared<std::vector<double>>();
+                markers->reserve(std::min<std::size_t>(starts.size(), overviewBins));
+                juce::int64 previous = -1;
+                for (const auto seconds : starts) {
+                    if (seconds > duration) break;
+                    const auto fraction = seconds / duration;
+                    const auto bin = std::min(static_cast<juce::int64>(fraction * overviewBins), overviewBins - 1);
+                    if (bin != previous) markers->push_back(fraction);
+                    previous = bin;
+                }
+                scan.levels.overviewMarkers = std::move(markers);
+            }
             const auto wanted = std::ceil(length / scan.reader->sampleRate * waveformDetailBinsPerSecond
                                           / overviewBins);
             scan.subdivisions = static_cast<juce::int64>(

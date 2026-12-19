@@ -356,13 +356,17 @@ class NativeDeckSyncTests(unittest.TestCase):
                 status = self.settle_request(deck)
                 self.assertIsNotNone(status["waveform_detail"])
                 np.testing.assert_allclose(status["waveform_markers"], expected, atol=0.005)
+                np.testing.assert_allclose(status["waveform_overview_markers"],
+                                           np.array([3.137, 19.137, 35.137]) / 40, atol=0.001)
 
         plugin.set_parameter("play", True)
         whole = plugin.deck_status()["waveform_markers"]
         np.testing.assert_allclose(whole, np.array([3.137, 19.137, 35.137]) / 40, atol=0.001)
         plugin.set_parameter("index", 2)
         self.assertEqual(plugin.deck_status()["waveform_markers"], whole)
+        self.assertEqual(plugin.deck_status()["waveform_overview_markers"], whole)
         self.assertEqual(self.settle_request(deck)["waveform_markers"], ())
+        self.assertEqual(plugin.deck_status()["waveform_overview_markers"], ())
 
     def test_active_loop_slices_retrigger_without_moving_the_slip_playhead(self):
         path = self.percussion("auto-chops")

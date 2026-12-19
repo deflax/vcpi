@@ -10,6 +10,7 @@ from textual.widgets import Button, Label, OptionList, Static
 
 from vcpi.deck_bank import DECK_LOOP_BARS_BY_LABEL
 from vcpi.presentation.terminal_text import terminal_literal
+from vcpi.presentation.tui.deck_timeline import DeckTimeline
 
 
 _LOOP_SIZES = tuple(DECK_LOOP_BARS_BY_LABEL)
@@ -74,7 +75,8 @@ class DeckPerformance(Vertical):
         self._scope: tuple[int, int, str | None] | None = None
         self._state: dict[str, Any] | None = None
         self._status = Static("Select a deck to see its controls.", markup=False)
-        self._details = VerticalScroll(self._status, id="deck-performance-details")
+        self._timeline = DeckTimeline(id="deck-timeline")
+        self._details = VerticalScroll(self._timeline, self._status, id="deck-performance-details")
         self._sync = Button("Enable Sync", id="sync", classes="panel-action", disabled=True)
         self._loop_button = Button("Arm Loop", id="loop", classes="panel-action", disabled=True)
         self._sizes = OptionList(*_LOOP_SIZES, id="deck-loop-size", disabled=True)
@@ -96,6 +98,7 @@ class DeckPerformance(Vertical):
         self._details.focus()
 
     def show_deck(self, deck: dict[str, Any] | None) -> None:
+        self._timeline.show_deck(deck)
         scope = (deck["track"], deck["generation"], deck["loaded"]) if deck else None
         state = deck["performance"] if deck else None
         if scope == self._scope and state == self._state:

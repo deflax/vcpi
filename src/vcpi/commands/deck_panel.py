@@ -67,7 +67,26 @@ def _performance(deck: dict, failure: str | None) -> dict[str, object]:
     }
 
 
-def _snapshot(engine, preferred: int) -> dict[str, object]:
+def _timeline(deck: dict, performance: dict, cue: float | None) -> dict[str, object] | None:
+    duration = deck.get("duration") or 0
+    if not deck.get("track_id") or duration <= 0:
+        return None
+    loop = None
+    start, bars, bpm = deck.get("loop_start"), deck.get("active_loop_bars"), performance["bpm"]
+    if (performance["loop_state"] in ("looping", "resize queued", "exit queued")
+            and start is not None and bars and bpm):
+        loop = [start, min(duration, start + bars * 240 / bpm)]
+    # The overview interleaves RMS, bass and treble. Never use the paused cue window.
+    waveform = deck.get("waveform")
+    return {
+        "levels": waveform[::3].hex() if waveform else None,
+        "duration": duration, "position": deck.get("position", 0.0), "cue": cue,
+        "phrases": deck.get("waveform_overview_markers", ()),
+        "pending": performance["pending_seek"], "loop": loop,
+    }
+
+
+def _snapshot(engine, preferred: int, timeline: bool) -> dict[str, object]:
     with engine.state_lock:
         decks = {number: track for number, track in enumerate(engine.tracks, 1) if is_deck_track(track)}
         options = [{"track": number, "name": track.name} for number, track in decks.items()]
@@ -89,17 +108,21 @@ def _snapshot(engine, preferred: int) -> dict[str, object]:
          "bpm": bpm, "excluded": filter_grid and bpm == 0}
         for slot, entry, bpm in playlist_by_bpm(deck)
     ]
-    return {"decks": options, "deck": {
+    performance = _performance(deck, failure)
+    cue = deck.get("cue") if deck.get("cue_set") else None
+    panel = {
         "track": track_number, "generation": generation, "songs": songs,
         "loaded": loaded, "title": current_song_label(deck) if loaded else None,
         "requested": requested if switching or (error and requested != loaded) else None,
         "switching": switching, "playing": bool(deck.get("play")),
         "state": deck.get("state"), "position": int(deck.get("position", 0)),
-        "duration": int(deck.get("duration", 0)),
-        "cue": deck.get("cue") if deck.get("cue_set") else None,
+        "duration": int(deck.get("duration") or 0), "cue": cue,
         "error": failure or error, "failed": bool(failure),
-        "performance": _performance(deck, failure),
-    }}
+        "performance": performance,
+    }
+    if timeline:
+        panel["timeline"] = _timeline(deck, performance, cue)
+    return {"decks": options, "deck": panel}
 
 
 def _checked_deck(track, generation: int) -> dict:
@@ -119,16 +142,19 @@ def _check_performance(deck: dict, song_id: str, control: str, enabling: bool = 
 
 def deck_panel_request(host: "VcpiCore", payload: str) -> dict[str, object]:
     request = json.loads(payload)
+    timeline = isinstance(request, dict) and "timeline" in request
+    if timeline and request.pop("timeline") is not True:
+        raise ValueError("expected timeline: true")
     engine = host.engine
     if request == {}:
-        return _snapshot(engine, host.track_focus.snapshot()[0] + 1)
+        return _snapshot(engine, host.track_focus.snapshot()[0] + 1, timeline)
     if not isinstance(request, dict) or request.keys() not in (_VIEW, _TRANSPORT, _SELECT, _PARAMETER):
         raise ValueError("expected a deck track, with song and action details when applying")
     number = request["track"]
     if type(number) is not int or not 1 <= number <= NUM_TRACKS:
         raise ValueError("invalid track number")
     if request.keys() == _VIEW:
-        return _snapshot(engine, number)
+        return _snapshot(engine, number, timeline)
 
     index = number - 1
     action, song_id = request["action"], request["song_id"]
@@ -173,4 +199,4 @@ def deck_panel_request(host: "VcpiCore", payload: str) -> dict[str, object]:
                 deck = _checked_deck(engine.tracks[index], request["generation"])
                 _check_performance(deck, song_id, "phrase")
             raise ValueError(f"No {_PHRASES[action]} phrase available.")
-    return _snapshot(engine, number)
+    return _snapshot(engine, number, timeline)

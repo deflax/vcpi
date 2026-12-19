@@ -698,11 +698,14 @@ class DeckSessionTests(unittest.TestCase):
         self.assertEqual(head, 0)
         (marker,) = status["waveform_markers"]
         self.assertAlmostEqual(marker, 0.137 / 8, delta=0.005)
+        for marker, seconds in zip(status["waveform_overview_markers"], (0.137, 16.137, 32.137), strict=True):
+            self.assertAlmostEqual(marker, seconds / status["duration"], delta=0.005)
         host.save_session()
         deck = json.loads(self.session.read_text())["tracks"][0]["deck"]
         self.assertNotIn("waveform", deck)
         self.assertNotIn("waveform_detail", deck)
         self.assertNotIn("waveform_markers", deck)
+        self.assertNotIn("waveform_overview_markers", deck)
 
     def test_large_song_maps_propagate_through_live_status_channels(self):
         host = self.host()

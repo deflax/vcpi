@@ -54,6 +54,7 @@ struct DeckStatus {
     std::optional<std::string> waveform; // Three bytes per bin: RMS level, bass share, treble share.
     std::optional<std::pair<std::string, double>> waveformDetail; // Paused window and relative playhead.
     std::vector<double> waveformMarkers; // Phrase starts as fractions of the visible waveform.
+    std::shared_ptr<const std::vector<double>> waveformOverviewMarkers; // Whole-song fractions, one per occupied bin.
     std::unordered_map<std::string, DeckSongState> songStates;
     std::unordered_map<std::string, std::optional<double>> songBpms;
     std::string analyzingTrackId;
@@ -116,6 +117,7 @@ private:
     struct Waveform {
         std::string overview, detail;
         std::shared_ptr<const std::vector<double>> phraseStarts;
+        std::shared_ptr<const std::vector<double>> overviewMarkers;
     };
     struct Track {
         std::string id, path, title;

@@ -1532,6 +1532,7 @@ DeckStatus Deck::status() const {
             result.waveform.reset();
             result.waveformDetail.reset();
             result.waveformMarkers.clear();
+            result.waveformOverviewMarkers = waveform ? waveform->overviewMarkers : nullptr;
             if (waveform) {
                 result.waveform = waveform->overview;
                 double start = 0, span = result.duration;

@@ -114,10 +114,14 @@ py::dict deckDict(const DeckStatus& info) {
     result["waveform_detail"] = info.waveformDetail
         ? py::object(py::make_tuple(py::bytes(info.waveformDetail->first), info.waveformDetail->second))
         : py::none();
-    py::tuple waveformMarkers(info.waveformMarkers.size());
-    for (std::size_t i = 0; i < info.waveformMarkers.size(); ++i)
-        waveformMarkers[i] = py::float_(info.waveformMarkers[i]);
-    result["waveform_markers"] = std::move(waveformMarkers);
+    const auto markerTuple = [](const std::vector<double>& markers) {
+        py::tuple result(markers.size());
+        for (std::size_t i = 0; i < markers.size(); ++i) result[i] = py::float_(markers[i]);
+        return result;
+    };
+    result["waveform_markers"] = markerTuple(info.waveformMarkers);
+    result["waveform_overview_markers"] = info.waveformOverviewMarkers
+        ? markerTuple(*info.waveformOverviewMarkers) : py::tuple();
     result["beat_phase_error"] = info.beatPhaseError;
     result["error"] = info.error;
     result["song_bpms"] = py::cast(info.songBpms);

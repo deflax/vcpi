@@ -287,6 +287,45 @@ class DeckSocketTests(unittest.TestCase):
             self.request(**target, action="loop_bars", value="4")
         self.assertEqual(self.engine.deck_command.call_count, 2)
 
+    def test_timeline_uses_loaded_overview_while_another_song_is_switching(self):
+        deck = self.deck.deck
+        deck.update(duration=120.0, position=30.25, cue_set=True, cue=0.0, bpm=120,
+                    waveform=bytes((15, 99, 55, 240, 2, 1)), waveform_overview_markers=(0.2, 0.6),
+                    waveform_markers=(0.8,), loop_state="resize queued", loop_start=24.0,
+                    loop_bars=4, active_loop_bars=8, loading=True, requested_seek=47.5)
+        self.assertNotIn("timeline", self.request(track=2))
+        view = self.request(track=2, timeline=True)["timeline"]
+        self.assertEqual(view["levels"], "0ff0")
+        self.assertEqual(view["phrases"], [0.2, 0.6])
+        self.assertEqual((view["position"], view["cue"], view["pending"]), (30.25, 0, 47.5))
+        self.assertEqual(view["loop"], [24, 40])  # Held eight bars, not the requested four.
+
+        deck.update(requested_track_id="slow")
+        switching = self.request(track=2, timeline=True)
+        self.assertEqual((switching["loaded"], switching["requested"]), ("fast", "slow"))
+        self.assertEqual(switching["timeline"]["levels"], view["levels"])
+        self.assertEqual(switching["timeline"]["phrases"], view["phrases"])
+        self.assertIsNone(switching["timeline"]["pending"])
+
+        deck.update(track_id="slow", loading=False, waveform=bytes((48, 0, 0)),
+                    waveform_overview_markers=(), loop_state="off", cue_set=False)
+        committed = self.request(track=2, timeline=True)["timeline"]
+        self.assertEqual(committed["levels"], "30")
+        self.assertEqual(committed["phrases"], [])
+        self.assertIsNone(committed["loop"])
+        self.assertIsNone(committed["cue"])
+
+    def test_timeline_can_show_position_before_analysis_and_omits_an_unstarted_loop(self):
+        self.deck.deck.update(position=2.5, duration=12.0, loop_state="armed", bpm=120)
+        view = self.request(track=2, generation=11, song_id="fast", action="cue_set", timeline=True)["timeline"]
+        self.assertIsNone(view["levels"])
+        self.assertEqual(view["position"], 2.5)
+        self.assertIsNone(view["loop"])
+        self.deck.deck.update(track_id=None, duration=0)
+        self.assertIsNone(self.request(track=2, timeline=True)["timeline"])
+        with self.assertRaises(ValueError):
+            self.request(track=2, timeline=1)
+
     def test_deck_removal_returns_empty_view(self):
         self.engine.tracks[1] = None
         self.assertIsNone(self.request(track=2))
