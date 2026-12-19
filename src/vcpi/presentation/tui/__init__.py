@@ -5,22 +5,18 @@ DVAISKA_GREEN = "#00C600"
 BANGFACE_YELLOW = "#FFE037"
 
 
-_SETUP = ("#000000", BANGFACE_YELLOW)
-_PERFORMANCE = ("#000000", DVAISKA_GREEN)
-_OCCASIONAL = ("#FFFFFF", VIOLACEA_VIOLET)
-
-# Key, compact label, and badge colors (foreground, background).
+# Key, compact label, and group color.
 PANEL_SHORTCUTS = (
-    ("f1", "Command", _SETUP),
-    ("f2", "Audio", _SETUP),
-    ("f3", "MIDI", _SETUP),
-    ("f4", "Tracks", _SETUP),
-    ("f5", "Mixer", _PERFORMANCE),
-    ("f6", "Params", _PERFORMANCE),
-    ("f7", "Decks", _PERFORMANCE),
-    ("f8", "Loops", _PERFORMANCE),
-    ("f9", "Clock", _OCCASIONAL),
-    ("f10", "Sequencer", _OCCASIONAL),
-    ("f11", "Signal", _OCCASIONAL),
-    ("f12", "Sessions", _OCCASIONAL),
+    ("f1", "Command", BANGFACE_YELLOW),
+    ("f2", "Audio", BANGFACE_YELLOW),
+    ("f3", "MIDI", BANGFACE_YELLOW),
+    ("f4", "Tracks", BANGFACE_YELLOW),
+    ("f5", "Mixer", DVAISKA_GREEN),
+    ("f6", "Params", DVAISKA_GREEN),
+    ("f7", "Decks", DVAISKA_GREEN),
+    ("f8", "Loops", DVAISKA_GREEN),
+    ("f9", "Clock", VIOLACEA_VIOLET),
+    ("f10", "Sequencer", VIOLACEA_VIOLET),
+    ("f11", "Signal", VIOLACEA_VIOLET),
+    ("f12", "Sessions", VIOLACEA_VIOLET),
 )

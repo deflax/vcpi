@@ -161,11 +161,11 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
         open_panel(event.app, event.key_sequence[-1].key.value)
 
     shortcuts = FormattedText()
-    for key, label, (_, color) in PANEL_SHORTCUTS:
+    for key, label, color in PANEL_SHORTCUTS:
         if key == "f1":
             continue
         bindings.add(key)(on_key)
-        shortcuts.extend(((color, f" {key.upper()} "), ("", label)))
+        shortcuts.extend(((color, key.upper()), ("", f" {label} ")))
     width = sum(len(text) for _, text in shortcuts)
     split = (len(shortcuts) // 2 + 1) // 2 * 2
     wrapped = FormattedText([*shortcuts[:split], ("", "\n"), *shortcuts[split:]])

@@ -125,6 +125,7 @@ class _CommandPrompt(Static, can_focus=True):
         else:
             text.append(before)
             text.append(after)
+        text.pad_left(max(0, self.content_size.width - text.cell_len))
         text.no_wrap = True
         text.overflow = "crop"
         return text
@@ -132,14 +133,13 @@ class _CommandPrompt(Static, can_focus=True):
 
 class _ShortcutTab(Static):
     DEFAULT_CSS = """
-    _ShortcutTab { width: auto; height: 1; }
-    _ShortcutTab.-active { background: $panel-inactive; text-style: bold underline; }
+    _ShortcutTab { width: auto; height: 1; padding-right: 1; }
+    _ShortcutTab.-active { text-style: bold underline; }
     _ShortcutTab:hover { text-style: underline; }
     """
 
-    def __init__(self, key: str, label: str, colors: tuple[str, str], *, active: bool):
-        foreground, background = colors
-        super().__init__(Text.assemble((f" {key.upper()} ", f"bold {foreground} on {background}"), label),
+    def __init__(self, key: str, label: str, color: str, *, active: bool):
+        super().__init__(Text.assemble((key.upper(), color), f" {label}"),
                          classes="-active" if active else None)
         self._key = key
 
@@ -156,11 +156,11 @@ class _ShortcutBar(Vertical, can_focus=False, can_focus_children=False):
     """
 
     def __init__(self, active: str):
-        tabs = [_ShortcutTab(key, label, colors, active=key == active) for key, label, colors in PANEL_SHORTCUTS]
+        tabs = [_ShortcutTab(key, label, color, active=key == active) for key, label, color in PANEL_SHORTCUTS]
         split = (len(tabs) + 1) // 2
         self._tail = tabs[split:]
-        self._second_row = HorizontalScroll(*(_ShortcutTab(key, label, colors, active=key == active)
-                                              for key, label, colors in PANEL_SHORTCUTS[split:]))
+        self._second_row = HorizontalScroll(*(_ShortcutTab(key, label, color, active=key == active)
+                                              for key, label, color in PANEL_SHORTCUTS[split:]))
         self._second_row.display = False
         super().__init__(HorizontalScroll(*tabs), self._second_row)
 
