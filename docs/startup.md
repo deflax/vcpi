@@ -161,8 +161,9 @@ While a different song is buffering, the timeline stays on the loaded song.
   Jumps require a beat grid and are unavailable until an engaged loop is off.
 
 Controls are unavailable during a song switch. The panel shows what is
-blocking an action rather than applying it to the next song. Press **Esc** or
-**Ctrl+T** to return to the playlist; press **Esc** there to return to Command.
+blocking an action rather than applying it to the next song. Click **Playlist**
+or press **Esc** or **Ctrl+T** to return to the playlist; press **Esc** there to
+return to Command.
 
 ### MIDI Setup
 
@@ -185,14 +186,17 @@ Press **Esc** to return to Command.
 
 In **F3 MIDI Setup**, click **Hardware Controllers** or press **Ctrl+T**.
 Choose **MIDI Mix**, **BeatStep Pro**, or **Xone:K2** with the arrow keys or
-mouse. The view shows the active input, saved port if disconnected, and LED
-output where supported. Tab to the control list to inspect a binding's MIDI
-message, current target, cached value, and why it may be inactive.
+mouse. Select an **Input** or, for MIDI Mix and Xone:K2, an **LED output** port
+and apply the change. Choose **Off** to disconnect that direction and forget its
+saved port. For BeatStep Pro, **Off** also disables automatic reconnection.
+Ambiguous ports and ports in use or reserved for another role cannot be selected.
+Use **Ctrl+R** after plugging in hardware to see the current port choices.
 
-The view refreshes from the daemon's cache. It shows what vcpi expects, not
-what it has read from the controller. It doesn't change ports or mappings.
-Press **Esc** or **Ctrl+T** from the controller browser to return to generic
-MIDI routing.
+The view shows active and saved connections. Tab to the binding list to inspect
+a control's MIDI message, current target, cached value, and why it may be
+inactive. The binding map reflects what vcpi expects; editing a port doesn't
+change the controller's mapping. Press **Esc** or **Ctrl+T** to return to
+generic MIDI routing.
 
 #### MIDI Monitor
 

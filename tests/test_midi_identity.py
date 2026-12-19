@@ -1,5 +1,6 @@
 """MIDI selectors must identify one port, not an enumeration slot or pattern."""
 
+import json
 from threading import Event, Thread
 from types import SimpleNamespace
 import unittest
@@ -8,13 +9,14 @@ from unittest.mock import patch
 from _test_context import enter_context
 from vcpi.commands.context import CommandContext
 from vcpi.commands.devices import midi
+from vcpi.commands.midi_setup import midi_setup_request
 from vcpi.deps import HAS_MIDO
 from vcpi.host import VcpiCore
 from vcpi.link import LinkSync
 from vcpi.midi import MidiOutPort
 from vcpi.timeline import MusicalTimeline
 from vcpi.midi_ports import MidiPorts
-from vcpi.models import ScreenPages, TrackFocus
+from vcpi.models import NUM_TRACKS, ScreenPages, TrackFocus
 
 
 class MidiIdentityTests(unittest.TestCase):
@@ -37,6 +39,10 @@ class MidiIdentityTests(unittest.TestCase):
             def open_port(self, index):
                 opened.append(names[index])
                 handles[names[index]] = self
+                self.sent = []
+
+            def send_message(self, message):
+                self.sent.append(message)
 
             def get_message(self):
                 return None
@@ -49,9 +55,9 @@ class MidiIdentityTests(unittest.TestCase):
 
         enter_context(self, patch('vcpi.midi.HAS_RTMIDI', True))
         enter_context(self, patch('vcpi.midi.rtmidi', SimpleNamespace(MidiIn=MidiIn, MidiOut=MidiIn)))
-        self.engine = SimpleNamespace()
-        self.host = SimpleNamespace(midi=MidiPorts(
-            self.engine, MusicalTimeline(LinkSync()), TrackFocus(), ScreenPages(), None))
+        self.engine = SimpleNamespace(tracks=[None] * NUM_TRACKS, master_peak=0.0)
+        self.host = SimpleNamespace(engine=self.engine, track_focus=TrackFocus())
+        self.host.midi = MidiPorts(self.engine, MusicalTimeline(LinkSync()), self.host.track_focus, ScreenPages(), None)
         self.addCleanup(self.host.midi.close)
 
     def command(self, args):
@@ -433,6 +439,128 @@ class MidiIdentityTests(unittest.TestCase):
         ports.open_mixer("input", "Keys 31:0")
         self.assertEqual(ports.preferred_inputs, ["Keys 21:1"])
         self.assertEqual(ports.input_names, ["Keys 21:1"])
+
+    def controller(self, key, **request):
+        return midi_setup_request(self.host, json.dumps({"controller": key, **request}), "setup")
+
+    def test_controller_setup_switches_input_and_led_independently_by_exact_name(self):
+        self.names[:] = ["Old", "stop", "Lights", "New Lights"]
+        off = {"port": None, "preferred": None}
+        for key in ("midimix", "xonek2"):
+            with self.subTest(key=key):
+                old = self.controller(key, direction="input", port="Old", expected=off)
+                view = self.controller(key, direction="input", port="stop", expected=old["input"])
+                self.assertTrue(self.handles["Old"].deleted)
+                self.assertEqual(view["input"], {"port": "stop", "preferred": "stop"})
+                leds = self.controller(key, direction="output", port="Lights", expected=off)
+                self.assertTrue(self.handles["Lights"].sent)
+                view = self.controller(key, direction="output", port="New Lights", expected=leds["led"])
+                self.assertTrue(self.handles["Lights"].deleted)
+                self.assertTrue(self.handles["New Lights"].sent)
+                self.assertEqual(view["led"], {"port": "New Lights", "preferred": "New Lights"})
+                self.assertEqual(view["input"]["port"], "stop")
+                view = self.controller(key, direction="input", port=None, expected=view["input"])
+                self.assertTrue(self.handles["stop"].deleted)
+                self.assertEqual(view["input"], off)
+                self.assertEqual(view["led"]["port"], "New Lights")
+                view = self.controller(key, direction="output", port=None, expected=view["led"])
+                self.assertTrue(self.handles["New Lights"].deleted)
+                self.assertEqual(view["led"], off)
+
+    def test_controller_setup_rechecks_ownership_after_scan_and_keeps_saved_roles(self):
+        self.names[:] = ["Mix", "Keys", "Pads 31:0", "Knobs 31:0", "Beat", "LED 31:0"]
+        ports = self.host.midi
+        ports.open_mixer("input", "Mix")
+        first = self.controller("midimix", scan=True)
+        self.assertTrue(all(row["selectable"] for row in first["ports"]["input"]))
+        ports.open_input("Keys")
+        ports.select_inputs(["Keys", "Pads 20:0"])
+        ports.preferred_xonek2_ports.update(input="Knobs 20:0", output="LED 20:0")
+        ports.open_beatstep("Beat")
+        for direction, targets in (("input", ["Keys", "Pads 31:0", "Knobs 31:0", "Beat"]),
+                                   ("output", ["LED 31:0"])):
+            expected = first["input" if direction == "input" else "led"]
+            for target in targets:
+                with self.subTest(target=target), self.assertRaisesRegex(ValueError, "belongs to"):
+                    self.controller("midimix", direction=direction, port=target, expected=expected)
+            options = self.controller("midimix", scan=True)["ports"][direction]
+            self.assertCountEqual([row["name"] for row in options if not row["selectable"]], targets)
+        self.assertEqual(ports.preferred_inputs, ["Keys", "Pads 20:0"])
+        self.assertEqual(ports.preferred_xonek2_ports, {"input": "Knobs 20:0", "output": "LED 20:0"})
+        self.assertEqual(ports.midimix.input_port_name, "Mix")
+        ports.open_xonek2("output", "LED 31:0")
+        with self.assertRaisesRegex(ValueError, "Xone:K2"):
+            self.controller("midimix", direction="output", port="LED 31:0", expected=first["led"])
+        self.assertEqual(self.opened, ["Mix", "Keys", "Beat", "LED 31:0"])
+
+    def test_controller_setup_rejects_stale_disappeared_or_ambiguous_edits(self):
+        self.names[:] = ["Live", "Other 20:0"]
+        ports = self.host.midi
+        ports.open_xonek2("input", "Live")
+        first = self.controller("xonek2", scan=True)
+        self.names[1:] = ["Other 31:0", "Same", "Same"]
+        for port in ("Other 20:0", "Same"):
+            with self.subTest(port=port), self.assertRaises(ValueError):
+                self.controller("xonek2", direction="input", port=port, expected=first["input"])
+        self.assertEqual(ports.xonek2.input_port_name, "Live")
+        self.assertEqual(self.opened, ["Live"])
+        self.names.remove("Live")
+        ports.check_xonek2_ports()
+        conflict = self.controller("xonek2", direction="input", port=None, expected=first["input"])
+        self.assertIn("conflict", conflict)
+        self.assertEqual(conflict["input"], {"port": None, "preferred": "Live"})
+        self.assertFalse(next(p for p in conflict["ports"]["input"] if p["name"] == "Same")["selectable"])
+        ports.preferred_xonek2_ports["output"] = "Pending"
+        conflict = self.controller("xonek2", direction="output", port="Other 31:0", expected=first["led"])
+        self.assertIn("conflict", conflict)
+        self.assertEqual(conflict["led"], {"port": None, "preferred": "Pending"})
+        with patch("vcpi.midi.rtmidi.MidiOut.open_port", side_effect=OSError("busy")):
+            with self.assertRaisesRegex(OSError, "busy"):
+                self.controller("xonek2", direction="output", port="Other 31:0", expected=conflict["led"])
+        self.assertEqual(ports.preferred_xonek2_ports["output"], "Pending")
+
+    def test_controller_poll_never_scans_and_discovery_failure_does_not_prevent_off(self):
+        self.names[:] = ["Mix"]
+        self.host.midi.open_mixer("input", "Mix")
+        with (patch("vcpi.midi_ports.list_midi_input_ports", side_effect=OSError("busy")) as inputs,
+              patch("vcpi.midi_ports.list_midi_output_ports", return_value=["LED"]) as outputs):
+            cached = self.controller("midimix")
+            inputs.assert_not_called()
+            outputs.assert_not_called()
+            view = self.controller("midimix", direction="input", port=None, expected=cached["input"])
+        self.assertEqual(view["input"], {"port": None, "preferred": None})
+        self.assertEqual(view["discovery_errors"], {"input": "busy", "output": None})
+        self.assertEqual(view["ports"]["output"][0]["name"], "LED")
+
+    def test_controller_setup_beatstep_is_input_only_and_off_disables_discovery(self):
+        self.names[:] = ["BeatStep Pro", "Other"]
+        ports = self.host.midi
+        ports.enable_discovery()
+        with patch("vcpi.midi_ports.list_midi_output_ports") as outputs:
+            view = self.controller("beatstep", scan=True)
+            self.assertEqual(set(view["ports"]), {"input"})
+            self.assertEqual(set(view["discovery_errors"]), {"input"})
+            with self.assertRaisesRegex(ValueError, "input only"):
+                self.controller("beatstep", direction="output", port="Other", expected=view["input"])
+            view = self.controller("beatstep", direction="input", port="Other", expected=view["input"])
+            self.assertEqual(view["input"], {"port": "Other", "preferred": "Other"})
+            view = self.controller("beatstep", direction="input", port=None, expected=view["input"])
+            outputs.assert_not_called()
+        ports.discover_beatstep()
+        self.assertEqual(view["input"], {"port": None, "preferred": ""})
+        self.assertIsNone(ports.beatstep.input_port_name)
+
+    def test_malformed_controller_requests_cannot_disconnect_or_claim_a_port(self):
+        self.names[:] = ["Mix", "Other"]
+        self.host.midi.open_mixer("input", "Mix")
+        edit = dict(direction="input", port="Other", expected=self.controller("midimix")["input"])
+        for changes in ({"direction": "led"}, {"port": ""}, {"port": 1}, {"scan": True},
+                        {"expected": None}, {"expected": {"port": "Mix"}},
+                        {"expected": {"port": "Mix", "preferred": True}}, {"controller": "unknown"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.controller("midimix", **{**edit, **changes})
+        self.assertEqual(self.host.midi.midimix.input_port_name, "Mix")
+        self.assertEqual(self.opened, ["Mix"])
 
     def test_midi_setup_connects_unique_ports_and_does_not_take_controller_ports(self):
         ports = self.host.midi

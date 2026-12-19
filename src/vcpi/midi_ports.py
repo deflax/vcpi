@@ -106,18 +106,82 @@ class MidiPorts:
         with self._lock:
             return [name for ctrl in self.inputs if (name := ctrl.port_name)]
 
-    def _controller_inputs(self, available):
+    def _controller_port(self, key, direction):
+        if key == "beatstep":
+            if direction != "input":
+                raise ValueError("BeatStep Pro supports MIDI input only")
+            return self.beatstep.input_port_name, self.preferred_beatstep_input
+        if key == "midimix":
+            controller, preferred = self.midimix, self.preferred_midimix_ports
+        elif key == "xonek2":
+            controller, preferred = self.xonek2, self.preferred_xonek2_ports
+        else:
+            raise ValueError("choose a MIDI controller: midimix, beatstep or xonek2")
+        current = controller.input_port_name if direction == "input" else controller.output_port_name
+        return current, preferred[direction]
+
+    def _controller_owners(self, available, direction="input", *, selecting=None):
+        """Resolve other roles' reservations against this enumeration, not a previous scan."""
         owners = {}
-        for controller, preferred, exact, label in (
-            (self.midimix, self.preferred_midimix_ports["input"], False, "MIDI Mix"),
-            (self.beatstep, self.preferred_beatstep_input, self.beatstep_input_exact, "BeatStep Pro"),
-            (self.xonek2, self.preferred_xonek2_ports["input"], False, "Xone:K2"),
-        ):
-            if name := controller.input_port_name:
-                owners[name] = label
-            elif name := self._saved_input_name(preferred, available, exact=exact):
+        for key, label in (("midimix", "MIDI Mix"), ("beatstep", "BeatStep Pro"), ("xonek2", "Xone:K2")):
+            if key == selecting or (key == "beatstep" and direction == "output"):
+                continue
+            current, preferred = self._controller_port(key, direction)
+            exact = key == "beatstep" and self.beatstep_input_exact
+            if name := self._saved_port_name(preferred, available, direction, exact=exact):
                 owners[name] = f"Reserved: {label}"
+            if current:
+                owners[current] = label
+        if selecting and direction == "input":
+            for target in self.preferred_inputs:
+                owners[self._saved_port_name(target, available)] = "Reserved: Generic MIDI"
+            for name in self.input_names:
+                owners[name] = "Generic MIDI"
         return owners
+
+    def controller_port_options(self, key: str, direction: str) -> tuple[list[dict[str, object]], str | None]:
+        """Enumerate one direction independently so a driver failure doesn't prevent Off."""
+        try:
+            available = list_midi_input_ports() if direction == "input" else list_midi_output_ports()
+        except Exception as exc:
+            return [], str(exc) or type(exc).__name__
+        with self._lock:
+            current, preferred = self._controller_port(key, direction)
+            owners = self._controller_owners(available, direction, selecting=key)
+        ports = []
+        for name, count in Counter(available).items():
+            if not name:
+                continue
+            if count > 1:
+                status = "Ambiguous"
+            elif name in owners:
+                status = owners[name]
+            elif name == current:
+                status = "Connected"
+            elif name == preferred:
+                status = "Saved"
+            else:
+                status = "Available"
+            ports.append({"name": name, "status": status, "selectable": count == 1 and name not in owners})
+        return ports, None
+
+    def set_controller_port(self, key: str, direction: str, port: str | None, expected: dict) -> bool:
+        """Compare and change a role atomically with respect to the discovery thread."""
+        with self._lock:
+            if self._controller_port(key, direction) != (expected["port"], expected["preferred"]):
+                return False
+            if key == "beatstep":
+                if port is None:
+                    self.close_beatstep()
+                else:
+                    self.open_beatstep(port, protect=True)
+            elif port is None:
+                close = self.close_mixer if key == "midimix" else self.close_xonek2
+                close(direction)
+            else:
+                open_port = self.open_mixer if key == "midimix" else self.open_xonek2
+                open_port(direction, port, protect=True)
+            return True
 
     def generic_input_options(self) -> tuple[list[dict[str, object]], str | None]:
         """List discovered inputs and retained generic selections without changing them."""
@@ -131,7 +195,7 @@ class MidiPorts:
         with self._lock:
             active = set(self.input_names)
             saved = set(self.preferred_inputs)
-            owners = self._controller_inputs(available)
+            owners = self._controller_owners(available)
             names = dict.fromkeys((*found, *self.preferred_inputs, *active))
         ports = []
         for name in names:
@@ -169,13 +233,19 @@ class MidiPorts:
         finally:
             self._startup_inputs.clear()
 
-    def _resolve_port(self, port, direction, restoring=False):
+    def _resolve_port(self, port, direction, restoring=False, *, selecting=None):
         if direction == "input" and port in self._startup_inputs:
+            if selecting:
+                raise ValueError(f"{port!r} is reserved by a startup option")
             # An identical selector is overridden even when the device is offline.
             self._reassign_input(self._startup_inputs[port], port, ())
             raise StartupInputOverride
         names = list_midi_input_ports() if direction == "input" else list_midi_output_ports()
         name = names[resolve_midi_index(names, port, direction, restoring=restoring)]
+        if selecting:
+            owner = self._controller_owners(names, direction, selecting=selecting).get(name)
+            if owner:
+                raise ValueError(f"{name!r} belongs to {owner}; change that connection first")
         if direction == "input" and name in self._startup_inputs:
             # Recheck the resolved endpoint on every retry, including late USB arrivals.
             self._reassign_input(self._startup_inputs[name], name, names)
@@ -183,11 +253,11 @@ class MidiPorts:
         return name, names
 
     @staticmethod
-    def _saved_input_name(target, available, *, exact=False):
+    def _saved_port_name(target, available, direction="input", *, exact=False):
         if not target or exact or target in available:
             return target
         try:
-            return available[resolve_midi_index(available, target, "input", restoring=True)]
+            return available[resolve_midi_index(available, target, direction, restoring=True)]
         except ValueError:
             return target
 
@@ -200,10 +270,10 @@ class MidiPorts:
         for controller, preferred in ((self.midimix, self.preferred_midimix_ports),
                                       (self.xonek2, self.preferred_xonek2_ports)):
             if controller is not owner and controller.input_port_name is None:
-                if self._saved_input_name(preferred["input"], available) == name:
+                if self._saved_port_name(preferred["input"], available) == name:
                     preferred["input"] = None
         if owner is not self.beatstep and self.beatstep.input_port_name is None:
-            if self._saved_input_name(self.preferred_beatstep_input, available,
+            if self._saved_port_name(self.preferred_beatstep_input, available,
                                       exact=self.beatstep_input_exact) == name:
                 self.preferred_beatstep_input = ""
                 self.beatstep_input_exact = False
@@ -264,7 +334,7 @@ class MidiPorts:
                 raise RuntimeError("MIDI ports are shutting down")
             self._retire_generic_inputs()
             name, names = self._resolve_port(port, "input", restoring)
-            if protect_controllers and (owner := self._controller_inputs(names).get(name)):
+            if protect_controllers and (owner := self._controller_owners(names).get(name)):
                 raise ValueError(f"{name!r} belongs to {owner}; change the controller connection first")
             if restoring and port != name and name in self.preferred_inputs:
                 # Another saved selector already owns this endpoint, even if
@@ -314,7 +384,7 @@ class MidiPorts:
             index = resolve_midi_index(targets, name, "input", restoring=True)
         except ValueError:
             return None
-        if targets[index] not in self.input_names and self._saved_input_name(targets[index], available) == name:
+        if targets[index] not in self.input_names and self._saved_port_name(targets[index], available) == name:
             return index
         return None
 
@@ -353,9 +423,12 @@ class MidiPorts:
                 if ctrl._port.reader_failed or disconnected:
                     stack.callback(self.inputs.pop(index).close)
 
-    def open_mixer(self, direction, port: str, *, restoring=False):
+    def open_mixer(self, direction, port: str, *, restoring=False, protect=False):
         with self._lock:
-            name, available = self._resolve_port(port, direction, restoring)
+            name, available = self._resolve_port(port, direction, restoring,
+                                                 selecting="midimix" if protect else None)
+            if protect and self._controller_port("midimix", direction)[0] == name:
+                return
             if direction == "input":
                 if name in self.input_names:
                     raise ValueError("Close this generic MIDI input before opening MIDI Mix")
@@ -376,10 +449,11 @@ class MidiPorts:
             close()
             self.preferred_midimix_ports[direction] = None
 
-    def open_xonek2(self, direction, port: str, *, restoring=False):
+    def open_xonek2(self, direction, port: str, *, restoring=False, protect=False):
         with self._lock:
             is_input = direction == "input"
-            name, available = self._resolve_port(port, direction, restoring)
+            name, available = self._resolve_port(port, direction, restoring,
+                                                 selecting="xonek2" if protect else None)
             if is_input and (name in self.input_names or
                              name in (self.beatstep.input_port_name, self.midimix.input_port_name)):
                 raise ValueError("Close the existing MIDI input before opening Xone:K2")
@@ -427,10 +501,11 @@ class MidiPorts:
             self.preferred_beatstep_input = port
             self.beatstep_input_exact = True
 
-    def open_beatstep(self, port: str, *, restoring=False):
+    def open_beatstep(self, port: str, *, restoring=False, protect=False):
         """Open the dedicated controller using one unambiguous endpoint name."""
         with self._lock:
-            name, available = self._resolve_port(port, "input", restoring and not self.beatstep_input_exact)
+            name, available = self._resolve_port(port, "input", restoring and not self.beatstep_input_exact,
+                                                 selecting="beatstep" if protect else None)
             self._connect_beatstep(name, available, restoring=restoring)
 
     def _connect_beatstep(self, name, available, *, restoring):

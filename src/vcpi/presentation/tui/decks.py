@@ -57,7 +57,7 @@ class DecksPanel(PanelScreen):
         self._deck_list = OptionList(id="deck-list", classes="split-sidebar")
         self._playlist = OptionList(id="deck-playlist")
         self._heading = Label("Decks", classes="panel-heading", markup=False)
-        self._toggle_view = Button("Performance", id="deck-toggle-view", classes="panel-action")
+        self._toggle_view = Button("Performance", id="deck-toggle-view", classes="panel-action panel-view-toggle")
         self._views = ContentSwitcher(initial="deck-browser", id="deck-views")
         self._performance = DeckPerformance(self._apply_performance, id="deck-performance")
         self._loaded = Static("Reading decks…", classes="deck-heading", markup=False)
@@ -103,7 +103,7 @@ class DecksPanel(PanelScreen):
         performance = self._views.current != "deck-performance"
         self._views.current = "deck-performance" if performance else "deck-browser"
         self.set_class(performance, "-performance")
-        self._toggle_view.label = "Back to Playlist" if performance else "Performance"
+        self._toggle_view.label = "Playlist" if performance else "Performance"
         if performance:
             self._performance.show_deck(self._current())
             self.call_after_refresh(self._focus_performance)

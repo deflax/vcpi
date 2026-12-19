@@ -1,4 +1,4 @@
-"""Generic MIDI routing, hardware map inspection, and live input monitoring."""
+"""Generic MIDI routing, hardware controller setup, and live input monitoring."""
 
 from collections.abc import Callable
 from typing import Any
@@ -49,11 +49,15 @@ class MidiSetup(PanelScreen):
         super().__init__()
         self._request = request
         self._busy: str | None = None
-        self._controller_inflight: str | None = None
+        self._controller_inflight: dict[str, Any] | None = None
+        self._controller_pending: dict[str, object] | None = None
+        self._routing_dirty = False
         self._subpages = ContentSwitcher(initial="midi-routing", id="midi-subpages")
-        self._toggle_view = Button("Hardware Controllers", id="midi-toggle-view", classes="panel-action")
+        self._toggle_view = Button("Hardware Controllers", id="midi-toggle-view",
+                                   classes="panel-action panel-view-toggle")
         self._controllers = HardwareControllers(self._request_controller, id="midi-controllers")
-        self._toggle_monitor = Button("MIDI Monitor", id="midi-monitor-view", classes="panel-action")
+        self._toggle_monitor = Button("MIDI Monitor", id="midi-monitor-view",
+                                      classes="panel-action panel-view-toggle")
         self._monitor = MidiMonitorView(self._pause_monitor, self._clear_monitor, id="midi-monitor")
         self._monitor_open = False
         self._monitor_paused = False
@@ -123,11 +127,17 @@ class MidiSetup(PanelScreen):
         self._show_view("midi-routing" if self._subpages.current == "midi-monitor" else "midi-monitor")
 
     def _show_view(self, view: str) -> None:
+        if self.departing:
+            return
         previous = self._subpages.current
         if previous == "midi-monitor":
             # Finish stopping the old observation window even if the user
             # reopens the view before its last poll comes back.
             self._monitor_close_pending = True
+        elif previous == "midi-controllers":
+            self._controller_pending = None
+            # Controller inputs and generic inputs share ownership of physical ports.
+            self._routing_dirty = True
         self._subpages.current = view
         self._toggle_view.label = "Back to MIDI Routing" if view == "midi-controllers" else "Hardware Controllers"
         self._toggle_monitor.label = "Back to Routing" if view == "midi-monitor" else "MIDI Monitor"
@@ -137,14 +147,16 @@ class MidiSetup(PanelScreen):
             self._monitor.set_paused(False)
         else:
             self._monitor_clear_pending = False
-        self._sync_monitor()
+        self._sync_requests()
+        if view == "midi-controllers":
+            self._controllers.refresh_controller(scan=True)
         if view == "midi-routing":
             (self._toggle_monitor if previous == "midi-monitor" else self._toggle_view).focus()
         else:
             self.call_after_refresh(self._focus_view, view)
 
     def _focus_view(self, view: str) -> None:
-        if self._subpages.current == view:
+        if not self.departing and self._subpages.current == view:
             (self._monitor if view == "midi-monitor" else self._controllers).activate()
 
     def prepare_departure(self) -> bool:
@@ -201,22 +213,41 @@ class MidiSetup(PanelScreen):
         if self._subpages.current == "midi-controllers":
             self._controllers.refresh_controller()
 
-    def _request_controller(self, controller: str) -> None:
-        if (self._subpages.current == "midi-controllers" and not self.departing and self._busy is None
-                and self._controller_inflight is None):
-            self._controller_inflight = controller
-            self._request({"controller": controller})
+    def _request_controller(self, payload: dict[str, object]) -> None:
+        if self._subpages.current != "midi-controllers" or self.departing:
+            return
+        if self._busy is None and self._controller_inflight is None:
+            self._controller_inflight = payload
+            self._request(payload)
+        elif "scan" in payload or "direction" in payload:
+            # Keep explicit requests behind a poll or monitor close. Browsing to
+            # another device replaces the pending request with that device's scan.
+            self._controller_pending = payload
+
+    def _sync_requests(self) -> None:
+        self._sync_monitor()
+        if self.departing or self._busy is not None or self._controller_inflight is not None:
+            return
+        if self._controller_pending is not None:
+            payload, self._controller_pending = self._controller_pending, None
+            self._request_controller(payload)
+        elif self._routing_dirty and self._subpages.current == "midi-routing":
+            self._routing_dirty = False
+            self._send("read", {}, "Reading MIDI setup…")
 
     def action_reload(self) -> None:
         if self._subpages.current == "midi-controllers":
-            self._refresh_controllers()
+            # Edits already include a fresh scan. Don't replace a queued Apply.
+            inflight = self._controller_inflight
+            if self._controller_pending is None and not (inflight and "direction" in inflight):
+                self._controllers.refresh_controller(scan=True)
         elif self._subpages.current == "midi-monitor":
             self._poll_monitor()
         else:
             self._send("read", {}, "Reading MIDI setup…")
 
     def _send(self, action: str, payload: dict[str, object], status: str) -> None:
-        if self._busy is None and self._controller_inflight is None:
+        if not self.departing and self._busy is None and self._controller_inflight is None:
             self._busy = action
             self._status.update(status)
             self._request(payload)
@@ -289,25 +320,25 @@ class MidiSetup(PanelScreen):
             self._send(action, {"action": action, "port": port["name"]}, "Updating MIDI input…")
 
     async def receive_reply(self, reply: PanelReply) -> None:
-        if (controller := self._controller_inflight) is not None:
+        if (payload := self._controller_inflight) is not None:
             self._controller_inflight = None
-            self._sync_monitor()
-            if self._subpages.current == "midi-controllers":
-                self._controllers.receive_controller(controller, reply)
-            return
-        action, self._busy = self._busy, None
-        if action and action.startswith("monitor:"):
-            self._receive_monitor(action.removeprefix("monitor:"), reply)
+            if (not self.departing and self._subpages.current == "midi-controllers"
+                    and self._controller_pending is None):
+                self._controllers.receive_controller(reply, edited=payload.get("direction"))
         else:
-            self._receive_routing(action, reply)
-        self._sync_monitor()
+            action, self._busy = self._busy, None
+            if action and action.startswith("monitor:"):
+                self._receive_monitor(action.removeprefix("monitor:"), reply)
+            elif not self.departing:
+                self._receive_routing(action, reply)
+        self._sync_requests()
 
     def _receive_monitor(self, operation: str, reply: PanelReply) -> None:
         if operation == "open":
             self._monitor_open = reply.data is not None
         if reply.data is not None:
             self._monitor_cursor = reply.data["cursor"]
-        if self._subpages.current != "midi-monitor":
+        if self.departing or self._subpages.current != "midi-monitor":
             return
         if operation == "read" and (self._monitor_paused or self._monitor_clear_pending or self._monitor_close_pending):
             return

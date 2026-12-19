@@ -58,6 +58,7 @@ _VCPI_THEME = Theme(
         "block-hover-background": _SLATE_HOVER,
         "panel-inactive": _SLATE,
         "panel-hover": _SLATE_HOVER,
+        "panel-view-toggle": DVAISKA_GREEN,
     },
 )
 
@@ -187,6 +188,7 @@ class PanelScreen(Screen[None]):
         border-bottom: none !important;
     }
     PanelScreen .panel-action:focus { text-style: bold reverse; }
+    PanelScreen Button.panel-view-toggle { color: $panel-view-toggle !important; }
     """
 
     def __init__(self) -> None:

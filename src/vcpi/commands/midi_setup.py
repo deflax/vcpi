@@ -1,4 +1,4 @@
-"""Generic MIDI setup, cached controller views, and per-client input monitoring."""
+"""Generic MIDI setup, controller routing and per-client input monitoring."""
 
 import json
 from typing import TYPE_CHECKING
@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 MIDI_SETUP_REQUEST = "\x02midi-setup"
 _PORT_EDIT = {"action", "port"}
 _ROUTE_EDIT = {"channel", "track", "expected"}
+_CONTROLLER_EDIT = {"controller", "direction", "port", "expected"}
 
 
 def _view(host: "VcpiCore", *, scan_ports: bool) -> dict[str, object]:
@@ -35,6 +36,43 @@ def _target(value: object) -> int | None:
     return track_index(value)
 
 
+def _controller_view(host: "VcpiCore", key: str) -> dict[str, object]:
+    view = build_controller_snapshot(host, key)
+    ports, errors = {}, {}
+    for role in (("input",) if view["led"] is None else ("input", "output")):
+        ports[role], errors[role] = host.midi.controller_port_options(key, role)
+    view["ports"], view["discovery_errors"] = ports, errors
+    return view
+
+
+def _controller_request(host: "VcpiCore", request: dict) -> dict[str, object]:
+    key = request["controller"]
+    if request.keys() == {"controller"}:
+        return build_controller_snapshot(host, key)
+    if request.keys() == {"controller", "scan"} and request["scan"] is True:
+        return _controller_view(host, key)
+    if request.keys() != _CONTROLLER_EDIT:
+        raise ValueError("expected a controller port scan or edit")
+    direction, port, expected = request["direction"], request["port"], request["expected"]
+    if direction not in ("input", "output"):
+        raise ValueError("choose a MIDI input or LED output")
+    if port is not None and (not isinstance(port, str) or not port):
+        raise ValueError("choose a MIDI port or Off")
+    if (not isinstance(expected, dict) or expected.keys() != {"port", "preferred"}
+            or any(value is not None and not isinstance(value, str) for value in expected.values())
+            or expected["port"] == "" or (expected["preferred"] == "" and key != "beatstep")):
+        raise ValueError("expected the previous controller port and saved selection")
+
+    applied = host.midi.set_controller_port(key, direction, port, expected)
+    view = _controller_view(host, key)
+    label = f"{view['title']} " + ("input" if direction == "input" else "LED output")
+    if not applied:
+        view["conflict"] = f"{label} changed. Review its current assignment before applying."
+    else:
+        view["message"] = f"{label} off." if port is None else f"{label} connected to {port}."
+    return view
+
+
 def midi_setup_request(host: "VcpiCore", payload: str, client_id: str) -> dict[str, object]:
     request = json.loads(payload)
     if request == {}:
@@ -43,8 +81,8 @@ def midi_setup_request(host: "VcpiCore", payload: str, client_id: str) -> dict[s
         raise ValueError("expected a MIDI port or channel edit")
     if "monitor" in request:
         return midi_monitor_request(host.midi.monitor, request, client_id)
-    if request.keys() == {"controller"}:
-        return build_controller_snapshot(host, request["controller"])
+    if "controller" in request:
+        return _controller_request(host, request)
     if request.keys() == _PORT_EDIT:
         action, port = request["action"], request["port"]
         if not isinstance(port, str) or not port:
