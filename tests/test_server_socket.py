@@ -15,18 +15,21 @@ from unittest.mock import Mock, patch
 from _test_context import enter_context
 from vcpi.audio_state import PluginSnapshot, TrackSnapshot
 from vcpi.client import _read_response_lines
+from vcpi.commands.clock_panel import CLOCK_PANEL_REQUEST
 from vcpi.commands.deck_panel import DECK_PANEL_REQUEST
 from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST
 from vcpi.commands.mixer import MIXER_PANEL_REQUEST
 from vcpi.commands.sessions_panel import SESSIONS_PANEL_REQUEST
 from vcpi.commands.track_setup import TRACK_SETUP_REQUEST
 from vcpi.host import VcpiCore
+from vcpi.link import LinkSync
 from vcpi.models import NUM_TRACKS
 from vcpi.paths import connect_socket
 from vcpi.server import VcpiServer, _CommandRequest
 from vcpi.sessions import persistence
 from vcpi.sessions.restore import RestoreResult
 from vcpi.sessions.snapshot import SESSION_VERSION
+from vcpi.timeline import MusicalTimeline
 
 
 class SocketPathTests(unittest.TestCase):
@@ -485,6 +488,73 @@ class SessionsPanelSocketTests(unittest.TestCase):
         self.assertEqual(outside.read_text(), "{}")
         self.restore.assert_not_called()
         self.host.engine.sync_state.assert_not_called()
+
+
+class ClockPanelSocketTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0.0
+        self.timeline = MusicalTimeline(LinkSync(), clock=lambda: self.now)
+        self.host = SimpleNamespace(timeline=self.timeline, link_requested=False,
+                                    start_link=Mock(), stop_link=Mock())
+        self.server = VcpiServer(self.host, Path("unused.sock"))
+
+    def request(self, **payload):
+        output, _ = self.server._run_command(CLOCK_PANEL_REQUEST + " " + json.dumps(payload), "clock")
+        return json.loads(output)
+
+    def test_start_continue_and_align_report_distinct_transport_results(self):
+        self.now = 2.5
+        stopped = self.request(action="transport", value="stop")
+        self.assertEqual((stopped["running"], stopped["bar"], stopped["beat"]), (False, 2, 2))
+        self.now = 4
+        self.assertEqual(self.request(), stopped)
+        resumed = self.request(action="transport", value="continue")
+        self.assertEqual((resumed["running"], resumed["bar"], resumed["beat"]), (True, 2, 2))
+        started = self.request(action="transport", value="start")
+        self.assertEqual((started["running"], started["bar"], started["beat"]), (True, 1, 1))
+
+        self.now = 5
+        self.request(action="transport", value="stop")
+        aligned = self.request(action="transport", value="align")
+        self.assertEqual((aligned["running"], aligned["bar"], aligned["beat"]), (False, 1, 1))
+        self.assertTrue(aligned["position_confirmed"])
+
+    def test_read_exposes_acquisition_unconfirmed_position_and_holdover(self):
+        def pulse(count):
+            for _ in range(count):
+                self.now += 60 / 120 / 24
+                self.timeline.midi_message([0xF8])
+
+        pulse(16)
+        pending = self.request()
+        self.assertEqual((pending["source"], pending["active"]), ("auto", "internal"))
+        self.assertIn("acquiring beatstep", pending["status"])
+        pulse(82)
+        locked = self.request()
+        self.assertEqual(locked["active"], "beatstep")
+        self.assertFalse(locked["position_confirmed"])
+        self.assertIn("position unconfirmed", locked["status"])
+        self.now += 1
+        self.timeline.snapshot()
+        lost = self.request()
+        self.assertEqual((lost["active"], lost["status"]), ("internal", "holdover"))
+        self.assertTrue(lost["running"])
+
+    def test_clock_writes_validate_values_and_use_link_lifecycle(self):
+        tuned = self.request(action="bpm", value="137.25")
+        self.assertEqual(tuned["bpm"], 137.25)
+        selected = self.request(action="source", value="beatstep")
+        self.assertEqual((selected["source"], selected["active"], selected["status"]),
+                         ("beatstep", "internal", "waiting for clock"))
+        for action, value in (("bpm", True), ("bpm", "nan"), ("bpm", 0), ("source", "usb"),
+                              ("link", "on"), ("transport", "reset")):
+            with self.subTest(action=action, value=value), self.assertRaises(ValueError):
+                self.request(action=action, value=value)
+        self.assertEqual(self.request(), selected)
+        self.request(action="link", value=True)
+        self.request(action="link", value=False)
+        self.host.start_link.assert_called_once_with()
+        self.host.stop_link.assert_called_once_with()
 
 
 class PrivateSocketTests(unittest.TestCase):

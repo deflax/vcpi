@@ -5,7 +5,7 @@ DVAISKA_GREEN = "#00C600"
 BANGFACE_YELLOW = "#FFE037"
 
 
-# Keep the complete shortcut bar visible on an 80-column terminal.
+# Keep individual shortcuts compact for the terminal.
 PANEL_SHORTCUTS = (
     ("f1", "Command"),
     ("f2", "Audio"),
@@ -15,4 +15,5 @@ PANEL_SHORTCUTS = (
     ("f6", "MIDI"),
     ("f7", "Tracks"),
     ("f8", "Sessions"),
+    ("f9", "Clock"),
 )

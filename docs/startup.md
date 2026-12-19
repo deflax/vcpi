@@ -45,11 +45,11 @@ To connect from another machine, SSH into the host and run `./vcpi` there.
 
 `./vcpi` opens the normal `vcpi>` prompt. **F2** (Audio Setup), **F3** (Track
 Parameters), **F4** (Mixer), **F5** (Decks), **F6** (MIDI Setup), **F7** (Track
-Setup), and **F8** (Sessions) switch pages directly, even from inside another
-panel. The `vcpi>` prompt and any unfinished command stay below the shortcut bar.
-On Command, the bar shows **F2–F8**; use those function keys to keep native
-mouse scrolling and text selection. Inside a panel the shortcuts are also
-clickable, and **F1** returns to Command.
+Setup), **F8** (Sessions), and **F9** (Clock & Transport) switch pages directly,
+even from inside another panel. The `vcpi>` prompt and any unfinished command
+stay below the shortcut bar. On Command, the bar shows **F2–F9**; use those
+function keys to keep native mouse scrolling and text selection. Inside a panel
+the shortcuts are also clickable, and **F1** returns to Command.
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
 Press **Enter** to submit and see the result on Command. The prompt uses the same
 history and completion as Command.
@@ -160,6 +160,20 @@ file would restore without changing the live set. Use **Save As** for a new
 name, **Overwrite** to replace the selected file, or **Load** to replace the
 live set. Review the change before confirming. **Ctrl+R** reloads the file list
 and preview; **Esc** cancels a preview or returns to Command.
+
+### Clock & Transport
+
+Press **F9** to see live BPM, bar and beat position, shared transport state,
+and both the selected and active clock sources. The clock status shows when
+the daemon is acquiring an external clock, holding over after loss, or
+following a clock without a confirmed downbeat.
+
+Choose a clock source with **↑/↓** and **Enter**, or click it. Use **Tab**
+to enter a BPM and enable or disable Ableton Link. An external clock can
+override a manually set tempo. **Start** resets to beat one, **Stop** pauses
+the shared transport, **Continue** resumes from the stopped position, and
+**Align** resets to beat one without changing whether transport is running.
+Deck play/pause remains independent in **F5 Decks**.
 
 ## Web display
 

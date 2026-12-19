@@ -148,13 +148,27 @@ class _ShortcutTab(Static):
             self.app.simulate_key(self._key)
 
 
-class _ShortcutBar(HorizontalScroll, can_focus=False, can_focus_children=False):
+class _ShortcutBar(Vertical, can_focus=False, can_focus_children=False):
     DEFAULT_CSS = """
-    _ShortcutBar { height: 1; scrollbar-size: 0 0; }
+    _ShortcutBar { height: auto; }
+    _ShortcutBar HorizontalScroll { height: 1; scrollbar-size: 0 0; }
     """
 
     def __init__(self, active: str):
-        super().__init__(*(_ShortcutTab(key, label, active=key == active) for key, label in PANEL_SHORTCUTS))
+        tabs = [_ShortcutTab(key, label, active=key == active) for key, label in PANEL_SHORTCUTS]
+        split = (len(tabs) + 1) // 2
+        self._tail = tabs[split:]
+        self._second_row = HorizontalScroll(*(_ShortcutTab(key, label, active=key == active)
+                                              for key, label in PANEL_SHORTCUTS[split:]))
+        self._second_row.display = False
+        super().__init__(HorizontalScroll(*tabs), self._second_row)
+
+    def on_resize(self, event: events.Resize) -> None:
+        wraps = event.size.width < sum(cell_len(label) + len(key) + 2 for key, label in PANEL_SHORTCUTS)
+        if self._second_row.display != wraps:
+            for tab in self._tail:
+                tab.display = not wraps
+            self._second_row.display = wraps
 
 
 class PanelScreen(Screen[None]):

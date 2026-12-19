@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from vcpi.host import VcpiCore
 from vcpi.commands.audio_setup import AUDIO_SETUP_REQUEST, audio_setup_request
 from vcpi.commands.cli import Confirmation, HostCLI
+from vcpi.commands.clock_panel import CLOCK_PANEL_REQUEST, clock_panel_request
 from vcpi.commands.completion import complete_line
 from vcpi.commands.deck_panel import DECK_PANEL_REQUEST, deck_panel_request
 from vcpi.commands.midi_setup import MIDI_SETUP_REQUEST, midi_setup_request
@@ -471,6 +472,9 @@ class VcpiServer:
             payload = line[len(SESSIONS_PANEL_REQUEST) + 1:]
             response = sessions_panel_request(self.host, payload, self._session_confirmations, client_id)
             return json.dumps(response, separators=(",", ":")) + "\n", False
+        if line.startswith(CLOCK_PANEL_REQUEST + " "):
+            payload = line[len(CLOCK_PANEL_REQUEST) + 1:]
+            return json.dumps(clock_panel_request(self.host, payload), separators=(",", ":")) + "\n", False
         buf = io.StringIO()
 
         def defer_confirmation(action: Confirmation):
