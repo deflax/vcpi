@@ -56,7 +56,8 @@ The `vcpi>` prompt and any unfinished command stay below the shortcut bar.
 Inside a panel, the prompt is aligned to the right.
 On Command, the bar shows **F2–F12**; use those function keys to keep native
 mouse scrolling and text selection. Inside a panel the shortcuts are also
-clickable, the current panel is underlined, and **F1** returns to Command.
+clickable and the current panel is underlined. **F1** or **Ctrl+D** returns to
+Command. At an empty Command prompt, **Ctrl+D** disconnects.
 Start typing on any panel to edit `vcpi>` in place, unless a value field has focus.
 Press **Enter** to submit and see the result on Command. The prompt uses the same
 history and completion as Command.

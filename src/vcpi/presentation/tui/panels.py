@@ -31,11 +31,11 @@ from vcpi.presentation.tui import BANGFACE_YELLOW, DVAISKA_GREEN, PANEL_SHORTCUT
 PanelFactory = Callable[[Callable[[dict[str, object]], None]], "PanelScreen"]
 PanelPages = dict[str, tuple[str, PanelFactory]]
 
-_PAGE_KEYS = {key for key, _, _ in PANEL_SHORTCUTS}
+_PANEL_KEYS = {key for key, _, _ in PANEL_SHORTCUTS} | {"ctrl+d"}
 _PROMPT_KEYS = {"enter": "c-m", "backspace": "c-h", "tab": "c-i"}
 _EDIT_KEYS = {
     "backspace", "delete", "left", "right", "home", "end", "up", "down", "tab", "shift+tab",
-    "ctrl+a", "ctrl+b", "ctrl+d", "ctrl+e", "ctrl+f", "ctrl+h", "ctrl+k", "ctrl+n", "ctrl+p",
+    "ctrl+a", "ctrl+b", "ctrl+e", "ctrl+f", "ctrl+h", "ctrl+k", "ctrl+n", "ctrl+p",
     "ctrl+u", "ctrl+w", "ctrl+y",
 }
 _PROMPT_HANDOFF_DELAY = 0.03
@@ -256,13 +256,13 @@ class PanelScreen(Screen[None]):
         raise NotImplementedError
 
 
-class _PanelApp(App[list[KeyPress]]):
+class _PanelApp(App[list[KeyPress]], inherit_bindings=False):
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [
         Binding(key, "return_to_prompt" if key == "f1" else f"open_page({key!r})",
                 label, show=False, priority=True)
         for key, label, _ in PANEL_SHORTCUTS
-    ]
+    ] + [Binding("ctrl+d", "return_to_prompt", show=False, priority=True)]
 
     def __init__(self, pages: PanelPages, initial: str, prompt: Text,
                  request: Callable[[str, dict[str, object]], list[str]], buffer: Buffer,
@@ -344,7 +344,7 @@ class _PanelApp(App[list[KeyPress]]):
         )
         if isinstance(event, events.Paste):
             key = KeyPress(Keys.BracketedPaste, event.text)
-        elif event.key not in _PAGE_KEYS:
+        elif event.key not in _PANEL_KEYS:
             key = _prompt_key(event)
         else:
             key = None
@@ -372,8 +372,6 @@ class _PanelApp(App[list[KeyPress]]):
                     self._edit_prompt(KeyPress(Keys.ControlC))
                     prompt.refresh()
                     prompt.refresh_completions()
-                    return
-                if event.key == "ctrl+d" and not self.buffer.text:
                     return
                 if event.key == "shift+tab" and self.buffer.complete_state is None:
                     key = None
