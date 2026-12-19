@@ -221,6 +221,71 @@ class DeckSocketTests(unittest.TestCase):
             self.request(track=2, generation=11, action="cue", song_id="fast")
         self.engine.deck_command.assert_called_once_with(1, "cue", expected_song_id="fast")
 
+    def test_performance_controls_target_loaded_song_and_report_queued_loop_state(self):
+        self.deck.deck.update(bpm=140, sync=True, sync_active=True, loop_state="looping",
+                              loop_bars=8, active_loop_bars=8)
+
+        def apply(index, action, value, *, expected_song_id):
+            self.assertEqual((index, expected_song_id), (1, "fast"))
+            if action == "sync":
+                self.deck.deck.update(sync=value, sync_active=value)
+            elif action == "loop_bars":
+                self.deck.deck.update(loop_bars=value, loop_state="resize queued")
+            elif action == "loop":
+                self.deck.deck.update(loop_state="exit queued")
+
+        self.engine.deck_command.side_effect = apply
+        target = {"track": 2, "generation": 11, "song_id": "fast"}
+        self.assertFalse(self.request(**target, action="sync", value=False)["performance"]["sync"])
+        resized = self.request(**target, action="loop_bars", value="1/2")["performance"]
+        self.assertEqual((resized["loop_state"], resized["loop_bars"], resized["active_loop_bars"]),
+                         ("resize queued", "1/2", "8"))
+        exited = self.request(**target, action="loop", value=False)["performance"]
+        self.assertEqual((exited["loop_state"], exited["active_loop_bars"]), ("exit queued", "8"))
+
+    def test_performance_blocks_gridless_loops_active_loop_jumps_and_switching(self):
+        target = {"track": 2, "generation": 11, "song_id": "fast"}
+        self.deck.deck.update(bpm=0)
+        gridless = self.request()["performance"]
+        self.assertIn("beat grid", gridless["blockers"]["sync"].lower())
+        self.assertIn("beat grid", gridless["blockers"]["loop"].lower())
+        self.assertIn("beat grid", gridless["blockers"]["phrase"].lower())
+        with self.assertRaisesRegex(ValueError, "(?i)beat grid"):
+            self.request(**target, action="loop", value=True)
+        self.deck.deck.update(bpm=140, loop_state="armed", loop_bars=4)
+        armed = self.request()["performance"]
+        self.assertEqual(armed["loop_state"], "armed")
+        self.assertIsNone(armed["active_loop_bars"])
+        self.assertIn("loop", armed["blockers"]["phrase"].lower())
+        with self.assertRaisesRegex(ValueError, "(?i)loop"):
+            self.request(**target, action="phrase_next")
+        self.deck.deck.update(loading=True, requested_track_id="slow", loop_state="off")
+        self.assertTrue(all(self.request()["performance"]["blockers"].values()))
+        with self.assertRaisesRegex(ValueError, "(?i)switch|song"):
+            self.request(**target, action="sync", value=True)
+        self.engine.deck_command.assert_not_called()
+
+    def test_phrase_request_distinguishes_pending_seek_and_unavailable_direction(self):
+        self.deck.deck.update(bpm=140)
+        target = {"track": 2, "generation": 11, "song_id": "fast"}
+        self.engine.deck_command.return_value = False
+        with self.assertRaisesRegex(ValueError, "(?i)phrase"):
+            self.request(**target, action="phrase_previous")
+        self.engine.deck_command.assert_called_once_with(1, "phrase_previous", expected_song_id="fast")
+
+        def jump(*args, **kwargs):
+            self.deck.deck.update(loading=True, requested_seek=27.25)
+            return True
+
+        self.engine.deck_command.side_effect = jump
+        pending = self.request(**target, action="phrase_next")
+        self.assertFalse(pending["switching"])
+        self.assertEqual(pending["performance"]["pending_seek"], 27.25)
+        self.deck.deck.update(loading=False, requested_track_id="slow", track_id="slow", requested_seek=None)
+        with self.assertRaisesRegex(ValueError, "(?i)song changed"):
+            self.request(**target, action="loop_bars", value="4")
+        self.assertEqual(self.engine.deck_command.call_count, 2)
+
     def test_deck_removal_returns_empty_view(self):
         self.engine.tracks[1] = None
         self.assertIsNone(self.request(track=2))

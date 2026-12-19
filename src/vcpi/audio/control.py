@@ -239,6 +239,9 @@ class AudioEngine:
             if action == "jog":
                 return plugin.native.deck_command(action, *value, expected_song_id=expected_song_id)
             result = plugin.native.deck_command(action, value, expected_song_id=expected_song_id)
+            if action in ("sync", "loop", "loop_bars") and result is not False:
+                # Publish the applied value, but reserve a False reply for a rejected song guard.
+                self._publish_parameter(index, None, plugin, action)
             if action == "pitch_adjust" and result is not None:
                 if result:  # The same native operation disabled Sync.
                     self._publish_parameter(index, None, plugin, "sync")

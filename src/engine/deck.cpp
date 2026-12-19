@@ -1360,8 +1360,8 @@ std::optional<bool> Deck::command(const std::string& action, double value, doubl
             return false;
     }
     if (!std::isfinite(value)) throw std::invalid_argument("Deck command value must be finite");
-    if (action == "nudge") {
-        setParameter("nudge", value);
+    if (action == "nudge" || action == "sync" || action == "loop" || action == "loop_bars") {
+        setParameter(action, value);
     } else if (action == "slice_press" || action == "slice_release") {
         if (value < 1 || value > deckSliceCount || value != std::floor(value))
             throw std::invalid_argument("Deck slice must be 1-6");

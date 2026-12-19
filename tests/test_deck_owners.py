@@ -1,5 +1,6 @@
 """Real spawned deck ownership and cache updates without audio devices."""
 
+import json
 import os
 import struct
 import tempfile
@@ -19,6 +20,7 @@ from vcpi.timeline import MusicalTimeline
 
 from vcpi.audio.client import RemoteAudioEngine
 from vcpi.audio_state import PluginSnapshot, hydrate_tracks
+from vcpi.commands.deck_panel import deck_panel_request
 from vcpi.deck_bank import make_catalog
 from vcpi.audio.control import AudioEngine
 from vcpi.host import VcpiCore
@@ -297,6 +299,37 @@ class DeckOwnerTests(unittest.TestCase):
         # including its matching parameter metadata.
         self.assertEqual(len(track.deck["tracks"]), 1801)
         self.assertEqual(track.plugin.parameters["index"].range, (1, 1801))
+
+    def test_performance_actions_publish_guarded_sync_and_loop_state_through_both_owners(self):
+        rate = 16000
+        audio = np.zeros(12 * rate)
+        t = np.arange(round(rate * 0.025)) / rate
+        pulse = 0.7 * np.exp(-t * 180) * np.cos(2 * np.pi * 800 * t)
+        for beat in np.arange(0.137, 11.9, 0.5):
+            start = round(beat * rate)
+            audio[start:start + len(pulse)] += pulse
+        with wave.open(str(self.wav), "wb") as stream:
+            stream.setnchannels(1)
+            stream.setsampwidth(2)
+            stream.setframerate(rate)
+            stream.writeframes((audio * 32767).astype("<i2").tobytes())
+        engine = self.remote()
+        catalog = make_catalog("performance", [{"id": "pulse", "path": str(self.wav), "title": "Pulse"}])
+        engine.request("load_deck", track_index=0, catalog=catalog)
+        engine.set_deck_clock(0, 120, 0, time.monotonic())
+        target = {"track": 1, "generation": engine.tracks[0].generation, "song_id": "pulse"}
+        host = SimpleNamespace(engine=engine)
+
+        def action(name, value):
+            return deck_panel_request(host, json.dumps({**target, "action": name, "value": value}))["deck"]["performance"]
+
+        self.assertTrue(action("sync", True)["sync"])
+        self.assertFalse(action("sync", False)["sync"])
+        self.assertEqual(action("loop_bars", "1")["loop_bars"], "1")
+        self.assertEqual(action("loop", True)["loop_state"], "armed")
+        self.assertIs(engine.deck_command(0, "loop", False, expected_song_id="different"), False)
+        self.assertEqual(engine.tracks[0].deck["loop_state"], "armed")
+        self.assertEqual(action("loop", False)["loop_state"], "off")
 
     def test_playlist_edits_preserve_transport_and_mixer_then_remove_active(self):
         worker, engine = self.worker(track_id="2", cue=0.25, pitch=-1.25)

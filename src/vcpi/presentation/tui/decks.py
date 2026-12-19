@@ -1,4 +1,4 @@
-"""Browse deck playlists and control the loaded song."""
+"""Browse deck playlists and control the loaded song's transport and performance."""
 
 from collections.abc import Callable
 from typing import Any
@@ -7,10 +7,11 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, Label, OptionList, Static
+from textual.widgets import Button, ContentSwitcher, Label, OptionList, Static
 from textual.widgets.option_list import Option
 
 from vcpi.presentation.terminal_text import terminal_literal
+from vcpi.presentation.tui.deck_performance import DeckPerformance
 from vcpi.presentation.tui.panels import PanelReply, PanelScreen
 
 
@@ -27,8 +28,16 @@ def _line(text: str) -> Text:
 
 
 class DecksPanel(PanelScreen):
-    BINDINGS = [Binding("escape", "close", "Close", show=False)]
+    BINDINGS = [
+        Binding("escape", "close", "Close", show=False),
+        Binding("ctrl+t", "toggle_performance", show=False),
+    ]
     DEFAULT_CSS = """
+    DecksPanel #deck-header { height: 1; }
+    DecksPanel #deck-header Label { width: 1fr; }
+    DecksPanel #deck-toggle-view { width: 20; }
+    DecksPanel #deck-views, DecksPanel #deck-browser { height: 1fr; }
+    DecksPanel.-performance #deck-list { width: 24; }
     DecksPanel .deck-heading { height: 1; }
     DecksPanel #deck-playlist { height: 1fr; }
     DecksPanel .deck-actions { height: 1; }
@@ -48,7 +57,11 @@ class DecksPanel(PanelScreen):
         self._deck_list = OptionList(id="deck-list", classes="split-sidebar")
         self._playlist = OptionList(id="deck-playlist")
         self._heading = Label("Decks", classes="panel-heading", markup=False)
+        self._toggle_view = Button("Performance", id="deck-toggle-view", classes="panel-action")
+        self._views = ContentSwitcher(initial="deck-browser", id="deck-views")
+        self._performance = DeckPerformance(self._apply_performance, id="deck-performance")
         self._loaded = Static("Reading decks…", classes="deck-heading", markup=False)
+        self._transport = Static(classes="deck-heading", markup=False)
         self._requested = Static(classes="deck-heading", markup=False)
         self._play = Button("Play", id="play_toggle", classes="panel-action", disabled=True)
         self._cue = Button("Cue", id="cue", classes="panel-action", disabled=True)
@@ -58,15 +71,21 @@ class DecksPanel(PanelScreen):
 
     def compose_page(self) -> ComposeResult:
         with Vertical(classes="split-page"):
-            yield self._heading
-            yield Label("↑/↓ Browse · Enter Select · Tab Controls · Esc Close")
+            with Horizontal(id="deck-header"):
+                yield self._heading
+                yield self._toggle_view
+            yield Label("↑/↓ Browse · Enter Select · Tab Controls · Ctrl+T Change view · Esc Back")
             with Horizontal(classes="split-browser"):
                 yield self._deck_list
                 with Vertical(classes="split-detail"):
                     yield self._loaded
+                    yield self._transport
                     yield self._requested
-                    yield self._playlist
-                    yield Horizontal(self._play, self._cue, self._cue_set, classes="deck-actions")
+                    with self._views:
+                        with Vertical(id="deck-browser"):
+                            yield self._playlist
+                            yield Horizontal(self._play, self._cue, self._cue_set, classes="deck-actions")
+                        yield self._performance
             yield self._status
 
     def on_mount(self) -> None:
@@ -75,7 +94,25 @@ class DecksPanel(PanelScreen):
         self.set_interval(0.5, self._read)
 
     def action_close(self) -> None:
-        self.return_to_prompt()
+        if self._views.current == "deck-performance":
+            self.action_toggle_performance()
+        else:
+            self.return_to_prompt()
+
+    def action_toggle_performance(self) -> None:
+        performance = self._views.current != "deck-performance"
+        self._views.current = "deck-performance" if performance else "deck-browser"
+        self.set_class(performance, "-performance")
+        self._toggle_view.label = "Back to Playlist" if performance else "Performance"
+        if performance:
+            self._performance.show_deck(self._current())
+            self.call_after_refresh(self._focus_performance)
+        else:
+            self._toggle_view.focus()
+
+    def _focus_performance(self) -> None:
+        if self._views.current == "deck-performance":
+            self._performance.activate()
 
     def _selected(self) -> int | None:
         index = self._deck_list.highlighted
@@ -105,6 +142,13 @@ class DecksPanel(PanelScreen):
         else:
             self._send(payload)
 
+    def _apply_performance(self, action: str, **fields: object) -> None:
+        if self._views.current != "deck-performance":
+            return
+        deck = self._current()
+        if deck and deck["loaded"] and not deck["switching"] and not deck["failed"]:
+            self._apply(action, deck["loaded"], **fields)
+
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
         if event.option_list is self._deck_list and self._current() is None and self._selected() is not None:
             self._command_error = ""
@@ -116,10 +160,12 @@ class DecksPanel(PanelScreen):
         if deck is None:
             return
         if event.option_list is self._deck_list:
-            if self._rows:
+            if self._views.current == "deck-performance":
+                self._performance.activate()
+            elif self._rows:
                 self._playlist.focus()
             return
-        if deck["failed"] or event.option.id not in self._rows:
+        if event.option_list is not self._playlist or deck["failed"] or event.option.id not in self._rows:
             return
         slot, _, _, marker = self._rows[event.option.id]
         if marker not in {"Excluded", "Requested"} and not (
@@ -127,6 +173,11 @@ class DecksPanel(PanelScreen):
             self._apply("select", event.option.id, slot=slot)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button is self._toggle_view:
+            self.action_toggle_performance()
+            return
+        if event.button not in (self._play, self._cue, self._cue_set):
+            return
         deck = self._current()
         if deck and deck["loaded"] and not deck["switching"] and not deck["failed"]:
             self._apply(event.button.id, deck["loaded"])
@@ -161,7 +212,11 @@ class DecksPanel(PanelScreen):
 
     def _show_deck(self, deck: dict[str, Any] | None) -> None:
         self._show_playlist(deck)
+        if self._views.current == "deck-performance":
+            self._performance.show_deck(deck)
         enabled = bool(deck and deck["loaded"] and not deck["switching"] and not deck["failed"])
+        self._transport.display = bool(deck and deck["title"])
+        self._requested.display = bool(deck and deck["requested"] in self._rows)
         for button in (self._play, self._cue, self._cue_set):
             button.disabled = not enabled
         if deck is None:
@@ -178,8 +233,8 @@ class DecksPanel(PanelScreen):
                 transport += f" ({deck['state']})"
             position, duration = _time(deck["position"]), _time(deck["duration"])
             cue = "unset" if deck["cue"] is None else _time(deck["cue"])
-            self._loaded.update(_line(f"{transport}  {position}/{duration}  ·  Cue {cue}  ·  Loaded: "
-                                      + terminal_literal(deck["title"])))
+            self._loaded.update(_line("Loaded: " + terminal_literal(deck["title"])))
+            self._transport.update(_line(f"{transport}  {position}/{duration}  ·  Cue {cue}"))
         else:
             self._loaded.update("No song loaded.")
         if deck["requested"] in self._rows:

@@ -122,7 +122,24 @@ on the current song.
 
 Use **Tab** or the mouse for **Play/Pause**, **Cue** (recall and pause), and
 **Set Cue** (store the current position). Transport controls target the loaded
-song and are unavailable during a song switch. Press **Esc** to return to Command.
+song and are unavailable during a song switch.
+
+#### Deck Performance
+
+In **F5 Decks**, click **Performance** or press **Ctrl+T**. The deck list stays
+on the left; the controls on the right affect the loaded song on that deck,
+not the highlighted playlist entry.
+
+- **Sync** shows whether tempo and phase sync is off, requested, or active.
+- **Arm Loop** waits for the next shared downbeat. Cancel before it starts,
+  or exit an active loop at its end. Pick a loop length and choose **Set Size**;
+  if a resize is queued, the current and requested lengths are shown separately.
+- **Previous Phrase** and **Next Phrase** use the song's detected phrase starts.
+  Jumps require a beat grid and are unavailable until an engaged loop is off.
+
+Controls are unavailable during a song switch. The panel shows what is
+blocking an action rather than applying it to the next song. Press **Esc** or
+**Ctrl+T** to return to the playlist; press **Esc** there to return to Command.
 
 ### MIDI Setup
 
