@@ -177,7 +177,7 @@ class _ShortcutTab(Static):
 class _ShortcutBar(Vertical, can_focus=False, can_focus_children=False):
     DEFAULT_CSS = """
     _ShortcutBar { height: auto; }
-    _ShortcutBar HorizontalScroll { height: 1; scrollbar-size: 0 0; }
+    _ShortcutBar HorizontalScroll { height: 1; align-horizontal: right; scrollbar-size: 0 0; }
     """
 
     def __init__(self, active: str):

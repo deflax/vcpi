@@ -30,7 +30,7 @@ from prompt_toolkit.completion import Completer, Completion, CompleteEvent
 from prompt_toolkit.document import Document
 from prompt_toolkit.enums import DEFAULT_BUFFER
 from prompt_toolkit.filters import Condition, has_completions, has_focus, is_done
-from prompt_toolkit.formatted_text import FormattedText
+from prompt_toolkit.formatted_text import FormattedText, fragment_list_width
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.key_binding.key_processor import KeyPress
@@ -190,14 +190,22 @@ def _panel_navigation(completer: CommandCompleter) -> tuple[KeyBindings, Conditi
             continue
         bindings.add(key)(on_key)
         shortcuts.extend(((color, key.upper()), ("", f" {label} ")))
-    width = sum(len(text) for _, text in shortcuts)
+    width = fragment_list_width(shortcuts)
     split = (len(shortcuts) // 2 + 1) // 2 * 2
-    wrapped = FormattedText([*shortcuts[:split], ("", "\n"), *shortcuts[split:]])
+    wide = ((shortcuts, width),)
+    wrapped = tuple((row, fragment_list_width(row)) for row in (shortcuts[:split], shortcuts[split:]))
 
     def toolbar_text() -> FormattedText:
         hint = _prompt_hint()
-        bar = shortcuts if get_app().output.get_size().columns >= width else wrapped
-        return FormattedText([("class:bottom-toolbar.text", hint), ("", "\n"), *bar]) if hint else bar
+        columns = get_app().output.get_size().columns
+        bar = FormattedText([("class:bottom-toolbar.text", hint), ("", "\n")]) if hint else FormattedText()
+        for i, (row, row_width) in enumerate(wide if columns >= width else wrapped):
+            if i:
+                bar.append(("", "\n"))
+            if row_width < columns:
+                bar.append(("", " " * (columns - row_width)))
+            bar.extend(row)
+        return bar
 
     # Keep shortcuts visible even on terminals without a cursor-position report.
     toolbar = ConditionalContainer(

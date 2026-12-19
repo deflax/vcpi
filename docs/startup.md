@@ -52,7 +52,8 @@ color, and the function keys switch directly from any panel:
 | Green — Performance | **F5** Mixer, **F6** Track Parameters, **F7** Decks, **F8** Loop Recorder |
 | Purple — Less-used panels | **F9** Clock & Transport, **F10** Sequencer, **F11** Signal Check, **F12** Sessions |
 
-The `vcpi>` prompt and any unfinished command stay below the shortcut bar.
+The shortcut bar is right-aligned in Command and in panels. The `vcpi>` prompt
+and any unfinished command stay below it.
 Inside a panel, the prompt is aligned to the right.
 On Command, the bar shows **F2–F12**; use those function keys to keep native
 mouse scrolling and text selection. Inside a panel the shortcuts are also
